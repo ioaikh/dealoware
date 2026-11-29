@@ -31,6 +31,49 @@ public interface IArtifactRepository
     Task<int> ClaimForNewNegotiationAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T10 (spec §11.3): the owner's edit's claim on the listing row, the
+    /// first statement of the edit's transaction. Matches only while the
+    /// listing is the owner's, not removed, at the version the edit's
+    /// <c>If-Match</c> named, and in a status the owner may edit
+    /// (<see cref="Artifact.EditableStatuses"/>). Returns the rows matched,
+    /// 1 or 0; it never throws for 0.
+    /// </summary>
+    Task<int> ClaimForOwnerEditAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T10 (spec §5.8, §11.3): the listing's content version as it stands,
+    /// for an offer write to claim; null when the listing is removed or gone.
+    /// </summary>
+    Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T10 (spec §11.3): the claim of placing an offer or countering, the
+    /// first statement of that write's transaction. Matches only while the
+    /// listing is not removed and still at the content version read before.
+    /// Matching, it holds the row, so a material edit waits for the offer, or
+    /// the offer waits for the edit and then matches nothing. Returns the rows
+    /// matched, 1 or 0; it never throws for 0.
+    /// </summary>
+    Task<int> ClaimForOfferAsync(Guid id, uint contentVersion, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T10 (spec §5.1, §10.1): the owner's edit of a listing loaded for its
+    /// owner, inside the edit's transaction, after its claim. When the content
+    /// changes, the old content rows are deleted in the database, the copies
+    /// loaded with the listing are let go of, the listing takes the new content
+    /// (<see cref="Artifact.ReplaceContent"/>), and the new rows are written by
+    /// the next save. Returns what changed; for <see cref="ListingChange.None"/>
+    /// nothing is touched. Outside a transaction it throws
+    /// <see cref="InvalidOperationException"/> before it deletes anything: the
+    /// deletes and the save must be stored together or not at all.
+    /// </summary>
+    Task<ListingChange> ReplaceContentAsync(
+        Artifact artifact,
+        ListingContent content,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Searches discoverable artifacts by query string across D1-D5 fields.
     /// 
     /// SECURITY: This is a DISCOVERY surface, SEPARATE from owner inventory (GetByOwnerAsync).

@@ -55,11 +55,11 @@ public class AdminDeleteConfirmTokenMigrationTests
             db.AdminSessionRecoveryNotices.Add(AdminSessionRecoveryNotice.Create(session.Id, now));
             db.Participants.AddRange(partyA, partyB);
             db.Negotiations.Add(negotiation);
-            db.Offers.Add(offer!);
             await db.SaveChangesAsync();
 
-            // The listing with the previous release's columns only: the current model also
-            // names the columns that later migrations add (T10a), which this schema has not got.
+            // The listing and the offer with the previous release's columns only: the current
+            // model also names the columns that later migrations add (T10a on the listing, T10b
+            // on both), which this schema has not got.
             var entity = artifact.Entities.Single();
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\") VALUES ({0}, {1}, {2}, {3}, '[]')",
@@ -68,6 +68,12 @@ public class AdminDeleteConfirmTokenMigrationTests
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO \"SubjectEntities\" (\"Id\", \"Name\", \"Description\", \"ArtifactId\", \"Facts\") VALUES ({0}, {1}, {2}, {3}, '[]')",
                 entity.Id, entity.Name, entity.Description, artifact.Id);
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"Offers\" (\"Id\", \"NegotiationId\", \"FromParticipantId\", \"ToParticipantId\", \"Status\", \"Amount\", \"Currency\", \"Terms\", \"CreatedAt\") "
+                + "VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8})",
+                offer!.Id, offer.NegotiationId, offer.FromParticipantId, offer.ToParticipantId, (int)offer.Status, offer.Amount!,
+                offer.Currency!, offer.Terms!,
+                offer.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         await using (var db = new DealowareDbContext(options))

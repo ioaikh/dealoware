@@ -34,6 +34,18 @@ public interface IOfferRepository
     Task<IReadOnlyList<Offer>> GetOpenByNegotiationAsync(Guid negotiationId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T10 (spec §5.6, §11.2, R3 and R4): cancels the open offers of a
+    /// listing, for a material edit, inside its transaction and after its
+    /// claim on the listing. One conditional update in the database: it
+    /// changes only offers that are still Open and not deleted, in the
+    /// listing's negotiations, and never writes a copy loaded earlier, so an
+    /// offer accepted meanwhile stays Accepted. Each offer it changes becomes
+    /// Cancelled with the next version and <paramref name="now"/> as its time
+    /// of last change; nothing else on it changes. Returns how many it changed.
+    /// </summary>
+    Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds a new offer.
     /// </summary>
     Task AddAsync(Offer offer, CancellationToken cancellationToken = default);

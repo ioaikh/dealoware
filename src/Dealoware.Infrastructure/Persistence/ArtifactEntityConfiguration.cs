@@ -93,6 +93,14 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
 
         builder.Property(e => e.LocationZip)
             .HasMaxLength(Artifact.LocationZipLength);
+
+        // T10b (spec §10): the content version, the type of Version, with a
+        // database default of 0, so an insert of the previous release gets 0.
+        // Not a concurrency token: Version already is, and moves with it.
+        builder.Property(e => e.ContentVersion)
+            .HasDefaultValue(0u);
+
+        builder.Ignore(e => e.CanBeEdited);
     }
 }
 

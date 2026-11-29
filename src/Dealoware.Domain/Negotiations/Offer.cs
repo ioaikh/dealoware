@@ -66,14 +66,25 @@ public sealed class Offer
     public DateTimeOffset? DeletedAt { get; private set; }
 
     /// <summary>
-    /// Concurrency token for optimistic concurrency control.
+    /// Concurrency token for optimistic concurrency control. T10 (spec
+    /// §11.2, R4): a cancel by the owner's edit moves it, so a party action
+    /// that read the offer before then fails its save.
     /// </summary>
     public uint Version { get; private set; }
+
+    /// <summary>
+    /// T10 (spec §5.8): the listing's content version this offer was made
+    /// against, as its write claimed it on the listing row. Null for offers
+    /// made before T10, and for those the previous release makes during a
+    /// rollback. Not in the offer's answers in T10.
+    /// </summary>
+    public uint? ArtifactVersion { get; private set; }
 
     private Offer() { }
 
     /// <summary>
-    /// Creates a new offer.
+    /// Creates a new offer. <paramref name="artifactVersion"/> is the
+    /// listing's content version the offer is made against (T10 spec §5.8).
     /// </summary>
     public static (Offer? Offer, List<string> Errors) Create(
         Guid negotiationId,
@@ -81,7 +92,8 @@ public sealed class Offer
         string toParticipantId,
         decimal? amount,
         string? currency,
-        string? terms)
+        string? terms,
+        uint? artifactVersion = null)
     {
         var errors = new List<string>();
 
@@ -122,7 +134,8 @@ public sealed class Offer
             Amount = amount,
             Currency = currency?.Trim().ToUpperInvariant(),
             Terms = terms?.Trim(),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            ArtifactVersion = artifactVersion
         };
 
         return (offer, errors);

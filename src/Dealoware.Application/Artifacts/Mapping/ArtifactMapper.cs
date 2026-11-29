@@ -6,6 +6,14 @@ namespace Dealoware.Application.Artifacts.Mapping;
 public static class ArtifactMapper
 {
     public static Artifact ToDomain(CreateArtifactRequest request, string ownerParticipantId)
+        => Artifact.Create(ownerParticipantId, ToContent(request));
+
+    /// <summary>
+    /// The content a create or an edit body gives, as the validator passed it
+    /// (T10 spec §5.1, §5.11): the one path from request to listing that the
+    /// create and the owner's edit share. Each call makes new content rows.
+    /// </summary>
+    public static ListingContent ToContent(CreateArtifactRequest request)
     {
         var entities = request.Entities!.Select(e => SubjectEntity.Create(
             e.Name ?? string.Empty,
@@ -33,8 +41,7 @@ public static class ArtifactMapper
         var category = ListingCategories.TryNormalize(Given(request.Category), out var key) ? key : null;
         var state = UsStates.TryNormalize(Given(request.Location?.State), out var code) ? code : null;
 
-        return Artifact.Create(
-            ownerParticipantId,
+        return new ListingContent(
             entities,
             request.Intent ?? string.Empty,
             values,
@@ -86,6 +93,7 @@ public static class ArtifactMapper
             }).ToList(),
             CreatedAt = artifact.CreatedAt,
             Version = artifact.Version,
+            ContentVersion = artifact.ContentVersion,
             Status = artifact.Status.ToString(),
             Kind = ListingKinds.NameOf(artifact.Kind),
             Category = artifact.Category,

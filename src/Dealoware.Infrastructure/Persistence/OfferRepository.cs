@@ -60,6 +60,27 @@ public class OfferRepository : IOfferRepository
             .ToListAsync(cancellationToken);
     }
 
+    /// <remarks>
+    /// On PostgreSQL, read committed: the statement sees every offer committed
+    /// before it starts; it waits on a row another transaction holds, and then
+    /// checks its conditions again against that row as committed, so an
+    /// accept that got there first is skipped (spec §11.4).
+    /// </remarks>
+    public Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.Offers
+            .Where(o => o.Status == OfferStatus.Open
+                        && o.DeletedAt == null
+                        && _context.Negotiations.Any(n => n.Id == o.NegotiationId && n.ArtifactId == artifactId))
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(o => o.Status, OfferStatus.Cancelled)
+                    .SetProperty(o => o.Version, o => o.Version + 1)
+                    .SetProperty(o => o.UpdatedAt, at),
+                cancellationToken);
+    }
+
     public async Task AddAsync(Offer offer, CancellationToken cancellationToken = default)
     {
         await _context.Offers.AddAsync(offer, cancellationToken);
