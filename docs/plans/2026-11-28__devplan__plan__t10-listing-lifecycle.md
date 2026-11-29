@@ -14,7 +14,7 @@
 
 ## 1. How every piece runs
 
-0. **Ivan's two answers** (architecture step, section 8.2). The plan below follows the recommended answers, which change nothing that is built. Question 1 is needed before T10 closes, and question 2 before the T10 release. A different answer changes the piece it names before that point.
+0. **Ivan's two answers** (architecture step, section 8.2). Both were given on 29 November 2026: yes to each recommended answer. The plan below follows them, and they change nothing that is built. Question 1 was needed before T10 closes, and question 2 before the T10 release.
 1. **A fresh branch from `main`**, after the previous piece has merged. No piece starts before the one before it has passed (General Plan rule 4).
 2. **Tests first.** The tests listed for the piece are written before the code, and seen to fail on `main`.
 3. **One pull request per piece.** A builder writes the change. A second agent checks it against the spec sections the piece names and tries to break it. That agent took no part in writing it. Findings are fixed with a test each, and reviewed again.
