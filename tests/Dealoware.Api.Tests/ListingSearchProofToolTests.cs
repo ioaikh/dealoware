@@ -16,9 +16,10 @@ public class ListingSearchProofToolTests
 {
     private const long Planned = 40_000;
     private static readonly ProofWords Words = ProofWords.Load();
+    private static readonly Lazy<ListingPlanner> Planner = new(() => new ListingPlanner(ProofDataSpec.DefaultSeed, Planned, Words, "participant:the-caller"));
     private static readonly Lazy<List<PlannedListing>> Data = new(() =>
     {
-        var planner = new ListingPlanner(ProofDataSpec.DefaultSeed, Planned, Words, "participant:the-caller");
+        var planner = Planner.Value;
         var list = new List<PlannedListing>((int)Planned);
         for (long i = 0; i < Planned; i++)
             list.Add(planner.Plan(i));
@@ -188,23 +189,30 @@ public class ListingSearchProofToolTests
     }
 
     [Fact]
-    public void Spec13_3_CategoryStateWords_AreHeldOnlyInTheirCategoryAndState_AndShownFewerThan51Times()
+    public void Spec13_5_N19_ACommonWord_HasUnderItsFilter_ExactlyItsPlacedShownMatches_From1To50()
     {
         var data = Data.Value;
-        var words = Words[ProofWords.CategoryState];
-        for (var j = 0; j < words.Count; j++)
+        var words = Planner.Value.FewUnderFilter;
+        Assert.Equal(Words[ProofWords.FewUnderFilter], words.Select(f => f.Word));
+        foreach (var f in words)
         {
-            var (category, state) = ProofDataSpec.CategoryStateCombos[j];
-            var holders = data.Where(l => l.PlacedWords.Contains(words[j])).ToList();
-            Assert.All(holders, l =>
-            {
-                Assert.Equal(category, l.Category);
-                Assert.Equal(state, l.State);
-            });
-            var shown = holders.Count(l => l.IsActive && !l.IsCaller);
-            Assert.True(shown < 51, $"{words[j]}: {shown} shown");
-            Assert.Equal(ProofDataSpec.CategoryStateShown, shown);
-            Assert.InRange(holders.Count - shown, 1, ProofDataSpec.CategoryStateHidden);
+            Assert.Equal(ProofDataSpec.FewUnderFilterCategory, f.Category);
+            Assert.InRange(f.Share, 0.01, 0.05);
+            Assert.Equal(f.State, ProofGeography.StateOfCity(int.Parse(f.City["Town ".Length..]) - 1));
+
+            var holders = data.Where(l => l.PlacedWords.Contains(f.Word)).ToList();
+            // Common, and spread over time: older and newer than a year alike.
+            Near(f.Share, holders.Count / (double)data.Count, f.Share * 0.25, f.Word);
+            Near(0.5, holders.Count(l => l.CreatedAt < ProofDataSpec.YearAgo) / (double)holders.Count, 0.05, f.Word + " older than a year");
+
+            // Under its filter: exactly the placed number shown (1 to 50), and a few not shown.
+            var under = data.Where(l => l.Category == f.Category && l.State == f.State && l.City == f.City).ToList();
+            var shownUnder = under.Count(l => l.PlacedWords.Contains(f.Word) && l.IsActive && !l.IsCaller);
+            Assert.Equal(f.Shown, shownUnder);
+            Assert.InRange(shownUnder, 1, 50);
+            Assert.InRange(under.Count(l => l.PlacedWords.Contains(f.Word) && !l.IsActive), 0, ProofDataSpec.FewUnderFilterHidden);
+            // The filter leaves the word fewer matches than a page: some shown listings under it do not hold it, or all do and they are few.
+            Assert.True(under.Count(l => l.IsActive && !l.IsCaller) >= shownUnder);
         }
     }
 
@@ -260,8 +268,11 @@ public class ListingSearchProofToolTests
 
     // ---- §13.5: the timed searches -------------------------------------------------------------
 
+    private static readonly IReadOnlyList<FewUnderFilterWord> N19Words =
+        Words[ProofWords.FewUnderFilter].Select((w, j) => new FewUnderFilterWord(w, 0.01, "goods", ProofDataSpec.FewUnderFilter[j].State, "Town " + (j + 1), 30)).ToList();
+
     private static ProofSearches Searches()
-        => new(Words, "sel",
+        => new(Words, "sel", N19Words,
         [
             .. Words[ProofWords.Share10].Select(w => new ProofCursor("N14", w, "cursor-" + w, 100, 4950)),
             .. Words[ProofWords.Share04].Select(w => new ProofCursor("B3", w, "cursor-" + w, 20, 950))
@@ -311,6 +322,35 @@ public class ListingSearchProofToolTests
     }
 
     [Fact]
+    public void Spec13_6_InOneRound_NoTwoSearchesShareAClassWord_WhereTheListAllowsIt()
+    {
+        var s = Searches();
+        for (var round = 0; round < ProofSearches.Rounds; round++)
+        {
+            foreach (var (group, uses) in ProofSearches.Uses)
+            {
+                var taken = uses.Select(u => s.Word(group, u, round)).ToList();
+                if (Words[group].Count >= uses.Count)
+                    Assert.Equal(uses.Count, taken.Distinct().Count());
+                else
+                    Assert.All(taken.GroupBy(w => w), g => Assert.Equal(uses.Count / Words[group].Count, g.Count()));
+            }
+
+            // The words the calls really send agree with the table of uses.
+            var calls = ProofSearches.All.ToDictionary(x => x.Id, x => ListingSearchRules.Words(s.CallFor(x.Id, round).Value("q")));
+            Assert.Equal(s.Word(ProofWords.Share01, "B1", round), calls["B1"].Single());
+            Assert.Equal(s.Word(ProofWords.Share04, "B3", round), calls["B3"].Single());
+            Assert.Equal(s.Word(ProofWords.Share10, "N13", round), calls["N13"][0]);
+            Assert.Equal(s.Word(ProofWords.Share1, "N13", round), calls["N13"][1]);
+        }
+
+        // Round 0: the cold calls of B1 to B3 read words that no other search reads in that round.
+        var round0 = ProofSearches.All.ToDictionary(x => x.Id, x => ListingSearchRules.Words(s.CallFor(x.Id, 0).Value("q")));
+        foreach (var b in new[] { "B1", "B2", "B3" })
+            Assert.DoesNotContain(round0.Where(p => p.Key != b).SelectMany(p => p.Value), w => w == round0[b].Single());
+    }
+
+    [Fact]
     public void Spec13_5_EachSearch_SendsTheParametersTheSpecNames()
     {
         var s = Searches();
@@ -328,8 +368,10 @@ public class ListingSearchProofToolTests
         Assert.Contains(s.CallFor("N17", 0).Value("q"), Words[ProofWords.OldOnly]);
         Assert.Equal(ProofDataSpec.VoidState, s.CallFor("N18", 0).Value("state"));
         Assert.Equal(ProofDataSpec.VoidCategory, s.CallFor("N18", 0).Value("category"));
-        Assert.Equal(ProofDataSpec.CategoryStateCombos[1].State, s.CallFor("N19", 1).Value("state"));
-        Assert.Equal(Words[ProofWords.CategoryState][1], s.CallFor("N19", 1).Value("q"));
+        Assert.Equal(["q", "category", "state", "city"], s.CallFor("N19", 1).Parameters.Select(p => p.Key));
+        Assert.Equal(N19Words[1].Word, s.CallFor("N19", 1).Value("q"));
+        Assert.Equal(N19Words[1].City, s.CallFor("N19", 1).Value("city"));
+        Assert.Equal(N19Words[2].State, s.CallFor("N19", 2).Value("state"));
         Assert.Equal("sell", s.CallFor("F1", 0).Value("intent"));
         Assert.Equal("property", s.CallFor("F3", 0).Value("category"));
         Assert.Equal(ProofDataSpec.SmallestState, s.CallFor("F5", 0).Value("state"));
@@ -496,7 +538,7 @@ public class ListingSearchProofToolTests
             Seed = 20261129, Listings = 10_000_000, WordsFingerprint = new string('a', 64), CallerSub = CallerSub,
             StartedAt = DateTimeOffset.UnixEpoch, FillMilliseconds = 7_200_000,
             Steps = [new TimedStep("fill: the rows", 3_600_000), new TimedStep("index 1: IX_Artifacts_Search_Words", 900_000)],
-            RowsWritten = new() { ["Artifacts"] = 10_000_000 }, Catalog = [], CatalogMatchesMigration = true
+            RowsWritten = new() { ["Artifacts"] = 10_000_000 }, Catalog = [], CatalogMatchesMigration = true, FewUnderFilter = N19Words.ToList()
         };
         var counts = new CountResult
         {
@@ -505,7 +547,7 @@ public class ListingSearchProofToolTests
             Shapes = new() { ["listings with a location"] = 8_500_000 }, ActiveListings = 8_000_000,
             Words = [new WordCount("share-10", "beside", 800_000, 0.1)], MostMatchedStart = "sel", MostMatchedStartMatches = 4_100_000,
             TheAloneMatches = 90_000, OldOnlyWordsOnNewListings = 0, Share10UnderVoid = 0,
-            CategoryState = [new CategoryStateCount("dioxide", "goods", "CA", 40, 0)], CallerListings = 100, CallerListingsActiveWithEvery10Word = 100,
+            FewUnderFilter = [new FewUnderFilterCount("ridden", "goods", "CA", "Town 7", 0.01, 50_000, 50_000, 30, 30)], CallerListings = 100, CallerListingsActiveWithEvery10Word = 100,
             Sizes = new() { ["index 1: IX_Artifacts_Search_Words"] = 1_000_000_000 }
         };
         var calls = ProofSearches.All.Select((s, i) => new CallResult
@@ -521,7 +563,7 @@ public class ListingSearchProofToolTests
         };
         var machine = new MachineResult
         {
-            Processor = "A processor", LogicalProcessors = 20, MemoryBytes = 64L << 30, OperatingSystem = "An OS", Disk = "An SSD",
+            Processor = "A processor", LogicalProcessors = 20, MemoryBytes = 64L << 30, OperatingSystem = "An OS", Disk = "An SSD", DiskRead = "536870912 bytes copied, 0.5 s, 1.1 GB/s",
             CacheEmptied = "drop_caches", ToolCommit = new string('b', 40), EngineCommit = new string('b', 40),
             Container = new() { ["processors"] = "2", ["memory bytes"] = "4294967296", ["shared memory bytes"] = "1073741824", ["data"] = "volume proof-data" },
             SharedMemory = "1.0G", PostgresVersion = "PostgreSQL 16", PostgresSettings = new() { ["shared_buffers"] = "131072 × 8kB (source: command line)" }
@@ -560,7 +602,7 @@ public class ListingSearchProofToolTests
         Assert.Empty(ProofRecord.FindPrivate(text, ProofRecord.PrivateValues(Inputs().Make, Key, connection)));
 
         // Each private value, slipped into a plan line, is found.
-        foreach (var leak in new[] { Key, CallerSub, CallerSub["participant:".Length..], "pw-0123456789", "db.internal.example", "Password=" })
+        foreach (var leak in new[] { Key, "AbCdEfGh", "secretpartofthekey0123456789", CallerSub, CallerSub["participant:".Length..], "pw-0123456789", "db.internal.example", "Password=" })
         {
             var leaked = ProofRecord.Build(Inputs("Filter: " + leak));
             Assert.NotEmpty(ProofRecord.FindPrivate(leaked, ProofRecord.PrivateValues(Inputs().Make, Key, connection)));
@@ -580,6 +622,42 @@ public class ListingSearchProofToolTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Spec13_8_TheOutputFolder_IsRefusedInsideAGitWorkTree()
+    {
+        var repo = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repo is not null && !File.Exists(Path.Combine(repo.FullName, "Dealoware.sln")))
+            repo = repo.Parent;
+        Assert.NotNull(repo);
+        Assert.Throws<ProofException>(() => new ProofFiles(Path.Combine(repo!.FullName, "proof-out")));
+        Assert.False(Directory.Exists(Path.Combine(repo.FullName, "proof-out")));
+        Assert.Null(ProofFiles.InsideGitWorkTree(Path.GetTempPath()));
+    }
+
+    [Fact]
+    public void Spec13_6_TheCheck_WantsNewestInTheReferencesOrder_AndBestAsASetOrderedByRank()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
+        var newest = Call(("q", "lamp"));
+        var page = new ReferencePage([a, b, c], new Dictionary<Guid, long> { [a] = 0, [b] = 0, [c] = 0 });
+        Assert.Null(AnswerChecker.Compare(newest, page, [a, b, c]));
+        Assert.Equal("not the listings of the reference, in its order", AnswerChecker.Compare(newest, page, [b, a, c]));
+        Assert.Equal("2 results, not 3", AnswerChecker.Compare(newest, page, [a, b]));
+        Assert.Equal("a result twice on one page", AnswerChecker.Compare(newest, page, [a, a, b]));
+
+        var best = Call(("q", "lamp"), ("sort", "best"));
+        var ranked = new ReferencePage([a, b, c], new Dictionary<Guid, long> { [a] = 9, [b] = 5, [c] = 5 });
+        Assert.Null(AnswerChecker.Compare(best, ranked, [a, c, b]));
+        Assert.Equal("not in the order of the rank", AnswerChecker.Compare(best, ranked, [b, a, c]));
+        Assert.Equal("not the listings of the reference", AnswerChecker.Compare(best, ranked, [a, b, Guid.NewGuid()]));
+
+        // The rank of spec §6.2: every kept word whole, joined with "or"; 0 when none is kept.
+        var (rank, parameters) = AnswerChecker.RankSql(Call(("q", "the red lamp")), w => w == "the");
+        Assert.Equal("round(ts_rank('{0.1, 0.2, 0.4, 1.0}', a.\"SearchWords\", phraseto_tsquery('english', @r0) || phraseto_tsquery('english', @r1), 0) * 1000000)::bigint", rank);
+        Assert.Equal(["red", "lamp"], parameters.Select(p => p.Value));
+        Assert.Equal("CAST(0 AS bigint)", AnswerChecker.RankSql(Call(("q", "the")), w => w == "the").Sql);
     }
 
     [Fact]
@@ -617,11 +695,14 @@ public class ListingSearchProofToolTests
                 Assert.Equal(100, count.CallerListingsActiveWithEvery10Word);
                 Assert.Equal(0, count.OldOnlyWordsOnNewListings);
                 Assert.Equal(0, count.Share10UnderVoid);
-                Assert.All(count.CategoryState, c =>
+                Assert.All(count.FewUnderFilter, f =>
                 {
-                    Assert.InRange(c.ShownUnderFilter, 1, 50);
-                    Assert.Equal(0, c.Elsewhere);
+                    Assert.Equal(f.Placed, f.ShownUnderFilter);
+                    Assert.InRange(f.ShownUnderFilter, 1, 50);
+                    Assert.True(f.OlderThanAYear > 0 && f.Newer > 0, "spread over time");
                 });
+                if (pass == 0)
+                    await CheckReferencePagesAsync(database, made);
                 Assert.Equal(5_000, count.Shapes["listings in step (mark equals version)"]);
                 Assert.Equal(0, count.Words.Single(w => w.Group == ProofWords.InNoListing).ActiveMatches);
                 Assert.InRange(count.Words.Single(w => w.Word == ProofWords.Share50Word).ShareOfActive, 0.45, 0.6);
@@ -637,6 +718,57 @@ public class ListingSearchProofToolTests
             if (Directory.Exists(folder))
                 Directory.Delete(folder, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// The answer checker's reference (spec §13.6 rule 6), run on the made data for a few calls:
+    /// newest first gives the newest shown matches in order, N19 gives exactly its placed matches,
+    /// best match orders by the rank of §6.2, and a page in another order is found wrong.
+    /// </summary>
+    private static async Task CheckReferencePagesAsync(ProofDatabase database, MakeResult made)
+    {
+        var searches = new ProofSearches(Words, "sel", made.FewUnderFilter);
+        var checker = new AnswerChecker(database, made.CallerSub);
+        await using var connection = await database.OpenAsync();
+        var calls = new[] { "N7", "N8", "N15", "N16", "F2", "B2", "B6" }.Select(id => searches.CallFor(id, 0))
+            .Concat(Enumerable.Range(0, 3).Select(r => searches.CallFor("N19", r))).ToList();
+        await checker.LearnIgnoredAsync(connection, calls, CancellationToken.None);
+
+        var sell = await checker.ExpectedPageAsync(connection, searches.CallFor("N8", 0), CancellationToken.None);
+        Assert.Equal(50, sell.Ids.Count);
+        var rows = await ProofDatabase.RowsAsync(connection,
+            "SELECT \"Id\", \"CreatedAt\", \"OwnerParticipantId\", \"Status\", \"DeletedAt\" FROM \"Artifacts\" WHERE \"Id\" = ANY(@ids)",
+            CancellationToken.None, ("ids", sell.Ids.ToArray()));
+        var byId = rows.ToDictionary(r => (Guid)r[0]!);
+        Assert.All(sell.Ids, id =>
+        {
+            Assert.NotEqual(made.CallerSub, (string)byId[id][2]!);
+            Assert.Equal(0, (int)byId[id][3]!);
+            Assert.Null(byId[id][4]);
+        });
+        var times = sell.Ids.Select(id => (DateTime)byId[id][1]!).ToList();
+        Assert.Equal(times.OrderByDescending(t => t), times);
+        Assert.Null(AnswerChecker.Compare(searches.CallFor("N8", 0), sell, sell.Ids));
+        Assert.NotNull(AnswerChecker.Compare(searches.CallFor("N8", 0), sell, sell.Ids.Reverse().ToList()));
+        Assert.NotNull(AnswerChecker.Compare(searches.CallFor("N8", 0), sell, sell.Ids.Skip(1).ToList()));
+
+        Assert.Empty((await checker.ExpectedPageAsync(connection, searches.CallFor("N15", 0), CancellationToken.None)).Ids);
+        Assert.NotEmpty((await checker.ExpectedPageAsync(connection, searches.CallFor("N16", 0), CancellationToken.None)).Ids);
+
+        for (var r = 0; r < 3; r++)
+        {
+            var page = await checker.ExpectedPageAsync(connection, searches.CallFor("N19", r), CancellationToken.None);
+            Assert.Equal(made.FewUnderFilter[r].Shown, page.Ids.Count);
+        }
+
+        var best = await checker.ExpectedPageAsync(connection, searches.CallFor("B6", 0), CancellationToken.None);
+        Assert.NotEmpty(best.Ids);
+        var ranks = best.Ids.Select(id => best.Ranks[id]).ToList();
+        Assert.Equal(ranks.OrderByDescending(x => x), ranks);
+        Assert.Contains(ranks, x => x > 0);
+        Assert.Null(AnswerChecker.Compare(searches.CallFor("B6", 0), best, best.Ids));
+        if (ranks.Distinct().Count() > 1)
+            Assert.NotNull(AnswerChecker.Compare(searches.CallFor("B6", 0), best, best.Ids.Reverse().ToList()));
     }
 
     private static void NpgsqlClear(ProofDatabase database)
