@@ -5,17 +5,21 @@ using Npgsql;
 
 namespace Dealoware.SearchProof;
 
+/// <summary>The page a call must return, from the reference: its listings in order, and each one's rank.</summary>
+public sealed record ReferencePage(IReadOnlyList<Guid> Ids, IReadOnlyDictionary<Guid, long> Ranks);
+
 /// <summary>
-/// Whether each timed call had the right answer (spec §13.6, rule 6): 200, the right number of
-/// results, none of the caller's own and none that is not Active. The checks run after the
-/// timed run, so they add nothing to any timed call.
+/// Whether each timed call had the right answer (spec §13.6, rule 6): 200, none of the caller's
+/// own, none that is not Active, and the listings the data says it must hold. The checks run
+/// after the timed run, so they add nothing to any timed call.
 /// <para>
-/// The right number comes from a reference count made here, from the spec's own words and not
+/// The right page comes from a reference query made here, from the spec's own words and not
 /// from the engine's statement builder: the match of spec §5.3 to §5.6 and §9.5 (each kept word
 /// whole, the last word typed as a start when it has 3 or more letters, an all-ignored search
-/// by the start of its last word with no English rule), the filters of §7.3 and §9.5, and the
-/// rules of who is shown (§4). A page holds the smaller of its <c>limit</c> and the matches left
-/// after the pages before it.
+/// by the start of its last word with no English rule), the filters of §7.3 and §9.5, the rules
+/// of who is shown (§4), and the orders of §8.1, the pages before skipped. Newest first must
+/// return the reference's listings in its order. Best match must return the same listings,
+/// in the order of the rank of §6.2, computed here.
 /// </para>
 /// </summary>
 public sealed class AnswerChecker
@@ -23,7 +27,7 @@ public sealed class AnswerChecker
     private readonly ProofDatabase _database;
     private readonly string _caller;
     private readonly Dictionary<string, bool> _ignored = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, long> _matches = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ReferencePage> _pages = new(StringComparer.Ordinal);
 
     public AnswerChecker(ProofDatabase database, string callerSub)
     {
@@ -48,9 +52,7 @@ public sealed class AnswerChecker
                 shown.Add((Guid)row[0]!);
         }
 
-        var words = calls.Select(c => source(c)).SelectMany(c => ListingSearchRules.Words(c.Value("q"))).Distinct(StringComparer.Ordinal).ToList();
-        foreach (var ignored in await DataCounter.IgnoredAsync(connection, words, cancellationToken))
-            _ignored[ignored] = true;
+        await LearnIgnoredAsync(connection, calls.Select(c => source(c)), cancellationToken);
 
         var wrong = 0;
         var done = 0;
@@ -64,14 +66,11 @@ public sealed class AnswerChecker
             }
             else
             {
-                var expected = await ExpectedCountAsync(connection, searchCall, cancellationToken);
-                call.Expected = expected;
-                if (call.Results != expected)
-                    fault = $"{call.Results} results, not {expected}";
-                else if (call.Ids.Any(id => !shown.Contains(id)))
+                var page = await ExpectedPageAsync(connection, searchCall, cancellationToken);
+                call.Expected = page.Ids.Count;
+                fault = Compare(searchCall, page, call.Ids);
+                if (fault is null && call.Ids.Any(id => !shown.Contains(id)))
                     fault = "a result that is the caller's, not Active, removed or unknown";
-                else if (call.Ids.Distinct().Count() != call.Ids.Count)
-                    fault = "a result twice on one page";
             }
 
             call.Right = fault is null;
@@ -88,29 +87,87 @@ public sealed class AnswerChecker
     /// <summary>The calls are checked against the call each was made from.</summary>
     public delegate SearchCall SearchCallSource(CallResult call);
 
-    /// <summary>The number of results the page of <paramref name="call"/> must hold.</summary>
-    public async Task<int> ExpectedCountAsync(NpgsqlConnection connection, SearchCall call, CancellationToken cancellationToken)
+    /// <summary>Asks PostgreSQL which words of these calls its English rules ignore.</summary>
+    public async Task LearnIgnoredAsync(NpgsqlConnection connection, IEnumerable<SearchCall> calls, CancellationToken cancellationToken)
     {
-        var want = call.Offset + call.Limit;
-        var key = $"{want}|{string.Join('&', call.Parameters.Where(p => p.Key is not "cursor" and not "limit" and not "sort").Select(p => p.Key + "=" + p.Value))}";
-        if (!_matches.TryGetValue(key, out var matches))
-        {
-            var reference = Reference(call, _caller, w => _ignored.ContainsKey(w));
-            matches = reference is null
-                ? 0
-                : await ScalarAsync(connection, $"SELECT count(*) FROM (SELECT 1 FROM \"Artifacts\" AS a WHERE {reference.Value.Where} LIMIT {want}) AS s", reference.Value.Parameters, cancellationToken);
-            _matches[key] = matches;
-        }
-
-        return (int)Math.Clamp(matches - call.Offset, 0, call.Limit);
+        var words = calls.SelectMany(c => ListingSearchRules.Words(c.Value("q"))).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var ignored in await DataCounter.IgnoredAsync(connection, words, cancellationToken))
+            _ignored[ignored] = true;
     }
 
-    private static async Task<long> ScalarAsync(NpgsqlConnection connection, string sql, IReadOnlyList<KeyValuePair<string, object>> parameters, CancellationToken cancellationToken)
+    /// <summary>
+    /// Null when <paramref name="returned"/> is the page the reference gives: for newest first the
+    /// same listings in the same order; for best match the same listings, ordered by rank, highest
+    /// first. Otherwise what differs.
+    /// </summary>
+    public static string? Compare(SearchCall call, ReferencePage page, IReadOnlyList<Guid> returned)
     {
-        await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 0 };
-        foreach (var (name, value) in parameters)
-            command.Parameters.Add(new NpgsqlParameter(name, value));
-        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
+        if (returned.Distinct().Count() != returned.Count)
+            return "a result twice on one page";
+        if (returned.Count != page.Ids.Count)
+            return $"{returned.Count} results, not {page.Ids.Count}";
+        if (call.Sort != "best")
+            return returned.SequenceEqual(page.Ids) ? null : "not the listings of the reference, in its order";
+        if (!returned.ToHashSet().SetEquals(page.Ids))
+            return "not the listings of the reference";
+        for (var i = 1; i < returned.Count; i++)
+        {
+            if (page.Ranks[returned[i]] > page.Ranks[returned[i - 1]])
+                return "not in the order of the rank";
+        }
+
+        return null;
+    }
+
+    /// <summary>The page <paramref name="call"/> must return: the reference's listings after the pages before it.</summary>
+    public async Task<ReferencePage> ExpectedPageAsync(NpgsqlConnection connection, SearchCall call, CancellationToken cancellationToken)
+    {
+        var key = $"{call.Sort}|{call.Offset}|{call.Limit}|{string.Join('&', call.Parameters.Where(p => p.Key is not "cursor" and not "limit" and not "sort").Select(p => p.Key + "=" + p.Value))}";
+        if (_pages.TryGetValue(key, out var cached))
+            return cached;
+
+        bool Ignored(string w) => _ignored.ContainsKey(w);
+        var reference = Reference(call, _caller, Ignored);
+        var page = new ReferencePage([], new Dictionary<Guid, long>());
+        if (reference is { } r)
+        {
+            var (rank, rankParameters) = RankSql(call, Ignored);
+            var order = call.Sort == "best" ? "\"Rank\" DESC, a.\"CreatedAt\" DESC, a.\"Id\" DESC" : "a.\"CreatedAt\" DESC, a.\"Id\" DESC";
+            var sql = $"SELECT a.\"Id\", {rank} AS \"Rank\" FROM \"Artifacts\" AS a WHERE {r.Where} ORDER BY {order} OFFSET {call.Offset} LIMIT {call.Limit}";
+            await using var command = new NpgsqlCommand(sql, connection) { CommandTimeout = 0 };
+            foreach (var (name, value) in r.Parameters.Concat(rankParameters))
+                command.Parameters.Add(new NpgsqlParameter(name, value));
+            var ids = new List<Guid>();
+            var ranks = new Dictionary<Guid, long>();
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    ids.Add(reader.GetGuid(0));
+                    ranks[reader.GetGuid(0)] = reader.GetInt64(1);
+                }
+            }
+
+            page = new ReferencePage(ids, ranks);
+        }
+
+        _pages[key] = page;
+        return page;
+    }
+
+    /// <summary>
+    /// The rank of spec §6.2 as SQL: every kept word as a whole word, joined with "or", scored by
+    /// <c>ts_rank</c> with the weights D, C, B, A of {0.1, 0.2, 0.4, 1.0} and no length
+    /// adjustment, times 1,000,000, rounded. 0 when no word is kept (an ignored word typed alone).
+    /// </summary>
+    public static (string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters) RankSql(SearchCall call, Func<string, bool> isIgnored)
+    {
+        var kept = ListingSearchRules.Words(call.Value("q")).Where(w => !isIgnored(w)).Distinct(StringComparer.Ordinal).ToList();
+        if (kept.Count == 0)
+            return ("CAST(0 AS bigint)", []);
+        var query = string.Join(" || ", kept.Select((_, k) => $"phraseto_tsquery('english', @r{k})"));
+        return ($"round(ts_rank('{{0.1, 0.2, 0.4, 1.0}}', a.\"SearchWords\", {query}, 0) * 1000000)::bigint",
+            kept.Select((w, k) => new KeyValuePair<string, object>($"r{k}", w)).ToList());
     }
 
     /// <summary>
