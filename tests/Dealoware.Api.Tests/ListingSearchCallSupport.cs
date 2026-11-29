@@ -65,7 +65,7 @@ public sealed class SlowSearchStatements : DbCommandInterceptor
 
     /// <summary>Statement 3: the listing rows of the page, with the rules of who is shown, joined to nothing.</summary>
     public static bool IsLoad(string sql)
-        => sql.Contains("FROM \"Artifacts\" AS a", StringComparison.Ordinal)
+        => sql.Contains("FROM \"Artifacts\" AS ", StringComparison.Ordinal)
            && sql.Contains("\"OwnerParticipantId\" <>", StringComparison.Ordinal)
            && !sql.Contains("JOIN", StringComparison.Ordinal)
            && !IsFind(sql);
