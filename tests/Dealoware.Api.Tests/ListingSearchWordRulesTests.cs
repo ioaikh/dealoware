@@ -206,6 +206,23 @@ public class ListingSearchWordRulesTests : IClassFixture<ListingSearchWordRulesF
         await AssertFindsAsync(searcher.Client, "running", shoes, true);
     }
 
+    /// <summary>
+    /// A word typed twice asks nothing more than the word typed once (spec §5.1, rule 6), through
+    /// the real route: "lam lam" finds what "lam" finds, so the earlier copy is not made a whole
+    /// word beside the last word's start.
+    /// </summary>
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_51_TheLastWordTypedTwice_IsStillAStart_LamLamFindsLamp()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var lamp = await CreateListingAsync(owner.Client, "lamp");
+
+        await AssertFindsAsync(searcher.Client, "lam lam", lamp, true);
+        Assert.Equal(await FindAsync(searcher.Client, "lam"), await FindAsync(searcher.Client, "lam lam"));
+        await AssertFindsAsync(searcher.Client, "lamp lam lam", lamp, true);
+    }
+
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11_15_AnIgnoredLastWord_IsAStartWhenAlone_AndLeftOutBesideAnother()
     {

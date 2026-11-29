@@ -98,6 +98,27 @@ public class ListingSearchRankTests : IClassFixture<ListingSearchRankFactory>
         Assert.True(ranks[inName] > ranks[inDescription] && ranks[inDescription] > ranks[inProperties], string.Join(", ", ranks.Values));
     }
 
+    /// <summary>
+    /// The rank's last argument, 0, makes no adjustment for a listing's length (spec §6.2): a
+    /// long listing with the word once in its name comes before a short one with it once in a
+    /// property. With an adjustment for length, the short listing would come first.
+    /// </summary>
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_19_OnceInTheNameOfALongListing_ComesBeforeOnceInAPropertyOfAShortOne()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var word = ShortWord();
+        var manyWords = string.Join(' ', Enumerable.Range(0, 700).Select(i => $"q{i}"));
+
+        // The long one is made first, so that newest first would give the reverse.
+        var longInName = await CreateAsync(owner.Client, new[] { new { name = $"Lamp {word}", description = manyWords } });
+        var shortInProperty = await CreateAsync(owner.Client, new[] { new { name = "Shade", description = "Silk", properties = PropertiesHolding(word, 1) } });
+
+        Assert.Equal(new[] { shortInProperty, longInName }, Ids(await OkAsync(searcher.Client, Url(word, "&limit=100"))));
+        Assert.Equal(new[] { longInName, shortInProperty }, await BestAsync(searcher.Client, word));
+    }
+
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11_19_WordsThatOnlyBeginWithTheWord_Match_AndAddNothingToTheRank()
     {

@@ -165,6 +165,10 @@ public class ListingSearchPageTests : IClassFixture<ListingSearchWebApplicationF
             // The rank is the one the find returned for that listing: 0 on SQLite, PostgreSQL's on PostgreSQL (T11c).
             var rank = await ReadAsync(_factory, async db => (await new Infrastructure.Persistence.ArtifactRepository(db).FindSearchPageAsync(
                 new ListingSearchPageQuery(searcher.Sub, [word], ListingSearchOrder.Best, After: null, Take: 3, ListingSearchLastWord.Start))).Single(p => p.Id == last).Rank);
+            if (ListingSearchDatabase.OnPostgres)
+                Assert.True(rank > 0, $"rank {rank}");
+            else
+                Assert.Equal(0, rank);
             var expected = sort == "best" ? $"1:b:{rank}:{time}:{last:N}" : $"1:n:{time}:{last:N}";
             Assert.Equal(expected, Decode(cursor));
 
