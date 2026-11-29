@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using Dealoware.Domain.Artifacts;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingSearchCalls;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
@@ -13,16 +16,21 @@ namespace Dealoware.Api.Tests;
 /// this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
-public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFactory>
+public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFactory>, IClassFixture<ListingSearchSlowFactory>, IDisposable
 {
     private static readonly string[] Sorts = ["newest", "best"];
 
     private readonly ListingSearchWebApplicationFactory _factory;
+    private readonly ListingSearchSlowFactory _hooked;
 
-    public ListingSearchWhoTests(ListingSearchWebApplicationFactory factory)
+    public ListingSearchWhoTests(ListingSearchWebApplicationFactory factory, ListingSearchSlowFactory hooked)
     {
         _factory = factory;
+        _hooked = hooked;
+        _hooked.Hook.Reset();
     }
+
+    public void Dispose() => _hooked.Hook.Reset();
 
     [Fact]
     public async Task T11_06_EachParticipant_FindsTheOthersListings_AndNeverTheirOwn_WithAKeyAndAToken_InBothOrders_OnEveryPage()
@@ -85,6 +93,81 @@ public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFa
             var pages = await WalkAsync(searcher.Client, Url(word, "&sort=" + sort), limit: 1);
             Assert.Equal(new[] { last, first }, pages.SelectMany(p => p));
             Assert.DoesNotContain(pages.SelectMany(p => p), hidden.Contains);
+        }
+    }
+
+    /// <summary>
+    /// Spec §4 ("every statement that reads a listing for the answer applies all four rules")
+    /// and §8.2, rule 7: a listing that stops being shown after the find (statement 2) and
+    /// before the page is loaded is not on the page, so the page holds fewer than <c>limit</c>;
+    /// the cursor is still made from what the find returned, so it names that listing's place,
+    /// and the next page goes on from there with the listings that remain.
+    /// </summary>
+    [Theory]
+    [InlineData("paused")]
+    [InlineData("removed")]
+    [InlineData("moved to the caller")]
+    public async Task T11_07_AListingThatStopsBeingShown_BetweenTheFindAndTheLoad_IsLeftOutOfItsPage_AndTheCursorStillNamesItsPlace(string change)
+    {
+        var owner = await RegisterAsync(_hooked, "owner");
+        var searcher = await RegisterAsync(_hooked, "searcher");
+        var session = await AdminSessionAsync(_hooked);
+        foreach (var sort in Sorts)
+        {
+            var word = Word();
+            var ids = new List<Guid>();
+            for (var i = 0; i < 4; i++)
+                ids.Add(await CreateListingAsync(owner.Client, $"{word} item {i}"));
+
+            // Newest first: ids[3], ids[2], ids[1], ids[0]. The page of 2 ends with ids[2], which
+            // changes just before the first statement that loads the page.
+            var last = ids[2];
+            _hooked.Hook.When = SlowSearchStatements.IsLoad;
+            _hooked.Hook.Action = change switch
+            {
+                "paused" => () => PauseOkAsync(owner.Client, last),
+                "removed" => () => RemoveOkAsync(owner.Client, last),
+                _ => async () =>
+                {
+                    using var moved = await AdminSendAsync(_hooked, HttpMethod.Patch, $"/admin/api/artifacts/{last}", session,
+                        JsonSerializer.Serialize(new { ownerParticipantId = searcher.Sub }), await AdminETagAsync(_hooked, session, last));
+                    Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+                },
+            };
+
+            var page = await OkAsync(searcher.Client, Url(word, "&limit=2&sort=" + sort));
+            Assert.Equal(1, _hooked.Hook.Ran);
+            _hooked.Hook.Reset();
+            Assert.Equal(new[] { ids[3] }, Ids(page));
+            Assert.Equal(1, page.GetProperty("totalCount").GetInt32());
+
+            var stored = await ReadAsync(_hooked, db => db.Artifacts.AsNoTracking().Where(a => a.Id == last).Select(a => a.CreatedAt).SingleAsync());
+            var time = stored.UtcTicks.ToString(CultureInfo.InvariantCulture);
+            var cursor = Next(page);
+            Assert.NotNull(cursor);
+            if (sort == "best")
+            {
+                // The rank is the find's own: PostgreSQL's (T11c), 0 on SQLite. The place is the
+                // hidden listing's stored time and ID.
+                var parts = Decode(cursor!).Split(':', 3);
+                Assert.Equal("1", parts[0]);
+                Assert.Equal("b", parts[1]);
+                var rest = parts[2].Split(':', 2);
+                var rank = long.Parse(rest[0], CultureInfo.InvariantCulture);
+                if (ListingSearchDatabase.OnPostgres)
+                    Assert.True(rank > 0, $"rank {rank}");
+                else
+                    Assert.Equal(0, rank);
+                Assert.Equal($"{time}:{last:N}", rest[1]);
+            }
+            else
+            {
+                Assert.Equal($"1:n:{time}:{last:N}", Decode(cursor!));
+            }
+
+            var next = await OkAsync(searcher.Client, Url(word, "&limit=2&sort=" + sort + "&cursor=" + cursor));
+            Assert.Equal(new[] { ids[1], ids[0] }, Ids(next));
+            Assert.Null(Next(next));
         }
     }
 

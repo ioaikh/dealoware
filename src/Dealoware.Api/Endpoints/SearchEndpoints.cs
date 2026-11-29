@@ -31,9 +31,6 @@ namespace Dealoware.Api.Endpoints;
 /// </summary>
 public static class SearchEndpoints
 {
-    /// <summary>The category of the time-limit line (spec §10.3).</summary>
-    public const string LogCategory = "Dealoware.Api.Search";
-
     public static void MapSearchEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/search");
@@ -62,7 +59,6 @@ public static class SearchEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
-        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -111,9 +107,7 @@ public static class SearchEndpoints
                 return Results.BadRequest(new { error = result.Error });
 
             case ListingSearchOutcome.TimeLimitReached:
-                var line = result.TimeLimitLine!;
-                loggerFactory.CreateLogger(LogCategory).LogWarning(
-                    ListingSearch.TimeLimitLogTemplate, line.Sort, line.Words, line.Filters, line.Page, line.LimitMs);
+                // The search function has written its one Warning line (spec §10.3).
                 return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status422UnprocessableEntity);
         }
 

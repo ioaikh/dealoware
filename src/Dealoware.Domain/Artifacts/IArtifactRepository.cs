@@ -6,7 +6,13 @@ namespace Dealoware.Domain.Artifacts;
 public interface IArtifactRepository
 {
     Task<Artifact?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
-    
+
+    /// <summary>
+    /// Whether a listing with this id is there and not removed, the test
+    /// <see cref="GetByIdAsync"/> makes, without loading the listing.
+    /// </summary>
+    Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets an artifact by ID only if the caller is the owner.
     /// Returns null if the artifact doesn't exist OR if the caller is not the owner.
@@ -90,6 +96,17 @@ public interface IArtifactRepository
         Artifact artifact,
         ListingContent content,
         DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T11 (spec §5.4, §5.6, §9.5, statement 1): for each of <paramref name="words"/>, in
+    /// order, whether the database's English word rules leave nothing of it (an ignored word).
+    /// On PostgreSQL one statement asks, with the words as one parameter, and reads no table.
+    /// On a database with no word rules (SQLite) no word is ignored and nothing is sent
+    /// (spec §5.7, rule 4).
+    /// </summary>
+    Task<IReadOnlyList<bool>> FindIgnoredSearchWordsAsync(
+        IReadOnlyList<string> words,
         CancellationToken cancellationToken = default);
 
     /// <summary>

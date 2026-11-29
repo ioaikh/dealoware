@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Dealoware.Api.Search;
 using Dealoware.Application.Search;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingSearchCalls;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -34,6 +37,7 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
     public void Dispose()
     {
         _factory.Slow.Reset();
+        _factory.Hook.Reset();
         _factory.TimeLimit = ListingSearchTimeLimit.Default.Value;
     }
 
@@ -204,6 +208,51 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
         Assert.Empty(ErrorLines(LinesSince(logged)));
     }
 
+    // ---- The warm-up at start ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_33_TheApiHost_WarmsUpTheSearchAtStart_WhenItsSettingIsAbsent_InBothOrders_AndWritesNoLine()
+    {
+        await using var host = new ListingSearchWarmUpOnFactory();
+        using var client = host.CreateClient();
+
+        var finds = 0;
+        var loads = 0;
+        for (var attempt = 0; attempt < 200 && (finds < 2 || loads < 1); attempt++)
+        {
+            if (attempt > 0)
+                await Task.Delay(50);
+            var statements = host.CommandCounter.Statements;
+            finds = statements.Count(SlowSearchStatements.IsFind);
+            loads = statements.Count(SlowSearchStatements.IsLoad);
+        }
+
+        Assert.Equal(2, finds);
+        Assert.Equal(1, loads);
+        var statementsSent = host.CommandCounter.Statements;
+        Assert.Contains(statementsSent, s => SlowSearchStatements.IsFind(s) && s.Contains("\"Rank\"", StringComparison.Ordinal));
+        Assert.Contains(statementsSent, s => SlowSearchStatements.IsFind(s) && !s.Contains("\"Rank\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(host.LogCollector.Lines, l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task T11_33_TheTestRunTurnsTheWarmUpOff_AndAWarmUpFault_IsOneLineAtWarningWithItsTypeOnly()
+    {
+        Assert.True(SearchTextRefillService.IsDisabled(Environment.GetEnvironmentVariable(ListingSearchWarmUpService.DisabledSetting)));
+        var warmUp = _factory.Services.GetServices<IHostedService>().OfType<ListingSearchWarmUpService>().Single();
+        var logged = _factory.LogCollector.Lines.Count;
+
+        Assert.True(await warmUp.RunOnceAsync(CancellationToken.None));
+        Assert.DoesNotContain(LinesSince(logged), l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+
+        _factory.Hook.When = SlowSearchStatements.IsFind;
+        _factory.Hook.Action = () => throw new InvalidOperationException("a message the warm-up must not write");
+        Assert.False(await warmUp.RunOnceAsync(CancellationToken.None));
+
+        var line = Assert.Single(LinesSince(logged), l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+        Assert.Equal($"{typeof(ListingSearchWarmUpService).FullName}|Warning|Search warm-up failed: InvalidOperationException||", line);
+    }
+
     // ---- T11-50 -------------------------------------------------------------------------------
 
     [Fact]
@@ -223,6 +272,42 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
         // Each a third of it: together under it.
         _factory.Slow.Find = limit / 3;
         _factory.Slow.Load = limit / 3;
+        Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
+    }
+
+    [PostgresOnlyFact("Slows the statement that asks PostgreSQL which words are ignored; DB_HOST is not set.")]
+    public async Task T11_50_OnPostgreSQL_TheStatementThatAsksWhichWordsAreIgnored_CountsTowardTheLimit()
+    {
+        var (searcher, red, lamp) = await ListingAsync();
+        var limit = TimeSpan.FromMilliseconds(1500);
+        _factory.TimeLimit = limit;
+        var logged = _factory.LogCollector.Lines.Count;
+
+        // Statement 1 and the find each a little over half the limit.
+        _factory.Slow.Ignored = limit * 0.55;
+        _factory.Slow.Find = limit * 0.55;
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}")))
+            await AssertTimeLimitRefusalAsync(response);
+
+        // Statement 1 alone past the limit: cancelled while it runs, and no find is sent.
+        _factory.Slow.Ignored = TimeSpan.FromSeconds(6);
+        _factory.Slow.Find = TimeSpan.Zero;
+        _factory.CommandCounter.Reset();
+        var clock = Stopwatch.StartNew();
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}", "&sort=best")))
+        {
+            clock.Stop();
+            await AssertTimeLimitRefusalAsync(response);
+        }
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"answered after {clock.Elapsed}");
+        Assert.DoesNotContain(_factory.CommandCounter.Statements, SlowSearchStatements.IsFind);
+        Assert.Equal(0, await SleepsRunningAsync());
+        Assert.Empty(ErrorLines(LinesSince(logged)));
+
+        // Each a third of it: together under it.
+        _factory.Slow.Ignored = limit / 3;
+        _factory.Slow.Find = limit / 3;
         Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
     }
 }

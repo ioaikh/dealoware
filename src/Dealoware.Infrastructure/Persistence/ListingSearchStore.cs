@@ -20,11 +20,12 @@ namespace Dealoware.Infrastructure.Persistence;
 /// only read: none writes, none opens a transaction (spec §5.4).
 /// </para>
 /// <para>
-/// The word part is the plain match of spec §5.7 on both databases until T11c: each word,
-/// escaped, as a run of characters in one of the three text columns or the intent, without
-/// regard to the case of the 26 letters. On PostgreSQL it is written with <c>ILIKE</c>,
-/// whose <c>LIKE</c> would heed capital letters; T11c replaces it there with the word list.
-/// Every rank is 0 (spec §6.2, its last paragraph).
+/// The words. On PostgreSQL (spec §5.4, §9.5) statement 1 asks which words the English rules
+/// ignore, and statement 2 matches each word it is given in the listing's word list: whole,
+/// but the last, which may be the start of a word (spec §5.5). Best match orders by the rank
+/// of spec §6.2, a whole number. On SQLite (spec §5.7) no statement 1 is sent, each word is
+/// found as a run of characters in one of the three text columns or the intent, without
+/// regard to the case of the 26 letters, and every rank is 0.
 /// </para>
 /// </summary>
 public sealed class ListingSearchStore
@@ -58,6 +59,13 @@ public sealed class ListingSearchStore
     /// <summary>One statement's text and its parameters, each value typed for its database.</summary>
     internal sealed record Statement(string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters)
     {
+        /// <summary>
+        /// The text as EF Core's raw query takes it: that reads the text as a format string, so
+        /// each brace is doubled (the rank's weights are written in braces, spec §6.2). What is
+        /// sent is <see cref="Sql"/>, unchanged.
+        /// </summary>
+        public string ForRawQuery => Sql.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal);
+
         public object[] DbParameters(bool postgres)
             => Parameters
                 .Select(p => postgres
@@ -78,7 +86,10 @@ public sealed class ListingSearchStore
 
         var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
         var where = new StringBuilder(WhoIsShownSql);
-        AppendWords(where, parameters, query.Words, postgres);
+        if (postgres)
+            AppendPostgresWords(where, parameters, query.Words, query.LastWord);
+        else
+            AppendWords(where, parameters, query.Words);
         AppendFilters(where, parameters, query.Filters, postgres);
 
         var sql = new StringBuilder();
@@ -97,7 +108,7 @@ public sealed class ListingSearchStore
         else
         {
             sql.Append("SELECT s.\"Id\", s.\"CreatedAt\", s.\"Rank\" FROM (SELECT a.\"Id\", a.\"CreatedAt\", ")
-                .Append(postgres ? "CAST(0 AS bigint)" : "0")
+                .Append(postgres ? PostgresRank(query.Words, query.LastWord) : "0")
                 .Append(" AS \"Rank\" FROM \"Artifacts\" AS a WHERE ")
                 .Append(where)
                 .Append(") AS s");
@@ -123,13 +134,69 @@ public sealed class ListingSearchStore
         "Intent"
     ];
 
+    // ---- The words on PostgreSQL (spec §5.4, §5.5, §6.2, §9.5) -------------------------------
+
     /// <summary>
-    /// The words (spec §5.7): each found as a run of characters in one of the four columns,
-    /// different words in different columns allowed. A word repeated asks nothing more.
+    /// Statement 1 of spec §9.5: for each word, in order, whether the English rules leave
+    /// nothing of it. The words are one array parameter; it reads no table.
     /// </summary>
-    private static void AppendWords(StringBuilder where, List<KeyValuePair<string, object>> parameters, IReadOnlyList<string> words, bool postgres)
+    internal const string IgnoredWordsSql =
+        "SELECT n, numnode(phraseto_tsquery('english', w)) = 0 AS ignored "
+        + "FROM unnest(@words::text[]) WITH ORDINALITY AS t(w, n) ORDER BY n";
+
+    /// <summary>The word list's column, as statement 2 names it.</summary>
+    private const string WordList = "a.\"" + ListingSearchRules.WordListColumn + "\"";
+
+    /// <summary>A word as a whole word, by the English rules (spec §5.4).</summary>
+    private static string Whole(string parameter) => "phraseto_tsquery('english', @" + parameter + ")";
+
+    /// <summary>
+    /// The words' lines of statement 2 on PostgreSQL: one line for each word, matched whole,
+    /// but the last, which <paramref name="lastWord"/> may make the start of a word, by the
+    /// English rules or, when every typed word is ignored, as typed (spec §5.5, rules 2 and 5).
+    /// The only symbol added to a word is the engine's own <c>:*</c>, outside the parameter
+    /// (spec §11.1). The words are sent as given: the search function has left out the
+    /// ignored words and the repeats (spec §5.6; §5.1, rule 6).
+    /// </summary>
+    private static void AppendPostgresWords(
+        StringBuilder where, List<KeyValuePair<string, object>> parameters, IReadOnlyList<string> words, ListingSearchLastWord lastWord)
     {
-        var like = postgres ? "ILIKE" : "LIKE";
+        for (var i = 0; i < words.Count; i++)
+        {
+            var name = WordParameter(i);
+            parameters.Add(new(name, words[i]));
+            var last = i == words.Count - 1;
+            where.Append(" AND ").Append(WordList).Append(" @@ ").Append(
+                !last || lastWord == ListingSearchLastWord.Whole ? Whole(name)
+                : lastWord == ListingSearchLastWord.Start ? "to_tsquery('english', @" + name + " || ':*')"
+                : "to_tsquery('simple', @" + name + " || ':*')");
+        }
+    }
+
+    /// <summary>
+    /// The rank of spec §6.2, a whole number: the four weights, every word as a whole word
+    /// joined with "or", the last word too, and no adjustment for length. When the only word
+    /// is an ignored word tried as a start, every match has rank 0.
+    /// </summary>
+    private static string PostgresRank(IReadOnlyList<string> words, ListingSearchLastWord lastWord)
+    {
+        if (lastWord == ListingSearchLastWord.StartAsTyped)
+            return "CAST(0 AS bigint)";
+        var any = string.Join(" || ", words.Select((_, i) => Whole(WordParameter(i))));
+        return "round(ts_rank('{0.1, 0.2, 0.4, 1.0}', " + WordList + ", " + any + ", 0) * 1000000)::bigint";
+    }
+
+    private static string WordParameter(int i) => "w" + i.ToString(CultureInfo.InvariantCulture);
+
+    // ---- The words on SQLite (spec §5.7) -----------------------------------------------------
+
+    /// <summary>
+    /// The words on SQLite (spec §5.7): each found as a run of characters in one of the four
+    /// columns, different words in different columns allowed. A word repeated asks nothing more.
+    /// </summary>
+    private static void AppendWords(StringBuilder where, List<KeyValuePair<string, object>> parameters, IReadOnlyList<string> words)
+    {
+        const string like = "LIKE";
         var n = 0;
         foreach (var word in words.Distinct(StringComparer.Ordinal))
         {
@@ -297,33 +364,62 @@ public sealed class ListingSearchStore
     /// <summary>A listing ID as EF Core stores it on SQLite: text, upper case, with hyphens.</summary>
     internal static string SqliteId(Guid id) => id.ToString("D").ToUpperInvariant();
 
+    /// <summary>
+    /// Statement 1, run on PostgreSQL: for each word, in order, whether it is ignored. On SQLite
+    /// no word is ignored and nothing is sent (spec §5.7, rule 4).
+    /// </summary>
+    public async Task<IReadOnlyList<bool>> FindIgnoredWordsAsync(IReadOnlyList<string> words, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(words);
+        if (words.Count == 0 || !_db.Database.IsNpgsql())
+            return words.Select(_ => false).ToList();
+
+        var rows = await _db.Database
+            .SqlQueryRaw<IgnoredWordRow>(IgnoredWordsSql, new NpgsqlParameter("words", words.ToArray()))
+            .ToListAsync(cancellationToken);
+        if (rows.Count != words.Count)
+            throw new InvalidOperationException("Statement 1 did not answer for every word.");
+        return rows.OrderBy(r => r.Position).Select(r => r.Ignored).ToList();
+    }
+
+    /// <summary>A row of statement 1: a word's place, from 1, and whether it is ignored.</summary>
+    private sealed class IgnoredWordRow
+    {
+        [System.ComponentModel.DataAnnotations.Schema.Column("n")]
+        public long Position { get; set; }
+
+        [System.ComponentModel.DataAnnotations.Schema.Column("ignored")]
+        public bool Ignored { get; set; }
+    }
+
     /// <summary>Statement 2, run: the places of the page, in the order asked for.</summary>
     public async Task<IReadOnlyList<ListingSearchPlace>> FindPageAsync(ListingSearchPageQuery query, CancellationToken cancellationToken)
     {
         var postgres = _db.Database.IsNpgsql();
         var statement = BuildFind(query, postgres);
         var parameters = statement.DbParameters(postgres);
+        var sql = statement.ForRawQuery;
         var ranked = query.Order == ListingSearchOrder.Best;
 
         if (postgres)
         {
             if (ranked)
             {
-                var rows = await _db.Database.SqlQueryRaw<PostgresRankedRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+                var rows = await _db.Database.SqlQueryRaw<PostgresRankedRow>(sql, parameters).ToListAsync(cancellationToken);
                 return rows.Select(r => new ListingSearchPlace(r.Rank, r.CreatedAt, r.Id)).ToList();
             }
 
-            var newest = await _db.Database.SqlQueryRaw<PostgresRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+            var newest = await _db.Database.SqlQueryRaw<PostgresRow>(sql, parameters).ToListAsync(cancellationToken);
             return newest.Select(r => new ListingSearchPlace(0, r.CreatedAt, r.Id)).ToList();
         }
 
         if (ranked)
         {
-            var rows = await _db.Database.SqlQueryRaw<SqliteRankedRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+            var rows = await _db.Database.SqlQueryRaw<SqliteRankedRow>(sql, parameters).ToListAsync(cancellationToken);
             return rows.Select(r => new ListingSearchPlace(r.Rank, SqliteTime(r.CreatedAt), Guid.Parse(r.Id))).ToList();
         }
 
-        var sqliteNewest = await _db.Database.SqlQueryRaw<SqliteRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+        var sqliteNewest = await _db.Database.SqlQueryRaw<SqliteRow>(sql, parameters).ToListAsync(cancellationToken);
         return sqliteNewest.Select(r => new ListingSearchPlace(0, SqliteTime(r.CreatedAt), Guid.Parse(r.Id))).ToList();
     }
 

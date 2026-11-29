@@ -31,17 +31,34 @@ public class ListingSearchSlowFactory : IsolatedWebApplicationFactory
 
     public ListingSearchTransactionCounter Transactions { get; } = new();
 
+    public StatementHook Hook { get; } = new();
+
     /// <summary>The time limit of the next search; read when each search starts.</summary>
     public TimeSpan TimeLimit { get; set; } = ListingSearchTimeLimit.Default.Value;
 
     protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_slow";
 
-    protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Slow, Transactions];
+    protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Slow, Transactions, Hook];
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services => services.AddTransient(_ => new ListingSearchTimeLimit(TimeLimit)));
+    }
+}
+
+/// <summary>
+/// The slow search host with the search warm-up left on, as in production: the test run's own
+/// setting is cleared for this host (T11 spec §10.2).
+/// </summary>
+public sealed class ListingSearchWarmUpOnFactory : ListingSearchSlowFactory
+{
+    protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_warmup";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseSetting(Dealoware.Api.Search.ListingSearchWarmUpService.DisabledSetting, string.Empty);
+        base.ConfigureWebHost(builder);
     }
 }
 
@@ -65,8 +82,44 @@ public sealed class ListingSearchLogCaptureFactory : ListingSearchSlowFactory
 }
 
 /// <summary>
+/// Runs <see cref="Action"/> once, just before the first statement read by a reader whose text
+/// <see cref="When"/> accepts: another write landing between two statements of a search.
+/// </summary>
+public sealed class StatementHook : DbCommandInterceptor
+{
+    public Func<string, bool>? When { get; set; }
+
+    public Func<Task>? Action { get; set; }
+
+    /// <summary>How many times the action ran.</summary>
+    public int Ran { get; private set; }
+
+    public void Reset()
+    {
+        When = null;
+        Action = null;
+        Ran = 0;
+    }
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        var when = When;
+        if (when is not null && when(command.CommandText))
+        {
+            When = null;
+            Ran++;
+            await Action!();
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
 /// Makes the search's find (statement 2) and its first load statement (the listing rows) wait
-/// before they are sent, each for the time set. Nothing else is slowed.
+/// before they are sent, each for the time set, and on PostgreSQL the statement that asks which
+/// words are ignored (statement 1, T11c). Nothing else is slowed.
 /// </summary>
 public sealed class SlowSearchStatements : DbCommandInterceptor
 {
@@ -74,11 +127,18 @@ public sealed class SlowSearchStatements : DbCommandInterceptor
 
     public TimeSpan Load { get; set; }
 
+    /// <summary>Statement 1, on PostgreSQL (T11c).</summary>
+    public TimeSpan Ignored { get; set; }
+
     public void Reset()
     {
         Find = TimeSpan.Zero;
         Load = TimeSpan.Zero;
+        Ignored = TimeSpan.Zero;
     }
+
+    /// <summary>Statement 1: the words as one array parameter, and no table read.</summary>
+    public static bool IsIgnoredWords(string sql) => sql.Contains("unnest(@words::text[])", StringComparison.Ordinal);
 
     /// <summary>Statement 2: the only statement with the page's size as a parameter.</summary>
     public static bool IsFind(string sql) => sql.Contains("LIMIT @take", StringComparison.Ordinal);
@@ -93,7 +153,10 @@ public sealed class SlowSearchStatements : DbCommandInterceptor
     public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
         DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
     {
-        var wait = IsFind(command.CommandText) ? Find : IsLoad(command.CommandText) ? Load : TimeSpan.Zero;
+        var wait = IsFind(command.CommandText) ? Find
+            : IsLoad(command.CommandText) ? Load
+            : IsIgnoredWords(command.CommandText) ? Ignored
+            : TimeSpan.Zero;
         if (wait > TimeSpan.Zero)
             await WaitAsync(command, wait, cancellationToken);
         return result;
