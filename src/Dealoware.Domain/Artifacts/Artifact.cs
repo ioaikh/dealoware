@@ -59,9 +59,18 @@ public sealed class Artifact
     public DateTimeOffset? DeletedAt { get; private set; }
 
     /// <summary>
-    /// Concurrency token for optimistic concurrency control.
+    /// Concurrency token for optimistic concurrency control. T10 (spec
+    /// §11.2, R1): every write that changes the listing row moves it.
     /// </summary>
     public uint Version { get; private set; }
+
+    /// <summary>
+    /// T10 (spec §5.8): counts the owner's material edits (spec §5.4), and
+    /// nothing else. Each new offer records the value it was made against.
+    /// A pause, a resume, an edit of fields that are not material and the
+    /// operator's correction in the admin console leave it as it is.
+    /// </summary>
+    public uint ContentVersion { get; private set; }
 
     /// <summary>
     /// T10 (spec §4.1): the status kept in the Status column. Never
@@ -95,6 +104,16 @@ public sealed class Artifact
     /// <inheritdoc cref="LocationState"/>
     public string? LocationZip { get; private set; }
 
+    /// <summary>T10 (spec §5.3): the statuses in which the owner may edit a listing.</summary>
+    public static readonly IReadOnlyList<ListingStatus> EditableStatuses =
+        [ListingStatus.Active, ListingStatus.Paused, ListingStatus.Held];
+
+    /// <summary>
+    /// T10 (spec §5.3): Active, Paused or Held. Reserved and Completed are
+    /// not, and a removed listing is not found at all.
+    /// </summary>
+    public bool CanBeEdited => EditableStatuses.Contains(Status);
+
     public const int LocationStateLength = 2;
     public const int LocationCityMaxLength = 100;
     public const int LocationZipLength = 5;
@@ -118,42 +137,79 @@ public sealed class Artifact
         string? locationState = null,
         string? locationCity = null,
         string? locationZip = null)
+        => Create(
+            ownerParticipantId,
+            new ListingContent(entities, intent, values, locations, timePeriods, kind, category, locationState, locationCity, locationZip));
+
+    /// <summary>
+    /// A new listing with the content given: Active, version 0, content
+    /// version 0 (T10 spec §3.1, §10 rule 6). The create and the owner's edit
+    /// build their content the same way (spec §5.11).
+    /// </summary>
+    public static Artifact Create(string ownerParticipantId, ListingContent content)
     {
-        if (!Enum.IsDefined(kind))
-            throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a listing kind.");
-        if (category is not null && !ListingCategories.All.Contains(category))
-            throw new ArgumentException("Not a listing category key.", nameof(category));
-        if (locationState is not null && !UsStates.Codes.Contains(locationState))
-            throw new ArgumentException("Not a state code.", nameof(locationState));
-        if (locationState is null && (locationCity is not null || locationZip is not null))
-            throw new ArgumentException("A city or a ZIP needs a state.", nameof(locationState));
+        ArgumentNullException.ThrowIfNull(content);
 
         var artifact = new Artifact
         {
             Id = Guid.NewGuid(),
             OwnerParticipantId = ownerParticipantId,
-            Intent = intent,
             CreatedAt = DateTimeOffset.UtcNow,
-            StoredStatus = ListingStatus.Active,
-            Kind = kind,
-            Category = category ?? ListingCategories.Default,
-            LocationState = locationState,
-            LocationCity = locationCity,
-            LocationZip = locationZip
+            StoredStatus = ListingStatus.Active
         };
 
-        artifact._entities.AddRange(entities);
-        
-        if (values is not null)
-            artifact._values.AddRange(values);
-        
-        if (locations is not null)
-            artifact._locations.AddRange(locations);
-        
-        if (timePeriods is not null)
-            artifact._timePeriods.AddRange(timePeriods);
-
+        artifact.SetContent(content);
         return artifact;
+    }
+
+    /// <summary>What replacing this listing's content with <paramref name="content"/> would change (spec §5.5).</summary>
+    public ListingChange CompareContent(ListingContent content) => ListingContent.Compare(ListingContent.Of(this), content);
+
+    /// <summary>
+    /// T10 (spec §5.1, §5.6, §5.7): the owner's edit, a full replace of the
+    /// content. The owner and the status are kept: a Held listing stays Held.
+    /// The same content writes nothing (<see cref="ListingChange.None"/>).
+    /// Any other change takes the new content rows, the next
+    /// <see cref="Version"/> and the time of the change (spec §11.2, R1); a
+    /// material change also the next <see cref="ContentVersion"/>. The caller
+    /// checks <see cref="CanBeEdited"/> first, so that its refusal can name
+    /// the status; a listing that cannot be edited is never changed here.
+    /// </summary>
+    public ListingChange ReplaceContent(ListingContent content, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (!CanBeEdited)
+            throw new InvalidOperationException($"A listing that is {Status} cannot be edited.");
+
+        var change = CompareContent(content);
+        if (change == ListingChange.None)
+            return change;
+
+        SetContent(content);
+        Version++;
+        UpdatedAt = now.ToUniversalTime();
+        if (change == ListingChange.Material)
+            ContentVersion++;
+        return change;
+    }
+
+    private void SetContent(ListingContent content)
+    {
+        Intent = content.Intent;
+        Kind = content.Kind;
+        Category = content.Category;
+        LocationState = content.LocationState;
+        LocationCity = content.LocationCity;
+        LocationZip = content.LocationZip;
+
+        _entities.Clear();
+        _entities.AddRange(content.Entities);
+        _values.Clear();
+        _values.AddRange(content.Values);
+        _locations.Clear();
+        _locations.AddRange(content.Locations);
+        _timePeriods.Clear();
+        _timePeriods.AddRange(content.TimePeriods);
     }
 
     /// <summary>
@@ -194,10 +250,38 @@ public sealed class Artifact
     }
 
     /// <summary>
+    /// T10 (spec §6.1): the owner's pause, only from Active. True when the
+    /// listing is now Paused, with the next <see cref="Version"/> and the
+    /// time of the change; false, with nothing changed, from any other
+    /// status. The content version stays as it is (spec §6.6).
+    /// </summary>
+    public bool Pause(DateTimeOffset now)
+        => Status == ListingStatus.Active && MoveTo(ListingStatus.Paused, now);
+
+    /// <summary>
+    /// T10 (spec §6.2): the owner's resume, only from Paused, and always back
+    /// to Active. The move table also lets Held and Reserved go back to
+    /// Active, but those are the operator's release (T23) and the owner's
+    /// reopen (T13), not a resume. False, with nothing changed, from any
+    /// status but Paused.
+    /// </summary>
+    public bool Resume(DateTimeOffset now)
+        => Status == ListingStatus.Paused && MoveTo(ListingStatus.Active, now);
+
+    /// <summary>
+    /// T10 (spec §6.3): the owner's removal, from any status: the move to
+    /// Removed, which is the soft delete (<see cref="SoftDelete"/>). The
+    /// Status column keeps the status the listing had. False, with nothing
+    /// changed, when it is already removed. Its negotiations and offers are
+    /// the caller's: the removal ends them in the same transaction.
+    /// </summary>
+    public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
+
+    /// <summary>
     /// T10 (spec §4.2): the one way a listing's status changes; the owner's
-    /// pause and resume (T10c), and later T13's and T23's moves, go through
-    /// it. False, with nothing changed, when <see cref="ListingMoves"/> does
-    /// not allow the move. Otherwise the listing takes the new status, the
+    /// pause, resume and removal (T10c), and later T13's and T23's moves, go
+    /// through it. False, with nothing changed, when <see cref="ListingMoves"/>
+    /// does not allow the move. Otherwise the listing takes the new status, the
     /// next <see cref="Version"/> and the time of the change (spec §11.2, R1).
     /// A move to Removed is the soft delete: the Status column keeps the
     /// status the listing had.

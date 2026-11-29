@@ -177,6 +177,40 @@ public class DatabaseCheckCommandTests
         // RemoveRange) is matched to the DbSets it names. A new delete on another table fails
         // here until that table is added to DatabaseCheck.HardDeleteTables (the restore test
         // allows its count to drop on the live database).
+        var found = TablesTheSourceDeletesFrom();
+
+        Assert.NotEmpty(found);
+        var notListed = found.Except(DatabaseCheck.HardDeleteTables).ToList();
+        Assert.True(notListed.Count == 0, "Rows are deleted from these tables; add them to DatabaseCheck.HardDeleteTables: " + string.Join(", ", notListed));
+        var notFound = DatabaseCheck.HardDeleteTables.Except(found).ToList();
+        Assert.True(notFound.Count == 0, "Listed in DatabaseCheck.HardDeleteTables, but no delete was found in the source: " + string.Join(", ", notFound));
+    }
+
+    /// <summary>The four tables of a listing's content (T10 spec §10.1).</summary>
+    internal static readonly string[] ListingContentTables = ["ArtifactValues", "EntityProperties", "SubjectEntities", "TimePeriods"];
+
+    // T10 spec §10.1: the owner's edit deletes a listing's content rows with an explicit delete in
+    // the repository (the entities' properties by cascade), so the scan finds the four tables
+    // there, and they are listed as tables whose live count may drop.
+    [Fact]
+    public void T10_42_TheOwnersEdit_DeletesTheFourContentTables_InTheRepository_AndTheyAreListed()
+    {
+        var inTheRepository = TablesTheSourceDeletesFrom(file => Path.GetFileName(file) == "ArtifactRepository.cs");
+
+        Assert.Equal(ListingContentTables, inTheRepository.ToArray());
+        Assert.All(ListingContentTables, t => Assert.Contains(t, DatabaseCheck.HardDeleteTables));
+        // The listing itself is never deleted: a removal is a soft delete.
+        Assert.DoesNotContain("Artifacts", TablesTheSourceDeletesFrom());
+        Assert.DoesNotContain("Artifacts", DatabaseCheck.HardDeleteTables);
+    }
+
+    /// <summary>
+    /// The tables the source deletes rows from: each statement that deletes (ExecuteDelete,
+    /// Remove, RemoveRange), matched to the DbSets it names, and then every table whose
+    /// foreign key to one of those cascades. Only the files <paramref name="fileFilter"/> keeps.
+    /// </summary>
+    internal static SortedSet<string> TablesTheSourceDeletesFrom(Func<string, bool>? fileFilter = null)
+    {
         using var db = new DealowareDbContext(
             new DbContextOptionsBuilder<DealowareDbContext>().UseNpgsql("Host=unused").Options);
         var model = db.GetService<IDesignTimeModel>().Model;
@@ -193,7 +227,8 @@ public class DatabaseCheckCommandTests
                      .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}Migrations{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                                  && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                                  // dbroles --verify adds and removes a probe row in a transaction it rolls back.
-                                 && Path.GetFileName(f) != "DatabaseRoles.cs"))
+                                 && Path.GetFileName(f) != "DatabaseRoles.cs"
+                                 && (fileFilter is null || fileFilter(f))))
         {
             foreach (var statement in File.ReadAllText(file).Split(';').Where(s => deleting.IsMatch(s)))
             {
@@ -205,7 +240,6 @@ public class DatabaseCheckCommandTests
             }
         }
 
-        Assert.NotEmpty(found);
         // A delete also removes the rows of tables whose foreign key to it cascades.
         for (var grew = true; grew;)
         {
@@ -221,10 +255,7 @@ public class DatabaseCheckCommandTests
             }
         }
 
-        var notListed = found.Except(DatabaseCheck.HardDeleteTables).ToList();
-        Assert.True(notListed.Count == 0, "Rows are deleted from these tables; add them to DatabaseCheck.HardDeleteTables: " + string.Join(", ", notListed));
-        var notFound = DatabaseCheck.HardDeleteTables.Except(found).ToList();
-        Assert.True(notFound.Count == 0, "Listed in DatabaseCheck.HardDeleteTables, but no delete was found in the source: " + string.Join(", ", notFound));
+        return found;
     }
 
     [Fact]

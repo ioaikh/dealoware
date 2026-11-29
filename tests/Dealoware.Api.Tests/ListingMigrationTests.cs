@@ -16,16 +16,17 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T10 spec §10 and §13.2: the T10a migration,
-/// <see cref="ListingStatusKindCategoryLocation"/>, and the T10d migration,
-/// <see cref="EngineSettingsAndListingLimit"/>. T10-38, T10-39 and T10-41
-/// for each.
+/// <see cref="ListingStatusKindCategoryLocation"/>, the T10b migration,
+/// <see cref="ListingContentVersion"/>, and the T10d migration,
+/// <see cref="EngineSettingsAndListingLimit"/>. T10-38, T10-39 and T10-41 for each.
 /// <para>
 /// Rows of the previous release are written with its columns only, by name,
-/// before the migration and after it (the previous release runs on the new
+/// before the migrations and after them (the previous release runs on the new
 /// schema during a rollback). The new code then reads them with the defaults:
-/// Active, single, "other", no structured location. The same test runs on
-/// SQLite, and on PostgreSQL in the PostgreSQL CI job, which runs this class
-/// by its name.
+/// Active, single, "other", no structured location, content version 0, and
+/// offers with no recorded content version. The owner can then edit such a
+/// listing. The same test runs on SQLite, and on PostgreSQL in the PostgreSQL
+/// CI job, which runs this class by its name.
 /// </para>
 /// </summary>
 public class ListingMigrationTests
@@ -36,6 +37,9 @@ public class ListingMigrationTests
     private const string PostgresDatabase = "dealoware_t10a_listing_migration";
 
     private static readonly string[] NewColumns = ["Category", "Kind", "LocationCity", "LocationState", "LocationZip", "Status"];
+
+    /// <summary>T10b's columns: the listing's content version, and the one each offer records.</summary>
+    private static readonly (string Table, string Column)[] ContentVersionColumns = [("Artifacts", "ContentVersion"), ("Offers", "ArtifactVersion")];
 
     private static readonly Rows Before = new(
         Guid.Parse("7a10a000-0000-4000-8000-000000000001"),
@@ -59,25 +63,32 @@ public class ListingMigrationTests
         await RunAsync(options);
 
         // The SQLite columns: integer and text, required with their defaults, or nullable.
-        var columns = await SqliteColumnsAsync(connection);
+        var columns = await SqliteColumnsAsync(connection, "Artifacts");
         Assert.Equal(("INTEGER", true, "0"), columns["Status"]);
         Assert.Equal(("INTEGER", true, "0"), columns["Kind"]);
         Assert.Equal(("TEXT", true, "'other'"), columns["Category"]);
         Assert.Equal(("TEXT", false, null), columns["LocationState"]);
         Assert.Equal(("TEXT", false, null), columns["LocationCity"]);
         Assert.Equal(("TEXT", false, null), columns["LocationZip"]);
+        Assert.Equal(("INTEGER", true, "0"), columns["ContentVersion"]);
+        Assert.Equal(("INTEGER", false, null), (await SqliteColumnsAsync(connection, "Offers"))["ArtifactVersion"]);
 
-        // Down takes away the six columns and nothing else.
+        // Down takes away the six columns and T10b's two, and nothing else.
         await using (var db = new DealowareDbContext(options))
         {
             await db.GetService<IMigrator>().MigrateAsync(PreviousMigrationId);
         }
 
-        var left = await SqliteColumnsAsync(connection);
+        var left = await SqliteColumnsAsync(connection, "Artifacts");
         Assert.Empty(left.Keys.Intersect(NewColumns));
+        Assert.DoesNotContain("ContentVersion", left.Keys);
         Assert.Contains("Version", left.Keys);
         Assert.Contains("Locations", left.Keys);
+        var offersLeft = await SqliteColumnsAsync(connection, "Offers");
+        Assert.DoesNotContain("ArtifactVersion", offersLeft.Keys);
+        Assert.Contains("Version", offersLeft.Keys);
         Assert.Equal(2L, await ScalarAsync(connection, "SELECT COUNT(*) FROM \"Artifacts\""));
+        Assert.Equal(2L, await ScalarAsync(connection, "SELECT COUNT(*) FROM \"Offers\""));
     }
 
     [PostgresOnlyFact]
@@ -102,17 +113,19 @@ public class ListingMigrationTests
         await connection.OpenAsync();
         var columns = new Dictionary<string, (string Type, int? Length, bool Nullable, string? Default)>();
         await using (var cmd = new NpgsqlCommand(
-                         "SELECT column_name, data_type, character_maximum_length, is_nullable, column_default "
-                         + "FROM information_schema.columns WHERE table_name = 'Artifacts'", connection))
+                         "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable, column_default "
+                         + "FROM information_schema.columns WHERE table_name IN ('Artifacts', 'Offers')", connection))
         await using (var reader = await cmd.ExecuteReaderAsync())
         {
             while (await reader.ReadAsync())
             {
-                columns[reader.GetString(0)] = (
-                    reader.GetString(1),
-                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
-                    reader.GetString(3) == "YES",
-                    reader.IsDBNull(4) ? null : reader.GetString(4));
+                // Artifacts' columns by name; Offers' as "Offers.<name>".
+                var name = reader.GetString(0) == "Artifacts" ? reader.GetString(1) : $"Offers.{reader.GetString(1)}";
+                columns[name] = (
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    reader.GetString(4) == "YES",
+                    reader.IsDBNull(5) ? null : reader.GetString(5));
             }
         }
 
@@ -122,6 +135,11 @@ public class ListingMigrationTests
         Assert.Equal(("character varying", 2, true, null), columns["LocationState"]);
         Assert.Equal(("character varying", 100, true, null), columns["LocationCity"]);
         Assert.Equal(("character varying", 5, true, null), columns["LocationZip"]);
+
+        // T10b: the type of Version, required with 0 on the listing, nullable on the offer.
+        Assert.Equal(columns["Version"].Type, columns["ContentVersion"].Type);
+        Assert.Equal(("bigint", null, false, "0"), columns["ContentVersion"]);
+        Assert.Equal(("bigint", null, true, null), columns["Offers.ArtifactVersion"]);
     }
 
     // T10-39: the release check passes for this migration, and it only adds.
@@ -130,7 +148,7 @@ public class ListingMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         Assert.Contains(ListingStatusKindCategoryLocation.MigrationId, migrations.Keys);
-        // After the previous release's last migration: a migration of this release (T10d's comes after it).
+        // After the previous release's last migration: a migration of this release (T10b's and T10d's come after it).
         Assert.True(string.CompareOrdinal(ListingStatusKindCategoryLocation.MigrationId, PreviousMigrationId) > 0);
 
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
@@ -156,11 +174,51 @@ public class ListingMigrationTests
         }
     }
 
+    // T10-39 for T10b: the release check passes, and the migration only adds the two columns.
+    [Fact]
+    public void T10_39_TheContentVersionMigration_FollowsT10as_PassesTheReleaseCheck_AndOnlyAddsTwoColumns()
+    {
+        var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
+        var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
+        // Right after T10a's; T10d's comes after it, so it is not asserted to be the newest.
+        var at = ordered.IndexOf(ListingContentVersion.MigrationId);
+        Assert.True(at > 0);
+        Assert.Equal(ListingStatusKindCategoryLocation.MigrationId, ordered[at - 1]);
+
+        var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
+        var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
+            released.Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+        var migration = ReleaseMigrationRules.Read(
+            ListingContentVersion.MigrationId, string.Empty, migrations[ListingContentVersion.MigrationId]);
+
+        Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
+
+        foreach (var operations in migration.OperationsByProvider)
+        {
+            var added = operations.Select(op => Assert.IsType<AddColumnOperation>(op)).ToList();
+            Assert.Equal(ContentVersionColumns, added.Select(c => (c.Table, c.Name)).ToArray());
+            var contentVersion = added.Single(c => c.Name == "ContentVersion");
+            Assert.False(contentVersion.IsNullable);
+            Assert.Equal(0u, contentVersion.DefaultValue);
+            Assert.Equal(typeof(uint), contentVersion.ClrType);
+            var recorded = added.Single(c => c.Name == "ArtifactVersion");
+            Assert.True(recorded.IsNullable);
+            Assert.Null(recorded.DefaultValue);
+            Assert.Equal(typeof(uint), recorded.ClrType);
+        }
+    }
+
     [Fact]
     public void T10_39_TheFrozenBaseline_IsNotChanged()
     {
         Assert.DoesNotContain(BaselineSchema.Columns, c => c.Table == "Artifacts" && NewColumns.Contains(c.Name));
         Assert.DoesNotContain(BaselineSchema.Pre20Columns, c => c.Table == "Artifacts" && NewColumns.Contains(c.Name));
+        foreach (var (table, column) in ContentVersionColumns)
+        {
+            Assert.DoesNotContain(BaselineSchema.Columns, c => c.Table == table && c.Name == column);
+            Assert.DoesNotContain(BaselineSchema.Pre20Columns, c => c.Table == table && c.Name == column);
+        }
+
         Assert.Equal(15, DatabaseMigrationBaseline.BaselineTableNames.Count);
         Assert.Equal(13, DatabaseMigrationBaseline.Pre20TableNames.Count);
     }
@@ -284,6 +342,7 @@ public class ListingMigrationTests
         // After the previous release's last migration, and after T10a's: a migration of this release.
         Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, PreviousMigrationId) > 0);
         Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, ListingStatusKindCategoryLocation.MigrationId) > 0);
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, ListingContentVersion.MigrationId) > 0);
 
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
@@ -503,6 +562,7 @@ public class ListingMigrationTests
         {
             await db.GetService<IMigrator>().MigrateAsync();
             Assert.Contains(ListingStatusKindCategoryLocation.MigrationId, await db.Database.GetAppliedMigrationsAsync());
+            Assert.Contains(ListingContentVersion.MigrationId, await db.Database.GetAppliedMigrationsAsync());
             Assert.Empty(await db.Database.GetPendingMigrationsAsync());
         }
 
@@ -526,6 +586,7 @@ public class ListingMigrationTests
             Assert.Null(listing.LocationCity);
             Assert.Null(listing.LocationZip);
             Assert.Equal(0u, listing.Version);
+            Assert.Equal(0u, listing.ContentVersion);
             Assert.Equal(["Austin"], listing.Locations.ToArray());
             Assert.Equal("Heirloom clock", Assert.Single(listing.Entities).Name);
 
@@ -534,6 +595,7 @@ public class ListingMigrationTests
             Assert.Equal("single", answer.Kind);
             Assert.Equal("other", answer.Category);
             Assert.Null(answer.Location);
+            Assert.Equal(0u, answer.ContentVersion);
 
             var negotiation = await db.Negotiations.AsNoTracking().Include(n => n.Offers).SingleAsync(n => n.Id == rows.Negotiation);
             Assert.Equal(NegotiationStatus.Open, negotiation.Status);
@@ -542,11 +604,19 @@ public class ListingMigrationTests
             Assert.Equal(OfferStatus.Open, offer.Status);
             Assert.Equal(120.5m, offer.Amount);
             Assert.Equal("as sent", offer.Terms);
+            Assert.Null(offer.ArtifactVersion);
 
             // Such a listing takes new negotiations: the start's claim matches it, and changes nothing.
             await using (var tx = await db.Database.BeginTransactionAsync())
             {
                 Assert.Equal(1, await repository.ClaimForNewNegotiationAsync(rows.Listing));
+                await tx.RollbackAsync();
+            }
+
+            // And new offers: the claim at content version 0 matches it.
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                Assert.Equal(1, await repository.ClaimForOfferAsync(rows.Listing, 0u));
                 await tx.RollbackAsync();
             }
         }
@@ -558,6 +628,41 @@ public class ListingMigrationTests
             Assert.Equal(
                 new[] { Before.Listing, After.Listing }.Order().ToArray(),
                 found.Select(a => a.Id).Order().ToArray());
+        }
+
+        // T10-41 for T10b: the owner edits such a listing with the engine's own steps. The
+        // material edit cancels the offer the previous release made, which records no version.
+        foreach (var rows in new[] { Before, After })
+        {
+            await using var db = new DealowareDbContext(options);
+            var listings = new ArtifactRepository(db);
+            var listing = await listings.GetByIdForOwnerAsync(rows.Listing, "participant:old-owner");
+            Assert.NotNull(listing);
+            var content = new ListingContent(
+                [SubjectEntity.Create("Heirloom clock", "Oak case", facts: ["Keeps time"])],
+                "sell",
+                locations: ["Austin"]);
+            var now = DateTimeOffset.UtcNow;
+
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                Assert.Equal(1, await listings.ClaimForOwnerEditAsync(rows.Listing, "participant:old-owner", 0u));
+                Assert.Equal(1, await new OfferRepository(db).CancelOpenOffersOfListingAsync(rows.Listing, now));
+                Assert.Equal(ListingChange.Material, await listings.ReplaceContentAsync(listing, content, now));
+                await db.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+
+            db.ChangeTracker.Clear();
+            var edited = await listings.GetByIdAsync(rows.Listing);
+            Assert.Equal("Oak case", Assert.Single(edited!.Entities).Description);
+            Assert.Equal(1u, edited.Version);
+            Assert.Equal(1u, edited.ContentVersion);
+            var offer = await db.Offers.AsNoTracking().SingleAsync(o => o.Id == rows.Offer);
+            Assert.Equal(OfferStatus.Cancelled, offer.Status);
+            Assert.Equal(1u, offer.Version);
+            Assert.Null(offer.ArtifactVersion);
+            Assert.Equal(0, await db.SubjectEntities.CountAsync(e => e.Id == rows.Entity));
         }
     }
 
@@ -594,8 +699,7 @@ public class ListingMigrationTests
     }
 
     private static async Task<Dictionary<string, (string Type, bool NotNull, string? Default)>> SqliteColumnsAsync(
-        SqliteConnection connection,
-        string table = "Artifacts")
+        SqliteConnection connection, string table)
     {
         var columns = new Dictionary<string, (string, bool, string?)>(StringComparer.Ordinal);
         await using var cmd = connection.CreateCommand();

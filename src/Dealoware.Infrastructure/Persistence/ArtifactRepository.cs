@@ -73,6 +73,112 @@ public class ArtifactRepository : IArtifactRepository
             a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null && a.StoredStatus != ListingStatus.Completed,
             cancellationToken);
 
+    // The claims below set a column to itself, as the admin code's claims do: they change no
+    // value, so another claim on the row still matches after them (spec §11.3).
+
+    public Task<int> ClaimForOwnerEditAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id
+                        && a.OwnerParticipantId == ownerParticipantId
+                        && a.DeletedAt == null
+                        && a.Version == version
+                        // Artifact.EditableStatuses, written out so that each database gets plain conditions.
+                        && (a.StoredStatus == ListingStatus.Active
+                            || a.StoredStatus == ListingStatus.Paused
+                            || a.StoredStatus == ListingStatus.Held))
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
+    public Task<int> ClaimForOwnerRemovalAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id
+                        && a.OwnerParticipantId == ownerParticipantId
+                        && a.DeletedAt == null
+                        && a.Version == version)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
+    public Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id && a.DeletedAt == null)
+            .Select(a => (uint?)a.ContentVersion)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public Task<int> ClaimForOfferAsync(Guid id, uint contentVersion, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id && a.DeletedAt == null && a.ContentVersion == contentVersion)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
+    /// <remarks>
+    /// The old rows go by explicit deletes on their tables, so that the
+    /// database check's scan of the source finds them (spec §10.1); an
+    /// entity's properties go with it by the cascade of their foreign key.
+    /// The copies of those rows that the listing was loaded with are then
+    /// let go of, so that the save neither writes them nor sets their key to
+    /// null. The new rows are tracked as new: their keys are made in code, and
+    /// a row found only through the listing would be taken for one that exists.
+    /// </remarks>
+    public async Task<ListingChange> ReplaceContentAsync(
+        Artifact artifact,
+        ListingContent content,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(artifact);
+        ArgumentNullException.ThrowIfNull(content);
+
+        var change = artifact.CompareContent(content);
+        if (change == ListingChange.None)
+            return change;
+
+        // The deletes run at once and the new rows wait for the save: without a transaction
+        // around both, a failed save would leave the listing with no content rows.
+        if (_context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("The content of a listing is replaced only inside the edit's transaction.");
+
+        var id = artifact.Id;
+        await _context.SubjectEntities
+            .Where(e => EF.Property<Guid?>(e, ListingKey) == id)
+            .ExecuteDeleteAsync(cancellationToken);
+        await _context.ArtifactValues
+            .Where(v => EF.Property<Guid?>(v, ListingKey) == id)
+            .ExecuteDeleteAsync(cancellationToken);
+        await _context.TimePeriods
+            .Where(t => EF.Property<Guid?>(t, ListingKey) == id)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        foreach (var entity in artifact.Entities)
+        {
+            foreach (var property in entity.Properties)
+                Forget(property);
+            Forget(entity);
+        }
+
+        foreach (var value in artifact.Values)
+            Forget(value);
+        foreach (var period in artifact.TimePeriods)
+            Forget(period);
+
+        artifact.ReplaceContent(content, now);
+
+        foreach (var entity in artifact.Entities)
+            AddUnder(entity, id);
+        foreach (var value in artifact.Values)
+            AddUnder(value, id);
+        foreach (var period in artifact.TimePeriods)
+            AddUnder(period, id);
+
+        return change;
+    }
+
+    /// <summary>The shadow key of a content row to its listing.</summary>
+    private const string ListingKey = "ArtifactId";
+
+    private void Forget(object row) => _context.Entry(row).State = EntityState.Detached;
+
+    /// <summary>A new content row of the listing; an entity brings its properties with it.</summary>
+    private void AddUnder(object row, Guid artifactId)
+        => _context.Add(row).Property(ListingKey).CurrentValue = artifactId;
+
     public async Task<IReadOnlyList<Artifact>> SearchDiscoverableAsync(
         string query, 
         string callerParticipantId,

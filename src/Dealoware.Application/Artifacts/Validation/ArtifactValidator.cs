@@ -14,6 +14,18 @@ public static class ArtifactValidator
     public const int MaxStringLength = 4096;
     public const int MaxPropertyStringLength = 1024;
 
+    /// <summary>T10 (spec §5.9): the width of the intent's column.</summary>
+    public const int MaxIntentLength = 256;
+
+    /// <summary>T10 (spec §5.9): the width of a value's currency column.</summary>
+    public const int MaxCurrencyLength = 16;
+
+    /// <summary>
+    /// T10 (spec §5.9): an amount's size must stay below this after rounding
+    /// to 4 decimal places, so that it fits its column (precision 18, scale 4).
+    /// </summary>
+    public const decimal AmountLimit = 100_000_000_000_000m;
+
     public static ValidationResult Validate(CreateArtifactRequest request)
     {
         var errors = new List<string>();
@@ -40,9 +52,9 @@ public static class ArtifactValidator
         {
             errors.Add("Intent is required.");
         }
-        else if (request.Intent.Length > MaxStringLength)
+        else if (request.Intent.Length > MaxIntentLength)
         {
-            errors.Add($"Intent exceeds maximum length of {MaxStringLength} characters.");
+            errors.Add($"Intent exceeds maximum length of {MaxIntentLength} characters.");
         }
 
         if (request.Values is not null)
@@ -234,11 +246,22 @@ public static class ArtifactValidator
             }
             else
             {
+                if (value.Currency.Length > MaxCurrencyLength)
+                {
+                    errors.Add($"Values[{i}]: Currency exceeds maximum length of {MaxCurrencyLength} characters.");
+                }
+
                 var normalizedCurrency = value.Currency.ToUpperInvariant();
                 if (!currencies.Add(normalizedCurrency))
                 {
                     errors.Add($"Duplicate currency '{value.Currency}' (case-insensitive). At most one value per currency allowed.");
                 }
+            }
+
+            // Rounded as the database rounds it (spec §5.5); more decimal places are still accepted.
+            if (Math.Abs(ListingContent.Rounded(value.Amount)) >= AmountLimit)
+            {
+                errors.Add($"Values[{i}]: Amount must be smaller than 100,000,000,000,000 in size.");
             }
         }
     }

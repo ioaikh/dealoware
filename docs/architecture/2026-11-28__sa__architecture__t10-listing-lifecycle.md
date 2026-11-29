@@ -179,6 +179,6 @@ Each answer is needed at the point named below. Until then the documents, and th
 
 - **What we found.** The operator can correct a listing's name or description in the admin console (built in T05). When the owner changes those fields, the open offers are cancelled (E1.2). The GA's security row on a changed listing (§11) does not say whose change it means. The Product requirements, version 10, LST-10, speak of the owner's change.
 - **Recommended answer.** Keep the console as built. The operator's correction does not cancel offers and does not move the content counter. It stays in the audit log, with the value before and after.
-- **If you answer no.** The operator's correction also cancels the open offers and moves the counter. That changes what T05 built, so it is a Changed item that needs your approval. T10b builds it.
-- **Needed before:** T10b merges. T10b is built on the recommended answer, which keeps what T05 built. If the answer is no, T10b also changes the console edit before it merges.
+- **If you answer no.** The operator's correction also cancels the open offers and moves the counter. That changes what T05 built, so it is a Changed item that needs your approval. A small change after T10b builds it, before the T10 release.
+- **Needed before:** the T10 release. T10b is built and merged on the recommended answer, which keeps what T05 built. If the answer is no, a small change to the console edit goes in before the release.
 - **Answer:** not yet given.

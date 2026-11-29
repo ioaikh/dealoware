@@ -54,11 +54,11 @@ public class AdminDeleteConfirmTokenMigrationTests
             db.AdminSessionStepUps.Add(AdminSessionStepUp.Create(session.Id, now));
             db.AdminSessionRecoveryNotices.Add(AdminSessionRecoveryNotice.Create(session.Id, now));
             db.Negotiations.Add(negotiation);
-            db.Offers.Add(offer!);
             await db.SaveChangesAsync();
 
-            // The participants and the listing with the previous release's columns only: the
-            // current model also names the columns that later migrations add (T10a, T10d), which
+            // The participants, the listing and the offer with the previous release's columns
+            // only: the current model also names the columns that later migrations add (T10a on
+            // the listing, T10b on the listing and the offer, T10d on the participants), which
             // this schema has not got.
             foreach (var party in new[] { partyA, partyB })
             {
@@ -76,6 +76,12 @@ public class AdminDeleteConfirmTokenMigrationTests
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO \"SubjectEntities\" (\"Id\", \"Name\", \"Description\", \"ArtifactId\", \"Facts\") VALUES ({0}, {1}, {2}, {3}, '[]')",
                 entity.Id, entity.Name, entity.Description, artifact.Id);
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"Offers\" (\"Id\", \"NegotiationId\", \"FromParticipantId\", \"ToParticipantId\", \"Status\", \"Amount\", \"Currency\", \"Terms\", \"CreatedAt\") "
+                + "VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8})",
+                offer!.Id, offer.NegotiationId, offer.FromParticipantId, offer.ToParticipantId, (int)offer.Status, offer.Amount!,
+                offer.Currency!, offer.Terms!,
+                offer.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         await using (var db = new DealowareDbContext(options))

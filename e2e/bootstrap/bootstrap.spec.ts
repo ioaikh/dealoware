@@ -665,7 +665,9 @@ test('Cloudflare script blocked: the check is unavailable, nothing can be sent, 
 test('Cloudflare script that is slow: unavailable after ten seconds, and Retry waits for the same request', async ({ page }) => {
   // The page's timers move only when this test moves them.
   await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  // A second ahead: the test runner's clock can be a few milliseconds behind the page's,
+  // and pausing at an earlier time fails ("Cannot fast-forward to the past").
+  await page.clock.pauseAt(Date.now() + 1_000);
   await answerSetupPosts(page);
   let arrive: (() => void) | undefined;
   const onItsWay = new Promise<void>((resolve) => {
@@ -704,7 +706,9 @@ test('Cloudflare script that is slow: unavailable after ten seconds, and Retry w
 
 test('Cloudflare script that arrives after the ten seconds: the check recovers without Retry', async ({ page }) => {
   await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  // A second ahead: the test runner's clock can be a few milliseconds behind the page's,
+  // and pausing at an earlier time fails ("Cannot fast-forward to the past").
+  await page.clock.pauseAt(Date.now() + 1_000);
   await answerSetupPosts(page);
   let arrive: (() => void) | undefined;
   const onItsWay = new Promise<void>((resolve) => {

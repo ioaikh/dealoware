@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Infrastructure.Persistence;
+using Dealoware.Infrastructure.Persistence.Migrations;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -37,6 +39,7 @@ public class DatabaseCheckPostgresTests
     private static readonly Guid Artifact = Guid.Parse("a1a1a1a1-0000-4000-8000-000000000001");
     private static readonly Guid ArtifactLater = Guid.Parse("a1a1a1a1-0000-4000-8000-000000000002");
     private static readonly Guid Orphan = Guid.Parse("0e0e0e0e-0000-4000-8000-000000000003");
+    private static readonly Guid Edited = Guid.Parse("a1a1a1a1-0000-4000-8000-000000000004");
     private static readonly string[] Children = ["ArtifactValues", "SubjectEntities", "EntityProperties", "TimePeriods"];
 
     [PostgresOnlyFact]
@@ -91,7 +94,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal("20261128000400_EngineSettingsAndListingLimit", a.Migration);
+        Assert.Equal(EngineSettingsAndListingLimit.MigrationId, a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);
@@ -169,7 +172,9 @@ public class DatabaseCheckPostgresTests
     {
         await NewDatabasesAsync();
         // A (live): an artifact created after the cutoff, with children, and the old artifact
-        // edited after the cutoff. Neither changes the counts up to the cutoff.
+        // edited after the cutoff. The first changes no count up to the cutoff. The edit takes
+        // the old artifact's children out of A's count (T10 spec §10.1: an owner's edit after
+        // the cutoff may have replaced them), so A's count is below the copy's, never above it.
         await AddArtifactAsync(DatabaseA, ArtifactLater, "2026-12-01T10:06:00Z", withValue: true);
         await ExecAsync(DatabaseA, $"UPDATE \"Artifacts\" SET \"UpdatedAt\" = '2026-12-01T10:08:00Z', \"Version\" = 1 WHERE \"Id\" = '{Artifact}'");
 
@@ -180,8 +185,9 @@ public class DatabaseCheckPostgresTests
             var ta = a.Tables.Single(t => t.Table == child);
             var tb = b.Tables.Single(t => t.Table == child);
             Assert.Equal("Artifacts.CreatedAt", ta.CreatedColumn);
-            Assert.Equal(1, ta.Rows);
-            Assert.Equal(ta.Rows, tb.Rows);
+            Assert.Equal(0, ta.Rows);
+            Assert.Equal(1, tb.Rows);
+            Assert.True(ta.HardDeletes);
             Assert.Equal(ta.UncutRows, tb.UncutRows);
             // The old artifact changed on A after the cutoff: its children leave A's known records.
             Assert.Empty(ta.Known);
@@ -195,6 +201,69 @@ public class DatabaseCheckPostgresTests
         b = await CheckAsync(DatabaseB);
         foreach (var child in Children)
             Assert.Equal(0, b.Tables.Single(t => t.Table == child).Rows);
+    }
+
+    // T10-44 (T10 spec §10.1): the same data in both databases at the cutoff; on A (live) the
+    // owner then edits a listing, dropping its entity and adding two, with the engine's own steps.
+    [PostgresOnlyFact]
+    public async Task T10_44_DbCheck_AfterAnOwnersEdit_TheLiveContentCountsAreNotAboveTheCopys()
+    {
+        await NewDatabasesAsync();
+        foreach (var database in new[] { DatabaseA, DatabaseB })
+        {
+            // A listing the owner will edit, and a second row in each content table of the
+            // listing that does not change.
+            await AddArtifactAsync(database, Edited, "2026-11-30T09:10:00Z", withValue: true, facts: "[\"Keeps time\"]");
+            await AddContentAsync(database, Artifact, 5);
+        }
+
+        await EditAsTheOwnerAsync(DatabaseA, Edited, Cutoff.AddMinutes(9));
+        Assert.Equal(4, await CountAsync(DatabaseA, "SubjectEntities"));
+
+        var a = await CheckAsync(DatabaseA);
+        var b = await CheckAsync(DatabaseB);
+
+        foreach (var child in Children)
+        {
+            var ta = a.Tables.Single(t => t.Table == child);
+            var tb = b.Tables.Single(t => t.Table == child);
+            // Marked as tables that lose rows, and the live count is not above the copy's: the
+            // edited listing's rows are not counted on the live database.
+            Assert.True(ta.HardDeletes);
+            Assert.True(tb.HardDeletes);
+            Assert.Equal(2, ta.Rows);
+            Assert.Equal(3, tb.Rows);
+            Assert.True(ta.Rows <= tb.Rows);
+            Assert.Equal(ta.UncutRows, tb.UncutRows);
+        }
+
+        // Every other table counts the same on both.
+        foreach (var (ta, tb) in a.Tables.Zip(b.Tables).Where(p => !Children.Contains(p.First.Table)))
+        {
+            Assert.Equal(ta.Table, tb.Table);
+            Assert.Equal(ta.Rows, tb.Rows);
+            Assert.Equal(ta.UncutRows, tb.UncutRows);
+            Assert.Equal(ta.HardDeletes, tb.HardDeletes);
+        }
+
+        // A bad copy, which lost the content rows of the listing that did not change after the
+        // cutoff, still counts fewer than the live database.
+        await ExecAsync(DatabaseB,
+            $"DELETE FROM \"EntityProperties\" WHERE \"SubjectEntityId\" IN (SELECT \"Id\" FROM \"SubjectEntities\" WHERE \"ArtifactId\" = '{Artifact}')");
+        foreach (var child in new[] { "SubjectEntities", "TimePeriods", "ArtifactValues" })
+            await ExecAsync(DatabaseB, $"DELETE FROM \"{child}\" WHERE \"ArtifactId\" = '{Artifact}'");
+        b = await CheckAsync(DatabaseB);
+        foreach (var child in Children)
+        {
+            var ta = a.Tables.Single(t => t.Table == child);
+            var tb = b.Tables.Single(t => t.Table == child);
+            Assert.True(tb.Rows < ta.Rows, $"{child}: the bad copy counts {tb.Rows}, the live database {ta.Rows}");
+        }
+
+        // The source scan finds the edit's deletes.
+        Assert.Equal(
+            DatabaseCheckCommandTests.ListingContentTables,
+            DatabaseCheckCommandTests.TablesTheSourceDeletesFrom(f => Path.GetFileName(f) == "ArtifactRepository.cs").ToArray());
     }
 
     [PostgresOnlyFact]
@@ -309,7 +378,7 @@ public class DatabaseCheckPostgresTests
     }
 
     /// <summary>An artifact with one subject entity (with one property) and one time period.</summary>
-    private static async Task AddArtifactAsync(string database, Guid id, string createdAt, bool withValue)
+    private static async Task AddArtifactAsync(string database, Guid id, string createdAt, bool withValue, string facts = "marker-facts")
     {
         var n = id.ToString("N")[^4..];
         await ExecAsync(database,
@@ -318,7 +387,7 @@ public class DatabaseCheckPostgresTests
         var entity = Derived(id, 1);
         await ExecAsync(database,
             "INSERT INTO \"SubjectEntities\" (\"Id\", \"Name\", \"Description\", \"ArtifactId\", \"Facts\") VALUES " +
-            $"('{entity}', 'entity-{n}', 'd', '{id}', 'marker-facts')");
+            $"('{entity}', 'entity-{n}', 'd', '{id}', '{facts}')");
         await ExecAsync(database,
             "INSERT INTO \"EntityProperties\" (\"Id\", \"Name\", \"Type\", \"Value\", \"SubjectEntityId\") VALUES " +
             $"('{Derived(id, 2)}', 'p', 'string', 'v', '{entity}')");
@@ -331,6 +400,53 @@ public class DatabaseCheckPostgresTests
                 "INSERT INTO \"ArtifactValues\" (\"Id\", \"Amount\", \"Currency\", \"ArtifactId\") VALUES " +
                 $"('{Derived(id, 4)}', 10, 'EUR', '{id}')");
         }
+    }
+
+    /// <summary>One more row in each content table of an artifact: an entity with a property, a time period, a value.</summary>
+    private static async Task AddContentAsync(string database, Guid id, int n)
+    {
+        var entity = Derived(id, n);
+        await ExecAsync(database,
+            "INSERT INTO \"SubjectEntities\" (\"Id\", \"Name\", \"Description\", \"ArtifactId\", \"Facts\") VALUES " +
+            $"('{entity}', 'entity-{n}', 'd', '{id}', '[]')");
+        await ExecAsync(database,
+            "INSERT INTO \"EntityProperties\" (\"Id\", \"Name\", \"Type\", \"Value\", \"SubjectEntityId\") VALUES " +
+            $"('{Derived(id, n + 1)}', 'p', 'string', 'v', '{entity}')");
+        await ExecAsync(database,
+            "INSERT INTO \"TimePeriods\" (\"Id\", \"Start\", \"End\", \"ArtifactId\") VALUES " +
+            $"('{Derived(id, n + 2)}', '2027-03-01T00:00:00Z', '2027-04-01T00:00:00Z', '{id}')");
+        await ExecAsync(database,
+            "INSERT INTO \"ArtifactValues\" (\"Id\", \"Amount\", \"Currency\", \"ArtifactId\") VALUES " +
+            $"('{Derived(id, n + 3)}', 20, 'GBP', '{id}')");
+    }
+
+    /// <summary>
+    /// The owner's material edit, with the engine's own steps and transaction (the edit call's
+    /// order: claim, cancel the open offers, replace the content rows, save), at the time given.
+    /// </summary>
+    private static async Task EditAsTheOwnerAsync(string database, Guid id, DateTimeOffset at)
+    {
+        var owner = $"owner-{id.ToString("N")[^4..]}";
+        await using var connection = Open(database);
+        await using var db = new DealowareDbContext(new DbContextOptionsBuilder<DealowareDbContext>().UseNpgsql(connection).Options);
+        var listings = new ArtifactRepository(db);
+        var listing = await listings.GetByIdForOwnerAsync(id, owner);
+        Assert.NotNull(listing);
+        var content = new ListingContent(
+            [
+                SubjectEntity.Create("entity-new-1", "d", [EntityProperty.Create("p", "string", "v")]),
+                SubjectEntity.Create("entity-new-2", "d", [EntityProperty.Create("p", "string", "w")]),
+            ],
+            "marker-intent",
+            values: [ArtifactValue.Create(11m, "EUR")],
+            timePeriods: [TimePeriod.Create(new DateTimeOffset(2027, 5, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 6, 1, 0, 0, 0, TimeSpan.Zero))]);
+
+        await using var tx = await db.Database.BeginTransactionAsync();
+        Assert.Equal(1, await listings.ClaimForOwnerEditAsync(id, owner, listing.Version));
+        await new OfferRepository(db).CancelOpenOffersOfListingAsync(id, at);
+        Assert.Equal(ListingChange.Material, await listings.ReplaceContentAsync(listing, content, at));
+        await db.SaveChangesAsync();
+        await tx.CommitAsync();
     }
 
     /// <summary>The same child ID in both databases, from the artifact's ID.</summary>

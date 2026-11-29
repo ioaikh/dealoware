@@ -49,5 +49,10 @@ public class OfferEntityConfiguration : IEntityTypeConfiguration<Offer>
         builder.Property(o => o.Version)
             .IsConcurrencyToken()
             .HasDefaultValue(0u);
+
+        // T10b (spec §5.8, §10): the listing's content version the offer was
+        // made against, the type of Version. Nullable, with no default: the
+        // offers of the previous release record none.
+        builder.Property(o => o.ArtifactVersion);
     }
 }

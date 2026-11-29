@@ -1,10 +1,12 @@
 using Dealoware.Api.Auth;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -22,6 +24,10 @@ namespace Dealoware.Api.Endpoints;
 /// 
 /// Caller must be the Offer's ToParticipantId (recipient) for accept/decline/counter.
 /// NO contact/PII in any response.
+///
+/// T10 (spec §5.8, §11.3): countering claims the listing at the content
+/// version the counter records; 409 when the listing changed during the
+/// request. Accept, decline and the reads are as they were.
 /// </summary>
 public static class OfferEndpoints
 {
@@ -242,9 +248,11 @@ public static class OfferEndpoints
         CounterOfferRequest request,
         IOfferRepository offerRepository,
         INegotiationRepository negotiationRepository,
+        IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -285,13 +293,18 @@ public static class OfferEndpoints
                     { "errors", new[] { "You already have an open offer. Cancel or have it declined/countered first." } }
                 });
 
+        // T10 (spec §5.8, §11.3): the counter records the listing's content version it is made
+        // against, and that version is what its transaction claims on the listing row.
+        var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
+
         var (counterOffer, errors) = Offer.Create(
             negotiation.Id,
             sub,
             offer.FromParticipantId,
             request.Amount,
             request.Currency,
-            request.Terms);
+            request.Terms,
+            contentVersion);
 
         if (errors.Count > 0)
             return Results.ValidationProblem(
@@ -304,8 +317,19 @@ public static class OfferEndpoints
             return Results.Conflict(new { error = "Failed to supersede original offer" });
 
         offerRepository.Update(offer);
-        await offerRepository.AddAsync(counterOffer!, cancellationToken);
-        await offerRepository.SaveChangesAsync(cancellationToken);
+
+        // One transaction whose first statement claims the listing at that content version. A
+        // material edit that got in first makes the claim match nothing (and has cancelled the
+        // original): the transaction rolls back, no counter is stored, and the engine answers
+        // 409. The original's save checks its version, which that cancel moved (R4).
+        await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                await offerRepository.AddAsync(counterOffer!, ct);
+                return true;
+            },
+            cancellationToken);
 
         var response = NegotiationMapper.ToOfferResponse(counterOffer!);
         return Results.Created($"/offers/{counterOffer!.Id}", response);

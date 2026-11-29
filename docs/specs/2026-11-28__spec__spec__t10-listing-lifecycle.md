@@ -235,7 +235,7 @@ This is part of the edit work, because the edit call reuses the validator. Input
 
 ### 5.10 The operator's edit is not the owner's edit
 
-**An interpretation, which Ivan is asked to confirm** (architecture step, section 8.2, question 2). His answer is needed before T10b merges; until then T10b is built on this recommended answer, which keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
+**An interpretation, which Ivan is asked to confirm** (architecture step, section 8.2, question 2). His answer is needed before the T10 release; until then T10b is built and merged on this recommended answer, which keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
 
 - it does not cancel offers;
 - it does not move the content version, because the admin path only moves the version and the time of last change (`src/Dealoware.Domain/Artifacts/Artifact.cs:108-115`, called at `src/Dealoware.Api/Admin/AdminEditEndpoints.cs:360-372`);
@@ -394,7 +394,7 @@ No item of T10 asks the console to show a listing's status, kind, category or lo
 | **Edit** | `PUT /artifacts/{id}` | 200, the listing, `ETag` | 400, 401, 404, 409 (stale, or Reserved or Completed), 428 |
 | **Pause** | `POST /artifacts/{id}/pause` | 200, the listing, `ETag` | 401, 404, 409 |
 | **Resume** | `POST /artifacts/{id}/resume` | 200, the listing, `ETag` | 401, 404, 409 |
-| **Remove** | `DELETE /artifacts/{id}` | 204 | 401, 404 |
+| **Remove** | `DELETE /artifacts/{id}` | 204 | 401, 404, 409 (the listing changed during the removal; retry) |
 | Search | `GET /search/artifacts` | 200, Active listings only | as today |
 | Start a negotiation | `POST /negotiations` | 201, as today | as today, plus **409 when the listing is not Active** |
 | Place an offer | `POST /negotiations/{id}/offers` | 201, as today | as today, plus **409 when the listing changed during the request** |
@@ -576,6 +576,7 @@ An accept that committed before a removal stands. In T10 its negotiation is stil
   - search leaves out paused listings (none exist before T10);
   - a start on a listing whose status is not Active is 409 (only after a pause);
   - placing an offer or countering can be 409 when the listing changed during the request (retry);
+  - after an owner's removal or a material edit, a party's accept, decline, close, or read that expires a negotiation can be 409 when it had read a negotiation or an offer that the removal or edit then changed (rule R4; read again and retry);
   - an intent over 256 characters, a currency over 16 characters, or an amount too large is 400 (section 5.9);
   - the 101st listing is refused (section 7).
 - Until T20 adds key scopes, any key of the owner can call edit, pause, resume and remove, because a key carries only its owner (`src/Dealoware.Api/Auth/AuthHelper.cs:98-114`). T20 must deny them to an assistant key (GA §5, who can act).

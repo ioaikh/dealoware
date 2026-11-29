@@ -23,6 +23,8 @@ namespace Dealoware.Api.Endpoints;
 /// - D10: Expiration check on mutating operations
 /// 
 /// T10 (spec §6.4): a negotiation starts only on an Active listing.
+/// T10 (spec §5.8, §11.3): placing an offer claims the listing at the content
+/// version the offer records; 409 when the listing changed during the request.
 /// </summary>
 public static class NegotiationEndpoints
 {
@@ -209,9 +211,11 @@ public static class NegotiationEndpoints
         CreateOfferRequest request,
         INegotiationRepository negotiationRepository,
         IOfferRepository offerRepository,
+        IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -242,13 +246,18 @@ public static class NegotiationEndpoints
 
         var toParticipantId = negotiation.GetOtherParty(sub)!;
 
+        // T10 (spec §5.8, §11.3): the offer records the listing's content version it is made
+        // against, and that version is what its transaction claims on the listing row.
+        var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
+
         var (offer, errors) = Offer.Create(
             negotiation.Id,
             sub,
             toParticipantId,
             request.Amount,
             request.Currency,
-            request.Terms);
+            request.Terms,
+            contentVersion);
 
         if (errors.Count > 0)
             return Results.ValidationProblem(
@@ -257,8 +266,18 @@ public static class NegotiationEndpoints
                     { "errors", errors.ToArray() }
                 });
 
-        await offerRepository.AddAsync(offer!, cancellationToken);
-        await offerRepository.SaveChangesAsync(cancellationToken);
+        // One transaction whose first statement claims the listing at that content version. A
+        // material edit that got in first makes the claim match nothing: the transaction rolls
+        // back and the engine answers 409 (ListingClaims). One that comes after waits for this
+        // commit, and its cancel then sees this offer.
+        await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                await offerRepository.AddAsync(offer!, ct);
+                return true;
+            },
+            cancellationToken);
 
         var response = NegotiationMapper.ToOfferResponse(offer!);
         return Results.Created($"/offers/{offer!.Id}", response);

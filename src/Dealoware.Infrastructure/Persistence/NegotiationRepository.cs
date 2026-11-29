@@ -44,6 +44,45 @@ public class NegotiationRepository : INegotiationRepository
         return negotiations.OrderByDescending(n => n.CreatedAt).ToList();
     }
 
+    /// <remarks>
+    /// Two statements, the lapsed ones first, with one time for both, so a
+    /// negotiation's end time is compared once (the domain's test,
+    /// <see cref="Negotiation.CheckAndApplyExpiration"/>, is "now at or after
+    /// the end"). On PostgreSQL, read committed: each statement sees every
+    /// negotiation committed before it starts, a start that held the listing
+    /// before the removal's claim included; it waits on a row another
+    /// transaction holds, and then checks its conditions again against that
+    /// row as committed, so a close or an expiry that got there first is
+    /// skipped (spec §11.4).
+    /// </remarks>
+    public async Task<int> EndOpenNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        var expired = await _context.Negotiations
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null
+                        && n.EndsAt != null
+                        && n.EndsAt <= at)
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Expired)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+        var closed = await _context.Negotiations
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null)
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Closed)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+        return expired + closed;
+    }
+
     public async Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default)
     {
         await _context.Negotiations.AddAsync(negotiation, cancellationToken);
