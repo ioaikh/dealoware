@@ -164,7 +164,7 @@ The check again on edit (E1.2) is T23's, because E1.6 already says the text is c
 
 ### 8.2 Two confirmations asked of Ivan
 
-Each answer is needed at the point named below. Until then the documents, and the pieces built, follow the recommended answer, which changes nothing that is built. Each answer is recorded here, with its date, and in the T10 row of the General Plan's private tracker.
+Both answers were given on 29 November 2026: yes to each recommended answer, so nothing that is built changes. Each answer was needed at the point named below, and until it came the documents, and the pieces built, followed the recommended answer. Each answer is recorded here, with its date, and in the T10 row of the General Plan's private tracker.
 
 **Question 1. The listing moves that E1.4 leaves out.**
 
@@ -173,7 +173,7 @@ Each answer is needed at the point named below. Until then the documents, and th
 - **Recommended answer.** Leave E1.4 as it is. T13 and T23 each change it under the HLS's rule 2 when they reach it, with your approval then. T10 builds the moves exactly as E1.4 lists them.
 - **If you answer no.** E1.4 is changed now, and T10's move table gets the extra moves, not yet reachable.
 - **Needed before:** T10 closes. T10a builds the move table on the recommended answer, because it changes nothing built and nothing in the HLS. If the answer is no, a small change adds the extra moves to the table before T10 closes.
-- **Answer:** not yet given.
+- **Answer:** **yes, as recommended.** Given by Ivan on 29 November 2026 at 05:44 ET. E1.4 stays as it is, and T10's move table stays as built. T13 and T23 each bring their moves to him when they reach them.
 
 **Question 2. The operator's corrections in the admin console.**
 
@@ -181,4 +181,8 @@ Each answer is needed at the point named below. Until then the documents, and th
 - **Recommended answer.** Keep the console as built. The operator's correction does not cancel offers and does not move the content counter. It stays in the audit log, with the value before and after.
 - **If you answer no.** The operator's correction also cancels the open offers and moves the counter. That changes what T05 built, so it is a Changed item that needs your approval. A small change after T10b builds it, before the T10 release.
 - **Needed before:** the T10 release. T10b is built and merged on the recommended answer, which keeps what T05 built. If the answer is no, a small change to the console edit goes in before the release.
-- **Answer:** not yet given.
+- **Answer:** **yes, as recommended.** Given by Ivan on 29 November 2026 at 05:44 ET. The console's correction stays as T05 built it: it does not cancel offers and does not move the content counter.
+
+### 8.3 The new console wording
+
+T10d adds wording to the admin console that the specification does not fix: the menu entry "Engine settings", that page's opening line, the "Listing limit" label and its hint, the line and the edit hint on a participant's page, and the line shown when no setting is stored (`src/Dealoware.Api/Admin/AdminConsoleCopy.cs`). The review of T10d asked for Ivan's approval of it before the T10 release (its verification record, finding 9). **Approved by Ivan on 29 November 2026 at 05:44 ET, as built.**

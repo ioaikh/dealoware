@@ -235,7 +235,7 @@ This is part of the edit work, because the edit call reuses the validator. Input
 
 ### 5.10 The operator's edit is not the owner's edit
 
-**An interpretation, which Ivan is asked to confirm** (architecture step, section 8.2, question 2). His answer is needed before the T10 release; until then T10b is built and merged on this recommended answer, which keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
+**An interpretation, which Ivan confirmed on 29 November 2026** (architecture step, section 8.2, question 2). T10b was built and merged on it, and it keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
 
 - it does not cancel offers;
 - it does not move the content version, because the admin path only moves the version and the time of last change (`src/Dealoware.Domain/Artifacts/Artifact.cs:108-115`, called at `src/Dealoware.Api/Admin/AdminEditEndpoints.cs:360-372`);
