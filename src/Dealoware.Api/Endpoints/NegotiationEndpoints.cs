@@ -5,6 +5,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -20,9 +21,17 @@ namespace Dealoware.Api.Endpoints;
 /// - D8: Place offers (via /negotiations/{id}/offers)
 /// - D9: Close negotiation (cancels all open offers)
 /// - D10: Expiration check on mutating operations
+/// 
+/// T10 (spec §6.4): a negotiation starts only on an Active listing.
 /// </summary>
 public static class NegotiationEndpoints
 {
+    /// <summary>
+    /// T10 (spec §9.4): the start's refusal on a listing that is not Active.
+    /// The caller is often not the owner, so it does not name the status.
+    /// </summary>
+    public const string ListingNotTakingNegotiations = "This listing is not taking new negotiations.";
+
     public static void MapNegotiationEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/negotiations");
@@ -37,7 +46,8 @@ public static class NegotiationEndpoints
             .Produces<NegotiationResponse>(StatusCodes.Status201Created)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
-            .Produces(StatusCodes.Status404NotFound);
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/{id:guid}", GetNegotiation)
             .WithName("GetNegotiation")
@@ -95,6 +105,7 @@ public static class NegotiationEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -138,8 +149,29 @@ public static class NegotiationEndpoints
                     { "errors", errors.ToArray() }
                 });
 
-        await negotiationRepository.AddAsync(negotiation!, cancellationToken);
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // T10 (spec §6.4, §11.3): the negotiation is stored in one transaction
+        // whose first statement claims the listing while it is Active and not
+        // removed. The claim holds the row: a pause or a removal that comes
+        // after waits for this commit; one that came first is seen here.
+        var stored = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                if (await artifactRepository.ClaimForNewNegotiationAsync(request.ArtifactId, ct) != 1)
+                    return false;
+
+                await negotiationRepository.AddAsync(negotiation!, ct);
+                return true;
+            },
+            cancellationToken);
+
+        if (!stored)
+        {
+            // Rolled back, nothing stored. Read again: gone is the 404 above; still
+            // there is 409, with no word about its status.
+            return await artifactRepository.GetByIdAsync(request.ArtifactId, cancellationToken) is null
+                ? Results.NotFound(new { error = "Artifact not found" })
+                : Results.Conflict(new { error = ListingNotTakingNegotiations });
+        }
 
         var response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);
         return Results.Created($"/negotiations/{negotiation!.Id}", response);

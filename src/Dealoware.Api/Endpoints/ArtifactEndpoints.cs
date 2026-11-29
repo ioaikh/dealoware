@@ -24,9 +24,16 @@ namespace Dealoware.Api.Endpoints;
 /// - Bearer {jwt_token}  - JWT Bearer token
 /// - ApiKey {api_key}    - API key authentication
 /// - Bearer {api_key}    - API key as bearer (also supported)
+/// 
+/// T10 (spec §5.2): the create and the read answer the listing's version in
+/// an <c>ETag</c> header, <c>"&lt;version&gt;"</c>, for a later edit's <c>If-Match</c>.
 /// </summary>
 public static class ArtifactEndpoints
 {
+    /// <summary>The listing's version as a strong entity tag, for example <c>"3"</c>.</summary>
+    internal static string ETagOf(Artifact artifact)
+        => "\"" + artifact.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"";
+
     public static void MapArtifactEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/artifacts");
@@ -81,6 +88,7 @@ public static class ArtifactEndpoints
         await artifactRepository.SaveChangesAsync(cancellationToken);
 
         var response = ArtifactMapper.ToResponse(artifact);
+        context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Created($"/artifacts/{artifact.Id}", response);
     }
 
@@ -109,6 +117,7 @@ public static class ArtifactEndpoints
         }
 
         var response = ArtifactMapper.ToResponse(artifact);
+        context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Ok(response);
     }
 

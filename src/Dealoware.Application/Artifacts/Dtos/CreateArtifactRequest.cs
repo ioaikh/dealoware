@@ -38,6 +38,45 @@ public sealed record CreateArtifactRequest
     /// </summary>
     [JsonPropertyName("timePeriods")]
     public List<CreateTimePeriodDto>? TimePeriods { get; init; }
+
+    /// <summary>
+    /// T10: "single" or "repeatable", any case. Left out, null or empty: single.
+    /// </summary>
+    [JsonPropertyName("kind")]
+    public string? Kind { get; init; }
+
+    /// <summary>
+    /// T10: one of goods, vehicles, property, services, rentals, other, any
+    /// case. Left out, null or empty: other.
+    /// </summary>
+    [JsonPropertyName("category")]
+    public string? Category { get; init; }
+
+    /// <summary>
+    /// T10: the structured US location, beside the free-text locations. Left
+    /// out or null: no location.
+    /// </summary>
+    [JsonPropertyName("location")]
+    public CreateLocationDto? Location { get; init; }
+}
+
+/// <summary>
+/// T10: a US location in three parts. An empty or all-space part counts as
+/// left out; the state is needed when a city or a ZIP is given.
+/// </summary>
+public sealed record CreateLocationDto
+{
+    /// <summary>The two-letter code of a state or DC, any case.</summary>
+    [JsonPropertyName("state")]
+    public string? State { get; init; }
+
+    /// <summary>1 to 100 characters after trimming.</summary>
+    [JsonPropertyName("city")]
+    public string? City { get; init; }
+
+    /// <summary>Exactly 5 digits.</summary>
+    [JsonPropertyName("zip")]
+    public string? Zip { get; init; }
 }
 
 public sealed record CreateSubjectEntityDto

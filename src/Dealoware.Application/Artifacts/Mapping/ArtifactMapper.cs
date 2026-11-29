@@ -27,14 +27,28 @@ public static class ArtifactMapper
             t.End
         )).ToList();
 
+        // T10 (spec §3): the request as the validator passed it, normalized.
+        // An empty or all-space text is left out; left out takes the default.
+        ListingKinds.TryParse(Given(request.Kind), out var kind);
+        var category = ListingCategories.TryNormalize(Given(request.Category), out var key) ? key : null;
+        var state = UsStates.TryNormalize(Given(request.Location?.State), out var code) ? code : null;
+
         return Artifact.Create(
             ownerParticipantId,
             entities,
             request.Intent ?? string.Empty,
             values,
             request.Locations,
-            timePeriods);
+            timePeriods,
+            kind,
+            category,
+            state,
+            Given(request.Location?.City)?.Trim(),
+            Given(request.Location?.Zip));
     }
+
+    /// <summary>T10 (spec §3.4): an empty or all-space text counts as left out.</summary>
+    private static string? Given(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
     public static ArtifactResponse ToResponse(Artifact artifact)
     {
@@ -70,7 +84,19 @@ public static class ArtifactMapper
                 Start = t.Start,
                 End = t.End
             }).ToList(),
-            CreatedAt = artifact.CreatedAt
+            CreatedAt = artifact.CreatedAt,
+            Version = artifact.Version,
+            Status = artifact.Status.ToString(),
+            Kind = ListingKinds.NameOf(artifact.Kind),
+            Category = artifact.Category,
+            Location = artifact.LocationState is null
+                ? null
+                : new LocationDto
+                {
+                    State = artifact.LocationState,
+                    City = artifact.LocationCity,
+                    Zip = artifact.LocationZip
+                }
         };
     }
 

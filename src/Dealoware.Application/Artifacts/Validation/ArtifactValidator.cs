@@ -1,4 +1,5 @@
 using Dealoware.Application.Artifacts.Dtos;
+using Dealoware.Domain.Artifacts;
 
 namespace Dealoware.Application.Artifacts.Validation;
 
@@ -88,8 +89,62 @@ public static class ArtifactValidator
             }
         }
 
+        ValidateListingFields(request, errors);
+
         return new ValidationResult(errors);
     }
+
+    /// <summary>
+    /// T10 (spec §3.5): kind, category and the structured location. An empty
+    /// or all-space text counts as left out, and left out takes the default.
+    /// </summary>
+    private static void ValidateListingFields(CreateArtifactRequest request, List<string> errors)
+    {
+        if (!IsLeftOut(request.Kind) && !ListingKinds.TryParse(request.Kind, out _))
+        {
+            errors.Add("Kind must be single or repeatable.");
+        }
+
+        if (!IsLeftOut(request.Category) && !ListingCategories.TryNormalize(request.Category, out _))
+        {
+            errors.Add($"Category must be one of: {string.Join(", ", ListingCategories.All)}.");
+        }
+
+        if (request.Location is not { } location)
+        {
+            return;
+        }
+
+        var hasState = !IsLeftOut(location.State);
+        var hasCity = !IsLeftOut(location.City);
+        var hasZip = !IsLeftOut(location.Zip);
+
+        if (hasState && !UsStates.TryNormalize(location.State, out _))
+        {
+            errors.Add("Location state must be the two-letter code of a US state or DC.");
+        }
+
+        if (!hasState && (hasCity || hasZip))
+        {
+            errors.Add("Location state is required when a city or ZIP is given.");
+        }
+
+        if (hasCity && location.City!.Trim().Length > Artifact.LocationCityMaxLength)
+        {
+            errors.Add($"Location city must be at most {Artifact.LocationCityMaxLength} characters.");
+        }
+
+        if (hasZip && !IsZip(location.Zip!))
+        {
+            errors.Add("Location ZIP must be 5 digits.");
+        }
+    }
+
+    private static bool IsLeftOut(string? text) => string.IsNullOrWhiteSpace(text);
+
+    /// <summary>Exactly five of the ASCII digits 0 to 9.</summary>
+    private static bool IsZip(string zip)
+        => zip.Length == Artifact.LocationZipLength && zip.All(c => c is >= '0' and <= '9');
 
     private static void ValidateEntity(CreateSubjectEntityDto entity, int index, List<string> errors)
     {

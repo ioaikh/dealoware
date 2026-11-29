@@ -30,6 +30,39 @@ public sealed record ArtifactResponse
 
     [JsonPropertyName("createdAt")]
     public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>T10: the listing's version, the same number the ETag header carries.</summary>
+    [JsonPropertyName("version")]
+    public uint Version { get; init; }
+
+    /// <summary>T10: Active, Paused, Held, Reserved or Completed. A removed listing is not found.</summary>
+    [JsonPropertyName("status")]
+    public string Status { get; init; } = string.Empty;
+
+    /// <summary>T10: single or repeatable.</summary>
+    [JsonPropertyName("kind")]
+    public string Kind { get; init; } = string.Empty;
+
+    /// <summary>T10: one of the six category keys.</summary>
+    [JsonPropertyName("category")]
+    public string Category { get; init; } = string.Empty;
+
+    /// <summary>T10: the structured US location, or null.</summary>
+    [JsonPropertyName("location")]
+    public LocationDto? Location { get; init; }
+}
+
+/// <summary>T10: a US location in three parts; city and ZIP may be null.</summary>
+public sealed record LocationDto
+{
+    [JsonPropertyName("state")]
+    public string State { get; init; } = string.Empty;
+
+    [JsonPropertyName("city")]
+    public string? City { get; init; }
+
+    [JsonPropertyName("zip")]
+    public string? Zip { get; init; }
 }
 
 public sealed record SubjectEntityDto
