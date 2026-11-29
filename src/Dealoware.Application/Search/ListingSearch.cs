@@ -7,7 +7,8 @@ namespace Dealoware.Application.Search;
 /// T11 (spec §3.2, §3.3): the parameters of one search call, as the route read them, before
 /// any check: each the query string's value, a repeat joined with commas, or null when left
 /// out. <see cref="Limit"/> is the web framework's reading, as built (spec §3.3, rule 6).
-/// The filters are read here and passed on; T11d checks and applies them.
+/// The filters are checked by <see cref="ListingSearchFilterReader"/> (spec §3.5, rows 2 and
+/// 8 to 20).
 /// </summary>
 public sealed record ListingSearchRequest(
     string? Q,
@@ -169,7 +170,7 @@ public sealed class ListingSearch
         try
         {
             var found = await _listings.FindSearchPageAsync(
-                new ListingSearchPageQuery(callerParticipantId, query.Words, query.Order, query.After, query.Limit + 1),
+                new ListingSearchPageQuery(callerParticipantId, query.Words, query.Order, query.After, query.Limit + 1, query.Filters),
                 joined.Token);
             if (limit.IsCancellationRequested)
                 return TimeLimitReached(query);
@@ -195,7 +196,9 @@ public sealed class ListingSearch
     /// <summary>The checks of spec §3.5, in its order. The query, or the first refusal.</summary>
     private static (ListingSearchQuery? Query, string? Error) Check(string caller, ListingSearchRequest request)
     {
-        // T11d: row 2, a control character in intent, city or valueUnit, comes first.
+        // Row 2, a control character in intent, city or valueUnit, comes first.
+        if (ListingSearchFilterReader.ControlCharacterRefusal(request) is { } controlCharacters)
+            return (null, controlCharacters);
 
         // Rows 3 to 5: the search text.
         if (string.IsNullOrWhiteSpace(request.Q))
@@ -221,7 +224,9 @@ public sealed class ListingSearch
         else
             return (null, SortMessage);
 
-        // T11d: rows 8 to 20, the filters.
+        // Rows 8 to 20: the filters.
+        if (!ListingSearchFilterReader.TryRead(request, out var filters, out var filterError))
+            return (null, filterError);
 
         // Rows 21 and 22: the cursor, not trimmed.
         ListingSearchPlace? after = null;
@@ -237,7 +242,7 @@ public sealed class ListingSearch
                 : new ListingSearchPlace(0, Time(place.Numbers[0]), place.Id);
         }
 
-        return (new ListingSearchQuery(caller, words, order, after, limit), null);
+        return (new ListingSearchQuery(caller, words, order, after, limit, filters), null);
     }
 
     /// <summary>The cursor of the last listing of a page, from its place as the find returned it.</summary>

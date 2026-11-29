@@ -22,11 +22,13 @@ public sealed record ListingSearchPlace(long Rank, DateTimeOffset CreatedAt, Gui
 /// T11 (spec §9.5): what the find statement of one page is given. The words reach the
 /// database only as parameters (spec §11.1). <see cref="Take"/> is the page's
 /// <c>limit</c> and one more (spec §8.2, rule 2). <see cref="After"/> is the cursor's
-/// place, or null for the first page. T11d adds the filters.
+/// place, or null for the first page. <see cref="Filters"/> are the checked filters (spec §7),
+/// null for none.
 /// </summary>
 public sealed record ListingSearchPageQuery(
     string CallerParticipantId,
     IReadOnlyList<string> Words,
     ListingSearchOrder Order,
     ListingSearchPlace? After,
-    int Take);
+    int Take,
+    ListingSearchFilters? Filters = null);
