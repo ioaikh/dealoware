@@ -169,7 +169,7 @@ public sealed class ProofSearches
             case "N14":
             {
                 var c = CursorOf("N14", W10());
-                Add("q", c.Word); Add("cursor", c.Cursor); offset = c.Offset;
+                Add("q", c.Word); AddCursor(Add, c); offset = c.Offset;
                 break;
             }
             case "N15": Add("q", _words[ProofWords.InNoListing][0]); break;
@@ -210,7 +210,7 @@ public sealed class ProofSearches
             case "B3":
             {
                 var c = CursorOf("B3", Word(ProofWords.Share04, round));
-                Add("q", c.Word); Add("sort", "best"); Add("cursor", c.Cursor); offset = c.Offset;
+                Add("q", c.Word); Add("sort", "best"); AddCursor(Add, c); offset = c.Offset;
                 break;
             }
             case "B4": Add("q", Word(ProofWords.Share1, round)); Add("sort", "best"); break;
@@ -225,6 +225,12 @@ public sealed class ProofSearches
     private ProofCursor CursorOf(string search, string word)
         => _cursors.FirstOrDefault(c => c.Search == search && c.Word == word)
            ?? throw new ProofException($"No cursor for {search}: run the cursors mode before the run.");
+
+    private static void AddCursor(Action<string, string> add, ProofCursor cursor)
+    {
+        if (cursor.Cursor.Length > 0)
+            add("cursor", cursor.Cursor);
+    }
 
     private static void AddValueRange(Action<string, string> add)
     {

@@ -102,8 +102,8 @@ public sealed class SearchRunner : IDisposable
     /// <c>cursors</c>: for N14 each 10% word walked to its 99th page newest first, for B3 each 0.4%
     /// word to its 19th page under best match; the cursor that page hands back asks for the page
     /// timed. Read before the database is stopped and its cache emptied. On a small data set a
-    /// walk can end sooner; the cursor of the last page it reached is then used, and the record
-    /// names that page.
+    /// walk can end sooner; the cursor of the last page it reached is then used (none for a word
+    /// with a single page), and the record names that page.
     /// </summary>
     public async Task<CursorsResult> ReadCursorsAsync(ProofSearches searches, TextWriter log, CancellationToken cancellationToken)
     {
@@ -126,9 +126,8 @@ public sealed class SearchRunner : IDisposable
                 pagesRead = p;
             }
 
-            if (cursor is null)
-                throw new ProofException($"The word of {search} has a single page: the data set is too small for it.");
-            cursors.Add(new ProofCursor(search, word, cursor, pagesRead + 1, pagesRead * ProofSearches.DefaultLimit));
+            // A word with a single page (only on a small data set): its first page is timed, with no cursor.
+            cursors.Add(new ProofCursor(search, word, cursor ?? string.Empty, pagesRead + 1, pagesRead * ProofSearches.DefaultLimit));
             await log.WriteLineAsync($"{search}: cursor of page {pagesRead + 1} read.");
         }
 
