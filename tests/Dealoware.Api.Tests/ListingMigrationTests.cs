@@ -404,11 +404,10 @@ public class ListingMigrationTests
         Assert.Equal(100, EngineSetting.ListingLimitDefault);
     }
 
-    // T10-41's last clause: the owner pauses, edits and removes a listing the previous release
-    // wrote. It needs the owner's edit (T10b) and pause and removal (T10c), and is written
-    // against their spec (§5.1, §6.1, §6.3) to be switched on when they merge.
-    [Fact(Skip = "Needs the owner's edit (T10b, PUT /artifacts/{id}) and pause and removal (T10c); remove this Skip when T10c has merged.")]
-    public async Task T10_41_TheOwnerPausesEditsAndRemovesAListingOfThePreviousRelease_AfterT10bAndT10c()
+    // T10-41's last clause: the owner pauses, edits (T10b) and removes (T10c) a listing that the
+    // previous release wrote, as a participant the previous release wrote, through the real calls.
+    [Fact]
+    public async Task T10_41_TheOwnerPausesEditsAndRemovesAListingOfThePreviousRelease()
     {
         var connectionString = $"Data Source=OldListing_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
         await using var keeper = new SqliteConnection(connectionString);
@@ -441,20 +440,28 @@ public class ListingMigrationTests
 
         using (var paused = await owner.PostAsync($"/artifacts/{Before.Listing}/pause", null))
             Assert.Equal(System.Net.HttpStatusCode.OK, paused.StatusCode);
-        using (var edit = new HttpRequestMessage(HttpMethod.Put, $"/artifacts/{Before.Listing}")
-               {
-                   Content = new StringContent(ListingTestHarness.Body("Heirloom clock, restored"), System.Text.Encoding.UTF8, "application/json")
-               })
+
+        // A material edit: the old open offer, with no content version, is cancelled (spec §5.8).
+        var edited = await ListingTestHarness.EditOkAsync(owner, Before.Listing, ListingTestHarness.Body("Heirloom clock, restored"), version: 1);
+        Assert.Equal("Paused", edited.GetProperty("status").GetString());
+        Assert.Equal(1u, edited.GetProperty("contentVersion").GetUInt32());
+        await using (var db = new DealowareDbContext(options))
         {
-            edit.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
-            using var edited = await owner.SendAsync(edit);
-            Assert.Equal(System.Net.HttpStatusCode.OK, edited.StatusCode);
+            Assert.Equal(OfferStatus.Cancelled, (await db.Offers.AsNoTracking().SingleAsync(o => o.Id == Before.Offer)).Status);
         }
 
+        // The removal closes its open negotiation, and the listing is gone for its owner.
         using (var removed = await owner.DeleteAsync($"/artifacts/{Before.Listing}"))
             Assert.Equal(System.Net.HttpStatusCode.NoContent, removed.StatusCode);
         using (var gone = await owner.GetAsync($"/artifacts/{Before.Listing}"))
             Assert.Equal(System.Net.HttpStatusCode.NotFound, gone.StatusCode);
+        await using (var db = new DealowareDbContext(options))
+        {
+            Assert.Equal(NegotiationStatus.Closed, (await db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == Before.Negotiation)).Status);
+            var listing = await db.Artifacts.AsNoTracking().SingleAsync(a => a.Id == Before.Listing);
+            Assert.NotNull(listing.DeletedAt);
+            Assert.Equal(ListingStatus.Paused, listing.StoredStatus);
+        }
     }
 
     /// <summary>

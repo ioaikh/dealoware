@@ -253,29 +253,34 @@ public class ListingLimitTests : IClassFixture<ListingLimitWebApplicationFactory
             Assert.Equal(HttpStatusCode.Created, start.StatusCode);
     }
 
-    // T10-24's last clause, "their resume and edit still succeed", needs the owner's edit (T10b)
-    // and resume (T10c). It is written against their spec (§5.1, §6.2) and switched on when they merge.
-    [Fact(Skip = "Needs the owner's edit (T10b, PUT /artifacts/{id}) and resume (T10c, POST /artifacts/{id}/resume); remove this Skip when both have merged.")]
-    public async Task T10_24_OverALoweredLimit_TheOwnersEditAndResumeStillSucceed_AfterT10bAndT10c()
+    // T10-24's last clause: over a lowered limit, the owner's pause, edit (T10b) and resume (T10c)
+    // all still succeed, through the real calls. Only a create is refused.
+    [Fact]
+    public async Task T10_24_OverALoweredLimit_TheOwnersPauseEditAndResumeStillSucceed()
     {
         var owner = await RegisterAsync(_factory, "owner");
         var id = await CreateIdAsync(owner.Client);
         await CreateIdAsync(owner.Client);
         await SetOverrideAsync(owner.Sub, 1);
-        await SetStatusAsync(_factory, id, ListingStatus.Paused);
 
-        using var edit = new HttpRequestMessage(HttpMethod.Put, $"/artifacts/{id}")
+        using (var paused = await owner.Client.PostAsync($"/artifacts/{id}/pause", null))
         {
-            Content = new StringContent(Body("Edited over the limit"), System.Text.Encoding.UTF8, "application/json")
-        };
-        edit.Headers.TryAddWithoutValidation("If-Match", "\"0\"");
-        using (var edited = await owner.Client.SendAsync(edit))
-            Assert.Equal(HttpStatusCode.OK, edited.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, paused.StatusCode);
+            Assert.Equal("Paused", (await JsonAsync(paused)).GetProperty("status").GetString());
+        }
+
+        var edited = await EditOkAsync(owner.Client, id, Body("Edited over the limit"), version: 1);
+        Assert.Equal("Paused", edited.GetProperty("status").GetString());
+        Assert.Equal("Edited over the limit", edited.GetProperty("entities")[0].GetProperty("name").GetString());
 
         using (var resumed = await owner.Client.PostAsync($"/artifacts/{id}/resume", null))
+        {
             Assert.Equal(HttpStatusCode.OK, resumed.StatusCode);
+            Assert.Equal("Active", (await JsonAsync(resumed)).GetProperty("status").GetString());
+        }
 
         Assert.Equal(ListingStatus.Active, (await ListingAsync(_factory, id)).StoredStatus);
+        Assert.Equal(2, await CountAsync(owner.Sub));
         await AssertAtLimitAsync(await PostJsonAsync(owner.Client, "/artifacts", Body()), 1);
     }
 
