@@ -127,8 +127,9 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
             Assert.Equal(new SearchTextRefillResult(listings, 0, 0), await SearchTextRefill.RunAsync(db));
         }
 
-        // Three rounds: 500 rows, then 1, then none. One transaction for each listing.
-        Assert.Equal(3, counter.Statements.Count(s => s.Contains(ListingSearchRules.StaleCondition, StringComparison.Ordinal)));
+        // A sweep of three rounds (500 rows, then 1 after the 500th, then none), and a second
+        // sweep that finds nothing stale. One transaction for each listing.
+        Assert.Equal(4, counter.Statements.Count(s => s.Contains(ListingSearchRules.StaleCondition, StringComparison.Ordinal)));
         Assert.Equal(listings, counter.Transactions);
 
         await using (var db = database.Context())
@@ -144,6 +145,28 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         }
 
         Assert.Empty(counter.Statements.Where(s => s.Contains("UPDATE ", StringComparison.Ordinal)));
+        Assert.Equal(0, counter.Transactions);
+    }
+
+    [Fact]
+    public async Task T11_54_APassWithNothingStale_SendsOneStatement_TheRoundsRead_AndCountsNothing()
+    {
+        await using var database = await ListingSearchDatabase.CreateAsync("dealoware_t11a_refill_idle");
+        await using (var db = database.Context())
+        {
+            await ListingSearchSupport.InsertAsThePreviousReleaseAsync(db, Guid.NewGuid(), "participant:old-owner", "Brass kettle");
+            await ListingSearchSupport.SettleAsync(db);
+        }
+
+        var counter = new ListingSearchCountingInterceptor();
+        await using (var db = database.Context(counter, counter.TransactionCounter))
+        {
+            Assert.Equal(new SearchTextRefillResult(0, 0, 0), await SearchTextRefill.RunAsync(db));
+        }
+
+        var statement = Assert.Single(counter.Statements);
+        Assert.Contains(ListingSearchRules.StaleCondition, statement, StringComparison.Ordinal);
+        Assert.DoesNotContain("COUNT", statement, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, counter.Transactions);
     }
 
@@ -215,17 +238,35 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
     // ---- The engine's background pass ----------------------------------------------------------
 
     [Fact]
-    public async Task T11_54_AFaultInOneRun_IsLoggedAtErrorWithItsTypeAndNoText_AndTheNextRunGoesOn()
+    public async Task T11_54_AFaultInOneListing_IsLoggedAtErrorWithItsTypeAndNoText_TheListingsAfterItGoOn_AndTheNextRunTriesItAgain()
     {
         await using var database = await ListingSearchDatabase.CreateAsync("dealoware_t11a_refill_fault");
-        var id = Guid.NewGuid();
-        await using (var db = database.Context())
-            await ListingSearchSupport.InsertAsThePreviousReleaseAsync(db, id, "participant:old-owner", "Brass kettle");
 
+        // More listings that always fail than one round reads, all before a good one in the
+        // order of the ID: they must not hold it up.
+        const int faulty = SearchTextRefill.RoundSize + 1;
+        var good = Guid.Parse("ffffffff-0000-4000-8000-000000000001");
+        await using (var db = database.Context())
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            for (var i = 0; i < faulty; i++)
+            {
+                await ListingSearchSupport.InsertAsThePreviousReleaseAsync(
+                    db, Guid.Parse($"00000000-0000-4000-8000-{i:D12}"), "participant:old-owner", $"Faulty kettle {i}");
+            }
+
+            await ListingSearchSupport.InsertAsThePreviousReleaseAsync(db, good, "participant:old-owner", "Brass kettle");
+            await tx.CommitAsync();
+        }
+
+        // The write of a listing named "Faulty ..." fails, every time.
         var fault = new ListingSearchHookInterceptor
         {
             Marker = $"SET \"{ListingSearchRules.NamesColumn}\"",
-            Hook = _ => throw new InvalidOperationException("Brass kettle: the test made the write fail."),
+            Hook = command => command.Parameters.Cast<DbParameter>()
+                .Any(p => p.Value is string text && text.StartsWith("Faulty", StringComparison.Ordinal))
+                ? throw new InvalidOperationException("Faulty kettle: the test made the write fail.")
+                : Task.CompletedTask,
         };
         var services = new ServiceCollection();
         services.AddScoped(_ => database.Context(fault));
@@ -237,20 +278,29 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
             loggers.CreateLogger<SearchTextRefillService>(),
             new ConfigurationBuilder().Build());
 
-        Assert.Null(await service.RunOnceAsync(CancellationToken.None));
-        var failed = Assert.Single(logs.Lines);
-        Assert.Equal($"{typeof(SearchTextRefillService).FullName}|Error|Search text refill failed: InvalidOperationException||", failed);
-        Assert.DoesNotContain("kettle", failed, StringComparison.OrdinalIgnoreCase);
-
-        fault.Hook = null;
-        Assert.Equal(new SearchTextRefillResult(1, 0, 0), await service.RunOnceAsync(CancellationToken.None));
+        // Each failing listing is tried once in the run and logged with the fault's type only;
+        // the good one after them is filled.
+        Assert.Equal(new SearchTextRefillResult(1, faulty, 0), await service.RunOnceAsync(CancellationToken.None));
+        var errors = logs.Lines.Where(l => l.Contains("|Error|", StringComparison.Ordinal)).ToList();
+        Assert.Equal(faulty, errors.Count);
+        Assert.All(errors, l => Assert.Equal($"{typeof(SearchTextRefillService).FullName}|Error|Search text refill failed: InvalidOperationException||", l));
         Assert.Equal(
-            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings=1, StaleLeft=0, StaleNew=0||",
+            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings=1, StaleLeft={faulty}, StaleNew=0||",
             logs.Lines[^1]);
+        await using (var db = database.Context())
+            Assert.True((await ListingSearchSupport.RowAsync(db, good)).InStep);
+
+        // The next run tries them again.
+        fault.Hook = null;
+        logs.Clear();
+        Assert.Equal(new SearchTextRefillResult(faulty, 0, 0), await service.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(
+            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings={faulty}, StaleLeft=0, StaleNew=0||",
+            Assert.Single(logs.Lines));
 
         // A run that fills nothing writes no line.
         Assert.Equal(new SearchTextRefillResult(0, 0, 0), await service.RunOnceAsync(CancellationToken.None));
-        Assert.Equal(2, logs.Lines.Count);
+        Assert.Single(logs.Lines);
     }
 
     [Fact]
@@ -436,6 +486,19 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
 
         Assert.Contains(plan, l => l.Contains(ListingSearchRules.StaleIndex, StringComparison.Ordinal));
         Assert.DoesNotContain(plan, l => l.Contains("Seq Scan", StringComparison.Ordinal));
+
+        // A later round of a sweep, after an ID, too.
+        await using var later = new NpgsqlCommand("EXPLAIN " + SearchTextRefill.LaterRoundSql.Replace("{0}", "@after", StringComparison.Ordinal), connection);
+        later.Parameters.AddWithValue("after", Guid.Parse("80000000-0000-4000-8000-000000000000"));
+        var laterPlan = new List<string>();
+        await using (var reader = await later.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                laterPlan.Add(reader.GetString(0));
+        }
+
+        Assert.Contains(laterPlan, l => l.Contains(ListingSearchRules.StaleIndex, StringComparison.Ordinal));
+        Assert.DoesNotContain(laterPlan, l => l.Contains("Seq Scan", StringComparison.Ordinal));
     }
 
     // ---- Helpers -------------------------------------------------------------------------------

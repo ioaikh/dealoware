@@ -23,8 +23,13 @@ public sealed record SearchTextRefillResult(int Listings, int StaleLeft, int Sta
 /// <item>It notes the time it starts.</item>
 /// <item>A round reads the IDs of up to <see cref="RoundSize"/> stale rows, lowest ID
 /// first, with exactly <see cref="ListingSearchRules.StaleCondition"/>, so that the
-/// stale-rows index serves it on PostgreSQL. Rounds repeat until one finds no stale
-/// row.</item>
+/// stale-rows index serves it on PostgreSQL. A sweep is rounds in the order of the ID,
+/// each starting after the last ID of the one before, so a listing that cannot be
+/// written never holds up the ones after it. When a sweep wrote or skipped a listing,
+/// another starts from the lowest ID. The pass ends when a sweep finds no stale row at
+/// all; it then counts nothing, for nothing is stale. Otherwise (listings that failed,
+/// or <see cref="MostRoundsWithNothingFilled"/> sweeps in a row whose listings were all
+/// changed by another write first) it counts what is left.</item>
 /// <item>Each listing in a transaction of its own: its version read first, then its
 /// entities and properties; the three texts built by <see cref="ListingSearchText"/>;
 /// one conditional write of the texts and the mark, which matches only while the
@@ -45,7 +50,7 @@ public static class SearchTextRefill
     public const int RoundSize = 500;
 
     /// <summary>
-    /// Rounds in a row in which every row read was changed by another write before the
+    /// Sweeps in a row in which every listing read was changed by another write before the
     /// pass could write it. The pass then stops and leaves those rows to the next pass,
     /// rather than spin while another writer keeps changing them.
     /// </summary>
@@ -58,6 +63,10 @@ public static class SearchTextRefill
     public static readonly string RoundSql =
         $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.StaleCondition} ORDER BY \"Id\" LIMIT {RoundSize}";
 
+    /// <summary>A later round of a sweep: the same read, after the ID <c>{0}</c>.</summary>
+    public static readonly string LaterRoundSql =
+        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.StaleCondition} AND \"Id\" > {{0}} ORDER BY \"Id\" LIMIT {RoundSize}";
+
     /// <summary>
     /// The conditional write of one listing's texts and mark: <c>{0}</c> to <c>{2}</c> the
     /// texts, <c>{3}</c> the version read, <c>{4}</c> the listing's ID. Nothing else of
@@ -69,35 +78,76 @@ public static class SearchTextRefill
         + $"\"{ListingSearchRules.MarkColumn}\" = {{3}} WHERE \"Id\" = {{4}} AND \"Version\" = {{3}}";
 
     /// <summary>
-    /// Runs the pass on <paramref name="db"/> to its end. A fault is thrown to the caller,
-    /// which logs it or fails the step; the rows already written stay written.
+    /// Runs the pass on <paramref name="db"/> to its end; the rows already written stay
+    /// written. A fault in one listing (its transaction rolled back) goes to
+    /// <paramref name="listingFault"/>, and the pass goes on with the next listing; that
+    /// listing is tried again by the next pass. With no <paramref name="listingFault"/>, as
+    /// in the migrate step, the first fault is thrown to the caller. A fault in a round's
+    /// read or in the counts is always thrown.
     /// </summary>
     public static async Task<SearchTextRefillResult> RunAsync(
         DealowareDbContext db,
         TimeProvider? clock = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<Exception>? listingFault = null)
     {
         ArgumentNullException.ThrowIfNull(db);
         var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
 
         var filled = 0;
-        var roundsWithNothingFilled = 0;
+        var sweepsWithNothingFilled = 0;
+        var failed = new HashSet<Guid>();
         while (true)
         {
-            var ids = await StaleIdsAsync(db, cancellationToken).ConfigureAwait(false);
-            if (ids.Count == 0)
-                break;
-
-            var filledThisRound = 0;
-            foreach (var id in ids)
+            // One sweep, from the lowest ID.
+            var (read, filledThisSweep, skipped) = (0, 0, 0);
+            Guid? after = null;
+            while (true)
             {
-                if (await RefillOneAsync(db, id, cancellationToken).ConfigureAwait(false))
-                    filledThisRound++;
+                var ids = await StaleIdsAsync(db, after, cancellationToken).ConfigureAwait(false);
+                if (ids.Count == 0)
+                    break;
+                read += ids.Count;
+                foreach (var id in ids)
+                {
+                    // A listing that failed is tried again by the next pass, not by this one.
+                    if (failed.Contains(id))
+                        continue;
+
+                    bool written;
+                    try
+                    {
+                        written = await RefillOneAsync(db, id, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (listingFault is not null && ex is not OperationCanceledException)
+                    {
+                        db.ChangeTracker.Clear();
+                        failed.Add(id);
+                        listingFault(ex);
+                        continue;
+                    }
+
+                    if (written)
+                        filledThisSweep++;
+                    else
+                        skipped++;
+                }
+
+                after = ids[^1];
             }
 
-            filled += filledThisRound;
-            roundsWithNothingFilled = filledThisRound == 0 ? roundsWithNothingFilled + 1 : 0;
-            if (roundsWithNothingFilled >= MostRoundsWithNothingFilled)
+            filled += filledThisSweep;
+
+            // Nothing stale at all: nothing to count.
+            if (read == 0)
+                return new SearchTextRefillResult(filled, 0, 0);
+
+            // Only listings that failed are left: the next pass tries them again.
+            if (filledThisSweep == 0 && skipped == 0)
+                break;
+
+            sweepsWithNothingFilled = filledThisSweep == 0 ? sweepsWithNothingFilled + 1 : 0;
+            if (sweepsWithNothingFilled >= MostRoundsWithNothingFilled)
                 break;
         }
 
@@ -110,8 +160,10 @@ public static class SearchTextRefill
         return new SearchTextRefillResult(filled, staleLeft, staleNew);
     }
 
-    private static Task<List<Guid>> StaleIdsAsync(DealowareDbContext db, CancellationToken cancellationToken)
-        => db.Database.SqlQueryRaw<Guid>(RoundSql).ToListAsync(cancellationToken);
+    private static Task<List<Guid>> StaleIdsAsync(DealowareDbContext db, Guid? after, CancellationToken cancellationToken)
+        => after is { } last
+            ? db.Database.SqlQueryRaw<Guid>(LaterRoundSql, last).ToListAsync(cancellationToken)
+            : db.Database.SqlQueryRaw<Guid>(RoundSql).ToListAsync(cancellationToken);
 
     /// <summary>One listing, in a transaction of its own. True when its texts were written.</summary>
     private static async Task<bool> RefillOneAsync(DealowareDbContext db, Guid id, CancellationToken cancellationToken)

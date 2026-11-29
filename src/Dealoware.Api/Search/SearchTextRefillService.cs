@@ -11,7 +11,9 @@ namespace Dealoware.Api.Search;
 /// <item>The pass's line is written at Information when it filled a listing, and not
 /// otherwise.</item>
 /// <item>A fault is caught and logged at Error with its type only, never its message,
-/// which could hold text of a listing. The next run tries again. It never stops the
+/// which could hold text of a listing. A fault in one listing does not stop the run: it
+/// goes on with the next listing, and the next run tries that one again. A fault
+/// elsewhere ends the run, and the next run tries again. It never stops the
 /// engine.</item>
 /// <item>The setting <see cref="DisabledSetting"/> set to <c>true</c> turns it off.
 /// The test project sets it for its whole run, so that a test host never runs the pass
@@ -73,7 +75,11 @@ public sealed class SearchTextRefillService : BackgroundService
         {
             await using var scope = _scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
-            var result = await SearchTextRefill.RunAsync(db, cancellationToken: cancellationToken).ConfigureAwait(false);
+            // A fault in one listing is logged and the pass goes on with the next (spec §9.4, point 7).
+            var result = await SearchTextRefill.RunAsync(
+                db,
+                cancellationToken: cancellationToken,
+                listingFault: LogFault).ConfigureAwait(false);
             if (result.Listings != 0)
                 _logger.LogInformation(
                     "Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}",
@@ -86,8 +92,11 @@ public sealed class SearchTextRefillService : BackgroundService
         }
         catch (Exception ex)
         {
-            _logger.LogError("Search text refill failed: {FaultType}", ex.GetType().Name);
+            LogFault(ex);
             return null;
         }
     }
+
+    /// <summary>The fault's type only: its message could hold text of a listing.</summary>
+    private void LogFault(Exception ex) => _logger.LogError("Search text refill failed: {FaultType}", ex.GetType().Name);
 }
