@@ -1,2 +1,4 @@
 # The proof script runs under bash, also on Windows: keep its line ends as LF in every checkout.
 *.sh text eol=lf
+# The word lists fix the data with the seed: keep them byte for byte as committed.
+words/*.txt text eol=lf
