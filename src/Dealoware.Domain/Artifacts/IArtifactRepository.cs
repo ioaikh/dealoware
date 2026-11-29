@@ -99,6 +99,17 @@ public interface IArtifactRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T11 (spec §5.4, §5.6, §9.5, statement 1): for each of <paramref name="words"/>, in
+    /// order, whether the database's English word rules leave nothing of it (an ignored word).
+    /// On PostgreSQL one statement asks, with the words as one parameter, and reads no table.
+    /// On a database with no word rules (SQLite) no word is ignored and nothing is sent
+    /// (spec §5.7, rule 4).
+    /// </summary>
+    Task<IReadOnlyList<bool>> FindIgnoredSearchWordsAsync(
+        IReadOnlyList<string> words,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T11 (spec §9.5, statement 2): the places of the listings of one search page, in the
     /// query's order, at most <see cref="ListingSearchPageQuery.Take"/> of them. A
     /// DISCOVERY surface, separate from the owner's own list (<see cref="GetByOwnerAsync"/>).

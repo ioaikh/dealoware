@@ -145,6 +145,33 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         Assert.Equal(0, _factory.Transactions.Count);
     }
 
+    [PostgresOnlyFact("Reads the statement that asks PostgreSQL which words are ignored; DB_HOST is not set.")]
+    public async Task T11_35_OnPostgreSQL_TheStatementThatAsksWhichWordsAreIgnored_HoldsNoMarker_AndOnlyReads()
+    {
+        var (searcher, markers) = await ListingsAsync(_factory);
+        _factory.CommandCounter.Reset();
+        _factory.Transactions.Count = 0;
+
+        foreach (var response in await RunSearchesAsync(searcher.Client, markers))
+        {
+            using (response)
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var statements = _factory.CommandCounter.Statements;
+        var asks = statements.Where(SlowSearchStatements.IsIgnoredWords).ToList();
+        // One for each search, before its find.
+        Assert.Equal(statements.Count(SlowSearchStatements.IsFind), asks.Count);
+        foreach (var statement in asks)
+        {
+            AssertNoMarker(statement, markers, "Statement 1");
+            Assert.StartsWith("SELECT", statement.TrimStart(), StringComparison.Ordinal);
+            Assert.DoesNotContain("\"Artifacts\"", statement, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, _factory.Transactions.Count);
+    }
+
     // ---- T11-36 -------------------------------------------------------------------------------
 
     [Fact]

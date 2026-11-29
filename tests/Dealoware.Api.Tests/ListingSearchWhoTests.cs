@@ -145,7 +145,25 @@ public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFa
             var time = stored.UtcTicks.ToString(CultureInfo.InvariantCulture);
             var cursor = Next(page);
             Assert.NotNull(cursor);
-            Assert.Equal(sort == "best" ? $"1:b:0:{time}:{last:N}" : $"1:n:{time}:{last:N}", Decode(cursor!));
+            if (sort == "best")
+            {
+                // The rank is the find's own: PostgreSQL's (T11c), 0 on SQLite. The place is the
+                // hidden listing's stored time and ID.
+                var parts = Decode(cursor!).Split(':', 3);
+                Assert.Equal("1", parts[0]);
+                Assert.Equal("b", parts[1]);
+                var rest = parts[2].Split(':', 2);
+                var rank = long.Parse(rest[0], CultureInfo.InvariantCulture);
+                if (ListingSearchDatabase.OnPostgres)
+                    Assert.True(rank > 0, $"rank {rank}");
+                else
+                    Assert.Equal(0, rank);
+                Assert.Equal($"{time}:{last:N}", rest[1]);
+            }
+            else
+            {
+                Assert.Equal($"1:n:{time}:{last:N}", Decode(cursor!));
+            }
 
             var next = await OkAsync(searcher.Client, Url(word, "&limit=2&sort=" + sort + "&cursor=" + cursor));
             Assert.Equal(new[] { ids[1], ids[0] }, Ids(next));

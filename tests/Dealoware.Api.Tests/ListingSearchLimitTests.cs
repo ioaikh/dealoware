@@ -240,4 +240,40 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
         _factory.Slow.Load = limit / 3;
         Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
     }
+
+    [PostgresOnlyFact("Slows the statement that asks PostgreSQL which words are ignored; DB_HOST is not set.")]
+    public async Task T11_50_OnPostgreSQL_TheStatementThatAsksWhichWordsAreIgnored_CountsTowardTheLimit()
+    {
+        var (searcher, red, lamp) = await ListingAsync();
+        var limit = TimeSpan.FromMilliseconds(1500);
+        _factory.TimeLimit = limit;
+        var logged = _factory.LogCollector.Lines.Count;
+
+        // Statement 1 and the find each a little over half the limit.
+        _factory.Slow.Ignored = limit * 0.55;
+        _factory.Slow.Find = limit * 0.55;
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}")))
+            await AssertTimeLimitRefusalAsync(response);
+
+        // Statement 1 alone past the limit: cancelled while it runs, and no find is sent.
+        _factory.Slow.Ignored = TimeSpan.FromSeconds(6);
+        _factory.Slow.Find = TimeSpan.Zero;
+        _factory.CommandCounter.Reset();
+        var clock = Stopwatch.StartNew();
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}", "&sort=best")))
+        {
+            clock.Stop();
+            await AssertTimeLimitRefusalAsync(response);
+        }
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"answered after {clock.Elapsed}");
+        Assert.DoesNotContain(_factory.CommandCounter.Statements, SlowSearchStatements.IsFind);
+        Assert.Equal(0, await SleepsRunningAsync());
+        Assert.Empty(ErrorLines(LinesSince(logged)));
+
+        // Each a third of it: together under it.
+        _factory.Slow.Ignored = limit / 3;
+        _factory.Slow.Find = limit / 3;
+        Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
+    }
 }
