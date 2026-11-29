@@ -6,7 +6,13 @@ namespace Dealoware.Domain.Artifacts;
 public interface IArtifactRepository
 {
     Task<Artifact?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default);
-    
+
+    /// <summary>
+    /// Whether a listing with this id is there and not removed, the test
+    /// <see cref="GetByIdAsync"/> makes, without loading the listing.
+    /// </summary>
+    Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Gets an artifact by ID only if the caller is the owner.
     /// Returns null if the artifact doesn't exist OR if the caller is not the owner.
