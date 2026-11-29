@@ -51,7 +51,9 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
     /// The listings: every status and removal, one in ten not Active and one in twenty removed;
     /// fifty owners; every category; four states, forty cities, three hundred ZIPs; one hour apart;
     /// the texts in step with the version. A value in USD for two in three, a time period for one
-    /// in three. Then the planner's statistics.
+    /// in three. Then the planner's statistics, and the word index's list of rows not yet merged
+    /// into it emptied (T11c): rows written after a GIN index is made wait in that list, and the
+    /// planner counts it as a cost, as a live table's routine cleaning would not leave it.
     /// </summary>
     private static readonly string[] SeedStatements =
     [
@@ -71,7 +73,7 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
         "INSERT INTO \"TimePeriods\" (\"Id\", \"Start\", \"End\", \"ArtifactId\") "
         + "SELECT gen_random_uuid(), \"CreatedAt\", \"CreatedAt\" + interval '30 days', \"Id\" FROM \"Artifacts\" "
         + "WHERE get_byte(uuid_send(\"Id\"), 1) % 3 = 0",
-        "ANALYZE \"Artifacts\"",
+        "VACUUM ANALYZE \"Artifacts\"",
         "ANALYZE \"ArtifactValues\"",
         "ANALYZE \"TimePeriods\"",
     ];
@@ -149,12 +151,19 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
         _plans = plans;
     }
 
+    /// <summary>
+    /// A word every listing of the harness holds. Since T11c matches words in the word list, a
+    /// rarer word is found through the word index (index 1) and sorted; a word that every listing
+    /// holds is the search for which walking index 2 is the plan.
+    /// </summary>
+    private const string EveryListingsWord = "item";
+
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11_42_ALaterPageNewestFirst_WalksIndex2_FromItsPlace_AndReadsNoTableInFull()
     {
         var place = new ListingSearchPlace(0, new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero), Guid.Parse("80000000-0000-4000-8000-000000000000"));
         var plan = await _plans.PlanFindAsync(new ListingSearchPageQuery(
-            ListingSearchPlanDatabase.Caller, ["word7"], ListingSearchOrder.Newest, place, Take: 51));
+            ListingSearchPlanDatabase.Caller, [EveryListingsWord], ListingSearchOrder.Newest, place, Take: 51));
 
         var text = string.Join('\n', plan);
         Assert.Contains(plan, l => l.Contains($"Index Scan using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal));
@@ -168,11 +177,71 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
     public async Task T11_42_TheHarness_HasItsListingsInStep_AndAFirstPageNewestFirst_ReadsNoTableInFull()
     {
         var plan = await _plans.PlanFindAsync(new ListingSearchPageQuery(
-            ListingSearchPlanDatabase.Caller, ["word7"], ListingSearchOrder.Newest, After: null, Take: 51));
+            ListingSearchPlanDatabase.Caller, [EveryListingsWord], ListingSearchOrder.Newest, After: null, Take: 51));
         Assert.Contains(plan, l => l.Contains(ListingSearchRules.NewestIndex, StringComparison.Ordinal));
         ListingSearchPlanDatabase.AssertNoFullRead(plan);
 
         Assert.Equal(ListingSearchPlanDatabase.Listings, await _plans.CountAsync("SELECT count(*) FROM \"Artifacts\""));
         Assert.Equal(0, await _plans.CountAsync("SELECT count(*) FROM \"Artifacts\" WHERE " + ListingSearchRules.StaleCondition));
+    }
+
+    // ---- T11c: the word searches (§13.7, rules 2 and 3) ---------------------------------------
+
+    /// <summary>A later page's place, about half way through the harness's listings.</summary>
+    private static readonly ListingSearchPlace LaterPlace =
+        new(0, new DateTimeOffset(2025, 3, 1, 0, 0, 0, TimeSpan.Zero), Guid.Parse("80000000-0000-4000-8000-000000000000"));
+
+    /// <summary>The kinds of word search, as the search function sends them: the words, and how the last is matched.</summary>
+    private static readonly (string Kind, string[] Words, ListingSearchLastWord LastWord)[] WordSearches =
+    [
+        ("one word, the last, as a start", ["word7"], ListingSearchLastWord.Start),
+        ("one word, whole", ["word7"], ListingSearchLastWord.Whole),
+        ("one rare word, as a start", ["item17"], ListingSearchLastWord.Start),
+        ("a word in every listing, as a start", ["item"], ListingSearchLastWord.Start),
+        ("several words, the last as a start", ["red", "color", "word7"], ListingSearchLastWord.Start),
+        ("several words, all whole", ["word7", "item"], ListingSearchLastWord.Whole),
+        ("an ignored word alone, as typed", ["the"], ListingSearchLastWord.StartAsTyped),
+    ];
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_42_Rule2_NewestFirst_EachKindOfWordSearch_OnAFirstAndALaterPage_ReadsNoTableInFull()
+    {
+        foreach (var (kind, words, lastWord) in WordSearches)
+        {
+            foreach (var after in new[] { null, LaterPlace })
+            {
+                var plan = await _plans.PlanFindAsync(new ListingSearchPageQuery(
+                    ListingSearchPlanDatabase.Caller, words, ListingSearchOrder.Newest, after, Take: 51, lastWord));
+                var where = $"{kind}, {(after is null ? "first" : "later")} page:\n{string.Join('\n', plan)}";
+
+                ListingSearchPlanDatabase.AssertNoFullRead(plan);
+                // The plan reads an index made for search, the words' (index 1) or the newest
+                // order's (index 2), and checks the words.
+                Assert.True(
+                    plan.Any(l => l.Contains(ListingSearchRules.WordsIndex, StringComparison.Ordinal) || l.Contains(ListingSearchRules.NewestIndex, StringComparison.Ordinal)),
+                    where);
+                Assert.True(plan.Any(l => l.Contains($"\"{ListingSearchRules.WordListColumn}\" @@", StringComparison.Ordinal)), where);
+            }
+        }
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_42_Rule3_BestMatch_OnAWordThatFewListingsHold_NamesIndex1()
+    {
+        foreach (var lastWord in new[] { ListingSearchLastWord.Start, ListingSearchLastWord.Whole })
+        {
+            var plan = await _plans.PlanFindAsync(new ListingSearchPageQuery(
+                ListingSearchPlanDatabase.Caller, ["item17"], ListingSearchOrder.Best, After: null, Take: 51, lastWord));
+
+            Assert.Contains(plan, l => l.Contains($"Bitmap Index Scan on \"{ListingSearchRules.WordsIndex}\"", StringComparison.Ordinal));
+            Assert.Contains(plan, l => l.Contains("Index Cond:", StringComparison.Ordinal) && l.Contains($"\"{ListingSearchRules.WordListColumn}\" @@", StringComparison.Ordinal));
+            ListingSearchPlanDatabase.AssertNoFullRead(plan);
+        }
+
+        // On a later page too: the place is checked on the scored rows, the words still by index 1.
+        var later = await _plans.PlanFindAsync(new ListingSearchPageQuery(
+            ListingSearchPlanDatabase.Caller, ["item17"], ListingSearchOrder.Best, new ListingSearchPlace(5, LaterPlace.CreatedAt, LaterPlace.Id), Take: 51, ListingSearchLastWord.Start));
+        Assert.Contains(later, l => l.Contains($"Bitmap Index Scan on \"{ListingSearchRules.WordsIndex}\"", StringComparison.Ordinal));
+        ListingSearchPlanDatabase.AssertNoFullRead(later);
     }
 }
