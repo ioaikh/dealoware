@@ -414,13 +414,8 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var id = await CreateIdAsync(owner.Client, created.Json);
         await AssertAtTheCapsAsync(id, created, version: 0);
 
-        // The edit: to the largest listing, from one whose texts are already past their caps
-        // but which has one value, one time period and no facts. The owner's edit loads the
-        // listing it replaces with one joined statement (ArtifactRepository.GetByIdForOwnerAsync),
-        // whose rows are its properties times its values times its time periods, each with its
-        // entity's facts: for the largest listing 2,500 x 20 x 50 rows, which did not finish in
-        // 56 minutes on SQLite. T11a does not change that read (plan §3); see the piece's record.
-        var before = Largest(words, factsPerEntity: 0, values: 1, periods: 1);
+        // The edit: from the largest listing to another one as large.
+        var before = Largest(words);
         var editedId = await CreateIdAsync(owner.Client, before.Json);
         var edited = Largest(words);
         Assert.True(Encoding.UTF8.GetByteCount(edited.Json) < 30_000_000);
@@ -473,7 +468,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
     /// time periods. Every word is different. Plain ASCII, so it fits Kestrel's body limit, but
     /// for one character of two units in the second name, where the names' cap falls.
     /// </summary>
-    internal static LargestListing Largest(WordMaker words, int factsPerEntity = 100, int values = 20, int periods = 50)
+    internal static LargestListing Largest(WordMaker words)
     {
         var names = new List<string>();
         var descriptions = new List<string>();
@@ -516,7 +511,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
 
                 json.WriteEndArray();
                 json.WriteStartArray("facts");
-                for (var f = 0; f < factsPerEntity; f++)
+                for (var f = 0; f < 100; f++)
                     json.WriteStringValue(words.Text(string.Empty, 4096));
                 json.WriteEndArray();
                 json.WriteEndObject();
@@ -525,7 +520,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
             json.WriteEndArray();
             json.WriteString("intent", "sell");
             json.WriteStartArray("values");
-            for (var v = 0; v < values; v++)
+            for (var v = 0; v < 20; v++)
             {
                 json.WriteStartObject();
                 json.WriteNumber("amount", 100 + v);
@@ -539,7 +534,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
                 json.WriteStringValue(words.Text(string.Empty, 4096));
             json.WriteEndArray();
             json.WriteStartArray("timePeriods");
-            for (var t = 0; t < periods; t++)
+            for (var t = 0; t < 50; t++)
             {
                 json.WriteStartObject();
                 json.WriteString("start", new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero).AddDays(t));
