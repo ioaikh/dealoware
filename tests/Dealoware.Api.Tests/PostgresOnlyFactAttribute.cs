@@ -11,10 +11,20 @@ namespace Dealoware.Api.Tests;
 public sealed class PostgresOnlyFactAttribute : FactAttribute
 {
     public PostgresOnlyFactAttribute()
+        : this(reason: null)
+    {
+    }
+
+    /// <param name="reason">
+    /// What the test needs of its database, said in the skip message in place of the default
+    /// reason, which speaks of row locks (PostgreSQL) or triggers (SQLite) and would mislead
+    /// for other tests, such as T11's search tests.
+    /// </param>
+    public PostgresOnlyFactAttribute(string? reason)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DB_HOST")))
         {
-            Skip = "Two overlapping transactions are settled by PostgreSQL row locks; DB_HOST is not set, so the test host is on SQLite.";
+            Skip = reason ?? "Two overlapping transactions are settled by PostgreSQL row locks; DB_HOST is not set, so the test host is on SQLite.";
         }
     }
 }

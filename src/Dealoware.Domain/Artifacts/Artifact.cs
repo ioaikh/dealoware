@@ -73,6 +73,25 @@ public sealed class Artifact
     public uint ContentVersion { get; private set; }
 
     /// <summary>
+    /// T11 (spec §9.3): the mark, the listing version at which the three
+    /// searchable texts (<see cref="SearchText"/>) were last made. The listing
+    /// is in step when it equals <see cref="Version"/>; null or different, it
+    /// is stale, and the refill pass makes the texts again (spec §9.4). A
+    /// write that moves the version without making the texts moves the mark
+    /// with it only when it was in step, so a stale listing never looks
+    /// current.
+    /// </summary>
+    public uint? SearchTextVersion { get; private set; }
+
+    /// <summary>
+    /// T11 (spec §9.1): the three searchable texts, on the listing's own row.
+    /// Not loaded by a read: null on a listing loaded without them. The create
+    /// makes them; the owner's edit writes them through the row its repository
+    /// attaches.
+    /// </summary>
+    public ArtifactSearchText? SearchText { get; private set; }
+
+    /// <summary>
     /// T10 (spec §4.1): the status kept in the Status column. Never
     /// <see cref="ListingStatus.Removed"/>: a removed listing keeps here the
     /// status it had. Read <see cref="Status"/> for the listing's status.
@@ -185,8 +204,8 @@ public sealed class Artifact
         if (change == ListingChange.None)
             return change;
 
+        NextVersion();
         SetContent(content);
-        Version++;
         UpdatedAt = now.ToUniversalTime();
         if (change == ListingChange.Material)
             ContentVersion++;
@@ -210,6 +229,25 @@ public sealed class Artifact
         _locations.AddRange(content.Locations);
         _timePeriods.Clear();
         _timePeriods.AddRange(content.TimePeriods);
+
+        // T11 (spec §9.3): the three texts, made again, and the mark set to the version.
+        SearchText ??= ArtifactSearchText.ForListing(Id);
+        SearchText.Set(ListingSearchText.Build(content.Entities));
+        SearchTextVersion = Version;
+    }
+
+    /// <summary>
+    /// The next <see cref="Version"/>, the one step every write of the listing row
+    /// takes (T10 spec §11.2, R1). The mark moves with it only when it was in step
+    /// (T11 spec §9.3, rule 4): a write that does not make the three texts again
+    /// may not turn a stale listing into one that looks current.
+    /// </summary>
+    private void NextVersion()
+    {
+        var inStep = SearchTextVersion == Version;
+        Version++;
+        if (inStep)
+            SearchTextVersion = Version;
     }
 
     /// <summary>
@@ -227,7 +265,7 @@ public sealed class Artifact
     /// </summary>
     public void MarkEdited(DateTimeOffset? now = null)
     {
-        Version++;
+        NextVersion();
         UpdatedAt = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
     }
 
@@ -244,7 +282,7 @@ public sealed class Artifact
 
         var at = now.ToUniversalTime();
         DeletedAt = at;
-        Version++;
+        NextVersion();
         UpdatedAt = at;
         return true;
     }
@@ -295,7 +333,7 @@ public sealed class Artifact
             return SoftDelete(now);
 
         StoredStatus = to;
-        Version++;
+        NextVersion();
         UpdatedAt = now.ToUniversalTime();
         return true;
     }

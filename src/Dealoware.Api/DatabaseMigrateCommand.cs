@@ -26,6 +26,12 @@ namespace Dealoware.Api;
 /// <c>dealoware_app</c> on every table, from <see cref="DatabaseTableGrants"/>. It exits 1
 /// if that fails, for example when <c>dbroles</c> has not created the logins yet.
 /// </para>
+/// <para>
+/// Right after the migrations it runs the search-text refill pass (T11 spec §9.4,
+/// <see cref="RefillSearchTextAsync"/>), so the listings are searchable before the new
+/// version starts. It exits 1 if the pass fails, or leaves stale listings that were last
+/// changed before it started.
+/// </para>
 /// </summary>
 public static class DatabaseMigrateCommand
 {
@@ -73,6 +79,11 @@ public static class DatabaseMigrateCommand
 
         Console.WriteLine("Database migrations applied.");
 
+        if (await RefillSearchTextAsync(db, Console.Out).ConfigureAwait(false) != 0)
+        {
+            return 1;
+        }
+
         if (db.Database.IsNpgsql()
             && !await DatabaseRoles.ApplyAppGrantsAsync(
                 (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), Console.Out).ConfigureAwait(false))
@@ -81,5 +92,33 @@ public static class DatabaseMigrateCommand
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// T11 (spec §9.4): the refill pass, as the migrate step runs it. It always prints the
+    /// pass's line, <c>Search text refilled: Listings=n, StaleLeft=m, StaleNew=k</c>, and
+    /// returns 1 on a fault (printed by its type only, never its text) or when
+    /// <c>StaleLeft</c> is not 0; otherwise 0. <c>StaleNew</c> never fails the step: those
+    /// rows are what an older release wrote while it still served, and the engine's own
+    /// pass takes them.
+    /// </summary>
+    public static async Task<int> RefillSearchTextAsync(DealowareDbContext db, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(output);
+
+        SearchTextRefillResult result;
+        try
+        {
+            result = await SearchTextRefill.RunAsync(db, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await output.WriteLineAsync($"Search text refill failed: {ex.GetType().Name}").ConfigureAwait(false);
+            return 1;
+        }
+
+        await output.WriteLineAsync(result.Line).ConfigureAwait(false);
+        return result.StaleLeft == 0 ? 0 : 1;
     }
 }

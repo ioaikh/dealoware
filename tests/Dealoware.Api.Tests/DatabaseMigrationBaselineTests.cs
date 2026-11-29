@@ -38,7 +38,8 @@ public class DatabaseMigrationBaselineTests
         DatabaseMigrationBaseline.DeleteConfirmTokensMigrationId,
         ListingStatusKindCategoryLocation.MigrationId,
         ListingContentVersion.MigrationId,
-        EngineSettingsAndListingLimit.MigrationId
+        EngineSettingsAndListingLimit.MigrationId,
+        ListingSearchWordList.MigrationId
     ];
 
     [Fact]
@@ -257,8 +258,12 @@ public class DatabaseMigrationBaselineTests
         var keys = new List<BaselineLivePrimaryKey>();
         foreach (var tableGroup in BaselineSchema.Columns.GroupBy(c => c.Table, StringComparer.Ordinal))
         {
-            var entity = db.Model.GetEntityTypes()
-                .Single(t => string.Equals(t.GetTableName(), tableGroup.Key, StringComparison.Ordinal));
+            // Artifacts is shared by two entity types since T11 (the listing and its search
+            // text): the frozen columns are the listing's, so that table is looked up by type.
+            var entity = tableGroup.Key == "Artifacts"
+                ? db.Model.FindEntityType(typeof(Dealoware.Domain.Artifacts.Artifact))!
+                : db.Model.GetEntityTypes()
+                    .Single(t => string.Equals(t.GetTableName(), tableGroup.Key, StringComparison.Ordinal));
             var store = StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema());
             foreach (var expected in tableGroup)
             {
@@ -733,7 +738,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(ListingStatusKindCategoryLocation.MigrationId, migrations[11]);
         Assert.Equal(ListingContentVersion.MigrationId, migrations[12]);
         Assert.Equal(EngineSettingsAndListingLimit.MigrationId, migrations[13]);
-        Assert.Equal(14, migrations.Count);
+        Assert.Equal(ListingSearchWordList.MigrationId, migrations[14]);
+        Assert.Equal(15, migrations.Count);
     }
 
     [Fact]

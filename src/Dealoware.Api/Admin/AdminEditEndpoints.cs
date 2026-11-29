@@ -416,6 +416,14 @@ public static partial class AdminEditEndpoints
                         db.SubjectEntities
                             .Where(e => e.Id == entity && e.Name == hadName && e.Description == hadDescription)
                             .ExecuteUpdateAsync(s => s.SetProperty(e => e.Name, e => e.Name), ct));
+
+                    // T11 (spec §9.3): the names and the descriptions texts, made again from
+                    // all of the listing's entities, in this transaction. Their row is attached
+                    // as the listing's own, unread, and only those two are set on it: the
+                    // properties text, whose properties are not loaded here, is never written.
+                    var searchText = ArtifactSearchText.ForListing(artifact.Id);
+                    db.Attach(searchText);
+                    searchText.SetNamesAndDescriptions(artifact.Entities);
                 }
 
                 // The new owner is still there as the write lands.
