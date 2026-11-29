@@ -26,6 +26,9 @@ public sealed record MakeResult
     public required Dictionary<string, long> RowsWritten { get; init; }
     public required List<CatalogItem> Catalog { get; init; }
     public required bool CatalogMatchesMigration { get; init; }
+
+    /// <summary>N19's words and filters, as the maker placed them.</summary>
+    public required List<FewUnderFilterWord> FewUnderFilter { get; init; }
 }
 
 /// <summary>
@@ -155,7 +158,8 @@ public static class DataMaker
             Steps = steps,
             RowsWritten = rows,
             Catalog = catalog,
-            CatalogMatchesMigration = matches
+            CatalogMatchesMigration = matches,
+            FewUnderFilter = planner.FewUnderFilter.ToList()
         };
         await files.WriteAsync(ProofFiles.Make, result);
         if (!matches)

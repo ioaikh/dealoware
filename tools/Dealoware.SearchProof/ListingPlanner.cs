@@ -3,6 +3,13 @@ using Dealoware.Domain.Artifacts;
 
 namespace Dealoware.SearchProof;
 
+/// <summary>
+/// N19's word (spec §13.5): held by <see cref="Share"/> of all listings, but under its filter,
+/// <see cref="Category"/>, <see cref="State"/> and <see cref="City"/>, by exactly
+/// <see cref="Shown"/> listings a search shows.
+/// </summary>
+public sealed record FewUnderFilterWord(string Word, double Share, string Category, string State, string City, int Shown);
+
 /// <summary>One property of a planned listing.</summary>
 public sealed record PlannedProperty(Guid Id, string Name, string Type, string Value);
 
@@ -68,17 +75,21 @@ public sealed class ListingPlanner
 {
     // Purposes of the independent draws of one listing.
     private const ulong PStatus = 1, PCategory = 2, PHasLocation = 3, PState = 4, PCity = 5, PZip = 6, PIntent = 7,
-        POwner = 8, PId = 9, PText = 10, PUpdated = 11, PCategoryState = 12, POwnerId = 13;
+        POwner = 8, PId = 9, PText = 10, PUpdated = 11, PFewUnderFilter = 12, POwnerId = 13;
 
     private readonly ulong _seed;
     private readonly ProofWords _words;
     private readonly double[] _zipf;
     private readonly HashSet<long> _callerIndexes;
     private readonly long _oldCount;
-    private readonly Dictionary<long, int> _categoryStateHolders;
+    private readonly Dictionary<long, int> _fewUnderFilterHolders;
+    private readonly List<FewUnderFilterWord> _fewUnderFilter;
     public long Listings { get; }
     public string CallerSub { get; }
     public long Owners { get; }
+
+    /// <summary>N19's words, each with its filter and the number of shown listings that hold it there.</summary>
+    public IReadOnlyList<FewUnderFilterWord> FewUnderFilter => _fewUnderFilter;
 
     public ListingPlanner(ulong seed, long listings, ProofWords words, string callerSub)
     {
@@ -101,7 +112,7 @@ public sealed class ListingPlanner
         _callerIndexes = CallerIndexes(listings).ToHashSet();
         _oldCount = OldCount(listings);
 
-        _categoryStateHolders = ChooseCategoryStateHolders();
+        (_fewUnderFilter, _fewUnderFilterHolders) = ChooseFewUnderFilter();
     }
 
     /// <summary>The 100 listings of the caller: spread over the two years, the newest listing among them.</summary>
@@ -173,8 +184,8 @@ public sealed class ListingPlanner
         return table[^1].Item;
     }
 
-    /// <summary>The attributes a listing's category-state choice needs, without its text.</summary>
-    private (ListingStatus Status, string Category, bool HasLocation, int StateIndex, bool IsCaller) Attributes(long index)
+    /// <summary>The attributes N19's choice needs, without the listing's text.</summary>
+    private (ListingStatus Status, string Category, bool HasLocation, int StateIndex, int City, bool IsCaller) Attributes(long index)
     {
         var isCaller = _callerIndexes.Contains(index);
         var status = isCaller ? ListingStatus.Active : Pick(ProofDataSpec.Statuses, Uniform(index, PStatus));
@@ -184,44 +195,62 @@ public sealed class ListingPlanner
         // The caller's listings hold every 10% word, so none lies under the state and category of N18.
         if (isCaller && hasLocation && category == ProofDataSpec.VoidCategory && ProofDataSpec.StateWeights[stateIndex].State == ProofDataSpec.VoidState)
             category = "goods";
-        return (status, category, hasLocation, stateIndex, isCaller);
+        var city = ProofGeography.CityOf(stateIndex, Uniform(index, PCity));
+        return (status, category, hasLocation, stateIndex, city, isCaller);
     }
 
     /// <summary>
-    /// For each category-state word, the listings that hold it: the <see cref="ProofDataSpec.CategoryStateShown"/>
-    /// Active ones of its category and state with the lowest draw, and as many as
-    /// <see cref="ProofDataSpec.CategoryStateHidden"/> that a search does not show. One pass over the
-    /// attributes only.
+    /// N19's filters and holders (<see cref="ProofDataSpec.FewUnderFilter"/>). For each word: its
+    /// city is the one of its state where the most listings of the category are shown (the
+    /// lowest-numbered on a tie); under that filter it is held by the shown listings with the
+    /// lowest draws, at most <see cref="ProofDataSpec.FewUnderFilterShown"/>, and by up to
+    /// <see cref="ProofDataSpec.FewUnderFilterHidden"/> that a search does not show. Two passes
+    /// over the attributes only.
     /// </summary>
-    private Dictionary<long, int> ChooseCategoryStateHolders()
+    private (List<FewUnderFilterWord> Words, Dictionary<long, int> Holders) ChooseFewUnderFilter()
     {
-        var combos = ProofDataSpec.CategoryStateCombos;
-        var shown = combos.Select(_ => new PriorityQueue<long, double>()).ToArray();
-        var hidden = combos.Select(_ => new PriorityQueue<long, double>()).ToArray();
+        var specs = ProofDataSpec.FewUnderFilter;
+        var shownByCity = specs.Select(_ => new Dictionary<int, int>()).ToArray();
         for (long i = 0; i < Listings; i++)
         {
             var a = Attributes(i);
-            if (!a.HasLocation)
+            if (!a.HasLocation || a.Category != ProofDataSpec.FewUnderFilterCategory || a.Status != ListingStatus.Active || a.IsCaller)
                 continue;
-            var state = ProofDataSpec.StateWeights[a.StateIndex].State;
-            for (var j = 0; j < combos.Count; j++)
+            for (var j = 0; j < specs.Count; j++)
             {
-                if (combos[j].Category != a.Category || combos[j].State != state)
+                if (ProofGeography.State(a.StateIndex) == specs[j].State)
+                    shownByCity[j][a.City] = shownByCity[j].GetValueOrDefault(a.City) + 1;
+            }
+        }
+
+        var cities = shownByCity.Select(c => c.Count == 0 ? -1 : c.OrderByDescending(p => p.Value).ThenBy(p => p.Key).First().Key).ToArray();
+        var shown = specs.Select(_ => new PriorityQueue<long, double>()).ToArray();
+        var hidden = specs.Select(_ => new PriorityQueue<long, double>()).ToArray();
+        for (long i = 0; i < Listings; i++)
+        {
+            var a = Attributes(i);
+            if (!a.HasLocation || a.Category != ProofDataSpec.FewUnderFilterCategory)
+                continue;
+            for (var j = 0; j < specs.Count; j++)
+            {
+                if (a.City != cities[j] || ProofGeography.State(a.StateIndex) != specs[j].State)
                     continue;
-                var draw = Uniform(i, PCategoryState, (ulong)j);
                 var isShown = a.Status == ListingStatus.Active && !a.IsCaller;
                 var queue = isShown ? shown[j] : hidden[j];
-                var most = isShown ? ProofDataSpec.CategoryStateShown : ProofDataSpec.CategoryStateHidden;
                 // A queue of the lowest draws: the priority is the negated draw, so the largest leaves first.
-                queue.Enqueue(i, -draw);
-                if (queue.Count > most)
+                queue.Enqueue(i, -Uniform(i, PFewUnderFilter, (ulong)j));
+                if (queue.Count > (isShown ? ProofDataSpec.FewUnderFilterShown : ProofDataSpec.FewUnderFilterHidden))
                     queue.Dequeue();
             }
         }
 
+        var words = new List<FewUnderFilterWord>();
         var holders = new Dictionary<long, int>();
-        for (var j = 0; j < combos.Count; j++)
+        for (var j = 0; j < specs.Count; j++)
         {
+            words.Add(new FewUnderFilterWord(
+                _words[ProofWords.FewUnderFilter][j], specs[j].Share, ProofDataSpec.FewUnderFilterCategory, specs[j].State,
+                cities[j] < 0 ? "" : ProofGeography.CityName(cities[j]), shown[j].Count));
             foreach (var queue in new[] { shown[j], hidden[j] })
             {
                 while (queue.TryDequeue(out var i, out _))
@@ -229,7 +258,7 @@ public sealed class ListingPlanner
             }
         }
 
-        return holders;
+        return (words, holders);
     }
 
     /// <summary>A small stream of draws for one listing's text and placements.</summary>
@@ -373,8 +402,15 @@ public sealed class ListingPlanner
             }
         }
 
-        if (_categoryStateHolders.TryGetValue(index, out var combo))
-            placed.Add(_words[ProofWords.CategoryState][combo]);
+        // N19's words: common everywhere but under their filter, where only the chosen listings hold them.
+        for (var j = 0; j < _fewUnderFilter.Count; j++)
+        {
+            var draw = stream.NextDouble();
+            var f = _fewUnderFilter[j];
+            var underFilter = a.Category == f.Category && state == f.State && city == f.City;
+            if (underFilter ? _fewUnderFilterHolders.TryGetValue(index, out var holder) && holder == j : draw < f.Share)
+                placed.Add(f.Word);
+        }
 
         foreach (var word in placed)
         {

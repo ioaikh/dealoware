@@ -81,7 +81,7 @@ public sealed class ProofSearches
         new("N16", "The ignored word the alone, searched as a start of a word", true, "newest"),
         new("N17", "A word held only by listings older than a year", true, "newest"),
         new("N18", "A 10% word with a state and a category under which it has no match", true, "newest"),
-        new("N19", "A word of one category and one state, with a filter that leaves it fewer than 51 matches", true, "newest"),
+        new("N19", "A common word (1% to 5% of listings) with a category, a state and a city under which it has 1 to 50 matches", true, "newest"),
         new("F1", "A 10% word, intent=sell", true, "newest"),
         new("F2", "A 10% word, category=goods", true, "newest"),
         new("F3", "A 10% word, category=property", true, "newest"),
@@ -104,13 +104,34 @@ public sealed class ProofSearches
     private readonly ProofWords _words;
     private readonly string _mostMatchedStart;
     private readonly IReadOnlyList<ProofCursor> _cursors;
+    private readonly IReadOnlyList<FewUnderFilterWord> _fewUnderFilter;
 
-    public ProofSearches(ProofWords words, string mostMatchedStart, IReadOnlyList<ProofCursor>? cursors = null)
+    public ProofSearches(ProofWords words, string mostMatchedStart, IReadOnlyList<FewUnderFilterWord> fewUnderFilter, IReadOnlyList<ProofCursor>? cursors = null)
     {
         _words = words;
         _mostMatchedStart = mostMatchedStart;
+        _fewUnderFilter = fewUnderFilter;
         _cursors = cursors ?? [];
     }
+
+    /// <summary>
+    /// Who uses each class's words, in one round: a search, or one of N11's two words of a class
+    /// (N11a, N11b). Each has its own place in the class's list, spread over it, so that no two
+    /// uses in one round share a word where the list holds enough words: a word read by one
+    /// search must not warm the cold call of another (spec §13.6, rules 2 and 3). Only the 10%
+    /// class, five words for twenty uses, must share: each of its words serves four uses a round.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Uses = new Dictionary<string, IReadOnlyList<string>>
+    {
+        [ProofWords.Share10] = ["N7", "N10", "N11a", "N11b", "N12", "N13", "N14", "N18", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "M1", "M2", "B6"],
+        [ProofWords.Share5] = ["N6", "N11a", "N11b", "B5"],
+        [ProofWords.Share2] = ["N5", "N11a", "N11b"],
+        [ProofWords.Share1] = ["N4", "N11a", "N11b", "N13", "B4"],
+        [ProofWords.Share04] = ["N3", "N11a", "N11b", "B2", "B3"],
+        [ProofWords.Share01] = ["N2", "B1"],
+        [ProofWords.Share0001] = ["N1"],
+        [ProofWords.OldOnly] = ["N17"]
+    };
 
     public static ProofSearch Find(string id) => All.Single(s => s.Id == id);
 
@@ -128,10 +149,16 @@ public sealed class ProofSearches
         return ids;
     }
 
-    private string Word(string group, int round, int step = 0)
+    /// <summary>The word of <paramref name="group"/> that <paramref name="use"/> takes on <paramref name="round"/>: its own place, moved on one word a round.</summary>
+    public string Word(string group, string use, int round)
     {
         var list = _words[group];
-        return list[(round + step) % list.Count];
+        var uses = Uses[group];
+        var k = uses.ToList().IndexOf(use);
+        if (k < 0)
+            throw new ArgumentOutOfRangeException(nameof(use), use, $"Not a use of {group}.");
+        var spacing = list.Count >= uses.Count ? list.Count / uses.Count : 1;
+        return list[(round + k * spacing) % list.Count];
     }
 
     /// <summary>The words that need a cursor before the run: the 10% words for N14, the 0.4% words for B3.</summary>
@@ -146,26 +173,26 @@ public sealed class ProofSearches
         var limit = DefaultLimit;
         var offset = 0;
         void Add(string name, string value) => p.Add(new(name, value));
-        string W10() => Word(ProofWords.Share10, round);
+        string W10() => Word(ProofWords.Share10, id, round);
 
         switch (id)
         {
-            case "N1": Add("q", Word(ProofWords.Share0001, round)); break;
-            case "N2": Add("q", Word(ProofWords.Share01, round)); break;
-            case "N3": Add("q", Word(ProofWords.Share04, round)); break;
-            case "N4": Add("q", Word(ProofWords.Share1, round)); break;
-            case "N5": Add("q", Word(ProofWords.Share2, round)); break;
-            case "N6": Add("q", Word(ProofWords.Share5, round)); break;
+            case "N1": Add("q", Word(ProofWords.Share0001, id, round)); break;
+            case "N2": Add("q", Word(ProofWords.Share01, id, round)); break;
+            case "N3": Add("q", Word(ProofWords.Share04, id, round)); break;
+            case "N4": Add("q", Word(ProofWords.Share1, id, round)); break;
+            case "N5": Add("q", Word(ProofWords.Share2, id, round)); break;
+            case "N6": Add("q", Word(ProofWords.Share5, id, round)); break;
             case "N7": Add("q", W10()); break;
             case "N8": Add("q", ProofWords.Share50Word); break;
             case "N9": Add("q", _mostMatchedStart); break;
             case "N10": Add("q", W10()); Add("limit", "100"); limit = 100; break;
             case "N11":
                 Add("q", string.Join(' ', new[] { ProofWords.Share10, ProofWords.Share5, ProofWords.Share2, ProofWords.Share1, ProofWords.Share04 }
-                    .SelectMany(g => new[] { Word(g, 2 * round), Word(g, 2 * round, 1) })));
+                    .SelectMany(g => new[] { Word(g, "N11a", round), Word(g, "N11b", round) })));
                 break;
             case "N12": Add("q", W10() + " " + ProofWords.Share50Word); break;
-            case "N13": Add("q", W10() + " " + Word(ProofWords.Share1, round)); break;
+            case "N13": Add("q", W10() + " " + Word(ProofWords.Share1, id, round)); break;
             case "N14":
             {
                 var c = CursorOf("N14", W10());
@@ -174,15 +201,14 @@ public sealed class ProofSearches
             }
             case "N15": Add("q", _words[ProofWords.InNoListing][0]); break;
             case "N16": Add("q", "the"); break;
-            case "N17": Add("q", Word(ProofWords.OldOnly, round)); break;
+            case "N17": Add("q", Word(ProofWords.OldOnly, id, round)); break;
             case "N18":
                 Add("q", W10()); Add("category", ProofDataSpec.VoidCategory); Add("state", ProofDataSpec.VoidState);
                 break;
             case "N19":
             {
-                var j = round % ProofDataSpec.CategoryStateCombos.Count;
-                Add("q", _words[ProofWords.CategoryState][j]);
-                Add("category", ProofDataSpec.CategoryStateCombos[j].Category); Add("state", ProofDataSpec.CategoryStateCombos[j].State);
+                var f = _fewUnderFilter[round % _fewUnderFilter.Count];
+                Add("q", f.Word); Add("category", f.Category); Add("state", f.State); Add("city", f.City);
                 break;
             }
             case "F1": Add("q", W10()); Add("intent", "sell"); break;
@@ -205,16 +231,16 @@ public sealed class ProofSearches
             case "M2":
                 Add("q", W10()); Add("category", "services"); Add("state", ProofDataSpec.EightPercentState); AddValueRange(Add); AddTimeWindow(Add);
                 break;
-            case "B1": Add("q", Word(ProofWords.Share01, round)); Add("sort", "best"); break;
-            case "B2": Add("q", Word(ProofWords.Share04, round)); Add("sort", "best"); break;
+            case "B1": Add("q", Word(ProofWords.Share01, id, round)); Add("sort", "best"); break;
+            case "B2": Add("q", Word(ProofWords.Share04, id, round)); Add("sort", "best"); break;
             case "B3":
             {
-                var c = CursorOf("B3", Word(ProofWords.Share04, round));
+                var c = CursorOf("B3", Word(ProofWords.Share04, id, round));
                 Add("q", c.Word); Add("sort", "best"); AddCursor(Add, c); offset = c.Offset;
                 break;
             }
-            case "B4": Add("q", Word(ProofWords.Share1, round)); Add("sort", "best"); break;
-            case "B5": Add("q", Word(ProofWords.Share5, round)); Add("sort", "best"); break;
+            case "B4": Add("q", Word(ProofWords.Share1, id, round)); Add("sort", "best"); break;
+            case "B5": Add("q", Word(ProofWords.Share5, id, round)); Add("sort", "best"); break;
             case "B6": Add("q", W10()); Add("sort", "best"); break;
             default: throw new ArgumentOutOfRangeException(nameof(id), id, "Not a timed search.");
         }

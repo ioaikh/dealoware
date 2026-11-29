@@ -39,8 +39,8 @@ public sealed record CountResult
     /// <summary>N18: Active matches of the 10% words under its state and category: must be 0.</summary>
     public required long Share10UnderVoid { get; init; }
 
-    /// <summary>N19: for each category-state word, the matches its filter leaves (fewer than 51), and its matches outside it (0).</summary>
-    public required List<CategoryStateCount> CategoryState { get; init; }
+    /// <summary>N19: for each word, its share of all listings, its spread over time, and the shown matches its filter leaves (1 to 50, as placed).</summary>
+    public required List<FewUnderFilterCount> FewUnderFilter { get; init; }
 
     /// <summary>The caller's listings, all Active, each holding every 10% word.</summary>
     public required long CallerListings { get; init; }
@@ -50,7 +50,8 @@ public sealed record CountResult
     public required Dictionary<string, long> Sizes { get; init; }
 }
 
-public sealed record CategoryStateCount(string Word, string Category, string State, long ShownUnderFilter, long Elsewhere);
+public sealed record FewUnderFilterCount(
+    string Word, string Category, string State, string City, double ShareOfAll, long OlderThanAYear, long Newer, int Placed, long ShownUnderFilter);
 
 /// <summary>
 /// <c>count</c> (T11-47): the counts in the database after filling. The rows of each table; that
@@ -72,8 +73,8 @@ public static class DataCounter
     {
         await using var connection = await database.OpenAsync(cancellationToken);
         async Task<long> Scalar(string sql, params (string, object)[] p) => await ProofDatabase.ScalarAsync<long>(connection, sql, cancellationToken, p);
-        async Task<Dictionary<string, long>> Grouped(string sql)
-            => (await ProofDatabase.RowsAsync(connection, sql, cancellationToken)).ToDictionary(r => Convert.ToString(r[0], System.Globalization.CultureInfo.InvariantCulture) ?? "(none)", r => Convert.ToInt64(r[1], System.Globalization.CultureInfo.InvariantCulture));
+        async Task<Dictionary<string, long>> Grouped(string sql, params (string, object)[] p)
+            => (await ProofDatabase.RowsAsync(connection, sql, cancellationToken, p)).ToDictionary(r => Convert.ToString(r[0], System.Globalization.CultureInfo.InvariantCulture) ?? "(none)", r => Convert.ToInt64(r[1], System.Globalization.CultureInfo.InvariantCulture));
 
         var rows = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var table in ProofDatabase.ListingTables)
@@ -159,20 +160,21 @@ public static class DataCounter
                 ("c", made.CallerSub), ("s", ProofDataSpec.VoidState), ("k", ProofDataSpec.VoidCategory), ("w", word));
         }
 
-        var categoryState = new List<CategoryStateCount>();
-        var csWords = words[ProofWords.CategoryState];
-        for (var j = 0; j < csWords.Count; j++)
+        var fewUnderFilter = new List<FewUnderFilterCount>();
+        foreach (var f in made.FewUnderFilter)
         {
-            var (category, state) = ProofDataSpec.CategoryStateCombos[j];
+            var held = await Grouped(
+                "SELECT CASE WHEN \"CreatedAt\" < @t THEN 'old' ELSE 'new' END, count(*) FROM \"Artifacts\" "
+                + "WHERE \"SearchWords\" @@ to_tsquery('english', @w || ':*') GROUP BY 1",
+                ("t", ProofDataSpec.YearAgo), ("w", f.Word));
             var shown = await Scalar(
                 $"SELECT count(*) FROM \"Artifacts\" WHERE {ListingSearchRules.ActiveCondition} AND \"OwnerParticipantId\" <> @c "
-                + "AND \"Category\" = @k AND \"LocationState\" = @s AND \"SearchWords\" @@ to_tsquery('english', @w || ':*')",
-                ("c", made.CallerSub), ("k", category), ("s", state), ("w", csWords[j]));
-            var elsewhere = await Scalar(
-                "SELECT count(*) FROM \"Artifacts\" WHERE NOT (\"Category\" = @k AND \"LocationState\" IS NOT DISTINCT FROM @s) "
-                + "AND \"SearchWords\" @@ to_tsquery('english', @w || ':*')",
-                ("k", category), ("s", state), ("w", csWords[j]));
-            categoryState.Add(new CategoryStateCount(csWords[j], category, state, shown, elsewhere));
+                + "AND \"Category\" = @k AND \"LocationState\" = @s AND lower(\"LocationCity\") = lower(@city) AND \"SearchWords\" @@ to_tsquery('english', @w || ':*')",
+                ("c", made.CallerSub), ("k", f.Category), ("s", f.State), ("city", f.City), ("w", f.Word));
+            var old = held.GetValueOrDefault("old");
+            var young = held.GetValueOrDefault("new");
+            fewUnderFilter.Add(new FewUnderFilterCount(f.Word, f.Category, f.State, f.City,
+                rows["Artifacts"] == 0 ? 0 : (double)(old + young) / rows["Artifacts"], old, young, f.Shown, shown));
         }
 
         var callerListings = await Scalar("SELECT count(*) FROM \"Artifacts\" WHERE \"OwnerParticipantId\" = @c", ("c", made.CallerSub));
@@ -206,7 +208,7 @@ public static class DataCounter
             TheAloneMatches = counts[("the-alone", "the")],
             OldOnlyWordsOnNewListings = oldOnNew,
             Share10UnderVoid = underVoid,
-            CategoryState = categoryState,
+            FewUnderFilter = fewUnderFilter,
             CallerListings = callerListings,
             CallerListingsActiveWithEvery10Word = callerWith10,
             Sizes = sizes

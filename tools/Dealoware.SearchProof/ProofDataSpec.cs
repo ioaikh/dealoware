@@ -116,19 +116,24 @@ public static class ProofDataSpec
     public static readonly IReadOnlyList<double> OldOnlyShares = [0.01, 0.03, 0.05];
 
     /// <summary>
-    /// The three words held only by listings of one category and one state (spec §13.3), and
-    /// the category and state of each. Each is held by <see cref="CategoryStateShown"/> Active
-    /// listings that a search shows, and by up to <see cref="CategoryStateHidden"/> listings it
-    /// does not show, so that its filter, its own category and state, leaves it fewer than 51
-    /// matches (N19).
+    /// N19 (spec §13.5, §13.6 rule 7): a common word with a filter under which it has fewer than
+    /// 51 matches, the hard case for newest first (§10.2) in which a filter leaves few. Each of
+    /// the three words is held by a share of all listings from 1% to 5%, spread over time, and
+    /// its filter is a category, a state and a city: <see cref="FewUnderFilterCategory"/>, the
+    /// word's state, and the city of that state where the most listings of that category are
+    /// shown. Under the filter the data maker places the word on exactly
+    /// <see cref="FewUnderFilterShown"/> listings a search shows (fewer when the city has fewer,
+    /// on a small data set), and on up to <see cref="FewUnderFilterHidden"/> that it does not
+    /// show; nowhere else under the filter. <c>count</c> checks the number.
     /// </summary>
-    public static readonly IReadOnlyList<(string Category, string State)> CategoryStateCombos =
+    public static readonly IReadOnlyList<(double Share, string State)> FewUnderFilter =
     [
-        ("goods", LargestState), ("services", EightPercentState), ("vehicles", "OH")
+        (0.01, LargestState), (0.03, EightPercentState), (0.05, "OH")
     ];
 
-    public const int CategoryStateShown = 40;
-    public const int CategoryStateHidden = 10;
+    public const string FewUnderFilterCategory = "goods";
+    public const int FewUnderFilterShown = 30;
+    public const int FewUnderFilterHidden = 5;
 
     /// <summary>
     /// The state and category under which no 10% word is placed, for N18 (spec §13.5): a 10%

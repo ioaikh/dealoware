@@ -25,7 +25,8 @@ public sealed class ProofWords
     public const string Share01 = "share-0.1";
     public const string Share0001 = "share-0.001";
     public const string OldOnly = "old-only";
-    public const string CategoryState = "category-state";
+    /// <summary>N19's words: common words, each with a filter under which it has few matches.</summary>
+    public const string FewUnderFilter = "few-under-filter";
     public const string InNoListing = "in-no-listing";
 
     /// <summary>The 50% word: the intent <c>sell</c> (spec §13.3).</summary>
@@ -35,7 +36,7 @@ public sealed class ProofWords
     public static readonly IReadOnlyList<(string Group, int Count)> Groups =
     [
         (Share10, 5), (Share5, 5), (Share2, 10), (Share1, 10), (Share04, 20), (Share01, 20), (Share0001, 200),
-        (OldOnly, 3), (CategoryState, 3), (InNoListing, 1)
+        (OldOnly, 3), (FewUnderFilter, 3), (InNoListing, 1)
     ];
 
     public IReadOnlyList<string> Background { get; }
@@ -54,7 +55,7 @@ public sealed class ProofWords
 
     public IReadOnlyList<string> this[string group] => ByGroup[group];
 
-    /// <summary>Every word placed on purpose: the class words, the old-only and the category-state words.</summary>
+    /// <summary>Every word placed on purpose: the class words, the old-only words and N19's words.</summary>
     public IEnumerable<string> PlacedWords => Groups.Where(g => g.Group != InNoListing).SelectMany(g => ByGroup[g.Group]);
 
     /// <summary>The lists beside the program, or in <paramref name="directory"/>.</summary>
