@@ -1,3 +1,4 @@
+using System.Data;
 using Dealoware.Domain.Artifacts;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,39 +21,97 @@ public class ArtifactRepository : IArtifactRepository
         _search = search ?? new ListingSearchStore(context);
     }
 
+    /// <summary>
+    /// The listings with their content: the listing rows by one statement, then each
+    /// collection by its own (a split query), five statements for any number of listings.
+    /// One joined statement would send a row for every combination of a property, a value
+    /// and a time period: for a listing at the validator's limits, 2,500 x 20 x 50 rows,
+    /// which takes about a minute and more than a gigabyte on PostgreSQL with short text,
+    /// and does not finish with long text.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The order is the joined statement's, by key: entities by id, each entity's properties
+    /// by id, values by id. Its time periods had no order; they now come by id too.
+    /// </para>
+    /// <para>
+    /// The statements are separate reads. Without a transaction around them, an edit that
+    /// commits between two of them is seen by the later ones and not by the earlier ones:
+    /// the listing row (its version, status and other columns) from before the edit, and
+    /// some or all of its entities, properties, values and time periods from after it.
+    /// An entity read before the edit then has none of its properties, as the edit gave
+    /// every content row a new key. Every write of a listing's content moves its version
+    /// in the same commit, and every write checks the version that the listing row was
+    /// read with, so no write is made from such a read: it answers 409 with nothing
+    /// written. What the owner's read (<see cref="GetByIdForOwnerAsync"/>) and the owner's
+    /// list (<see cref="GetByOwnerAsync"/>) answer is one snapshot on PostgreSQL, for the
+    /// reason given at the read; on SQLite, and in today's search on both, a read in that
+    /// race can show such a mixture once, under the version from before, which the next
+    /// read corrects. The start of a negotiation asks only whether the listing is there
+    /// (<see cref="ExistsAsync"/>).
+    /// </para>
+    /// </remarks>
+    private IQueryable<Artifact> WithContent()
+        => _context.Artifacts
+            .Include(a => a.Entities.OrderBy(e => e.Id))
+                .ThenInclude(e => e.Properties.OrderBy(p => p.Id))
+            .Include(a => a.Values.OrderBy(v => v.Id))
+            .Include(a => a.TimePeriods.OrderBy(t => t.Id))
+            .AsSplitQuery();
+
     public async Task<Artifact?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        return await _context.Artifacts
-            .Include(a => a.Entities)
-                .ThenInclude(e => e.Properties)
-            .Include(a => a.Values)
-            .Include(a => a.TimePeriods)
+        return await WithContent()
             .FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
     }
 
+    public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts.AnyAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
+
+    /// <remarks>
+    /// The owner's edit relies on one snapshot: when the content it is sent is the content
+    /// read, it writes nothing and answers 200 with the version read, so a read that took
+    /// the version from before another edit and the content from after it would answer
+    /// that the listing holds the content sent, under a version it no longer has. On
+    /// PostgreSQL the read runs in a repeatable read transaction of its own, whose
+    /// statements all see the database as at the first; only reads, so it cannot fail
+    /// for a conflict with a write. It is the same read for the owner's GET, pause,
+    /// resume and removal.
+    /// </remarks>
     public async Task<Artifact?> GetByIdForOwnerAsync(Guid id, string ownerParticipantId, CancellationToken cancellationToken = default)
     {
-        return await _context.Artifacts
-            .Include(a => a.Entities)
-                .ThenInclude(e => e.Properties)
-            .Include(a => a.Values)
-            .Include(a => a.TimePeriods)
-            .FirstOrDefaultAsync(
+        return await InOneSnapshotOnPostgresAsync(
+            ct => WithContent().FirstOrDefaultAsync(
                 a => a.Id == id && a.DeletedAt == null && a.OwnerParticipantId == ownerParticipantId,
-                cancellationToken);
+                ct),
+            cancellationToken);
     }
 
+    /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByIdForOwnerAsync"/>.</remarks>
     public async Task<IReadOnlyList<Artifact>> GetByOwnerAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
     {
-        var artifacts = await _context.Artifacts
-            .Include(a => a.Entities)
-                .ThenInclude(e => e.Properties)
-            .Include(a => a.Values)
-            .Include(a => a.TimePeriods)
-            .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null)
-            .ToListAsync(cancellationToken);
-        
+        var artifacts = await InOneSnapshotOnPostgresAsync(
+            ct => WithContent()
+                .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null)
+                .ToListAsync(ct),
+            cancellationToken);
+
         return artifacts.OrderByDescending(a => a.CreatedAt).ToList();
+    }
+
+    /// <summary>
+    /// Runs the read in a repeatable read transaction on PostgreSQL, unless one is already
+    /// open; elsewhere it runs as it is.
+    /// </summary>
+    private async Task<T> InOneSnapshotOnPostgresAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken cancellationToken)
+    {
+        if (!_context.Database.IsNpgsql() || _context.Database.CurrentTransaction is not null)
+            return await read(cancellationToken);
+
+        await using var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
+        var result = await read(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return result;
     }
 
     public async Task AddAsync(Artifact artifact, CancellationToken cancellationToken = default)

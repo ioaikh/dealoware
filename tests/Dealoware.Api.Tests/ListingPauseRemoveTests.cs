@@ -893,6 +893,9 @@ public class ListingPauseRemoveTests
     {
         private int _negotiationStatements;
 
+        /// <summary>The transaction of the last write: the removal's, and not a transaction that only reads.</summary>
+        private DbTransaction? _writer;
+
         public FaultPoint Point { get; } = point;
 
         public int Fired { get; private set; }
@@ -965,6 +968,8 @@ public class ListingPauseRemoveTests
 
             private async Task BeforeAsync(DbCommand command)
             {
+                if (command.Transaction is not null && !command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+                    fault._writer = command.Transaction;
                 if (fault.Fired == 0 && fault.Matches(command.CommandText))
                     await fault.ThrowAsync(command.Connection!, command.Transaction);
             }
@@ -975,7 +980,8 @@ public class ListingPauseRemoveTests
             public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
                 DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
             {
-                if (fault.Fired == 0 && fault.Point == FaultPoint.AtTheCommit)
+                // The owner's read runs in a transaction of its own on PostgreSQL; its commit is not the removal's.
+                if (fault.Fired == 0 && fault.Point == FaultPoint.AtTheCommit && ReferenceEquals(transaction, fault._writer))
                     await fault.ThrowAsync(transaction.Connection!, transaction);
                 return result;
             }
