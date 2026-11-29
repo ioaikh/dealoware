@@ -221,12 +221,15 @@ public static class ArtifactEndpoints
         var change = artifact.CompareContent(content);
         if (change != ListingChange.None)
         {
-            var now = DateTimeOffset.UtcNow;
             var stored = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
                     if (await artifactRepository.ClaimForOwnerEditAsync(id, sub, expected, ct) != 1)
                         return false;
+
+                    // The edit's time, taken once the claim holds the row: the claim may have
+                    // waited on another write, and the time stamped should be close to the commit.
+                    var now = DateTimeOffset.UtcNow;
 
                     // R6: the listing first, then the offers. The cancel runs after the claim,
                     // so it sees every offer whose write held the listing before.

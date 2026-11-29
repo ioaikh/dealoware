@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
@@ -505,11 +506,28 @@ public class ListingEditTests
         await OkAsync(AcceptAsync(third.Client, accepted));
         var openFromThird = await CreatedIdAsync(PlaceAsync(third.Client, second, 160m));
 
+        // Negotiation 3: an Open offer that is soft-deleted (as an admin delete marks it). No
+        // write touches a deleted row, so the cancel leaves it exactly as it is.
+        var fourth = await RegisterAsync(_factory, "fourth");
+        var deletedNegotiation = await StartIdAsync(owner.Client, id, fourth.Sub);
+        var deletedOpen = await CreatedIdAsync(PlaceAsync(fourth.Client, deletedNegotiation, 170m));
+        Assert.Equal(1, await ReadAsync(_factory, db => db.Offers.Where(o => o.Id == deletedOpen)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow))));
+
+        // The owner's other listing, with an Open offer: the cancel is for the edited listing only.
+        var otherListing = await CreateIdAsync(owner.Client, Full);
+        var otherNegotiation = await StartIdAsync(owner.Client, otherListing, buyer.Sub);
+        var otherOpen = await CreatedIdAsync(PlaceAsync(buyer.Client, otherNegotiation, 99m));
+        var otherBefore = RowOf(await OfferAsync(_factory, otherOpen));
+        var otherListingBefore = await SnapshotAsync(otherListing);
+
         var open = new[] { openFromBuyer, openFromOwner, openFromThird };
-        var untouched = new[] { superseded, declined, accepted, cancelledEarlier };
+        var untouched = new[] { superseded, declined, accepted, cancelledEarlier, deletedOpen };
         var before = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
-        Assert.Equal(7, before.Count);
+        Assert.Equal(8, before.Count);
         Assert.All(open, o => Assert.Equal(OfferStatus.Open, before[o].Status));
+        Assert.Equal(OfferStatus.Open, before[deletedOpen].Status);
+        Assert.Equal(OfferStatus.Open, otherBefore.Status);
         var negotiationsBefore = await NegotiationRowsAsync(id);
         var editedFrom = DateTimeOffset.UtcNow.AddSeconds(-1);
 
@@ -519,6 +537,10 @@ public class ListingEditTests
         var listing = await ListingAsync(_factory, id);
         Assert.Equal(1u, listing.ContentVersion);
         Assert.Equal(1u, listing.Version);
+
+        // The other listing and its open offer are exactly as they were.
+        Assert.Equal(otherBefore, RowOf(await OfferAsync(_factory, otherOpen)));
+        Assert.Equal(otherListingBefore, await SnapshotAsync(otherListing));
 
         var after = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
         Assert.Equal(before.Keys.Order(), after.Keys.Order());
@@ -837,6 +859,36 @@ public class ListingEditTests
         await AssertErrorAsync(stale, HttpStatusCode.Conflict, EngineWriteConflictMiddleware.Message);
         var later = await CreatedIdAsync(CounterAsync(owner.Client, offer, 310m));
         Assert.Equal(0u, (await OfferAsync(_factory, later)).ArtifactVersion);
+    }
+
+    // ---- The content replace needs the edit's transaction ---------------------------------------
+
+    // The replace deletes the old content rows at once and leaves the new ones to the next save,
+    // so it runs only inside a transaction, the edit's. Outside one it refuses before it deletes.
+    [Fact]
+    public async Task TheContentReplace_OutsideATransaction_IsRefused_AndDeletesNothing()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var id = await CreateIdAsync(owner.Client, Full);
+        var rows = await ContentRowIdsAsync(_factory, id);
+
+        await ReadAsync(_factory, async db =>
+        {
+            var listings = new ArtifactRepository(db);
+            var listing = await listings.GetByIdForOwnerAsync(id, owner.Sub);
+            Assert.NotNull(listing);
+            Assert.Null(db.Database.CurrentTransaction);
+            var content = new ListingContent([SubjectEntity.Create("Another item", "d")], "sell");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => listings.ReplaceContentAsync(listing, content, DateTimeOffset.UtcNow));
+            return 0;
+        });
+
+        Assert.Equal(rows, await ContentRowIdsAsync(_factory, id));
+        var row = await ListingAsync(_factory, id);
+        Assert.Equal(0u, row.Version);
+        Assert.Equal(0u, row.ContentVersion);
     }
 
     // ---- harness ---------------------------------------------------------------------------------

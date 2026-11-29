@@ -228,7 +228,7 @@ public class DatabaseCheckPostgresTests
             var ta = a.Tables.Single(t => t.Table == child);
             var tb = b.Tables.Single(t => t.Table == child);
             // Marked as tables that lose rows, and the live count is not above the copy's: the
-            // edited listing's rows are counted on neither side of the live database.
+            // edited listing's rows are not counted on the live database.
             Assert.True(ta.HardDeletes);
             Assert.True(tb.HardDeletes);
             Assert.Equal(2, ta.Rows);

@@ -75,7 +75,9 @@ public interface IArtifactRepository
     /// loaded with the listing are let go of, the listing takes the new content
     /// (<see cref="Artifact.ReplaceContent"/>), and the new rows are written by
     /// the next save. Returns what changed; for <see cref="ListingChange.None"/>
-    /// nothing is touched.
+    /// nothing is touched. Outside a transaction it throws
+    /// <see cref="InvalidOperationException"/> before it deletes anything: the
+    /// deletes and the save must be stored together or not at all.
     /// </summary>
     Task<ListingChange> ReplaceContentAsync(
         Artifact artifact,

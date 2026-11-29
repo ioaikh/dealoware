@@ -254,6 +254,7 @@ public class ListingRaceEditTests
         Assert.Equal(HttpStatusCode.Conflict, counter.StatusCode);
         Assert.Equal(offersBefore, (await OffersOfListingAsync(_factory, deal.Listing)).Count);
         await AssertCancelledAsync(deal.Offer, recorded: 0u);
+        await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
     [PostgresOnlyFact]
@@ -358,6 +359,7 @@ public class ListingRaceEditTests
         await AssertEngineWriteConflictAsync(accept);
         await AssertCancelledAsync(deal.Offer, recorded: 0u);
         Assert.Equal(0, await AcceptGrantCountAsync(_factory, deal.Offer));
+        await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
     // The accept holds the offer row, written and not committed. The edit claims the listing and

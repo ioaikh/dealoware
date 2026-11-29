@@ -125,6 +125,11 @@ public class ArtifactRepository : IArtifactRepository
         if (change == ListingChange.None)
             return change;
 
+        // The deletes run at once and the new rows wait for the save: without a transaction
+        // around both, a failed save would leave the listing with no content rows.
+        if (_context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("The content of a listing is replaced only inside the edit's transaction.");
+
         var id = artifact.Id;
         await _context.SubjectEntities
             .Where(e => EF.Property<Guid?>(e, ListingKey) == id)
