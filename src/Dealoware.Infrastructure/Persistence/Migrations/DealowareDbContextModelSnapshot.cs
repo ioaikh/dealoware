@@ -594,6 +594,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<uint?>("SearchTextVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("StoredStatus")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -617,6 +620,37 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerParticipantId");
+
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "IX_Artifacts_Search_Newest")
+                        .IsDescending()
+                        .HasFilter("\"DeletedAt\" IS NULL AND \"Status\" = 0");
+
+                    b.HasIndex(new[] { "LocationZip", "CreatedAt", "Id" }, "IX_Artifacts_Search_Zip")
+                        .IsDescending(false, true, true)
+                        .HasFilter("\"DeletedAt\" IS NULL AND \"Status\" = 0");
+
+                    b.HasIndex(new[] { "LocationState", "Category", "CreatedAt", "Id" }, "IX_Artifacts_Search_State_Category")
+                        .IsDescending(false, false, true, true)
+                        .HasFilter("\"DeletedAt\" IS NULL AND \"Status\" = 0");
+
+                    b.ToTable("Artifacts", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ArtifactSearchText", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SearchDescriptions")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SearchNames")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SearchProperties")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
 
                     b.ToTable("Artifacts", (string)null);
                 });
@@ -1148,6 +1182,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ArtifactSearchText", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Artifacts.Artifact", null)
+                        .WithOne("SearchText")
+                        .HasForeignKey("Dealoware.Domain.Artifacts.ArtifactSearchText", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Artifacts.ArtifactValue", b =>
                 {
                     b.HasOne("Dealoware.Domain.Artifacts.Artifact", null)
@@ -1192,6 +1235,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Dealoware.Domain.Artifacts.Artifact", b =>
                 {
                     b.Navigation("Entities");
+
+                    b.Navigation("SearchText")
+                        .IsRequired();
 
                     b.Navigation("TimePeriods");
 

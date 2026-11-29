@@ -150,6 +150,7 @@ public class DealowareDbContext : DbContext
         base.OnModelCreating(modelBuilder);
         
         modelBuilder.ApplyConfiguration(new ArtifactEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ArtifactSearchTextConfiguration());
         modelBuilder.ApplyConfiguration(new SubjectEntityConfiguration());
         modelBuilder.ApplyConfiguration(new EntityPropertyConfiguration());
         modelBuilder.ApplyConfiguration(new ArtifactValueConfiguration());

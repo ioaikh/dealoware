@@ -57,6 +57,22 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
                     c => c.ToList()));
 
         builder.HasIndex(e => e.OwnerParticipantId);
+
+        // T11 (spec §9.6): indexes 2, 3 and 4, the ones declared in the model, so both
+        // databases get them. Each holds only Active listings that are not removed, with
+        // the condition taken from the one class (spec §9.7). Indexes 1, 5, 6 and 7 are
+        // raw SQL on PostgreSQL only (ListingSearchRules.PostgresStatements).
+        builder.HasIndex(e => new { e.CreatedAt, e.Id }, ListingSearchRules.NewestIndex)
+            .IsDescending(true, true)
+            .HasFilter(ListingSearchRules.ActiveCondition);
+
+        builder.HasIndex(e => new { e.LocationState, e.Category, e.CreatedAt, e.Id }, ListingSearchRules.StateCategoryIndex)
+            .IsDescending(false, false, true, true)
+            .HasFilter(ListingSearchRules.ActiveCondition);
+
+        builder.HasIndex(e => new { e.LocationZip, e.CreatedAt, e.Id }, ListingSearchRules.ZipIndex)
+            .IsDescending(false, true, true)
+            .HasFilter(ListingSearchRules.ActiveCondition);
         
         builder.Property(e => e.DeletedAt);
         
@@ -101,6 +117,34 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
             .HasDefaultValue(0u);
 
         builder.Ignore(e => e.CanBeEdited);
+
+        // T11 (spec §9.3, §12.1): the mark, the type of Version, nullable with no
+        // default, so an insert of the previous release, which does not name it, is
+        // stale. Not a concurrency token.
+        builder.Property(e => e.SearchTextVersion)
+            .HasColumnName(ListingSearchRules.MarkColumn);
+
+        // T11 (spec §9.1): the three texts on the listing's own row, as a second entity
+        // type of the same table (table splitting). Required, so EF Core keeps no hidden
+        // row of nulls; not owned and not included by default, so a read of a listing
+        // never selects them (spec §9.5).
+        builder.HasOne(e => e.SearchText)
+            .WithOne()
+            .HasForeignKey<ArtifactSearchText>(s => s.Id);
+        builder.Navigation(e => e.SearchText).IsRequired();
+    }
+}
+
+/// <summary>T11 (spec §9.1): the three text columns of the listing row. Each is text with no length limit, nullable, no default.</summary>
+public class ArtifactSearchTextConfiguration : IEntityTypeConfiguration<ArtifactSearchText>
+{
+    public void Configure(EntityTypeBuilder<ArtifactSearchText> builder)
+    {
+        builder.ToTable(ListingSearchRules.Table);
+        builder.HasKey(e => e.Id);
+        builder.Property(e => e.SearchNames).HasColumnName(ListingSearchRules.NamesColumn);
+        builder.Property(e => e.SearchDescriptions).HasColumnName(ListingSearchRules.DescriptionsColumn);
+        builder.Property(e => e.SearchProperties).HasColumnName(ListingSearchRules.PropertiesColumn);
     }
 }
 

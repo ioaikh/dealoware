@@ -116,6 +116,8 @@ public class ArtifactRepository : IArtifactRepository
     /// let go of, so that the save neither writes them nor sets their key to
     /// null. The new rows are tracked as new: their keys are made in code, and
     /// a row found only through the listing would be taken for one that exists.
+    /// The three searchable texts and the mark are written with the content, and
+    /// the old texts are not read (T11 spec §9.3).
     /// </remarks>
     public async Task<ListingChange> ReplaceContentAsync(
         Artifact artifact,
@@ -157,6 +159,12 @@ public class ArtifactRepository : IArtifactRepository
             Forget(value);
         foreach (var period in artifact.TimePeriods)
             Forget(period);
+
+        // T11 (spec §9.3): the three searchable texts go with the content, in this
+        // transaction. The listing was read without them, so their row is attached as the
+        // listing's own, unread; the edit sets all three on it and the save updates them.
+        if (artifact.SearchText is null)
+            _context.Attach(ArtifactSearchText.ForListing(id));
 
         artifact.ReplaceContent(content, now);
 
