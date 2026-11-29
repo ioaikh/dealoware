@@ -93,7 +93,9 @@ public sealed class ProofWords
         if (placed.Distinct(StringComparer.Ordinal).Count() != placed.Count || placed.Intersect(background, StringComparer.Ordinal).Any())
             throw new InvalidDataException("A class word is listed twice, or is also an ordinary word.");
 
-        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(backgroundText + "\n" + classesText))).ToLowerInvariant();
+        // Line ends as committed (LF), whatever a checkout made of them, so the fingerprint is the same on every machine.
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            (backgroundText + "\n" + classesText).Replace("\r\n", "\n", StringComparison.Ordinal)))).ToLowerInvariant();
         return new ProofWords(
             background,
             byGroup.ToDictionary(p => p.Key, p => (IReadOnlyList<string>)p.Value, StringComparer.Ordinal),
