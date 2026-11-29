@@ -31,17 +31,34 @@ public class ListingSearchSlowFactory : IsolatedWebApplicationFactory
 
     public ListingSearchTransactionCounter Transactions { get; } = new();
 
+    public StatementHook Hook { get; } = new();
+
     /// <summary>The time limit of the next search; read when each search starts.</summary>
     public TimeSpan TimeLimit { get; set; } = ListingSearchTimeLimit.Default.Value;
 
     protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_slow";
 
-    protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Slow, Transactions];
+    protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Slow, Transactions, Hook];
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services => services.AddTransient(_ => new ListingSearchTimeLimit(TimeLimit)));
+    }
+}
+
+/// <summary>
+/// The slow search host with the search warm-up left on, as in production: the test run's own
+/// setting is cleared for this host (T11 spec §10.2).
+/// </summary>
+public sealed class ListingSearchWarmUpOnFactory : ListingSearchSlowFactory
+{
+    protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_warmup";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseSetting(Dealoware.Api.Search.ListingSearchWarmUpService.DisabledSetting, string.Empty);
+        base.ConfigureWebHost(builder);
     }
 }
 
@@ -61,6 +78,41 @@ public sealed class ListingSearchLogCaptureFactory : ListingSearchSlowFactory
         builder.ConfigureLogging(logging => logging
             .AddProvider(Capture)
             .AddFilter<FormatterCapture>(category: null, level: Microsoft.Extensions.Logging.LogLevel.Trace));
+    }
+}
+
+/// <summary>
+/// Runs <see cref="Action"/> once, just before the first statement read by a reader whose text
+/// <see cref="When"/> accepts: another write landing between two statements of a search.
+/// </summary>
+public sealed class StatementHook : DbCommandInterceptor
+{
+    public Func<string, bool>? When { get; set; }
+
+    public Func<Task>? Action { get; set; }
+
+    /// <summary>How many times the action ran.</summary>
+    public int Ran { get; private set; }
+
+    public void Reset()
+    {
+        When = null;
+        Action = null;
+        Ran = 0;
+    }
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        var when = When;
+        if (when is not null && when(command.CommandText))
+        {
+            When = null;
+            Ran++;
+            await Action!();
+        }
+
+        return result;
     }
 }
 

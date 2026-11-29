@@ -1,5 +1,6 @@
 using Dealoware.Application.Paging;
 using Dealoware.Domain.Artifacts;
+using Microsoft.Extensions.Logging;
 
 namespace Dealoware.Application.Search;
 
@@ -139,13 +140,18 @@ public sealed class ListingSearch
         [BestLetter] = [long.MaxValue, (ulong)DateTimeOffset.MaxValue.UtcTicks]
     });
 
+    /// <summary>The category of the time-limit line (spec §10.3).</summary>
+    public const string LogCategory = "Dealoware.Api.Search";
+
     private readonly IArtifactRepository _listings;
     private readonly TimeSpan _timeLimit;
+    private readonly ILogger _log;
 
-    public ListingSearch(IArtifactRepository listings, ListingSearchTimeLimit timeLimit)
+    public ListingSearch(IArtifactRepository listings, ListingSearchTimeLimit timeLimit, ILoggerFactory loggerFactory)
     {
         _listings = listings;
         _timeLimit = timeLimit.Value;
+        _log = loggerFactory.CreateLogger(LogCategory);
     }
 
     /// <summary>
@@ -298,13 +304,18 @@ public sealed class ListingSearch
             ? Cursor.Encode(BestLetter, [(ulong)last.Rank, (ulong)last.CreatedAt.UtcTicks], last.Id)
             : Cursor.Encode(NewestLetter, [(ulong)last.CreatedAt.UtcTicks], last.Id);
 
+    /// <summary>The 422 outcome, and its one line at Warning (spec §10.3), written here for every caller of the search.</summary>
     private ListingSearchResult TimeLimitReached(ListingSearchQuery query)
-        => ListingSearchResult.TimeLimit(new ListingSearchTimeLimitLine(
+    {
+        var line = new ListingSearchTimeLimitLine(
             query.Order == ListingSearchOrder.Best ? "best" : "newest",
             query.Words.Count,
             query.FilterNames(),
             query.After is null ? "first" : "later",
-            (long)_timeLimit.TotalMilliseconds));
+            (long)_timeLimit.TotalMilliseconds);
+        _log.LogWarning(TimeLimitLogTemplate, line.Sort, line.Words, line.Filters, line.Page, line.LimitMs);
+        return ListingSearchResult.TimeLimit(line);
+    }
 
     private static DateTimeOffset Time(ulong ticks) => new((long)ticks, TimeSpan.Zero);
 

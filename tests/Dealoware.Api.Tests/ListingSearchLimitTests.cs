@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
+using Dealoware.Api.Search;
 using Dealoware.Application.Search;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingSearchCalls;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -33,6 +36,7 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
     public void Dispose()
     {
         _factory.Slow.Reset();
+        _factory.Hook.Reset();
         _factory.TimeLimit = ListingSearchTimeLimit.Default.Value;
     }
 
@@ -168,6 +172,51 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
             },
             lines);
         Assert.Empty(ErrorLines(LinesSince(logged)));
+    }
+
+    // ---- The warm-up at start ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_33_TheApiHost_WarmsUpTheSearchAtStart_WhenItsSettingIsAbsent_InBothOrders_AndWritesNoLine()
+    {
+        await using var host = new ListingSearchWarmUpOnFactory();
+        using var client = host.CreateClient();
+
+        var finds = 0;
+        var loads = 0;
+        for (var attempt = 0; attempt < 200 && (finds < 2 || loads < 1); attempt++)
+        {
+            if (attempt > 0)
+                await Task.Delay(50);
+            var statements = host.CommandCounter.Statements;
+            finds = statements.Count(SlowSearchStatements.IsFind);
+            loads = statements.Count(SlowSearchStatements.IsLoad);
+        }
+
+        Assert.Equal(2, finds);
+        Assert.Equal(1, loads);
+        var statementsSent = host.CommandCounter.Statements;
+        Assert.Contains(statementsSent, s => SlowSearchStatements.IsFind(s) && s.Contains("\"Rank\"", StringComparison.Ordinal));
+        Assert.Contains(statementsSent, s => SlowSearchStatements.IsFind(s) && !s.Contains("\"Rank\"", StringComparison.Ordinal));
+        Assert.DoesNotContain(host.LogCollector.Lines, l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task T11_33_TheTestRunTurnsTheWarmUpOff_AndAWarmUpFault_IsOneLineAtWarningWithItsTypeOnly()
+    {
+        Assert.True(SearchTextRefillService.IsDisabled(Environment.GetEnvironmentVariable(ListingSearchWarmUpService.DisabledSetting)));
+        var warmUp = _factory.Services.GetServices<IHostedService>().OfType<ListingSearchWarmUpService>().Single();
+        var logged = _factory.LogCollector.Lines.Count;
+
+        Assert.True(await warmUp.RunOnceAsync(CancellationToken.None));
+        Assert.DoesNotContain(LinesSince(logged), l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+
+        _factory.Hook.When = SlowSearchStatements.IsFind;
+        _factory.Hook.Action = () => throw new InvalidOperationException("a message the warm-up must not write");
+        Assert.False(await warmUp.RunOnceAsync(CancellationToken.None));
+
+        var line = Assert.Single(LinesSince(logged), l => l.StartsWith(typeof(ListingSearchWarmUpService).FullName!, StringComparison.Ordinal));
+        Assert.Equal($"{typeof(ListingSearchWarmUpService).FullName}|Warning|Search warm-up failed: InvalidOperationException||", line);
     }
 
     // ---- T11-50 -------------------------------------------------------------------------------

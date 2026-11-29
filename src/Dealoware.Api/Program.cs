@@ -87,6 +87,9 @@ catch (InvalidOperationException ex)
 // T11 (spec §9.4): the search-text refill pass, once at start and then every 5 minutes.
 builder.Services.AddHostedService<Dealoware.Api.Search.SearchTextRefillService>();
 
+// T11 (spec §10.2): the search's first-call work, done once at start.
+builder.Services.AddHostedService<Dealoware.Api.Search.ListingSearchWarmUpService>();
+
 // T11 (spec §3.1, §10.2): the one search function, with its time limit (tests replace it).
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);
 builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
