@@ -1,4 +1,3 @@
-using System.Globalization;
 using Dealoware.Application.Paging;
 using Dealoware.Domain.Artifacts;
 
