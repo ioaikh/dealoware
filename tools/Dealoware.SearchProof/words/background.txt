@@ -1,9 +1,12 @@
 # T11 speed proof (spec 13.3): the 20,000 ordinary words of all other text, most common first. One word a line, lower case.
-# Source: the whole-word entries of the BERT uncased vocabulary (google-research/bert,
-# Apache License 2.0), in its order, with a block list removed; the class words only where
-# the cased vocabulary writes them in small letters, so that none is a name. Made once with
-# PostgreSQL 16's English rules, so that no other word of the data has a stem that starts
-# with a class word's stem. Do not edit: the seed and these lists together fix the data.
+# Source: vocab.txt of BERT-Base, Uncased (https://huggingface.co/google-bert/bert-base-uncased),
+# copyright The Google AI Language Team Authors, Apache License 2.0
+# (https://www.apache.org/licenses/LICENSE-2.0): its whole-word entries, in its order, with a
+# block list of slurs, crude words and politicians' names removed. Class words only where the
+# cased vocabulary (https://huggingface.co/google-bert/bert-base-cased, same holder and licence)
+# writes them in small letters, so that none is a name. Made once with PostgreSQL 16's English
+# rules, so that no other word of the data has a stem that starts with a class word's stem.
+# Do not edit: the seed and these lists together fix the data.
 the
 of
 and
@@ -98,6 +101,7 @@ three
 year
 while
 will
+later
 city
 under
 around
@@ -208,8 +212,8 @@ side
 held
 own
 early
-county
 ll
+league
 use
 west
 face
@@ -244,7 +248,6 @@ east
 show
 member
 college
-father
 public
 come
 men
@@ -310,7 +313,6 @@ wasn
 although
 due
 major
-village
 third
 knew
 asked
@@ -331,12 +333,14 @@ members
 power
 football
 law
+voice
 play
 near
 park
 history
 having
 saw
+mother
 army
 point
 front
@@ -351,6 +355,7 @@ young
 put
 published
 country
+division
 across
 told
 often
@@ -406,7 +411,6 @@ class
 story
 always
 become
-sure
 research
 almost
 director
@@ -819,6 +823,7 @@ richard
 bridge
 fourth
 officer
+stone
 hear
 means
 medical
@@ -855,6 +860,7 @@ sports
 replaced
 paris
 systems
+saint
 leader
 theatre
 whose
@@ -892,7 +898,6 @@ allowed
 master
 earlier
 phone
-matter
 smith
 winning
 try
@@ -919,7 +924,6 @@ everyone
 republic
 provide
 collection
-library
 student
 primary
 owned
@@ -931,6 +935,7 @@ attention
 anyone
 africa
 stated
+length
 ended
 fingers
 command
@@ -1026,6 +1031,7 @@ airport
 property
 ready
 immediately
+lady
 month
 listed
 contract
@@ -1038,6 +1044,7 @@ meant
 runs
 practice
 championships
+singer
 glass
 commission
 required
@@ -1087,6 +1094,7 @@ computer
 figure
 relationship
 issue
+significant
 loss
 smiled
 ago
@@ -1097,10 +1105,8 @@ goals
 mexico
 problem
 distance
-commercial
 completely
 location
-annual
 famous
 drive
 neck
@@ -1181,7 +1187,6 @@ tree
 le
 retired
 subject
-prize
 contains
 yeah
 theory
@@ -1204,6 +1209,7 @@ tom
 corner
 represented
 watch
+legal
 anti
 justice
 cause
@@ -1255,6 +1261,7 @@ selected
 hurt
 fort
 box
+regiment
 majority
 journal
 edward
@@ -1386,6 +1393,7 @@ weight
 creek
 sleep
 memory
+defense
 provides
 ordered
 code
@@ -1402,6 +1410,7 @@ cities
 alexander
 gaze
 lies
+spread
 scott
 letter
 showed
@@ -1434,6 +1443,7 @@ grade
 sign
 difficult
 machine
+territory
 mainly
 stations
 squadron
@@ -1480,6 +1490,7 @@ emperor
 electric
 reading
 headed
+ability
 promoted
 yellow
 ministry
@@ -1496,9 +1507,7 @@ pop
 acting
 seeing
 consists
-estate
 pressure
-johnson
 newspaper
 jr
 chris
@@ -1518,7 +1527,6 @@ block
 shirt
 levels
 francisco
-purpose
 females
 et
 dutch
@@ -1600,6 +1608,7 @@ steve
 risk
 tonight
 positive
+magic
 singles
 effects
 gray
@@ -1635,6 +1644,7 @@ jersey
 projects
 advanced
 revealed
+basic
 infantry
 pair
 equipment
@@ -1670,7 +1680,6 @@ split
 price
 capacity
 basis
-trial
 questions
 guess
 memorial
@@ -1730,6 +1739,7 @@ mount
 ohio
 pick
 fought
+driver
 empty
 shoulders
 sort
@@ -1773,7 +1783,6 @@ georgia
 pieces
 captured
 animal
-deputy
 guest
 organized
 tony
@@ -1817,6 +1826,7 @@ titled
 declared
 applied
 sciences
+concert
 sounds
 jazz
 brain
@@ -1946,6 +1956,7 @@ dry
 faced
 largely
 facility
+theme
 holds
 creation
 strange
@@ -2037,6 +2048,7 @@ inspired
 labour
 fc
 reference
+vision
 draft
 connection
 brand
@@ -2075,7 +2087,6 @@ allows
 surprise
 fame
 hunter
-citizens
 figures
 davis
 environmental
@@ -2101,7 +2112,6 @@ representatives
 reality
 pressed
 barely
-wine
 conversation
 faculty
 northwest
@@ -2227,7 +2237,6 @@ federation
 cool
 relatively
 answered
-obtained
 portion
 mix
 reaction
@@ -2250,6 +2259,7 @@ squad
 wonder
 lying
 crazy
+sword
 attempted
 centuries
 weren
@@ -2282,7 +2292,6 @@ arrested
 otherwise
 cambridge
 programming
-villages
 elementary
 districts
 criminal
@@ -2297,6 +2306,7 @@ truck
 subsequent
 programme
 ad
+communist
 details
 faith
 sector
@@ -2461,7 +2471,6 @@ failure
 plane
 map
 camera
-tank
 listen
 regarding
 wet
@@ -2470,6 +2479,7 @@ metropolitan
 link
 ep
 fighter
+inch
 grown
 gene
 anger
@@ -2505,7 +2515,6 @@ bands
 negative
 aside
 wondered
-knight
 lap
 survey
 ma
@@ -2521,7 +2530,6 @@ sounded
 giant
 scenes
 equal
-patients
 hidden
 solid
 actual
@@ -2574,6 +2582,7 @@ jeff
 portuguese
 wore
 tied
+device
 threat
 progress
 advance
@@ -2704,7 +2713,6 @@ churches
 walker
 tunnel
 passes
-stupid
 agriculture
 softly
 cabinet
@@ -2716,6 +2724,7 @@ dates
 spend
 behavior
 woods
+protein
 gently
 chase
 morgan
@@ -2745,6 +2754,7 @@ diego
 changing
 egypt
 experienced
+inches
 missouri
 vol
 grounds
@@ -2772,7 +2782,9 @@ purchase
 user
 moments
 merged
+anniversary
 coal
+brick
 understood
 causes
 dynasty
@@ -2814,7 +2826,6 @@ tries
 swiss
 hollywood
 costs
-lincoln
 responsibility
 shore
 file
@@ -2840,6 +2851,7 @@ oregon
 indicated
 hero
 houston
+medium
 consisting
 somewhat
 cycle
@@ -2853,9 +2865,11 @@ weak
 approached
 arranged
 chin
+loan
 universal
 bond
 fifteen
+pattern
 disappeared
 translated
 lip
@@ -2884,14 +2898,13 @@ finance
 quebec
 opinion
 translation
-manner
 ruled
 operate
 productions
 choose
 musician
+discovery
 confused
-tired
 separated
 stream
 techniques
@@ -2902,7 +2915,6 @@ kings
 throw
 passengers
 measure
-horror
 fan
 mining
 sand
@@ -2940,7 +2952,7 @@ taste
 composition
 shaking
 faster
-adjacent
+amateur
 stating
 twin
 flew
@@ -2953,6 +2965,7 @@ carl
 pages
 concluded
 desert
+driven
 universities
 ages
 terminal
@@ -3008,12 +3021,12 @@ fifty
 mathematics
 jumped
 letting
+defensive
 mph
 testing
 hundreds
 shoot
 owners
-matters
 smoke
 israeli
 kentucky
@@ -3022,8 +3035,8 @@ mounted
 grandfather
 emma
 designs
+profit
 argentina
-truly
 li
 lawrence
 cole
@@ -3050,11 +3063,11 @@ returns
 starred
 mail
 jonathan
-strategy
 net
 forty
 cook
 businesses
+equivalent
 commonwealth
 distinct
 ill
@@ -3069,7 +3082,7 @@ ensure
 additionally
 scheme
 conservation
-purposes
+occasionally
 feels
 favor
 contrast
@@ -3082,13 +3095,13 @@ christopher
 busy
 demon
 sugar
+earliest
 colony
 studying
 balance
 duties
 belgium
 slipped
-carter
 visible
 stages
 iraq
@@ -3098,8 +3111,6 @@ forming
 zero
 continuing
 talked
-counties
-legend
 bathroom
 option
 tail
@@ -3109,7 +3120,7 @@ afterwards
 severe
 jaw
 visitors
-aviation
+devices
 russell
 kate
 entering
@@ -3120,13 +3131,13 @@ forth
 smooth
 ghost
 audio
-bush
 operates
 rocks
 movements
 signs
 eddie
 ann
+voices
 honorary
 memories
 dallas
@@ -3138,10 +3149,10 @@ harvard
 ceo
 parliamentary
 indicate
+benefit
 flesh
 dublin
 louisiana
-patient
 sleeping
 membership
 coastal
@@ -3165,8 +3176,8 @@ linked
 soil
 diocese
 ncaa
+offensive
 shell
-shouldn
 waist
 plain
 ross
@@ -3175,7 +3186,6 @@ resolution
 manufacturing
 adding
 relative
-kennedy
 whilst
 moth
 marketing
@@ -3200,11 +3210,11 @@ lock
 treated
 graham
 routes
-talent
 secure
 tests
 reign
 restored
+photography
 contributions
 oklahoma
 designer
@@ -3233,8 +3243,8 @@ domain
 premiered
 dc
 actors
+reputation
 eliminated
-ceiling
 prisoners
 script
 leather
@@ -3247,14 +3257,12 @@ charlotte
 guilty
 tools
 gender
-fruit
-laboratory
+divisions
 nelson
 fantasy
 marry
 rapid
 aunt
-tribe
 requirements
 aspects
 amongst
@@ -3277,13 +3285,14 @@ spending
 ty
 snapped
 requires
+solar
 bones
-cavalry
 iowa
 drinking
 waste
 index
 franklin
+charity
 thompson
 stewart
 tip
@@ -3341,7 +3350,9 @@ heaven
 sending
 marks
 artistic
+passage
 superior
+significantly
 shopping
 retained
 malaysia
@@ -3363,6 +3374,7 @@ hat
 battery
 smart
 authors
+soundtrack
 acted
 dated
 lb
@@ -3377,9 +3389,10 @@ possibility
 couples
 campbell
 dna
+loose
 ethan
 supplies
-gonna
+monster
 shake
 agents
 frequency
@@ -3388,9 +3401,9 @@ dogs
 practices
 gang
 plastic
+easier
 suggests
 gulf
-blade
 exposed
 colors
 industries
@@ -3400,6 +3413,7 @@ nervous
 electoral
 charts
 legislation
+ownership
 mac
 appointment
 shield
@@ -3407,6 +3421,7 @@ copy
 assault
 socialist
 abbey
+monument
 license
 throne
 employment
@@ -3426,6 +3441,7 @@ crystal
 context
 welsh
 networks
+voiced
 gabriel
 jerry
 forehead
@@ -3442,6 +3458,7 @@ brazilian
 strategic
 vampires
 engineers
+roots
 seek
 correct
 instrumental
@@ -3467,6 +3484,7 @@ bobby
 rick
 jamie
 careful
+components
 cap
 useful
 personality
@@ -3486,8 +3504,8 @@ cooper
 trading
 dear
 conduct
+illegal
 apple
-revolutionary
 holiday
 definition
 harder
@@ -3530,7 +3548,6 @@ document
 criticism
 wished
 vessel
-spiritual
 bent
 virgin
 parker
@@ -3560,6 +3577,7 @@ susan
 meetings
 attracted
 spell
+romantic
 ye
 photo
 demanded
@@ -3578,6 +3596,7 @@ hiding
 resident
 vincent
 experiences
+diamond
 defeating
 coverage
 lucas
@@ -3601,6 +3620,7 @@ shrugged
 fault
 rhythm
 initiative
+breakfast
 carbon
 lasted
 violent
@@ -3615,7 +3635,6 @@ criticized
 guests
 sang
 chemistry
-legislature
 disney
 uniform
 escaped
@@ -3628,8 +3647,8 @@ karl
 influential
 morris
 nights
+stones
 intense
-experimental
 twisted
 pace
 mitchell
@@ -3640,7 +3659,6 @@ newspapers
 centers
 burn
 basin
-forgotten
 surviving
 filed
 collections
@@ -3656,7 +3674,6 @@ missions
 sebastian
 restoration
 replacing
-triple
 elder
 julia
 warriors
@@ -3669,10 +3686,10 @@ declined
 versus
 merchant
 happens
+output
 finland
 bare
 barbara
-absence
 ignored
 dawn
 injuries
@@ -3685,8 +3702,8 @@ electricity
 nba
 exception
 symbol
+ladies
 shower
-sheriff
 characteristics
 aimed
 button
@@ -3696,10 +3713,12 @@ summit
 angle
 jury
 bears
+foster
 vessels
 pants
 executed
 evans
+dozen
 advertising
 kicked
 patrol
@@ -3711,19 +3730,20 @@ birmingham
 sponsored
 rob
 nomination
-acoustic
 creature
 longest
 credits
 harbor
 dust
 josh
+territories
 milk
 infrastructure
 completion
 thailand
 indians
 leon
+archbishop
 assist
 pitch
 blake
@@ -3741,6 +3761,7 @@ hp
 refer
 rarely
 exists
+scientists
 dirty
 penalty
 burst
@@ -3749,6 +3770,7 @@ seed
 pole
 limits
 rival
+stable
 alpha
 grave
 constitutional
@@ -3760,9 +3782,9 @@ devil
 architectural
 relationships
 greatly
+habitat
 larry
 progressive
-remote
 cotton
 preserved
 reaches
@@ -3785,6 +3807,7 @@ fate
 excellent
 na
 alternate
+saints
 youngest
 climbed
 suggest
@@ -3798,7 +3821,6 @@ nevertheless
 peaked
 instrument
 wondering
-annually
 managing
 neil
 signing
@@ -3813,6 +3835,7 @@ figured
 ninth
 pride
 hugh
+evolution
 ordinary
 involvement
 comfortable
@@ -3848,6 +3871,7 @@ seth
 uefa
 possession
 medals
+benefits
 colleges
 lowered
 perfectly
@@ -3856,6 +3880,7 @@ transit
 publisher
 harrison
 elevation
+asleep
 machines
 sigh
 ash
@@ -3869,11 +3894,13 @@ contribution
 concentration
 opportunities
 hispanic
+guardian
 extent
 emotions
 hips
 mason
 volumes
+controversy
 diameter
 steady
 mistake
@@ -3896,7 +3923,6 @@ informed
 op
 leaning
 sacred
-suspended
 thinks
 gates
 portland
@@ -3910,7 +3936,6 @@ layer
 practical
 sculpture
 jerusalem
-latest
 lloyd
 statistics
 deeper
@@ -3923,6 +3948,7 @@ greg
 eagle
 recovered
 rated
+concerts
 rushed
 stops
 eggs
@@ -3937,6 +3963,7 @@ belief
 paint
 mate
 withdrew
+bonus
 styles
 fled
 glasgow
@@ -3953,8 +3980,8 @@ justin
 hallway
 ralph
 graduating
+controversial
 distant
-continental
 spider
 recognize
 intention
@@ -3964,11 +3991,11 @@ bow
 tourism
 suppose
 claiming
+tiger
 dominated
 participants
 vi
 nurse
-partially
 tape
 psychology
 essential
@@ -3981,6 +4008,7 @@ channels
 apparent
 hebrew
 tommy
+carrier
 intersection
 beast
 hudson
@@ -3991,8 +4019,8 @@ discuss
 costa
 detailed
 behalf
+drivers
 unfortunately
-obtain
 rocky
 siege
 friendship
@@ -4007,12 +4035,12 @@ wildlife
 preferred
 operator
 laura
-pregnant
 videos
 dennis
-suspected
 boots
+instantly
 weird
+automatic
 businessman
 alleged
 placing
@@ -4020,10 +4048,10 @@ throwing
 ph
 mood
 perry
-venue
 jet
 remainder
 passion
+biological
 boyfriend
 dirt
 buffalo
@@ -4031,20 +4059,21 @@ ron
 segment
 fa
 abuse
+genre
 thrown
 stroke
-colored
 stress
 exercise
 displayed
 struggled
 abroad
+dramatic
 wonderful
 thereafter
 madrid
+component
 widespread
 tale
-citizen
 todd
 monday
 vancouver
@@ -4061,7 +4090,6 @@ switch
 drum
 zane
 ted
-tribes
 proof
 lp
 cream
@@ -4075,7 +4103,6 @@ allies
 venture
 principle
 delivery
-enterprise
 bars
 traditionally
 witch
@@ -4086,6 +4113,7 @@ inter
 links
 colin
 grinned
+elsewhere
 competitive
 frequent
 scream
@@ -4099,6 +4127,7 @@ pat
 detail
 affiliated
 stuart
+themes
 villa
 periods
 tool
@@ -4117,7 +4146,6 @@ traded
 photographs
 writes
 craig
-trials
 generated
 beth
 noble
@@ -4129,11 +4157,11 @@ ss
 viewed
 grades
 confidence
+ceased
 telephone
 retail
 chile
 roberts
-sixteen
 commented
 hampshire
 innocent
@@ -4145,10 +4173,10 @@ afghanistan
 sung
 rico
 liberty
+assets
 bigger
 options
 angels
-relegated
 tribute
 wells
 attending
@@ -4158,13 +4186,13 @@ romanian
 forum
 monthly
 lisa
+patterns
 gmina
 madison
 hurricane
 rev
 bristol
 elite
-valuable
 disaster
 democracy
 awareness
@@ -4176,6 +4204,7 @@ paying
 populations
 maine
 sole
+prayer
 spencer
 releases
 doorway
@@ -4193,6 +4222,7 @@ drummer
 guinea
 murphy
 climb
+instant
 attributed
 horn
 ain
@@ -4201,6 +4231,7 @@ steven
 autumn
 ferry
 opponent
+root
 traveling
 secured
 corridor
@@ -4208,7 +4239,6 @@ stretched
 tales
 sheet
 trinity
-cattle
 helps
 indicates
 manhattan
@@ -4223,7 +4253,6 @@ caribbean
 belong
 continuous
 desperate
-drunk
 historically
 trio
 waved
@@ -4234,6 +4263,7 @@ bat
 murmured
 interrupted
 residing
+scientist
 pioneer
 harold
 aaron
@@ -4249,18 +4279,17 @@ eyed
 indoor
 load
 shots
-updated
 jail
 concerning
 connecting
 wealth
 arrive
 rangers
-sufficient
 rebuilt
 cardinal
 flood
 muhammad
+whenever
 relation
 runners
 moral
@@ -4279,7 +4308,6 @@ illustrated
 whisper
 nearest
 voters
-clinton
 ties
 ultimate
 screamed
@@ -4289,18 +4317,17 @@ andre
 gathering
 comfort
 radar
-suitable
 dismissed
 hms
 ban
 pine
-wrist
 atmosphere
 voivodeship
 bid
 timber
 giants
 cameron
+recovery
 uss
 identical
 categories
@@ -4315,11 +4342,11 @@ touching
 locally
 pearl
 platforms
+everywhere
 ballet
 tables
 lanka
 herbert
-outdoor
 toured
 derek
 spaces
@@ -4332,6 +4359,7 @@ winds
 prisoner
 collective
 bangladesh
+tube
 publicly
 wealthy
 thai
@@ -4345,7 +4373,6 @@ spotted
 reportedly
 animation
 enforcement
-tanks
 decides
 wider
 lowest
@@ -4362,22 +4389,21 @@ requested
 peru
 reed
 chancellor
-knights
 mask
 worker
 eldest
-flames
 reduction
 volunteers
 reporting
 wire
+advisory
 endemic
 origins
-settlers
 pursue
 knock
 consumer
 eu
+compound
 creatures
 mansion
 sentenced
@@ -4394,6 +4420,7 @@ maps
 terminus
 duncan
 alien
+fist
 bridges
 heroes
 fed
@@ -4404,12 +4431,12 @@ sara
 illness
 characterized
 adventures
-slide
 hawaii
 jurisdiction
 organised
 adelaide
 walks
+biology
 se
 rogers
 swing
@@ -4443,7 +4470,6 @@ fee
 witness
 lodge
 establishing
-skull
 earning
 hood
 rebellion
@@ -4453,6 +4479,7 @@ warned
 devoted
 activist
 porch
+worship
 fourteen
 package
 decorated
@@ -4532,6 +4559,7 @@ festivals
 immigration
 physician
 discover
+exposure
 sandy
 explanation
 isaac
@@ -4545,9 +4573,9 @@ heights
 householder
 pleased
 tourist
+regardless
 slip
 closest
-surely
 sultan
 brings
 riley
@@ -4573,7 +4601,7 @@ sank
 ho
 athens
 denver
-suburb
+welfare
 athletes
 trick
 diverse
@@ -4584,15 +4612,16 @@ conversion
 internationally
 computers
 conductor
+abilities
 sensitive
 hello
-dispute
 measured
 globe
 rocket
 prices
 amsterdam
 flights
+tigers
 inn
 municipalities
 emotion
@@ -4617,7 +4646,6 @@ jefferson
 towers
 jesse
 julie
-grandson
 hi
 gauge
 regard
@@ -4678,7 +4706,6 @@ parade
 florence
 harvey
 incumbent
-partial
 framework
 pedro
 frozen
@@ -4693,13 +4720,11 @@ tested
 sits
 marble
 comprehensive
-oxygen
 leonard
 inaugural
 iranian
 referring
 quarters
-attitude
 mainstream
 lined
 mars
@@ -4707,6 +4732,7 @@ dakota
 norfolk
 unsuccessful
 explosion
+helicopter
 congressional
 inspector
 seal
@@ -4718,11 +4744,11 @@ punishment
 manufacturer
 sink
 columns
+unincorporated
 signals
 nevada
 squeezed
 dylan
-dining
 photos
 martial
 manuel
@@ -4733,6 +4759,7 @@ plates
 ministers
 ivy
 congregation
+slept
 specialized
 taxes
 curve
@@ -4745,6 +4772,7 @@ inspiration
 execution
 bold
 intermediate
+significance
 margin
 ruler
 wheels
@@ -4771,6 +4799,7 @@ breaks
 playoff
 database
 ideal
+beetle
 aspect
 soap
 regulation
@@ -4787,8 +4816,6 @@ directions
 pressing
 shipping
 locomotives
-comparison
-topics
 nephew
 distinction
 honors
@@ -4797,6 +4824,7 @@ sierra
 ibn
 fortress
 sa
+recognised
 carved
 clients
 intent
@@ -4812,7 +4840,6 @@ challenges
 em
 historians
 objective
-submitted
 virus
 attacking
 drake
@@ -4824,6 +4851,7 @@ leeds
 farming
 glasses
 visits
+nowhere
 fellowship
 relevant
 carries
@@ -4836,7 +4864,9 @@ shah
 tenth
 opponents
 verse
+territorial
 writings
+corruption
 instruction
 inherited
 reverse
@@ -4846,7 +4876,6 @@ arch
 keeps
 rabbi
 watson
-payment
 uh
 nancy
 venice
@@ -4866,7 +4895,6 @@ comments
 ok
 travels
 liberation
-scattered
 firmly
 holland
 permitted
@@ -4877,6 +4905,7 @@ originated
 demons
 resumed
 dragged
+rider
 servant
 blinked
 extend
@@ -4887,7 +4916,7 @@ everybody
 cylinder
 kinds
 camps
-bullet
+logic
 croatian
 evolved
 healthy
@@ -4937,7 +4966,6 @@ liga
 participating
 contributing
 printing
-variable
 curious
 bin
 legacy
@@ -4947,11 +4975,11 @@ binding
 vocalist
 dancer
 grammar
+gospel
 democrats
 ya
 enters
 sc
-diplomatic
 clouds
 mathematical
 quit
@@ -4965,7 +4993,6 @@ convince
 confederate
 guilt
 chuck
-sliding
 magnetic
 narrowed
 petersburg
@@ -4973,11 +5000,11 @@ bulgaria
 otto
 phd
 skill
-reader
 hopes
 pitcher
 reservoir
 hearts
+automatically
 expecting
 mysterious
 bennett
@@ -4990,6 +5017,7 @@ journalism
 struggling
 signature
 ranch
+encounter
 photographer
 observation
 protests
@@ -5011,7 +5039,6 @@ dare
 phillips
 filling
 fury
-obama
 efficient
 arc
 deliver
@@ -5019,6 +5046,7 @@ min
 raid
 breeding
 inducted
+leagues
 efficiency
 axis
 montana
@@ -5033,9 +5061,9 @@ anchor
 practically
 tomb
 vary
+occasional
 electronics
 lords
-readers
 newcastle
 faint
 innovation
@@ -5056,6 +5084,7 @@ ottawa
 samples
 banking
 declaration
+proteins
 resignation
 francois
 saudi
@@ -5063,7 +5092,6 @@ advocate
 exhibited
 armor
 twins
-divorce
 abraham
 reviewed
 jo
@@ -5076,6 +5104,7 @@ difficulties
 bengal
 usage
 annie
+riders
 certificate
 holes
 warsaw
@@ -5110,9 +5139,9 @@ liam
 plaza
 shaw
 sophie
+brilliant
 bills
 mainland
-server
 pleasant
 seized
 veterans
@@ -5136,6 +5165,7 @@ roland
 qualification
 archives
 heels
+artwork
 receives
 judicial
 reserves
@@ -5174,6 +5204,7 @@ rookie
 brow
 somebody
 biography
+warfare
 amounts
 contracts
 presentation
@@ -5205,7 +5236,6 @@ reflect
 exile
 lebanon
 wiped
-suspect
 shanghai
 resting
 integration
@@ -5218,8 +5248,6 @@ rounded
 capita
 sailing
 colonies
-manuscript
-deemed
 variations
 clarke
 functional
@@ -5230,9 +5258,9 @@ curse
 azerbaijan
 heavyweight
 nickname
+editorial
 rang
 grid
-tightened
 earthquake
 flashed
 miguel
@@ -5247,7 +5275,6 @@ societies
 repeatedly
 variation
 aids
-civic
 graphics
 professionals
 realm
@@ -5257,7 +5284,6 @@ delayed
 workshop
 militia
 chairs
-trump
 canyon
 harsh
 extending
@@ -5287,6 +5313,7 @@ hamlet
 clearing
 rebels
 attraction
+literacy
 cooking
 ruins
 temples
@@ -5301,24 +5328,23 @@ newton
 deer
 smiles
 delaware
+singers
 approaching
 assists
-flame
 boulevard
 barrel
 planted
 pursuit
-consequences
 posts
 shallow
 invitation
 rode
+depot
 ernest
 kane
 rod
 concepts
 preston
-topic
 chambers
 striking
 blast
@@ -5328,9 +5354,9 @@ montgomery
 ranges
 worlds
 span
+chaos
 praise
 fewer
-sanctuary
 mud
 fbi
 programmes
@@ -5341,11 +5367,11 @@ bore
 handsome
 closure
 tournaments
+thunder
 nebraska
 linda
 facade
 puts
-satisfied
 argentine
 dale
 cork
@@ -5359,6 +5385,7 @@ engage
 bryan
 um
 quartet
+melody
 disbanded
 sheffield
 blocked
@@ -5373,9 +5400,9 @@ creator
 publishers
 guided
 ellis
+extinct
 hug
 gaining
-complicated
 poll
 clenched
 investigate
@@ -5384,13 +5411,11 @@ quantum
 spine
 cdp
 humor
-kills
 administered
 semifinals
+encountered
 ignore
-commentary
 bother
-roosevelt
 plains
 halfway
 flowing
@@ -5401,7 +5426,6 @@ neighboring
 airline
 gather
 wolves
-marathon
 transformed
 cruise
 organisations
@@ -5428,7 +5452,6 @@ owns
 bitter
 advisor
 escort
-spare
 farms
 grants
 dragons
@@ -5441,7 +5464,6 @@ spirits
 prague
 statements
 suspension
-landmark
 fence
 recreation
 bags
@@ -5449,6 +5471,7 @@ permanently
 survivors
 pond
 spy
+predecessor
 coup
 protecting
 transformation
@@ -5480,6 +5503,7 @@ blew
 shane
 lopez
 honored
+magical
 sacrifice
 judgment
 perceived
@@ -5488,6 +5512,7 @@ mtv
 baronet
 tune
 das
+missionary
 sheets
 neutral
 oral
@@ -5496,10 +5521,8 @@ attractive
 shade
 aims
 seminary
-estates
 michel
 wounds
-refugees
 manufacturers
 mercury
 syndrome
@@ -5542,7 +5565,6 @@ disorder
 honours
 northeastern
 mia
-crops
 violet
 threats
 blanket
@@ -5550,6 +5572,7 @@ fires
 canton
 followers
 southwestern
+prototype
 voyage
 assignment
 altered
@@ -5561,11 +5584,11 @@ lifting
 math
 authored
 doug
+dimensional
 dynamic
 pronounced
 grateful
 quest
-uncomfortable
 boom
 presidency
 stevens
@@ -5577,6 +5600,7 @@ quinn
 diana
 mosque
 tribal
+cheese
 palmer
 portions
 sometime
@@ -5588,14 +5612,13 @@ download
 millions
 reforms
 registration
-consequently
 monitoring
 ate
+preliminary
 brandon
 invented
 ps
 eaten
-exterior
 intervention
 ports
 documented
@@ -5610,7 +5633,6 @@ invisible
 isle
 breed
 journalists
-relay
 speaks
 backward
 explore
@@ -5619,11 +5641,11 @@ actively
 stefan
 procedures
 cannon
+blond
 kenneth
 centered
 servants
 chains
-libraries
 malcolm
 essex
 henri
@@ -5665,13 +5687,12 @@ diversity
 healing
 extends
 id
-provisions
 administrator
 columbus
+tributary
 te
 assured
 org
-prestigious
 examined
 lectures
 grammy
@@ -5690,7 +5711,6 @@ kerala
 yugoslavia
 buddy
 methodist
-burial
 centres
 batman
 discontinued
@@ -5722,7 +5742,6 @@ handled
 doctorate
 developments
 drinks
-alley
 palestine
 proceeded
 recover
@@ -5783,7 +5802,6 @@ pub
 tense
 practiced
 echo
-nationwide
 guild
 motorcycle
 liz
@@ -5794,8 +5812,8 @@ bye
 precious
 absorbed
 relatives
+booth
 pianist
-citizenship
 exhausted
 wilhelm
 noting
@@ -5804,6 +5822,7 @@ urge
 hectares
 ace
 holly
+blonde
 davies
 parked
 sustainable
@@ -5830,10 +5849,12 @@ md
 trips
 colt
 holder
+butterfly
 nerve
 reformed
 cherry
 bowling
+trailer
 carriage
 goodbye
 appreciate
@@ -5850,9 +5871,7 @@ recall
 shorts
 superintendent
 episcopal
-frustration
 giovanni
-nineteenth
 laser
 privately
 array
@@ -5861,6 +5880,7 @@ armstrong
 deals
 painful
 permit
+discrimination
 aires
 retiring
 cottage
@@ -5872,7 +5892,6 @@ ripped
 fernando
 chapters
 playstation
-patron
 lecturer
 navigation
 behaviour
@@ -5887,6 +5906,7 @@ princeton
 independently
 sox
 arguing
+entity
 casting
 hank
 criteria
@@ -5895,6 +5915,7 @@ geographic
 milwaukee
 reflection
 expanding
+conquest
 dubbed
 halt
 brave
@@ -5902,7 +5923,6 @@ brunswick
 doi
 arched
 curtis
-divorced
 predominantly
 somerset
 streams
@@ -5924,6 +5944,7 @@ segments
 altar
 ignoring
 gesture
+monsters
 pastor
 thighs
 unexpected
@@ -5935,10 +5956,10 @@ associates
 improving
 migration
 pin
+compact
 collegiate
 reserved
 quarterfinals
-roster
 restore
 assembled
 hurry
@@ -5966,16 +5987,15 @@ pierce
 removing
 hindi
 casino
+runway
 civilians
 minds
 nasa
 hotels
-refuge
 rent
 retain
 potentially
 conferences
-suburban
 conducting
 descended
 ammunition
@@ -5998,6 +6018,7 @@ particles
 cardinals
 tent
 evaluation
+extraordinary
 inscription
 wednesday
 chloe
@@ -6012,6 +6033,7 @@ dialect
 canon
 tucked
 collecting
+maker
 quoted
 evan
 franco
@@ -6020,19 +6042,18 @@ buying
 cleaning
 eva
 closet
-provision
 apollo
 clinic
 rat
 necessarily
 ac
-venues
 flipped
 cent
+spreading
+trustees
 checking
 authorized
 disappointed
-notion
 duration
 trumpet
 hesitated
@@ -6062,7 +6083,6 @@ michelle
 privacy
 hugo
 harmony
-valid
 lynn
 glared
 nina
@@ -6073,6 +6093,7 @@ gibson
 albanian
 marsh
 routine
+dealt
 enhanced
 er
 intelligent
@@ -6082,7 +6103,6 @@ enlisted
 discovers
 spinning
 observations
-pissed
 smoking
 rebecca
 capitol
@@ -6096,7 +6116,6 @@ surgeon
 thursday
 arsenal
 westminster
-suburbs
 rid
 anglican
 knots
@@ -6104,19 +6123,20 @@ foods
 alumni
 lighter
 fraser
+whoever
 portal
 scandal
 gavin
 advised
 instructor
 flooding
-teenage
 interim
 senses
 duck
 teen
 thesis
 abby
+eager
 overcome
 newport
 glenn
@@ -6124,7 +6144,7 @@ rises
 shame
 prompted
 priority
-forgot
+bomber
 nicolas
 protective
 cartoon
@@ -6139,7 +6159,6 @@ banner
 candy
 palms
 remarkable
-legends
 cricketer
 essay
 ordained
@@ -6155,12 +6174,12 @@ pursued
 indianapolis
 resist
 rosa
-consequence
 succeed
 avoided
 inland
 counsel
 profession
+chronicle
 hurried
 eyebrow
 eventual
@@ -6187,6 +6206,7 @@ fountain
 triangle
 bonds
 darling
+convoy
 dried
 traced
 beings
@@ -6208,12 +6228,10 @@ performers
 lobby
 philosophical
 construct
-shrine
 aggregate
 boot
 cox
 phenomenon
-savage
 insane
 solely
 reynolds
@@ -6226,11 +6244,11 @@ edgar
 mo
 mama
 fights
-relegation
 chances
 atomic
 hub
 conjunction
+awkward
 reactions
 currency
 finale
@@ -6267,13 +6285,13 @@ withdrawn
 admission
 wingspan
 damned
-anthology
 lancashire
 brands
 batting
 forgive
 cuban
 awful
+dimensions
 imagination
 dante
 tracking
@@ -6299,7 +6317,6 @@ varying
 gripped
 larvae
 garrett
-specified
 scotia
 mature
 luther
@@ -6330,7 +6347,6 @@ utility
 richards
 conspiracy
 conscious
-shining
 footsteps
 observer
 cyprus
@@ -6383,7 +6399,6 @@ deny
 nominee
 memphis
 grabbing
-disabled
 amusement
 aa
 frankfurt
@@ -6394,7 +6409,6 @@ slowed
 disk
 firms
 unconscious
-incredible
 clue
 sue
 twist
@@ -6413,7 +6427,7 @@ carson
 os
 whitney
 geneva
-pretend
+dimension
 staged
 plateau
 maya
@@ -6435,7 +6449,6 @@ pounding
 treasury
 lithuania
 considerably
-dish
 geological
 matching
 stumbled
@@ -6453,6 +6466,7 @@ tuesday
 bassist
 capabilities
 stunned
+fraud
 torpedo
 anton
 wisdom
@@ -6460,18 +6474,17 @@ surveillance
 ruined
 lawsuit
 healthcare
-theorem
 halls
 trend
 aka
 horizontal
+dozens
 acquire
 lasting
 swim
 hawk
 gorgeous
 fees
-vicinity
 decrease
 adoption
 tactics
@@ -6480,6 +6493,7 @@ draws
 willie
 burke
 heath
+algorithm
 integral
 powder
 elliott
@@ -6489,12 +6503,11 @@ tate
 varieties
 darker
 lately
-cigarette
-specimens
 adds
 exploded
 finalist
 cia
+wilderness
 arguments
 nicknamed
 acceptance
@@ -6503,13 +6516,13 @@ manufacture
 robertson
 jets
 tampa
-enterprises
 blog
 loudly
 composers
 nominations
 ai
 malta
+inquiry
 automobile
 hosting
 viii
@@ -6517,13 +6530,13 @@ rays
 tilted
 grief
 museums
-strategies
 furious
 euro
 equality
 cohen
 poison
 surrey
+wireless
 governed
 ridiculous
 moses
@@ -6540,6 +6553,7 @@ satisfaction
 custody
 deliberately
 observatory
+comedian
 surfaces
 pinyin
 novelist
@@ -6549,12 +6563,12 @@ oslo
 monks
 embrace
 ibm
-jealous
 photograph
 continent
 dorothy
 marina
 doc
+excess
 holden
 allegations
 explaining
@@ -6573,6 +6587,7 @@ classics
 proven
 voltage
 pillow
+fists
 interpreted
 gage
 telegraph
@@ -6580,7 +6595,6 @@ lens
 promising
 expelled
 casual
-collector
 zones
 silly
 nintendo
@@ -6600,12 +6614,13 @@ decree
 saxon
 proximity
 stripped
-idiot
 deposits
+contrary
 presenter
 magnus
 glacier
 im
+offense
 edwin
 upright
 bolt
@@ -6614,6 +6629,7 @@ geographical
 environments
 delicate
 marking
+abstract
 xavier
 nails
 windsor
@@ -6644,20 +6660,19 @@ taxi
 emmy
 frost
 rainbow
+compounds
 foundations
 rainfall
 assassination
 nightmare
 dominican
 achievements
-deserve
 orlando
 intact
 armenia
 calgary
 valentine
 marion
-proclaimed
 theodore
 bells
 courtyard
@@ -6678,6 +6693,7 @@ rubbing
 uprising
 cute
 conceived
+legally
 millennium
 cello
 velocity
@@ -6687,7 +6703,6 @@ cardiff
 rex
 concentrate
 senators
-beard
 rendered
 glowing
 battalions
@@ -6700,7 +6715,6 @@ bicycle
 wow
 glancing
 lawn
-gentleman
 lighthouse
 publish
 predicted
@@ -6714,7 +6728,6 @@ brady
 caleb
 sinking
 echoed
-crush
 hon
 blessed
 protagonist
@@ -6730,11 +6743,11 @@ consumed
 sealed
 zurich
 lovers
-frustrated
 ahmed
 kicking
 mit
 treasurer
+biblical
 refuse
 terrified
 pump
@@ -6745,11 +6758,11 @@ refuses
 plymouth
 lou
 tara
-trembling
 antarctic
 ton
 learns
-crap
+crucial
+faction
 atop
 wrap
 lancaster
@@ -6764,7 +6777,6 @@ tips
 empress
 crowned
 cal
-acclaimed
 chuckled
 clara
 sends
@@ -6781,7 +6793,6 @@ indie
 beck
 batteries
 filipino
-wizard
 parted
 traces
 rows
@@ -6803,6 +6814,7 @@ beats
 salary
 reunion
 ludwig
+alright
 wagner
 intimate
 pockets
@@ -6833,7 +6845,6 @@ anybody
 ribs
 sphere
 martinez
-embarrassed
 proposals
 fragments
 nationals
@@ -6862,6 +6873,7 @@ wickets
 infected
 email
 arose
+reward
 ecuador
 oblast
 vale
@@ -6877,14 +6889,15 @@ consumers
 bruno
 fantastic
 toes
-machinery
 resolved
 julius
 remembering
+propaganda
 iceland
 bombardment
 tide
 wives
+concerto
 macdonald
 albania
 implement
@@ -6893,9 +6906,8 @@ tapped
 sudan
 helmet
 angela
-mistress
-crop
 sunk
+finest
 hostile
 boxer
 fr
@@ -6905,9 +6917,9 @@ habit
 ballot
 supervision
 soprano
-bullets
 wicked
 sunset
+regiments
 disappear
 lamp
 performs
@@ -6915,7 +6927,6 @@ app
 rabbit
 digging
 incidents
-dishes
 introducing
 freshman
 slot
@@ -6928,9 +6939,9 @@ sponsor
 destiny
 altogether
 convert
-consensus
 shapes
 demonstration
+basically
 feminist
 auction
 artifacts
@@ -6940,14 +6951,12 @@ halifax
 allmusic
 mighty
 smallest
-precise
 alexandra
 viola
-manuscripts
 dancers
 ari
 managers
-blades
+monuments
 barracks
 springfield
 maiden
@@ -6958,8 +6967,6 @@ airing
 wheat
 nobel
 inclusion
-blair
-payments
 geography
 bee
 cc
@@ -6978,6 +6985,7 @@ edmonton
 viewing
 renovation
 infant
+bankruptcy
 roses
 aftermath
 pavilion
@@ -6986,10 +6994,10 @@ withdrawal
 ladder
 discussing
 popped
-reliable
 agreements
 rochester
 curves
+bombers
 rao
 reverend
 decreased
@@ -7002,10 +7010,8 @@ tracy
 ka
 ribbon
 cops
-crushed
 deciding
 unified
-teenager
 accepting
 flagship
 explorer
@@ -7038,6 +7044,7 @@ mechanisms
 sensed
 mentally
 walt
+unclear
 renovated
 madame
 crews
@@ -7078,12 +7085,12 @@ superman
 penny
 criticised
 freed
-update
 conviction
 wade
 ham
 likewise
 delegation
+gotta
 doll
 promises
 technological
@@ -7107,10 +7114,10 @@ jonas
 haired
 sofa
 canvas
-keeper
 rivalry
 rapper
 speedway
+swords
 postal
 maxwell
 estonia
@@ -7126,7 +7133,6 @@ wrestler
 ellie
 infinite
 ink
-presumably
 finite
 staircase
 noel
@@ -7150,21 +7156,21 @@ regulatory
 answering
 opinions
 sworn
+lengths
 supposedly
 hypothesis
 upward
+habitats
 seating
-ancestors
 drank
 yield
 hd
-synthesis
 researcher
 modest
+mothers
 peered
 voluntary
 homeland
-acclaim
 static
 valve
 luxembourg
@@ -7173,11 +7179,11 @@ carroll
 fe
 receptor
 norton
-ambulance
 johnston
 catholics
 depicting
 jointly
+elephant
 gloria
 mentor
 badge
@@ -7185,13 +7191,13 @@ ahmad
 distinguish
 remarked
 councils
-precisely
 allison
 advancing
 detection
 cooperative
 ankle
 mercedes
+dagger
 surrendered
 pollution
 commit
@@ -7202,9 +7208,9 @@ sculptures
 provider
 membrane
 timothy
-rectangular
 fiscal
 heating
+teammate
 basket
 particle
 anonymous
@@ -7214,7 +7220,6 @@ courthouse
 proportion
 shoe
 sec
-complaints
 forbes
 blacks
 abandon
@@ -7231,6 +7236,7 @@ scorer
 invaded
 enclosed
 proceed
+hurling
 disorders
 reflecting
 continuously
@@ -7239,7 +7245,6 @@ graduates
 freeway
 investigated
 ore
-deserved
 maid
 blocking
 phillip
@@ -7247,16 +7252,15 @@ jorge
 shakes
 dove
 mann
-variables
 lacked
 burden
 accompanying
 que
 consistently
 organizing
-provisional
 complained
 endless
+tubes
 juice
 georges
 krishna
@@ -7271,10 +7275,8 @@ shannon
 fi
 laurence
 seoul
-vacation
 presenting
 hire
-churchill
 surprisingly
 prohibited
 savannah
@@ -7287,11 +7289,11 @@ romans
 mlb
 flowering
 measurement
-talented
 kay
 settings
 charleston
 expectations
+shattered
 achieving
 triumph
 ceremonies
@@ -7302,7 +7304,6 @@ loser
 stretching
 cologne
 realizes
-seventy
 cornell
 careers
 webb
@@ -7317,12 +7318,12 @@ jessie
 rector
 transform
 organize
+loans
 christine
 volcanic
 warrant
 slender
 summers
-subfamily
 newer
 danced
 dynamics
@@ -7338,9 +7339,9 @@ ra
 positioned
 responses
 expense
-fruits
 yanked
 imported
+velvet
 vic
 primitive
 tribune
@@ -7359,6 +7360,7 @@ timing
 shells
 eased
 geometry
+louder
 exciting
 slovakia
 savings
@@ -7390,9 +7392,9 @@ dawson
 eliminate
 invention
 neal
-stance
 dealer
 coral
+maple
 retire
 polo
 simplified
@@ -7405,7 +7407,6 @@ mt
 frames
 rebounds
 burma
-woodland
 moist
 santos
 whispers
@@ -7422,9 +7423,9 @@ stealing
 genius
 duchy
 inaugurated
-momentum
 suits
 placement
+sovereign
 clause
 thames
 confederation
@@ -7437,9 +7438,9 @@ charm
 hal
 verses
 ultra
-commercially
 dot
 salon
+citation
 adopt
 winnipeg
 mist
@@ -7465,9 +7466,9 @@ jerome
 tended
 cart
 factories
-diplomat
 valued
 gravel
+charitable
 calvin
 exploring
 chang
@@ -7483,7 +7484,9 @@ depths
 trailed
 crest
 tackle
+hatred
 clare
+makers
 ethiopia
 longtime
 detected
@@ -7492,7 +7495,6 @@ lacking
 slapped
 rely
 thomson
-anticipation
 iso
 morton
 successive
@@ -7500,11 +7502,13 @@ agnes
 screenwriter
 straightened
 philippe
+playwright
 haunted
 licence
 iris
 intentions
 sutton
+logical
 correctly
 branded
 licked
@@ -7514,6 +7518,7 @@ ricky
 narrator
 requests
 greeted
+supernatural
 cow
 lung
 refusing
@@ -7527,10 +7532,10 @@ driveway
 harvest
 prints
 bates
-reluctantly
 threshold
 algebra
 ira
+wherever
 coupled
 assumption
 picks
@@ -7541,7 +7546,9 @@ roller
 blowing
 leipzig
 locks
+screw
 dressing
+strand
 scar
 dwarf
 depicts
@@ -7555,6 +7562,7 @@ invested
 questioning
 applying
 shout
+gameplay
 blamed
 illustrations
 bothered
@@ -7564,7 +7572,6 @@ envelope
 rumors
 miners
 leicester
-subtle
 kerry
 ferguson
 premiership
@@ -7580,7 +7587,6 @@ baltic
 ought
 ghosts
 dances
-sailors
 shirley
 fancy
 dominic
@@ -7595,7 +7601,6 @@ oath
 providence
 doyle
 evangelical
-nixon
 cement
 carnegie
 embarked
@@ -7634,6 +7639,7 @@ module
 algeria
 mc
 nautical
+encounters
 surprising
 statues
 availability
@@ -7655,20 +7661,20 @@ planets
 stamp
 exam
 happily
-kidnapped
+carriers
 accommodation
 emigrated
 knockout
 correspondent
 violation
+profits
 peaks
 lang
-specimen
 agenda
 ancestry
+pottery
 spelling
 equations
-obtaining
 ki
 linking
 debris
@@ -7679,11 +7685,10 @@ gazette
 dental
 eligibility
 utc
-fathers
 averaged
 zimbabwe
 francesco
-coloured
+hissed
 translator
 lynch
 mandate
@@ -7691,6 +7696,7 @@ humanities
 mackenzie
 uniforms
 lin
+asset
 mhz
 fitting
 samantha
@@ -7698,8 +7704,8 @@ genera
 wei
 rim
 beloved
-shark
 riot
+entities
 expressions
 indo
 carmen
@@ -7712,8 +7718,8 @@ rats
 recommendations
 encouraging
 squadrons
-anticipated
 commanders
+conquered
 donations
 diagnosed
 divide
@@ -7725,8 +7731,8 @@ revelation
 conversations
 herzegovina
 dash
-alike
 protested
+lateral
 herman
 accredited
 mg
@@ -7740,12 +7746,10 @@ humanitarian
 bored
 oz
 whip
-legitimate
 alter
 grinning
 spelled
 anxious
-oriental
 wesley
 carnival
 controller
@@ -7775,14 +7779,13 @@ doubled
 lust
 decent
 cooling
-unveiled
 nsw
 homer
 chapman
 meyer
 dive
 mae
-reagan
+expertise
 darwin
 brooke
 sided
@@ -7790,12 +7793,13 @@ prosecution
 investigating
 comprised
 petroleum
-reluctant
+genres
 differently
 trilogy
 johns
 vegetables
 highlighted
+lounge
 pension
 unsuccessfully
 elegant
@@ -7809,7 +7813,6 @@ sunny
 immigrant
 babe
 click
-underwater
 pepper
 combining
 mumbled
@@ -7821,11 +7824,10 @@ physicians
 homeless
 gestured
 rpm
-freak
 louisville
 corporations
 patriots
-prizes
+rational
 warn
 modes
 decorative
@@ -7856,7 +7858,6 @@ diagnosis
 throws
 complexity
 rita
-disputed
 pablo
 marketed
 trafficking
@@ -7872,6 +7873,7 @@ vacuum
 sandwich
 modeling
 bolivia
+clergy
 qualities
 isabel
 wears
@@ -7883,7 +7885,7 @@ differential
 transmitter
 tattoo
 container
-poker
+excessive
 resides
 cowboys
 augustus
@@ -7908,7 +7910,6 @@ battlefield
 pad
 ronnie
 thread
-venus
 beg
 sandstone
 daylight
@@ -7929,11 +7930,10 @@ quantity
 ella
 countess
 generating
-precision
+diamonds
 expressway
 ga
 uruguay
-talents
 galleries
 expenses
 scanned
@@ -7946,8 +7946,8 @@ syracuse
 dim
 fangs
 gown
-sweep
 toyota
+missionaries
 sentences
 adviser
 val
@@ -7957,22 +7957,25 @@ patience
 starter
 slim
 toe
-incredibly
 shoots
 elliot
+nobility
 cowboy
 endorsed
 gardner
 tendency
+persuaded
 organisms
 emissions
 kazakhstan
 amused
 boring
 chips
+themed
 llc
 constantinople
 chasing
+systematic
 guatemala
 borrowed
 erin
@@ -7984,12 +7987,10 @@ exceptions
 develops
 enlarged
 kindergarten
-castro
 leigh
 zombie
 juvenile
 consul
-sailor
 hyde
 clarence
 intensive
@@ -8008,7 +8009,7 @@ swinging
 cove
 religions
 shields
-dairy
+bypass
 pursuing
 bug
 joyce
@@ -8033,6 +8034,7 @@ delegate
 purely
 tray
 drift
+loosely
 striker
 weakened
 trinidad
@@ -8057,8 +8059,8 @@ hurting
 conservatory
 sinclair
 reopened
-sympathy
 nigerian
+strode
 advocated
 optional
 chronic
@@ -8075,7 +8077,7 @@ informal
 sorts
 levi
 buddha
-villagers
+chronicles
 heavier
 summoned
 gateway
@@ -8086,7 +8088,6 @@ accordingly
 seas
 fiber
 pyramid
-cubic
 dragging
 caring
 android
@@ -8098,7 +8099,6 @@ sacramento
 theft
 madagascar
 subtropical
-disputes
 ta
 holidays
 piper
@@ -8123,7 +8123,7 @@ tina
 tanzania
 funk
 swamp
-deputies
+cloak
 ufc
 scenario
 par
@@ -8137,7 +8137,7 @@ dialects
 nineteen
 cecil
 duet
-disability
+messenger
 unofficial
 defunct
 eds
@@ -8151,13 +8151,11 @@ conservatives
 mammals
 knox
 broadcaster
-sidewalk
 cope
 benson
 princes
 peterson
 bedford
-sharks
 eli
 wreck
 alberto
@@ -8171,6 +8169,7 @@ compromise
 waving
 coordination
 davidson
+visions
 leased
 possibilities
 eighty
@@ -8182,14 +8181,12 @@ sponsorship
 reviewer
 kingdoms
 estonian
-laboratories
 applies
 verb
 celebrations
 rowing
 lightweight
 sadness
-submit
 mvp
 balanced
 dude
@@ -8200,6 +8197,7 @@ mound
 brett
 mohammad
 mistakes
+irregular
 sanders
 betrayed
 shipped
@@ -8214,7 +8212,6 @@ abbreviated
 enabling
 appealed
 sicily
-sting
 heel
 sweetheart
 bart
@@ -8225,15 +8222,14 @@ cameo
 diane
 survivor
 clyde
-complaint
 clarinet
 delicious
 chilean
 karnataka
 coordinates
 panties
-pretending
 ar
+dramatically
 kiev
 bella
 tends
@@ -8248,7 +8244,6 @@ vatican
 angles
 aliens
 marker
-stint
 screens
 bolton
 judy
@@ -8265,6 +8260,7 @@ opted
 stamps
 apologize
 financing
+butter
 gideon
 sophisticated
 alignment
@@ -8277,7 +8273,6 @@ professionally
 immortal
 institutional
 inception
-wrists
 identifying
 tribunal
 derives
@@ -8291,7 +8286,6 @@ brewery
 unemployment
 boyd
 albeit
-prophet
 bi
 quarterly
 asteroid
@@ -8299,7 +8293,6 @@ cleaned
 radius
 temper
 telugu
-jerk
 viscount
 menu
 glimpse
@@ -8421,11 +8414,9 @@ cousins
 phases
 ache
 lucia
-gandhi
 submission
 vicar
 spear
-shine
 tasmania
 detention
 constitute
@@ -8470,6 +8461,8 @@ damages
 mk
 zach
 default
+helicopters
+lengthy
 stems
 spa
 partnered
@@ -8616,6 +8609,7 @@ marty
 sideways
 utterly
 jude
+prayers
 mccarthy
 softball
 blend
@@ -8623,7 +8617,6 @@ damien
 wholly
 erupted
 lebanese
-negro
 revenues
 tasted
 comparative
@@ -8631,6 +8624,7 @@ teamed
 transaction
 labeled
 maori
+sovereignty
 parkway
 trauma
 gran
@@ -8702,7 +8696,6 @@ pike
 picnic
 icon
 designing
-commercials
 washing
 villain
 skiing
@@ -8720,7 +8713,6 @@ eurovision
 eternity
 ramon
 modifications
-sweeping
 disgust
 torch
 aviv
@@ -8750,7 +8742,7 @@ megan
 horace
 dorsal
 ingredients
-complications
+evolutionary
 deity
 lethal
 brushing
@@ -8802,7 +8794,6 @@ vein
 wheeler
 batted
 retaining
-tire
 presently
 compare
 specification
@@ -8839,7 +8830,6 @@ brotherhood
 haiti
 exeter
 steele
-dumb
 pearson
 surveyed
 elisabeth
@@ -8847,7 +8837,6 @@ trends
 fritz
 premium
 bugs
-fraction
 calmly
 viking
 tug
@@ -8864,8 +8853,6 @@ gabe
 sauce
 evelyn
 extant
-quarry
-teenagers
 luna
 affiliation
 drill
@@ -8881,7 +8868,6 @@ judith
 riots
 mint
 preparations
-midst
 dub
 challenger
 mock
@@ -8898,7 +8884,6 @@ automotive
 axe
 josef
 newark
-sufficiently
 resembles
 flushed
 mum
@@ -8910,9 +8895,9 @@ titular
 ceremonial
 ethical
 celebrating
+eighteenth
 cao
 lima
-medalist
 mobility
 strips
 snakes
@@ -8950,6 +8935,7 @@ dose
 vista
 bud
 papa
+communists
 advocates
 edged
 tri
@@ -8965,9 +8951,9 @@ stuttgart
 curator
 recruit
 grocery
+sympathetic
 lotus
 randolph
-ancestor
 succeeding
 jupiter
 macedonian
@@ -8985,7 +8971,6 @@ italia
 pouring
 motioned
 grandma
-garnered
 jacksonville
 corp
 ego
@@ -9021,7 +9006,6 @@ vocational
 domains
 torres
 generator
-folklore
 outcomes
 canberra
 shooter
@@ -9035,7 +9019,7 @@ pipeline
 jax
 motorway
 conception
-stalin
+decay
 escorted
 minded
 sitcom
@@ -9047,11 +9031,10 @@ passive
 tensions
 straw
 frequencies
-refugee
 cultivation
 christie
 clary
-bulletin
+crept
 disposal
 processor
 crescent
@@ -9071,7 +9054,6 @@ cerambycidae
 saves
 turtle
 cone
-suspects
 kara
 rusty
 yelling
@@ -9087,7 +9069,7 @@ necessity
 inmates
 nielsen
 councillors
-uncommon
+loaned
 omar
 peasants
 botanical
@@ -9102,7 +9084,7 @@ wheelchair
 polite
 liquor
 pratt
-forewings
+trustee
 balloon
 kilometre
 camping
@@ -9110,11 +9092,11 @@ explicit
 casually
 shawn
 foolish
+teammates
 nm
 hassan
 carrie
 judged
-satisfy
 vanessa
 selective
 cnn
@@ -9123,6 +9105,7 @@ eclipse
 stressed
 eliza
 mathematician
+cease
 cultivated
 commissions
 browns
@@ -9131,6 +9114,7 @@ sheridan
 meadow
 minerals
 downstream
+clash
 gram
 memoirs
 ventures
@@ -9149,7 +9133,7 @@ boulder
 incorporate
 amended
 camden
-mollusk
+facial
 unreleased
 descriptions
 yoga
@@ -9179,7 +9163,7 @@ violations
 chased
 holders
 outlet
-tires
+reactor
 tearing
 shores
 fortified
@@ -9208,7 +9192,7 @@ implied
 injection
 mattress
 excluding
-helpless
+defenses
 devotion
 growl
 liberals
@@ -9225,6 +9209,7 @@ swimmer
 barber
 leone
 promptly
+sodium
 def
 nowadays
 arise
@@ -9259,7 +9244,6 @@ hurts
 geology
 fashioned
 disappearance
-farewell
 swollen
 shrug
 marquis
@@ -9275,6 +9259,7 @@ sticking
 fisheries
 imagery
 bloom
+brake
 gustav
 hesitation
 memorable
@@ -9290,6 +9275,7 @@ treatments
 aye
 perimeter
 donation
+hostage
 migrated
 banker
 addiction
@@ -9307,6 +9293,7 @@ higgins
 exceed
 vikings
 payne
+muscular
 defendant
 sucking
 ibrahim
@@ -9326,7 +9313,6 @@ flint
 implications
 employs
 teens
-patrons
 stall
 weekends
 barriers
@@ -9340,6 +9326,7 @@ robots
 displacement
 precipitation
 knuckles
+clutched
 marrying
 ecology
 marx
@@ -9381,7 +9368,6 @@ honorable
 whereby
 skip
 ricardo
-stripes
 parachute
 adjoining
 submerged
@@ -9396,7 +9382,7 @@ fellows
 alexis
 prohibition
 carlisle
-fraternity
+bizarre
 doubts
 icy
 cbc
@@ -9410,9 +9396,9 @@ supervised
 spatial
 merge
 alfonso
+corrupt
 scan
 undergo
-disabilities
 colombian
 comparing
 dolphins
@@ -9425,17 +9411,17 @@ underworld
 midwest
 semester
 bucket
-miniseries
+paperback
 coventry
 demise
 demonstrations
-sensor
 rotating
 yan
 arrange
 soils
 hyderabad
 labs
+brakes
 grandchildren
 negotiated
 rover
@@ -9444,7 +9430,6 @@ continuation
 directorate
 augusta
 stevenson
-counterpart
 gore
 nursery
 rican
@@ -9502,7 +9487,7 @@ woody
 juliet
 reformation
 sparhawk
-suppressed
+complement
 jewel
 floated
 continuity
@@ -9545,7 +9530,7 @@ televised
 risen
 dial
 pillars
-profound
+passages
 arabian
 ashton
 silicon
@@ -9562,6 +9547,7 @@ fireplace
 cheshire
 financed
 activation
+algorithms
 constituent
 catcher
 cherokee
@@ -9579,8 +9565,8 @@ dominance
 kendra
 mona
 chandler
+factions
 salisbury
-attitudes
 derivative
 intake
 paced
@@ -9593,8 +9579,8 @@ burnett
 dreamed
 ensuing
 receptors
+someday
 hawkins
-mattered
 slavic
 jesuit
 cameroon
@@ -9606,11 +9592,11 @@ victorious
 freaking
 outright
 hancock
-librarian
 sensing
 bald
 calcium
 myers
+tablet
 announcing
 barack
 shipyard
@@ -9630,6 +9616,7 @@ kannada
 reilly
 waitress
 abdomen
+devastated
 capped
 pseudonym
 pharmacy
@@ -9648,8 +9635,8 @@ rodney
 brock
 cassette
 chamberlain
+despair
 mongolia
-sensors
 developmental
 upstream
 spanning
@@ -9662,7 +9649,7 @@ rhys
 leapt
 revision
 molecule
-vicious
+chord
 nord
 shivered
 arlington
@@ -9695,7 +9682,6 @@ reside
 nathaniel
 brennan
 confirmation
-caucus
 markings
 yemen
 nobles
@@ -9712,6 +9698,7 @@ braves
 arranger
 evacuation
 sergio
+persuade
 dover
 tolerance
 penguin
@@ -9726,7 +9713,7 @@ projection
 puppet
 flanders
 introduces
-gymnastics
+liability
 antwerp
 taipei
 hobart
@@ -9764,10 +9751,9 @@ emirates
 marian
 rivera
 helpful
-downward
+caution
 networking
 darted
-genocide
 emergence
 replies
 specializing
@@ -9799,7 +9785,6 @@ lacks
 pam
 tile
 concealed
-inferior
 abdullah
 residences
 tissues
@@ -9814,6 +9799,7 @@ ninja
 oversaw
 zombies
 pumping
+batch
 livingston
 emerald
 installations
@@ -9821,6 +9807,7 @@ peel
 nitrogen
 rama
 schooling
+strands
 responding
 werner
 lime
@@ -9833,7 +9820,6 @@ lester
 occupies
 griffith
 angrily
-reorganized
 courtney
 deposited
 estadio
@@ -9850,8 +9836,8 @@ spiders
 kn
 mu
 nodes
-prosperity
 audrey
+divisional
 broncos
 tangled
 adjust
@@ -9863,6 +9849,7 @@ directory
 snatched
 humid
 admiralty
+screwed
 gt
 reddish
 modules
@@ -9874,12 +9861,12 @@ bucks
 competes
 transcription
 isles
+clutching
 pga
 cyclist
 inflation
 flats
 ragged
-unnecessary
 stubborn
 coordinated
 harriet
@@ -9892,17 +9879,18 @@ rocked
 duel
 winked
 embraced
+bricks
 hiatus
 defeats
 pending
 brightly
-jealousy
 lena
 gdp
 colorful
 stein
 kidney
 wanderers
+guardians
 roared
 habits
 permits
@@ -9913,10 +9901,7 @@ disguise
 bundesliga
 elise
 dundee
-erotic
-partisan
 pi
-collectors
 float
 individually
 rendering
@@ -9929,6 +9914,7 @@ corporal
 nutrition
 proportional
 immense
+pavement
 sutherland
 crouched
 suzuki
@@ -9949,7 +9935,6 @@ lennon
 floods
 thorne
 waterfall
-nipple
 minorities
 voter
 dwight
@@ -9965,12 +9950,10 @@ demonstrating
 patriotic
 yell
 investor
-pagan
 slumped
 squares
 confront
 bert
-embarrassment
 aston
 urging
 sweater
@@ -9978,6 +9961,7 @@ starr
 yuri
 brains
 williamson
+commuter
 mortar
 structured
 selfish
@@ -10015,6 +9999,7 @@ lemon
 tiffany
 volunteered
 dom
+dioxide
 procession
 devi
 sic
@@ -10037,7 +10022,6 @@ occurrence
 ant
 becky
 capt
-updates
 armament
 richie
 pal
@@ -10057,15 +10041,16 @@ iconic
 kitty
 moody
 reginald
+dread
 spill
 crystals
 olivier
 modeled
-bluff
 equilibrium
 separating
 notices
 ordnance
+extinction
 onset
 cosmic
 attachment
@@ -10076,7 +10061,6 @@ anchored
 abbott
 admits
 bending
-baritone
 emmanuel
 policeman
 vaughan
@@ -10091,6 +10075,7 @@ authentic
 nikki
 genetics
 grandparents
+homestead
 gaza
 postponed
 metacritic
@@ -10107,11 +10092,11 @@ prehistoric
 coke
 turret
 mutations
+nonprofit
 pits
 monaco
 prominently
 dispatched
-podium
 uci
 fortifications
 birthplace
@@ -10128,12 +10113,12 @@ persecution
 jumps
 renewal
 wagons
-crushing
 decorations
 abundance
 laundry
 garde
 jeanne
+beetles
 peasant
 splitting
 caste
@@ -10141,7 +10126,6 @@ sergei
 scripts
 rub
 satellites
-inscribed
 verlag
 scrapped
 gale
@@ -10151,7 +10135,6 @@ potato
 slogan
 kathleen
 arabs
-counterparts
 reminiscent
 choral
 rand
@@ -10159,7 +10142,6 @@ retains
 bushes
 dane
 accomplish
-courtesy
 closes
 hague
 krakow
@@ -10190,7 +10172,7 @@ dillon
 horrified
 renault
 ropes
-presumed
+rewarded
 infrared
 wiping
 accelerated
@@ -10202,12 +10184,10 @@ detained
 recognizing
 relates
 misery
-reproduction
 piercing
 potatoes
 thornton
 esther
-manners
 hbo
 ours
 bullshit
@@ -10225,7 +10205,6 @@ nonsense
 prestige
 sharma
 haul
-solidarity
 gps
 igor
 pedestrian
@@ -10245,12 +10224,10 @@ continually
 constraints
 sonata
 hunted
-sixteenth
 chu
 planting
 quote
 mayer
-pretended
 abs
 spat
 ceramic
@@ -10294,7 +10271,6 @@ humorous
 packing
 fry
 pencil
-wines
 smells
 marilyn
 aching
@@ -10327,7 +10303,6 @@ pact
 jasper
 explosives
 packaging
-aluminium
 denotes
 rhythmic
 spans
@@ -10346,19 +10321,16 @@ plots
 handbook
 judiciary
 avant
-slides
 extract
 masculine
 blur
 homage
-trembled
 owens
 hymn
 trey
 omega
 signaling
 socks
-accumulated
 reacted
 attic
 theo
@@ -10402,6 +10374,7 @@ shri
 possesses
 kerr
 moths
+devastating
 laden
 disturbing
 locking
@@ -10413,7 +10386,6 @@ aide
 melt
 motel
 texture
-servers
 soda
 herd
 erect
@@ -10425,7 +10397,6 @@ gould
 testified
 geoff
 ren
-devised
 sacks
 denial
 posters
@@ -10444,7 +10415,6 @@ pardon
 rocking
 avengers
 flared
-mankind
 seller
 uttar
 loch
@@ -10495,7 +10465,6 @@ undergoing
 ads
 butcher
 bowler
-cigarettes
 subscription
 goodness
 browne
@@ -10506,11 +10475,11 @@ friction
 drifting
 expeditions
 hardened
-prostitution
 fauna
 blankets
 claw
 tossing
+butterflies
 recruits
 investigative
 coated
@@ -10549,7 +10518,6 @@ tidal
 representations
 hercules
 ou
-kidnapping
 lenses
 deficit
 samoa
@@ -10581,7 +10549,6 @@ noticing
 discarded
 convenience
 hoffman
-endowment
 beasts
 cartridge
 mormon
@@ -10596,7 +10563,6 @@ bulldogs
 scrap
 alternating
 justified
-reproductive
 nam
 seize
 descending
@@ -10616,13 +10582,11 @@ unrelated
 subordinate
 suzanne
 advertisement
-horsepower
 cautiously
 discourse
 luigi
 noun
 prevalent
-mao
 schneider
 everett
 surround
@@ -10635,7 +10599,6 @@ sustainability
 unused
 packs
 toast
-unwilling
 regulate
 thy
 suffrage
@@ -10649,7 +10612,6 @@ conferred
 sells
 undefeated
 beneficial
-torso
 basal
 repeating
 remixes
@@ -10667,7 +10629,6 @@ zeus
 slamming
 transfers
 astronomer
-banana
 lottery
 berg
 histories
@@ -10682,14 +10643,12 @@ tensed
 offence
 meyrick
 callum
-ridden
 watt
 langdon
 tying
 lowland
 snorted
 daring
-truman
 aura
 overly
 filing
@@ -10699,14 +10658,12 @@ infections
 philanthropist
 saunders
 eponymous
-latitude
 perspectives
 reviewing
 mets
 commandant
 radial
 flashlight
-reliability
 koch
 vowels
 amazed
@@ -10718,13 +10675,13 @@ debated
 soviets
 cola
 compartment
-crooked
 arbitrary
 fourteenth
 havana
 majors
 steelers
 clips
+profitable
 ambush
 exited
 packers
@@ -10752,7 +10709,6 @@ shaky
 einstein
 obstacles
 sk
-adverse
 elle
 economically
 mccartney
@@ -10778,13 +10734,13 @@ imaginary
 pills
 hubert
 blaze
-vacated
 eliminating
 vine
 mansfield
 retrospective
 barrow
 borne
+clutch
 bail
 forensic
 weaving
@@ -10840,6 +10796,7 @@ royals
 flemish
 failures
 mast
+charities
 peruvian
 capitals
 macmillan
@@ -10853,6 +10810,7 @@ concurrently
 fiery
 contingent
 nightmares
+monumental
 nicaragua
 lizard
 mal
@@ -10948,6 +10906,7 @@ orchid
 winced
 exhaustion
 renovations
+stranded
 obe
 infinity
 adapt
@@ -10994,6 +10953,7 @@ rotterdam
 zambia
 zhao
 boiler
+discoveries
 lucius
 disappointing
 outreach
@@ -11018,7 +10978,6 @@ reggae
 inactivated
 logs
 loads
-homosexual
 ale
 informs
 phrases
@@ -11032,13 +10991,13 @@ recruitment
 forge
 mastered
 leinster
+rooted
 threaten
 borneo
 suggestions
 scholarships
 propeller
 documentaries
-patronage
 coats
 constructing
 invest
@@ -11070,7 +11029,6 @@ joanna
 louisa
 pacing
 intentionally
-diner
 nwa
 imprint
 australians
@@ -11105,6 +11063,7 @@ genoa
 oxide
 clues
 cha
+tributaries
 fragment
 venom
 muffled
@@ -11186,6 +11145,7 @@ robust
 flanked
 sticky
 hu
+tuberculosis
 christchurch
 resembled
 wallet
@@ -11260,7 +11220,6 @@ stephan
 warships
 peripheral
 wit
-drunken
 wrinkled
 quentin
 spends
@@ -11290,7 +11249,6 @@ kappa
 strengthening
 appealing
 brewing
-gypsy
 mali
 lashes
 hulk
@@ -11343,7 +11301,6 @@ mccoy
 covenant
 verge
 fireworks
-suppress
 thrilled
 dominate
 swansea
@@ -11360,6 +11317,7 @@ unseen
 dir
 stony
 lexi
+melodies
 angular
 integer
 podcast
@@ -11397,6 +11355,7 @@ aragon
 forearm
 poisoning
 adopting
+conquer
 grinding
 amnesty
 keller
@@ -11439,7 +11398,6 @@ stormed
 marijuana
 northumberland
 bowen
-landmarks
 beaumont
 danube
 attorneys
@@ -11458,6 +11416,7 @@ sampling
 concluding
 syndicate
 neon
+stables
 ds
 warnings
 clint
@@ -11539,7 +11498,6 @@ haze
 comforting
 crossover
 thorn
-suppression
 fatigue
 cutter
 wurttemberg
@@ -11562,6 +11520,7 @@ huntington
 standardized
 assassinated
 nu
+predecessors
 rainy
 liar
 assurance
@@ -11591,7 +11550,6 @@ converting
 diagram
 propulsion
 pu
-validity
 reverted
 supportive
 ministries
@@ -11609,12 +11567,10 @@ hates
 brandenburg
 concession
 rd
-killings
 textbook
 antiquity
 cinematography
 wharf
-embarrassing
 setup
 creed
 farmland
@@ -11693,13 +11649,11 @@ wembley
 taiwanese
 ransom
 incorrect
-hussein
 eyelids
 jp
 cooke
 dramas
 utilities
-eisenhower
 principally
 granada
 lana
@@ -11783,7 +11737,6 @@ juniors
 cents
 stricken
 une
-wizards
 weir
 breton
 nan
@@ -11793,6 +11746,7 @@ liking
 royalty
 persia
 terribly
+magician
 vance
 cafeteria
 booker
@@ -11885,7 +11839,6 @@ thumbs
 coca
 cheating
 skipped
-sensory
 heidelberg
 spies
 satan
@@ -11914,6 +11867,7 @@ etienne
 favoured
 appoint
 transgender
+elephants
 poked
 greenwood
 defences
@@ -11964,7 +11918,6 @@ contributors
 sped
 absorb
 hail
-spared
 barbados
 karate
 opus
@@ -12008,6 +11961,7 @@ culminated
 allie
 annals
 panzer
+sainte
 wikipedia
 pops
 zu
@@ -12113,7 +12067,6 @@ ballots
 gem
 sunglasses
 subscribers
-hooker
 compelling
 ang
 exceptionally
@@ -12123,7 +12076,6 @@ carla
 terrifying
 rom
 coil
-satisfying
 vendors
 mackay
 deities
@@ -12150,7 +12102,6 @@ highness
 frightening
 turnpike
 tory
-reorganization
 depict
 biographer
 unopposed
@@ -12224,7 +12175,6 @@ dynamo
 az
 calculation
 toulouse
-deserves
 humour
 nr
 forgiveness
@@ -12410,7 +12360,6 @@ mage
 derry
 stevie
 transitional
-redskins
 drying
 prep
 prospective
@@ -12439,10 +12388,8 @@ darts
 moroccan
 walkover
 rosario
-lenin
 punjabi
 grossed
-scattering
 wired
 invasive
 hui
@@ -12521,10 +12468,12 @@ dickinson
 rwanda
 dirk
 lan
+tablets
 clone
 caretaker
 hostilities
 mclean
+regimental
 treasures
 norms
 impose
@@ -12533,6 +12482,7 @@ tango
 diplomacy
 variously
 complain
+recognise
 arrests
 celestial
 pulitzer
@@ -12668,6 +12618,7 @@ lattice
 levine
 borrow
 polymer
+clashes
 michaels
 monitored
 commitments
@@ -12679,6 +12630,7 @@ futures
 intricate
 cornish
 patty
+illegally
 dolphin
 barlow
 yellowish
@@ -12723,6 +12675,7 @@ nominees
 mongolian
 diver
 attackers
+eagerly
 ideological
 pillows
 miracles
@@ -12821,7 +12774,6 @@ gradient
 preaching
 matilda
 quasi
-striped
 meridian
 cannabis
 cordoba
@@ -12831,7 +12783,6 @@ hangs
 pilgrims
 repeats
 revive
-urine
 etat
 fueled
 belts
@@ -12874,7 +12825,6 @@ periodically
 potassium
 stride
 contexts
-sperm
 slade
 mariners
 influx
@@ -12917,6 +12867,7 @@ andes
 refrigerator
 ornate
 ruthless
+illegitimate
 masonry
 strasbourg
 bikes
@@ -12944,7 +12895,6 @@ cp
 penguins
 sims
 malawi
-piss
 correction
 countdown
 detectives
@@ -13022,12 +12972,10 @@ peach
 godfrey
 diaspora
 ethnicity
-prosperous
 gleaming
 dar
 grossing
 playback
-stripe
 pistols
 births
 labelled
@@ -13192,6 +13140,7 @@ cecilia
 affiliates
 blasted
 conditional
+wilder
 minors
 drone
 rudolph
@@ -13217,6 +13166,7 @@ shale
 walnut
 danielle
 sears
+chords
 lend
 flipping
 streamed
@@ -13248,7 +13198,6 @@ autobiographical
 haute
 preserves
 acquitted
-comparisons
 hydroelectric
 gangs
 cypriot
@@ -13263,7 +13212,6 @@ pets
 silas
 dye
 reckless
-settler
 info
 heats
 canonical
@@ -13338,7 +13286,6 @@ summon
 fools
 faculties
 qaeda
-garner
 refurbished
 geelong
 disasters
@@ -13374,7 +13321,6 @@ diaries
 inspire
 vols
 brewer
-tightening
 ky
 mixtape
 hormone
@@ -13459,6 +13405,7 @@ volkswagen
 tad
 hara
 archaeologist
+awkwardly
 eerie
 wiley
 titus
@@ -13619,7 +13566,6 @@ comrades
 detector
 persisted
 adjustment
-endowed
 cinemas
 sellers
 peek
@@ -13632,6 +13578,7 @@ mausoleum
 runaway
 hangul
 lookout
+rewards
 coughed
 acquainted
 chloride
@@ -13648,12 +13595,12 @@ litter
 segunda
 chairperson
 gemma
+hiss
 rumor
 vow
 nasal
 antioch
 compensate
-patiently
 transformers
 judo
 morrow
@@ -13662,7 +13609,6 @@ philips
 bandits
 husbands
 denote
-flaming
 langley
 yorker
 walters
@@ -13752,7 +13698,6 @@ impacted
 nouns
 nero
 ismail
-prostitute
 trams
 bridget
 sud
@@ -13792,7 +13737,6 @@ inverse
 explorers
 drummond
 tsunami
-woodlands
 booklet
 insanity
 owning
@@ -13816,7 +13760,6 @@ libertarian
 bowman
 pitches
 vita
-crook
 caledonia
 mutiny
 automation
@@ -13828,6 +13771,7 @@ joker
 withstand
 energies
 shropshire
+hostages
 madeleine
 tentatively
 conflicting
@@ -13849,7 +13793,6 @@ genetically
 nuremberg
 calder
 bonn
-outdoors
 paste
 suns
 urgency
@@ -13951,7 +13894,6 @@ punching
 sparrow
 convinces
 hewitt
-queer
 remastered
 rods
 mabel
@@ -13973,7 +13915,6 @@ damian
 prelude
 ambitions
 awhile
-remotely
 asserts
 imply
 distinctly
@@ -14019,7 +13960,6 @@ captures
 dorm
 claudio
 benches
-knighted
 blackness
 discount
 fumble
@@ -14041,6 +13981,7 @@ broadband
 convened
 frankly
 hound
+prototypes
 isil
 facilitated
 keel
@@ -14067,6 +14008,7 @@ criticisms
 ballistic
 brody
 hinduism
+chaotic
 youths
 equals
 pts
@@ -14137,6 +14079,7 @@ reg
 glazed
 fearful
 manifold
+benefited
 irony
 stumbling
 willingness
@@ -14438,7 +14381,6 @@ shrimp
 uhf
 cleaner
 longitudinal
-tanker
 acronym
 broker
 koppen
@@ -14566,7 +14508,6 @@ collaborating
 gems
 jesuits
 oro
-accumulation
 shaping
 mbe
 enthusiasts
@@ -14808,7 +14749,6 @@ adjunct
 rhyme
 hopeless
 surrounds
-tremble
 smoky
 oils
 medicinal
@@ -14824,7 +14764,6 @@ yahoo
 hendrix
 commemorating
 dex
-specify
 chicks
 intercity
 morley
@@ -14904,7 +14843,6 @@ jaenelle
 auguste
 ciudad
 mysore
-partisans
 lucan
 philipp
 debating
@@ -14951,7 +14889,6 @@ stacks
 bonaparte
 connectivity
 neared
-prostitutes
 stamped
 anaheim
 gutierrez
@@ -14970,6 +14907,7 @@ tomato
 bland
 stimulation
 avenues
+spreads
 scarlett
 fern
 pentagon
@@ -15004,7 +14942,6 @@ ud
 bearer
 biomedical
 netflix
-condom
 brink
 ik
 macy
@@ -15105,7 +15042,7 @@ quay
 skins
 edna
 harshly
-murdering
+complementary
 wreckage
 ono
 outstretched
@@ -15142,7 +15079,6 @@ reassuring
 weighs
 glide
 jumper
-ceilings
 repertory
 outs
 stain
@@ -15162,10 +15098,8 @@ manually
 stature
 staffed
 bun
-bastards
 nairobi
 priced
-thatcher
 tripped
 comune
 brasil
@@ -15242,11 +15176,8 @@ reigned
 dictator
 supervising
 bogota
-commentaries
 unnatural
 fingernails
-spirituality
-tighten
 canadiens
 protesting
 intentional
@@ -15356,6 +15287,7 @@ musically
 viewpoint
 antiquities
 bei
+trailers
 seahawks
 cured
 pee
@@ -15417,10 +15349,10 @@ handel
 awarding
 thrusting
 dl
-experimentation
 caressed
 entertained
 steak
+biologist
 orphans
 baroness
 oyster
@@ -15465,7 +15397,6 @@ jing
 shifters
 dormitory
 ist
-skulls
 dolores
 jewellery
 sarawak
@@ -15553,7 +15484,6 @@ bleak
 madam
 predatory
 relentless
-reluctance
 hailey
 crore
 silvery
@@ -15651,8 +15581,10 @@ bai
 economical
 rf
 briefcase
+dreadful
 hinted
 projections
+shattering
 totaling
 analogue
 indicted
@@ -15763,7 +15695,6 @@ pearls
 fairs
 totals
 dominating
-notions
 stairway
 compiling
 pursed
@@ -15805,6 +15736,7 @@ voyages
 vans
 fishes
 encryption
+artworks
 kazan
 sabre
 cleopatra
@@ -15854,7 +15786,6 @@ linden
 clubhouse
 tracts
 romano
-putin
 tags
 chained
 dickson
@@ -15961,7 +15892,6 @@ recycled
 erwin
 sorting
 synthesizers
-dyke
 realities
 sg
 strides
@@ -15971,6 +15901,7 @@ competence
 gunpowder
 grassy
 maroon
+reactors
 objection
 carlson
 gearbox
@@ -16066,6 +15997,7 @@ paralyzed
 shimmering
 swindon
 rhone
+reputed
 configurations
 pitchfork
 agitation
@@ -16139,6 +16071,8 @@ brest
 layne
 conglomerate
 enchanted
+chao
+loosened
 picasso
 circulating
 inspect
@@ -16174,7 +16108,6 @@ credentials
 drawers
 abbreviation
 downing
-uncomfortably
 ripe
 erase
 franchises
@@ -16213,19 +16146,16 @@ fremont
 suarez
 altering
 tempest
-mussolini
 sweetly
 oversees
 walkers
 solitude
 grimly
-shrines
 hk
 ich
 supervisors
 hostess
 dietrich
-legitimacy
 brushes
 expressive
 dissipated
@@ -16240,12 +16170,12 @@ discouraged
 beamed
 kaladin
 halftime
-kidnap
 synonymous
 depleted
 instituto
 insulin
 reprised
+clashed
 interrupting
 radcliffe
 insisting
@@ -16356,7 +16286,6 @@ launcher
 hilary
 wilkins
 sewing
-stinging
 underwood
 startup
 compilations
@@ -16401,7 +16330,6 @@ migrate
 stereotypes
 devoid
 evacuate
-horrors
 infancy
 gotham
 knowles
@@ -16452,6 +16380,7 @@ sweetie
 giacomo
 widowed
 goodwill
+worshipped
 aspirations
 midday
 fishery
@@ -16479,6 +16408,7 @@ strata
 heron
 leveled
 dubious
+citations
 exhibiting
 turkic
 injunction
@@ -16576,7 +16506,6 @@ warrington
 resurrected
 fargo
 mane
-foreword
 ox
 abrams
 hua
@@ -16592,7 +16521,9 @@ mitochondrial
 cicero
 excelled
 thinner
+convoys
 perceive
+systematically
 grind
 burkina
 ops
@@ -16605,7 +16536,6 @@ portico
 superficial
 clerical
 outlaws
-burials
 muir
 creditors
 hauling
@@ -16657,7 +16587,6 @@ achilles
 ritter
 demonic
 jurgen
-prophets
 goethe
 eki
 classmate
@@ -16714,7 +16643,6 @@ duct
 texans
 skipper
 speculative
-vomit
 doctrines
 stresses
 davy
@@ -16880,7 +16808,6 @@ prohibit
 sunken
 byu
 chronological
-diplomats
 ochreous
 symmetrical
 maia
@@ -17194,10 +17121,8 @@ stalk
 correlated
 fallout
 macquarie
-bearded
 denton
 heaving
-winery
 assign
 dortmund
 everest
@@ -17271,7 +17196,6 @@ disks
 plank
 saigon
 corbin
-homo
 ornaments
 powerhouse
 chong
@@ -17282,12 +17206,12 @@ morphological
 usable
 aqueduct
 jaguars
-keepers
 aleksandr
 faust
 assigns
 ewing
 bacterium
+hurled
 tricky
 hungarians
 integers
@@ -17295,7 +17219,6 @@ wallis
 yamaha
 hushed
 oblivion
-aviator
 evangelist
 friars
 monograph
@@ -17325,6 +17248,7 @@ easing
 seekers
 helens
 unmanned
+basics
 adjustments
 brutality
 horne
@@ -17342,7 +17266,6 @@ thugs
 pulsed
 syriac
 quan
-saddam
 banda
 kobe
 blaming
@@ -17356,6 +17279,7 @@ lexie
 amiga
 hermes
 chapels
+gospels
 jamal
 compute
 revolving
@@ -17408,6 +17332,7 @@ advisers
 nominally
 hapoel
 qu
+daggers
 estranged
 fabricated
 towels
@@ -17429,6 +17354,7 @@ queue
 theorist
 bharatiya
 flexed
+soundtracks
 rooney
 leftist
 patrolling
@@ -17507,6 +17433,7 @@ constituents
 rallied
 rotate
 loomed
+amateurs
 augsburg
 auschwitz
 crowns
@@ -17550,9 +17477,9 @@ twain
 lobes
 metz
 nagoya
+braking
 roaming
 amin
-crippled
 indifferent
 hoffmann
 idols
@@ -17605,6 +17532,7 @@ kerman
 res
 fairbanks
 jarrett
+abstraction
 saharan
 procedural
 clearer
@@ -17613,7 +17541,6 @@ sash
 luciano
 crunch
 helmut
-revolutionaries
 creamy
 leach
 permitting
@@ -17659,6 +17586,7 @@ belinda
 hamburger
 novo
 compliant
+runways
 bingham
 registrar
 skyscraper
@@ -17730,7 +17658,6 @@ anchors
 moans
 britannia
 armagh
-purposely
 seizing
 bewildered
 mundane
@@ -17913,14 +17840,12 @@ publicized
 tricked
 adjective
 relic
-reorganisation
 enthusiastically
 indications
 saxe
 consolidate
 iec
 padua
-helplessly
 ramps
 renaming
 regulars
@@ -18003,7 +17928,6 @@ illicit
 suriname
 overture
 bubbling
-gymnast
 tucking
 maldives
 gurney
@@ -18042,8 +17966,10 @@ afterlife
 mannheim
 peptide
 referees
+comedians
 meaningless
 fabrics
+hurley
 renal
 sleeps
 breakout
@@ -18077,6 +18003,7 @@ mischief
 scaling
 terre
 impairment
+offenses
 undermine
 moi
 soy
@@ -18094,7 +18021,6 @@ priscilla
 stimulated
 qc
 arboretum
-frustrating
 trieste
 bullock
 enriched
@@ -18173,7 +18099,6 @@ caressing
 insider
 rudd
 italianate
-murderous
 textual
 wainwright
 armada
@@ -18193,11 +18118,13 @@ esq
 judas
 noticeably
 wynn
+inched
 indexed
 crises
 villiers
 bandit
 royalties
+patterned
 cupboard
 interspersed
 accessory
@@ -18286,6 +18213,7 @@ inhibitors
 spectroscopy
 karim
 panda
+conqueror
 kgb
 leukemia
 arrivals
@@ -18368,6 +18296,7 @@ presenters
 ringo
 blazed
 witty
+devastation
 haydn
 harmed
 newt
@@ -18415,13 +18344,11 @@ carrot
 primate
 drury
 sincerely
-topical
 callahan
 kyiv
 smarter
 undo
 announcements
-anthologies
 barrio
 nebula
 bodyguards
@@ -18432,7 +18359,6 @@ scully
 demoted
 gorman
 lashed
-prized
 adventist
 writ
 alla
@@ -18620,6 +18546,7 @@ gan
 telecommunication
 mingled
 sobbed
+controversies
 outdated
 taxis
 fright
@@ -18714,7 +18641,6 @@ volta
 whereupon
 devout
 euroleague
-suicidal
 inherently
 involuntary
 knitting
@@ -18787,7 +18713,6 @@ writhing
 judgments
 minnie
 pv
-bananas
 grille
 domes
 monique
@@ -18816,7 +18741,6 @@ croats
 transcribed
 arden
 cv
-seventies
 staggering
 alam
 horticultural
@@ -18847,6 +18771,7 @@ folly
 liszt
 immersed
 jordanian
+ceasefire
 apparel
 extras
 maru
@@ -18924,6 +18849,7 @@ smartphone
 newtown
 photon
 peugeot
+hissing
 flavors
 lighted
 relaunched
@@ -18991,7 +18917,6 @@ sucker
 cong
 hardship
 empowered
-anticipating
 estrada
 cryptic
 greasy
@@ -19068,7 +18993,6 @@ fridays
 subsided
 loyalists
 letterman
-lunatic
 prelate
 tenderly
 invariably
@@ -19083,7 +19007,6 @@ humiliated
 standalone
 tagged
 freshmen
-klan
 attaining
 initiating
 transatlantic
@@ -19142,6 +19065,7 @@ sikhs
 swans
 bouquet
 merritt
+commuted
 redhead
 clerks
 leasing
@@ -19275,7 +19199,6 @@ hiroshi
 yeomanry
 ebook
 grading
-mandela
 plume
 agustin
 magdalene
@@ -19341,7 +19264,6 @@ wielding
 eyre
 behaved
 taxpayer
-sweeps
 childless
 gallant
 amplified
@@ -19388,6 +19310,7 @@ thru
 corsica
 loaf
 whitaker
+inquiries
 indochina
 marlins
 myles
@@ -19398,7 +19321,6 @@ superhuman
 connacht
 vogel
 gloss
-quarries
 refit
 teaser
 sling
@@ -19422,6 +19344,7 @@ joyah
 triggers
 grandmaster
 clapping
+fraudulent
 ledger
 nagasaki
 eucalyptus
@@ -19473,7 +19396,6 @@ cn
 rightful
 sportsman
 remodeled
-specifies
 complimented
 lister
 ot
@@ -19527,7 +19449,6 @@ goofy
 stroll
 authoritarian
 occurrences
-adversary
 ahmedabad
 tangent
 toppled
@@ -19545,10 +19466,12 @@ pic
 skirmish
 hoisted
 messina
+shatter
 jedi
 vantage
 clemens
 mahmoud
+corrupted
 authentication
 lowry
 nils
@@ -19571,7 +19494,6 @@ drip
 beatty
 leaflets
 robber
-brothel
 madeira
 sphinx
 ultrasound
@@ -19593,6 +19515,7 @@ concepcion
 dorsey
 lass
 arching
+passageway
 researches
 tia
 internationals
@@ -19602,7 +19525,6 @@ divert
 plotted
 affirmative
 signifies
-validation
 kari
 felicity
 georgina
@@ -19634,7 +19556,6 @@ showcases
 benefactor
 heartland
 nonlinear
-bladed
 cheerfully
 scans
 girlfriends
@@ -19721,6 +19642,7 @@ curate
 gaunt
 neighbourhoods
 blanca
+bypassed
 sockets
 behold
 coincidentally
@@ -19764,7 +19686,6 @@ ow
 spoil
 fatima
 favorably
-accumulate
 sargent
 sorority
 corresponded
@@ -19772,6 +19693,7 @@ dispersal
 kochi
 internacional
 newfound
+booths
 peanuts
 medicare
 muriel
@@ -19927,12 +19849,14 @@ counterattack
 defiant
 henan
 ze
+equivalence
 submissions
 bautista
 mechanically
 cornice
 herbal
 templar
+outputs
 ruining
 ligand
 renumbered
@@ -20004,3 +19928,82 @@ spotting
 twigs
 libertadores
 nic
+skylar
+gustave
+asean
+dieter
+flirt
+bromley
+trolls
+umar
+blah
+parc
+bridgeport
+crank
+negligence
+constantin
+molded
+bandages
+seriousness
+siegel
+carpets
+compartments
+upbeat
+statehood
+marko
+platt
+paving
+abbess
+impatience
+limousine
+nbl
+lucille
+mojo
+nightfall
+robbers
+karel
+brisk
+calves
+replicate
+ascribed
+telescopes
+intimidated
+ballast
+specialization
+aerodynamic
+caliphate
+rainer
+visionary
+epsilon
+aggregation
+auditory
+boosted
+reunification
+kathmandu
+loco
+robyn
+acknowledges
+appointing
+humanoid
+newell
+redeveloped
+restraints
+barbarians
+chopper
+italiana
+investigates
+wrestlemania
+creaked
+dragoons
+gravely
+minions
+stupidity
+volley
+musik
+fungal
+massimo
+semantics
+malvern
+discourage
+embryo
+imperialism
