@@ -1,0 +1,2 @@
+# The proof script runs under bash, also on Windows: keep its line ends as LF in every checkout.
+*.sh text eol=lf
