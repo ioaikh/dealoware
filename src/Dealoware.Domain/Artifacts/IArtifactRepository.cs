@@ -99,23 +99,31 @@ public interface IArtifactRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Searches discoverable artifacts by query string across D1-D5 fields.
-    /// 
-    /// SECURITY: This is a DISCOVERY surface, SEPARATE from owner inventory (GetByOwnerAsync).
-    /// Returns artifacts matching the query regardless of ownership - for authenticated
-    /// Participants to discover others' artifacts on the Platform.
-    /// 
-    /// Query-plane filter: applies search predicate at DB level, not fetch-all-then-filter.
-    /// Caller must authenticate (#5 principal required); this method does NOT filter by owner.
+    /// T11 (spec §9.5, statement 2): the places of the listings of one search page, in the
+    /// query's order, at most <see cref="ListingSearchPageQuery.Take"/> of them. A
+    /// DISCOVERY surface, separate from the owner's own list (<see cref="GetByOwnerAsync"/>).
+    /// <para>
+    /// Who is shown (spec §4): only listings that are Active and not removed, and never one
+    /// whose owner is the caller: the caller's ID is compared with each listing's owner as
+    /// stored, and the caller's own listings are left out. The match and the order are
+    /// made by the database, not by reading every listing into memory. Each place's time is
+    /// the creation time as read from the database, from which the cursor is made.
+    /// </para>
     /// </summary>
-    /// <param name="query">Search query to match against artifact fields (Subject/Intent/Location).</param>
-    /// <param name="callerParticipantId">The authenticated caller's participant ID (for audit, not filtering).</param>
-    /// <param name="limit">Maximum results to return (default 50).</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Discoverable artifacts matching the query, ordered by relevance/recency.</returns>
-    Task<IReadOnlyList<Artifact>> SearchDiscoverableAsync(
-        string query, 
+    Task<IReadOnlyList<ListingSearchPlace>> FindSearchPageAsync(
+        ListingSearchPageQuery query,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T11 (spec §9.5, statements 3 to 7): the listings of a search page, by the IDs that
+    /// <see cref="FindSearchPageAsync"/> returned, each with its entities, properties,
+    /// values and time periods, loaded table by table. The rules of who is shown apply
+    /// again, with the caller's ID left out the same way: a listing paused, removed or
+    /// moved to the caller since the find is not returned. No searchable text is loaded.
+    /// The order is not kept; the caller puts the listings in the find's order.
+    /// </summary>
+    Task<IReadOnlyList<Artifact>> LoadSearchPageAsync(
+        IReadOnlyList<Guid> ids,
         string callerParticipantId,
-        int limit = 50,
         CancellationToken cancellationToken = default);
 }

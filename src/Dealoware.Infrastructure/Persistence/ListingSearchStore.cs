@@ -1,0 +1,271 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Text;
+using Dealoware.Domain.Artifacts;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Dealoware.Infrastructure.Persistence;
+
+/// <summary>
+/// T11 (spec §9.5): the search's statements. Statement 2 finds the places of one page, in
+/// either order; statements 3 to 7 load the listings of the page, one statement for each
+/// table. A PostgreSQL branch and a SQLite branch, in the pattern of the engine's other
+/// two-database stores.
+/// <para>
+/// Statement 2 is built from separate parts: who is shown, the words, the filters (T11d)
+/// and the place after the cursor. Every value reaches the database as a parameter; the
+/// statement's text is fixed text and never holds a typed value (spec §11.1). The statements
+/// only read: none writes, none opens a transaction (spec §5.4).
+/// </para>
+/// <para>
+/// The word part is the plain match of spec §5.7 on both databases until T11c: each word,
+/// escaped, as a run of characters in one of the three text columns or the intent, without
+/// regard to the case of the 26 letters. On PostgreSQL it is written with <c>ILIKE</c>,
+/// whose <c>LIKE</c> would heed capital letters; T11c replaces it there with the word list.
+/// Every rank is 0 (spec §6.2, its last paragraph).
+/// </para>
+/// </summary>
+public sealed class ListingSearchStore
+{
+    private readonly DealowareDbContext _db;
+
+    public ListingSearchStore(DealowareDbContext db)
+    {
+        _db = db;
+    }
+
+    // ---- Who is shown (spec §4): the four rules, in every statement ---------------------------
+
+    /// <summary>
+    /// Section 4, rules 1, 2 and 4, as statement 2's condition: Active and not removed, as
+    /// fixed text from the one class, so that PostgreSQL can tell the statement fits an index
+    /// that covers only such rows (spec §9.5); and not the caller's own listing. Rule 3 (the
+    /// owner is never shown) is kept by what the statements select and the answer's type.
+    /// </summary>
+    internal const string WhoIsShownSql =
+        ListingSearchRules.ActiveCondition + " AND a.\"OwnerParticipantId\" <> @caller";
+
+    /// <summary>The same four rules for the statements that load the page (statements 3 to 7).</summary>
+    internal static Expression<Func<Artifact, bool>> WhoIsShown(string callerParticipantId)
+        => a => a.DeletedAt == null
+                && a.StoredStatus == ListingStatus.Active
+                && a.OwnerParticipantId != callerParticipantId;
+
+    // ---- Statement 2 ------------------------------------------------------------------------
+
+    /// <summary>One statement's text and its parameters, each value typed for its database.</summary>
+    internal sealed record Statement(string Sql, IReadOnlyList<KeyValuePair<string, object>> Parameters)
+    {
+        public object[] DbParameters(bool postgres)
+            => Parameters
+                .Select(p => postgres
+                    ? (object)new NpgsqlParameter(p.Key, p.Value)
+                    : new SqliteParameter("@" + p.Key, p.Value))
+                .ToArray();
+    }
+
+    /// <summary>
+    /// Statement 2 of spec §9.5 for <paramref name="query"/>: newest first, or best match,
+    /// with the place after the cursor on a later page.
+    /// </summary>
+    internal static Statement BuildFind(ListingSearchPageQuery query, bool postgres)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.Words.Count == 0)
+            throw new ArgumentException("A search is never sent without a text condition.", nameof(query));
+
+        var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
+        var where = new StringBuilder(WhoIsShownSql);
+        AppendWords(where, parameters, query.Words, postgres);
+        // T11d: the filter part goes here.
+
+        var sql = new StringBuilder();
+        if (query.Order == ListingSearchOrder.Newest)
+        {
+            if (query.After is { } after)
+            {
+                where.Append(" AND (a.\"CreatedAt\", a.\"Id\") < (@time, @id)");
+                AddPlace(parameters, after, postgres, withRank: false);
+            }
+
+            sql.Append("SELECT a.\"Id\", a.\"CreatedAt\" FROM \"Artifacts\" AS a WHERE ")
+                .Append(where)
+                .Append(" ORDER BY a.\"CreatedAt\" DESC, a.\"Id\" DESC LIMIT @take");
+        }
+        else
+        {
+            sql.Append("SELECT s.\"Id\", s.\"CreatedAt\", s.\"Rank\" FROM (SELECT a.\"Id\", a.\"CreatedAt\", ")
+                .Append(postgres ? "CAST(0 AS bigint)" : "0")
+                .Append(" AS \"Rank\" FROM \"Artifacts\" AS a WHERE ")
+                .Append(where)
+                .Append(") AS s");
+            if (query.After is { } after)
+            {
+                sql.Append(" WHERE (s.\"Rank\", s.\"CreatedAt\", s.\"Id\") < (@rank, @time, @id)");
+                AddPlace(parameters, after, postgres, withRank: true);
+            }
+
+            sql.Append(" ORDER BY s.\"Rank\" DESC, s.\"CreatedAt\" DESC, s.\"Id\" DESC LIMIT @take");
+        }
+
+        parameters.Add(new("take", query.Take));
+        return new Statement(sql.ToString(), parameters);
+    }
+
+    /// <summary>The columns a word is looked for in (spec §5.3, rule 3; §5.7, rule 2).</summary>
+    private static readonly string[] WordColumns =
+    [
+        ListingSearchRules.NamesColumn,
+        ListingSearchRules.DescriptionsColumn,
+        ListingSearchRules.PropertiesColumn,
+        "Intent"
+    ];
+
+    /// <summary>
+    /// The words (spec §5.7): each found as a run of characters in one of the four columns,
+    /// different words in different columns allowed. A word repeated asks nothing more.
+    /// </summary>
+    private static void AppendWords(StringBuilder where, List<KeyValuePair<string, object>> parameters, IReadOnlyList<string> words, bool postgres)
+    {
+        var like = postgres ? "ILIKE" : "LIKE";
+        var n = 0;
+        foreach (var word in words.Distinct(StringComparer.Ordinal))
+        {
+            var name = "w" + n.ToString(CultureInfo.InvariantCulture);
+            parameters.Add(new(name, EscapeLike(word)));
+            where.Append(" AND (");
+            for (var c = 0; c < WordColumns.Length; c++)
+            {
+                if (c > 0)
+                    where.Append(" OR ");
+                where.Append("a.\"").Append(WordColumns[c]).Append("\" ").Append(like)
+                    .Append(" ('%' || @").Append(name).Append(" || '%') ESCAPE '\\'");
+            }
+
+            where.Append(')');
+            n++;
+        }
+    }
+
+    /// <summary>
+    /// The characters <c>LIKE</c> reads specially, escaped (spec §5.7, rule 3). A word holds
+    /// only letters and digits, so this changes nothing today; it keeps the match safe if the
+    /// cut is ever changed.
+    /// </summary>
+    internal static string EscapeLike(string word)
+        => word.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The cursor's place as parameters, in the form each database stores: on PostgreSQL a
+    /// time and a uuid; on SQLite the time as the store's sortable text and the ID as the
+    /// text EF Core stores, so that the comparison is the one the order makes.
+    /// </summary>
+    private static void AddPlace(List<KeyValuePair<string, object>> parameters, ListingSearchPlace after, bool postgres, bool withRank)
+    {
+        if (withRank)
+            parameters.Add(new("rank", after.Rank));
+        if (postgres)
+        {
+            parameters.Add(new("time", after.CreatedAt.ToUniversalTime()));
+            parameters.Add(new("id", after.Id));
+        }
+        else
+        {
+            parameters.Add(new("time", after.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, CultureInfo.InvariantCulture)));
+            parameters.Add(new("id", SqliteId(after.Id)));
+        }
+    }
+
+    /// <summary>A listing ID as EF Core stores it on SQLite: text, upper case, with hyphens.</summary>
+    internal static string SqliteId(Guid id) => id.ToString("D").ToUpperInvariant();
+
+    /// <summary>Statement 2, run: the places of the page, in the order asked for.</summary>
+    public async Task<IReadOnlyList<ListingSearchPlace>> FindPageAsync(ListingSearchPageQuery query, CancellationToken cancellationToken)
+    {
+        var postgres = _db.Database.IsNpgsql();
+        var statement = BuildFind(query, postgres);
+        var parameters = statement.DbParameters(postgres);
+        var ranked = query.Order == ListingSearchOrder.Best;
+
+        if (postgres)
+        {
+            if (ranked)
+            {
+                var rows = await _db.Database.SqlQueryRaw<PostgresRankedRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+                return rows.Select(r => new ListingSearchPlace(r.Rank, r.CreatedAt, r.Id)).ToList();
+            }
+
+            var newest = await _db.Database.SqlQueryRaw<PostgresRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+            return newest.Select(r => new ListingSearchPlace(0, r.CreatedAt, r.Id)).ToList();
+        }
+
+        if (ranked)
+        {
+            var rows = await _db.Database.SqlQueryRaw<SqliteRankedRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+            return rows.Select(r => new ListingSearchPlace(r.Rank, SqliteTime(r.CreatedAt), Guid.Parse(r.Id))).ToList();
+        }
+
+        var sqliteNewest = await _db.Database.SqlQueryRaw<SqliteRow>(statement.Sql, parameters).ToListAsync(cancellationToken);
+        return sqliteNewest.Select(r => new ListingSearchPlace(0, SqliteTime(r.CreatedAt), Guid.Parse(r.Id))).ToList();
+    }
+
+    private static DateTimeOffset SqliteTime(string stored) => SqliteSortableUtcDateTimeOffsetConverter.Parse(stored);
+
+    // The rows statement 2 returns. On SQLite the ID and the time are read as the text
+    // stored, and parsed here, so that the cursor holds exactly what is stored.
+
+    private class PostgresRow
+    {
+        public Guid Id { get; set; }
+
+        public DateTimeOffset CreatedAt { get; set; }
+    }
+
+    private sealed class PostgresRankedRow : PostgresRow
+    {
+        public long Rank { get; set; }
+    }
+
+    private class SqliteRow
+    {
+        public string Id { get; set; } = string.Empty;
+
+        public string CreatedAt { get; set; } = string.Empty;
+    }
+
+    private sealed class SqliteRankedRow : SqliteRow
+    {
+        public long Rank { get; set; }
+    }
+
+    // ---- Statements 3 to 7 ------------------------------------------------------------------
+
+    /// <summary>
+    /// The listings of the page by their IDs: the listing rows, then their entities, the
+    /// properties, the values and the time periods, one statement for each table, each with
+    /// the four rules again. A join of all of them would return one row for every combination
+    /// (spec §9.5). The three text columns are not selected.
+    /// </summary>
+    public async Task<IReadOnlyList<Artifact>> LoadPageAsync(IReadOnlyList<Guid> ids, string callerParticipantId, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        if (ids.Count == 0)
+            return [];
+
+        var wanted = ids.ToList();
+        return await _db.Artifacts
+            .AsNoTracking()
+            .Where(a => wanted.Contains(a.Id))
+            .Where(WhoIsShown(callerParticipantId))
+            .Include(a => a.Entities)
+                .ThenInclude(e => e.Properties)
+            .Include(a => a.Values)
+            .Include(a => a.TimePeriods)
+            .AsSplitQuery()
+            .ToListAsync(cancellationToken);
+    }
+}

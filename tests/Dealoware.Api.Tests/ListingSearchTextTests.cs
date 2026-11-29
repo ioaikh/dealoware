@@ -68,9 +68,9 @@ public sealed class ListingSearchFailingWriteFactory : IsolatedWebApplicationFac
 
 /// <summary>
 /// T11 spec §9.1, §9.3, §9.5 and §11.4: the three searchable texts and the mark, written by
-/// every write path, capped, and read by none of the listing's reads. T11-53 and T11-55
-/// without their clauses that search (T11b adds them, when search first reads the texts),
-/// and the part of T11-38 for the owner's read and list and the admin console's read. Runs
+/// every write path, capped, and read by none of the listing's reads. T11-53 and T11-55, with
+/// their clauses that search added by T11b, and the part of T11-38 for the owner's read and
+/// list and the admin console's read. Runs
 /// on SQLite, and in the PostgreSQL CI job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -364,6 +364,62 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         Assert.False(row.InStep);
     }
 
+    // ---- T11-53, the clauses that search (T11b) -------------------------------------------------
+
+    [Fact]
+    public async Task T11_53_AfterTheOwnersEdit_TheOldWordsTheOldIntentAmongThem_FindNothing_AndTheNewOnesFindTheListing_WithNoRefill()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        string[] Words() => [ListingSearchCalls.Word(), ListingSearchCalls.Word(), ListingSearchCalls.Word(), ListingSearchCalls.Word(), ListingSearchCalls.Word()];
+        string Listing(string[] w) => JsonSerializer.Serialize(new
+        {
+            entities = new[] { new { name = $"Lamp {w[0]}", description = $"Shade {w[1]}", properties = new[] { new { name = w[2], type = "string", value = w[3] } } } },
+            intent = w[4]
+        });
+
+        var old = Words();
+        var id = await CreateIdAsync(owner.Client, Listing(old));
+        foreach (var word in old)
+            Assert.Equal(new[] { id }, await FoundAsync(searcher, word));
+
+        var now = Words();
+        await EditOkAsync(owner.Client, id, Listing(now), version: 0);
+
+        foreach (var word in old)
+            Assert.Empty(await FoundAsync(searcher, word));
+        foreach (var word in now)
+            Assert.Equal(new[] { id }, await FoundAsync(searcher, word));
+        Assert.True((await RowAsync(id)).InStep);
+    }
+
+    [Fact]
+    public async Task T11_53_AfterTheOperatorsCorrection_OfANameAndOfADescription_TheOldWordFindsNothing_AndTheNewOneFindsTheListing()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var (oldName, newName, oldDescription, newDescription) = (ListingSearchCalls.Word(), ListingSearchCalls.Word(), ListingSearchCalls.Word(), ListingSearchCalls.Word());
+        var id = await ListingSearchCalls.CreateListingAsync(owner.Client, $"Lamp {oldName}", description: $"Shade {oldDescription}");
+        var entity = await ReadAsync(_factory, db => db.SubjectEntities.AsNoTracking()
+            .Where(e => EF.Property<Guid?>(e, "ArtifactId") == id).Select(e => e.Id).SingleAsync());
+        Assert.Equal(new[] { id }, await FoundAsync(searcher, oldName));
+
+        var session = await AdminSessionAsync(_factory);
+        using (var renamed = await AdminRenameAsync(_factory, session, id, $"Lamp {newName}", await AdminETagAsync(_factory, session, id)))
+            Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        Assert.Empty(await FoundAsync(searcher, oldName));
+        Assert.Equal(new[] { id }, await FoundAsync(searcher, newName));
+
+        using (var described = await AdminSendAsync(_factory, HttpMethod.Patch, $"/admin/api/artifacts/{id}", session,
+                   JsonSerializer.Serialize(new { entityId = entity, description = $"Shade {newDescription}" }), await AdminETagAsync(_factory, session, id)))
+            Assert.Equal(HttpStatusCode.OK, described.StatusCode);
+        Assert.Empty(await FoundAsync(searcher, oldDescription));
+        Assert.Equal(new[] { id }, await FoundAsync(searcher, newDescription));
+    }
+
+    private static async Task<List<Guid>> FoundAsync(ListingParty searcher, string word)
+        => ListingSearchCalls.Ids(await ListingSearchCalls.OkAsync(searcher.Client, ListingSearchCalls.Url(word)));
+
     // ---- T11-38: no read selects a text column, and no answer names a search column ------------
 
     [Fact]
@@ -374,7 +430,6 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var id = await CreateIdAsync(owner.Client, Body("Quokka lantern"));
         var session = await AdminSessionAsync(_factory);
 
-        _factory.CommandCounter.Reset();
         var bodies = new List<string>();
         foreach (var send in new Func<Task<HttpResponseMessage>>[]
                  {
@@ -384,13 +439,20 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
                      () => searcher.Client.GetAsync("/search/artifacts?q=quokka"),
                  })
         {
+            _factory.CommandCounter.Reset();
             using var response = await send();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             bodies.Add(await response.Content.ReadAsStringAsync());
+
+            // The reads name no text column at all. The search (T11b) matches its words in
+            // them, in its find statement's condition, and selects none (spec §5.7, §9.5).
+            Assert.NotEmpty(_factory.CommandCounter.Statements);
+            if (bodies.Count < 4)
+                ListingSearchSupport.AssertNoTextColumn(_factory.CommandCounter.Statements);
+            else
+                ListingSearchSupport.AssertNoTextColumnSelected(_factory.CommandCounter.Statements);
         }
 
-        Assert.NotEmpty(_factory.CommandCounter.Statements);
-        ListingSearchSupport.AssertNoTextColumn(_factory.CommandCounter.Statements);
         Assert.Contains(id.ToString(), bodies[3], StringComparison.OrdinalIgnoreCase);
         foreach (var body in bodies)
         {
@@ -413,6 +475,25 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
 
         var id = await CreateIdAsync(owner.Client, created.Json);
         await AssertAtTheCapsAsync(id, created, version: 0);
+
+        // T11b: a second participant finds it by a word from before the names' cap, and the page
+        // that holds it comes back whole, within the time limit; a word from beyond the cap does
+        // not find it. The words are all different; the one beyond the cap is one of five letters,
+        // so that on SQLite, where a fragment matches, no shorter word before a cap can hold it.
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var beforeTheCap = created.Names[0].Split(' ')[1];
+        var beyondTheCap = created.Names[49].Split(' ')[^2];
+        Assert.Equal(5, beyondTheCap.Length);
+        var page = await ListingSearchCalls.OkAsync(searcher.Client, ListingSearchCalls.Url(beforeTheCap));
+        var found = Assert.Single(page.GetProperty("results").EnumerateArray(), r => r.GetProperty("id").GetGuid() == id);
+        var entities = found.GetProperty("entities").EnumerateArray().ToList();
+        Assert.Equal(50, entities.Count);
+        Assert.All(entities, e => Assert.Equal(50, e.GetProperty("properties").GetArrayLength()));
+        Assert.All(entities, e => Assert.Equal(100, e.GetProperty("facts").GetArrayLength()));
+        Assert.Equal(20, found.GetProperty("values").GetArrayLength());
+        Assert.Equal(50, found.GetProperty("timePeriods").GetArrayLength());
+        Assert.Equal(50, found.GetProperty("locations").GetArrayLength());
+        Assert.DoesNotContain(id, ListingSearchCalls.Ids(await ListingSearchCalls.OkAsync(searcher.Client, ListingSearchCalls.Url(beyondTheCap))));
 
         // The edit: from the largest listing to another one as large.
         var before = Largest(words);

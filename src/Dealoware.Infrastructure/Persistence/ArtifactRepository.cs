@@ -8,15 +8,17 @@ namespace Dealoware.Infrastructure.Persistence;
 /// The engine's party lookups. A soft-deleted artifact (admin delete,
 /// Spec §11) is not found, exactly like an id that does not exist, and is
 /// left out of the owner's list and of search. Search also leaves out every
-/// listing that is not Active (T10 spec §4.3).
+/// listing that is not Active (T10 spec §4.3), and the caller's own (T11 spec §4).
 /// </remarks>
 public class ArtifactRepository : IArtifactRepository
 {
     private readonly DealowareDbContext _context;
+    private readonly ListingSearchStore _search;
 
-    public ArtifactRepository(DealowareDbContext context)
+    public ArtifactRepository(DealowareDbContext context, ListingSearchStore? search = null)
     {
         _context = context;
+        _search = search ?? new ListingSearchStore(context);
     }
 
     /// <summary>
@@ -246,48 +248,17 @@ public class ArtifactRepository : IArtifactRepository
     private void AddUnder(object row, Guid artifactId)
         => _context.Add(row).Property(ListingKey).CurrentValue = artifactId;
 
-    public async Task<IReadOnlyList<Artifact>> SearchDiscoverableAsync(
-        string query, 
-        string callerParticipantId,
-        int limit = 50,
+    // T11 (spec §9.5): search's own statements are in one store, which builds each part of
+    // the find and loads the page table by table.
+
+    public Task<IReadOnlyList<ListingSearchPlace>> FindSearchPageAsync(
+        ListingSearchPageQuery query,
         CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return Array.Empty<Artifact>();
-        }
+        => _search.FindPageAsync(query, cancellationToken);
 
-        var normalizedQuery = query.Trim().ToLowerInvariant();
-
-        // T10 (spec §4.3): search shows only listings that are Active and not removed.
-        var matchingArtifactIds = await _context.Artifacts
-            .Where(a => a.DeletedAt == null && a.StoredStatus == ListingStatus.Active && (
-                EF.Functions.Like(a.Intent.ToLower(), $"%{normalizedQuery}%") ||
-                a.Entities.Any(e => 
-                    EF.Functions.Like(e.Name.ToLower(), $"%{normalizedQuery}%") ||
-                    EF.Functions.Like(e.Description.ToLower(), $"%{normalizedQuery}%")
-                ) ||
-                a.Entities.Any(e =>
-                    e.Properties.Any(p =>
-                        EF.Functions.Like(p.Name.ToLower(), $"%{normalizedQuery}%") ||
-                        EF.Functions.Like(p.Value.ToLower(), $"%{normalizedQuery}%")
-                    )
-                ))
-            )
-            .OrderByDescending(a => a.Id)
-            .Take(limit)
-            .Select(a => a.Id)
-            .ToListAsync(cancellationToken);
-
-        if (matchingArtifactIds.Count == 0)
-        {
-            return Array.Empty<Artifact>();
-        }
-
-        var artifacts = await WithContent()
-            .Where(a => matchingArtifactIds.Contains(a.Id))
-            .ToListAsync(cancellationToken);
-
-        return artifacts.OrderByDescending(a => a.CreatedAt).ToList();
-    }
+    public Task<IReadOnlyList<Artifact>> LoadSearchPageAsync(
+        IReadOnlyList<Guid> ids,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default)
+        => _search.LoadPageAsync(ids, callerParticipantId, cancellationToken);
 }

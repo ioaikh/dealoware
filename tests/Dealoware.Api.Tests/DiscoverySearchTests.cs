@@ -329,11 +329,13 @@ public class DiscoverySearchTests
     public async Task Search_ByIntent_Works()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"intent-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"intent-searcher-{Guid.NewGuid()}");
 
         var uniqueIntent = $"specialintent{Guid.NewGuid():N}";
         await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest("IntentItem", uniqueIntent));
 
-        var response = await client.GetAsync($"/search/artifacts?q={uniqueIntent}");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var response = await searcher.GetAsync($"/search/artifacts?q={uniqueIntent}");
         var results = await response.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -345,6 +347,7 @@ public class DiscoverySearchTests
     public async Task Search_ByEntityDescription_Works()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"description-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"description-searcher-{Guid.NewGuid()}");
 
         var uniqueDescription = $"UniqueDesc{Guid.NewGuid():N}";
         var request = new CreateArtifactRequest
@@ -361,7 +364,8 @@ public class DiscoverySearchTests
         };
         await client.PostAsJsonAsync("/artifacts", request);
 
-        var response = await client.GetAsync($"/search/artifacts?q={uniqueDescription}");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var response = await searcher.GetAsync($"/search/artifacts?q={uniqueDescription}");
         var results = await response.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -373,11 +377,13 @@ public class DiscoverySearchTests
     public async Task Search_ByEntityName_Works()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"entityname-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"entityname-searcher-{Guid.NewGuid()}");
 
         var uniqueName = $"UniqueEntity{Guid.NewGuid():N}";
         await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest(uniqueName, "sell"));
 
-        var response = await client.GetAsync($"/search/artifacts?q={uniqueName}");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var response = await searcher.GetAsync($"/search/artifacts?q={uniqueName}");
         var results = await response.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -427,6 +433,7 @@ public class DiscoverySearchTests
     public async Task Search_QueryPlaneFilter_MatchesQuery()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"qpf-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"qpf-searcher-{Guid.NewGuid()}");
 
         var matchingName = $"MatchingItem_{Guid.NewGuid():N}";
         var nonMatchingName = $"DifferentItem_{Guid.NewGuid():N}";
@@ -434,7 +441,8 @@ public class DiscoverySearchTests
         await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest(matchingName, "sell"));
         await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest(nonMatchingName, "buy"));
 
-        var response = await client.GetAsync($"/search/artifacts?q={matchingName}");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var response = await searcher.GetAsync($"/search/artifacts?q={matchingName}");
         var results = await response.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -467,6 +475,7 @@ public class DiscoverySearchTests
     public async Task Search_RespectsLimit()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"limit-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"limit-searcher-{Guid.NewGuid()}");
 
         var baseName = $"LimitTest_{Guid.NewGuid():N}";
         for (int i = 0; i < 5; i++)
@@ -474,7 +483,8 @@ public class DiscoverySearchTests
             await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest($"{baseName}_{i}", "sell"));
         }
 
-        var response = await client.GetAsync($"/search/artifacts?q={baseName}&limit=2");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var response = await searcher.GetAsync($"/search/artifacts?q={baseName}&limit=2");
         var results = await response.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -500,12 +510,14 @@ public class DiscoverySearchTests
     public async Task Search_IsCaseInsensitive()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"case-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"case-searcher-{Guid.NewGuid()}");
 
         var uniqueName = $"CaseSensitiveTest{Guid.NewGuid():N}";
         await client.PostAsJsonAsync("/artifacts", CreateArtifactRequest(uniqueName, "sell"));
 
-        var lowerResponse = await client.GetAsync($"/search/artifacts?q={uniqueName.ToLower()}");
-        var upperResponse = await client.GetAsync($"/search/artifacts?q={uniqueName.ToUpper()}");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches.
+        var lowerResponse = await searcher.GetAsync($"/search/artifacts?q={uniqueName.ToLower()}");
+        var upperResponse = await searcher.GetAsync($"/search/artifacts?q={uniqueName.ToUpper()}");
 
         var lowerResults = await lowerResponse.Content.ReadFromJsonAsync<SearchArtifactsResponse>();
         var upperResults = await upperResponse.Content.ReadFromJsonAsync<SearchArtifactsResponse>();

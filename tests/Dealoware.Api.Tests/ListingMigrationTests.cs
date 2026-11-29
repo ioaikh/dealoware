@@ -628,10 +628,12 @@ public class ListingMigrationTests
             }
         }
 
-        // And search finds both.
+        // And search finds both (T11-44), once the refill pass has filled their searchable text.
         await using (var db = new DealowareDbContext(options))
         {
-            var found = await new ArtifactRepository(db).SearchDiscoverableAsync("heirloom", "participant:someone");
+            await SearchTextRefill.RunAsync(db);
+            var found = await new ArtifactRepository(db).FindSearchPageAsync(
+                new ListingSearchPageQuery("participant:someone", ["heirloom"], ListingSearchOrder.Newest, After: null, Take: 51));
             Assert.Equal(
                 new[] { Before.Listing, After.Listing }.Order().ToArray(),
                 found.Select(a => a.Id).Order().ToArray());
