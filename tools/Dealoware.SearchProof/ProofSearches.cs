@@ -119,11 +119,17 @@ public sealed class ProofSearches
     /// (N11a, N11b). Each has its own place in the class's list, spread over it, so that no two
     /// uses in one round share a word where the list holds enough words: a word read by one
     /// search must not warm the cold call of another (spec §13.6, rules 2 and 3). Only the 10%
-    /// class, five words for twenty uses, must share: each of its words serves four uses a round.
+    /// class, five words for twenty uses, must share: each of its words serves four uses a round,
+    /// and a search that is recorded and not judged reads its word only after every judged search
+    /// that reads the same word in that round.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> Uses = new Dictionary<string, IReadOnlyList<string>>
     {
-        [ProofWords.Share10] = ["N7", "N10", "N11a", "N11b", "N12", "N13", "N14", "N18", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "M1", "M2", "B6"],
+        // The 10% words: a use's word is its place here, taken five apart, so each word serves the
+        // uses at places k, k + 5, k + 10 and k + 15. B6, recorded and not judged, shares its word
+        // only with searches that come before it in the round's order (F9, M2, N12), so its heavy
+        // read never warms a judged search's word (spec §13.6, rule 3).
+        [ProofWords.Share10] = ["N7", "N10", "N11a", "N11b", "F9", "N13", "N14", "N18", "F1", "M2", "F2", "F3", "F4", "F5", "N12", "F6", "F7", "F8", "M1", "B6"],
         [ProofWords.Share5] = ["N6", "N11a", "N11b", "B5"],
         [ProofWords.Share2] = ["N5", "N11a", "N11b"],
         [ProofWords.Share1] = ["N4", "N11a", "N11b", "N13", "B4"],

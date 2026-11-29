@@ -17,9 +17,9 @@ public sealed record ReferencePage(IReadOnlyList<Guid> Ids, IReadOnlyDictionary<
 /// from the engine's statement builder: the match of spec §5.3 to §5.6 and §9.5 (each kept word
 /// whole, the last word typed as a start when it has 3 or more letters, an all-ignored search
 /// by the start of its last word with no English rule), the filters of §7.3 and §9.5, the rules
-/// of who is shown (§4), and the orders of §8.1, the pages before skipped. Newest first must
-/// return the reference's listings in its order. Best match must return the same listings,
-/// in the order of the rank of §6.2, computed here.
+/// of who is shown (§4), and the orders of §8.1, the pages before skipped. Both orders must
+/// return the reference's listings in its exact order; for best match the rank of §6.2 is
+/// computed here.
 /// </para>
 /// </summary>
 public sealed class AnswerChecker
@@ -96,9 +96,9 @@ public sealed class AnswerChecker
     }
 
     /// <summary>
-    /// Null when <paramref name="returned"/> is the page the reference gives: for newest first the
-    /// same listings in the same order; for best match the same listings, ordered by rank, highest
-    /// first. Otherwise what differs.
+    /// Null when <paramref name="returned"/> is the page the reference gives, in its exact order:
+    /// newest first by creation time, then ID; best match by rank, then creation time, then ID
+    /// (spec §8.1). Otherwise what differs.
     /// </summary>
     public static string? Compare(SearchCall call, ReferencePage page, IReadOnlyList<Guid> returned)
     {
@@ -116,7 +116,8 @@ public sealed class AnswerChecker
                 return "not in the order of the rank";
         }
 
-        return null;
+        // Ties of rank are ordered by creation time, then by ID (spec §8.1): the order is complete.
+        return returned.SequenceEqual(page.Ids) ? null : "not in the reference's order (rank, then creation time, then ID)";
     }
 
     /// <summary>The page <paramref name="call"/> must return: the reference's listings after the pages before it.</summary>

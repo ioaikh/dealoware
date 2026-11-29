@@ -11,7 +11,6 @@ namespace Dealoware.Api.Tests;
 /// shape and that it holds nothing private (§13.8). These run on any database: they plan the
 /// data in memory and touch none. The one PostgreSQL test makes the data twice from one seed.
 /// </summary>
-[Collection("WebAppTests")]
 public class ListingSearchProofToolTests
 {
     private const long Planned = 40_000;
@@ -344,6 +343,19 @@ public class ListingSearchProofToolTests
             Assert.Equal(s.Word(ProofWords.Share1, "N13", round), calls["N13"][1]);
         }
 
+        // No search that is recorded and not judged reads a word before a judged search that reads
+        // the same word in that round: its read must not warm the judged one.
+        var order = ProofSearches.RoundOrder().Select((id, place) => (id, place)).ToDictionary(x => x.id, x => x.place);
+        for (var round = 0; round < ProofSearches.Rounds; round++)
+        {
+            var sent = ProofSearches.All.ToDictionary(x => x.Id, x => ListingSearchRules.Words(s.CallFor(x.Id, round).Value("q")));
+            foreach (var recorded in ProofSearches.All.Where(x => !x.Judged))
+            {
+                foreach (var judged in ProofSearches.All.Where(x => x.Judged && sent[x.Id].Intersect(sent[recorded.Id]).Any()))
+                    Assert.True(order[judged.Id] < order[recorded.Id], $"round {round}: {recorded.Id} reads a word of {judged.Id} before it");
+            }
+        }
+
         // Round 0: the cold calls of B1 to B3 read words that no other search reads in that round.
         var round0 = ProofSearches.All.ToDictionary(x => x.Id, x => ListingSearchRules.Words(s.CallFor(x.Id, 0).Value("q")));
         foreach (var b in new[] { "B1", "B2", "B3" })
@@ -649,8 +661,10 @@ public class ListingSearchProofToolTests
 
         var best = Call(("q", "lamp"), ("sort", "best"));
         var ranked = new ReferencePage([a, b, c], new Dictionary<Guid, long> { [a] = 9, [b] = 5, [c] = 5 });
-        Assert.Null(AnswerChecker.Compare(best, ranked, [a, c, b]));
+        Assert.Null(AnswerChecker.Compare(best, ranked, [a, b, c]));
         Assert.Equal("not in the order of the rank", AnswerChecker.Compare(best, ranked, [b, a, c]));
+        // A tie of rank in another order than the reference's (creation time, then ID) is wrong too.
+        Assert.Equal("not in the reference's order (rank, then creation time, then ID)", AnswerChecker.Compare(best, ranked, [a, c, b]));
         Assert.Equal("not the listings of the reference", AnswerChecker.Compare(best, ranked, [a, b, Guid.NewGuid()]));
 
         // The rank of spec §6.2: every kept word whole, joined with "or"; 0 when none is kept.

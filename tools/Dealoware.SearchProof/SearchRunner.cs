@@ -144,10 +144,6 @@ public sealed class SearchRunner : IDisposable
     }
 
     /// <summary>
-    /// <c>run</c>: <paramref name="rounds"/> rounds; in each, every search once, in the fixed mixed
-    /// order. No warm-up: the first call of each search is a cold one.
-    /// </summary>
-    /// <summary>
     /// The call made once before round 1: signed in, and refused before the database is asked,
     /// because <c>q</c> is left out (400). It takes on the engine process's own first-request work
     /// (the route, the sign-in path, the serializer), which would otherwise fall on the first timed
@@ -155,6 +151,7 @@ public sealed class SearchRunner : IDisposable
     /// </summary>
     public const string PrimePath = "/search/artifacts";
 
+    /// <summary>Makes the call of <see cref="PrimePath"/>; it must answer 400.</summary>
     public async Task<PrimingCall> PrimeAsync(CancellationToken cancellationToken)
     {
         var (status, ms, _, _) = await CallAsync(PrimePath, cancellationToken);
@@ -163,6 +160,10 @@ public sealed class SearchRunner : IDisposable
         return new PrimingCall(status, Math.Round(ms, 3));
     }
 
+    /// <summary>
+    /// <c>run</c>: <paramref name="rounds"/> rounds; in each, every search once, in the fixed mixed
+    /// order. No warm-up: the first call of each search is a cold one.
+    /// </summary>
     public async Task<List<CallResult>> RunAsync(ProofSearches searches, int rounds, TextWriter log, CancellationToken cancellationToken)
     {
         var order = ProofSearches.RoundOrder();
