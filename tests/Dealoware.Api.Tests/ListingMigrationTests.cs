@@ -254,6 +254,10 @@ public class ListingMigrationTests
         string G(Guid id) => id.ToString("D").ToUpperInvariant();
         const string At = "'2026-11-20T08:00:00.0000000Z'";
 
+        // Every value below is a test constant, written as a literal so that each
+        // database coerces it to its own column type (uuid on PostgreSQL).
+#pragma warning disable EF1003
+
         await db.Database.ExecuteSqlRawAsync(
             "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"UpdatedAt\", \"DeletedAt\", \"Locations\") "
             + $"VALUES ('{G(rows.Listing)}', 'participant:old-owner', 'sell', {At}, NULL, NULL, '[\"Austin\"]')");
@@ -270,6 +274,7 @@ public class ListingMigrationTests
             + "\"Terms\", \"Status\", \"CreatedAt\", \"UpdatedAt\", \"DeletedAt\") "
             + $"VALUES ('{G(rows.Offer)}', '{G(rows.Negotiation)}', 'participant:old-owner', 'participant:old-buyer', 120.5, 'USD', "
             + $"'as sent', 0, {At}, NULL, NULL)");
+#pragma warning restore EF1003
     }
 
     private static async Task<Dictionary<string, (string Type, bool NotNull, string? Default)>> SqliteColumnsAsync(SqliteConnection connection)

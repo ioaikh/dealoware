@@ -51,13 +51,25 @@ public sealed class EngineUnitOfWork : IEngineUnitOfWork
         }
         catch
         {
-            await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            // Forget the changes first, then roll back without the request's
+            // token. A failed rollback (a broken connection, an aborted
+            // request) must not replace the original error, which the 409
+            // middleware matches on; disposing the transaction rolls back too.
             _db.ChangeTracker.Clear();
+            try
+            {
+                await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Keep the original error.
+            }
+
             throw;
         }
 
-        await tx.RollbackAsync(cancellationToken).ConfigureAwait(false);
         _db.ChangeTracker.Clear();
+        await tx.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
         return false;
     }
 }
