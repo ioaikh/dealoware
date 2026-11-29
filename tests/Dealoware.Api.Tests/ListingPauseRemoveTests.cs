@@ -502,6 +502,90 @@ public class ListingPauseRemoveTests
         Assert.Equal(10, (await OffersOfListingAsync(_factory, id)).Count);
     }
 
+    // Plan §4, spec §6.3: the end of the negotiations changes only those still Open and not
+    // deleted. The admin console soft-deletes a negotiation (or a participant, with their
+    // negotiations) and its offers with their status as it was, so a deleted row can still say
+    // Open. Neither of the removal's two statements may touch it: not the Closed one, and not the
+    // Expired one for a deleted negotiation past its end time. Their offers stay as they were too.
+    [Fact]
+    public async Task T10_20_ARemoval_LeavesSoftDeletedNegotiationsAndTheirOffers_StillOpenInTheirRows_AsTheyWere()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var id = await CreateIdAsync(owner.Client);
+        var live = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var liveOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, live, 300m));
+        var deleted = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var deletedOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, deleted, 310m));
+        var deletedLapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
+        var deletedLapsedOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, deletedLapsed, 320m));
+        await SetEndsAtAsync(_factory, deletedLapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
+        var at = DateTimeOffset.UtcNow;
+        await ReadAsync(_factory, db => db.Negotiations
+            .Where(n => n.Id == deleted || n.Id == deletedLapsed)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, at)));
+        await ReadAsync(_factory, db => db.Offers
+            .Where(o => o.Id == deletedOffer || o.Id == deletedLapsedOffer)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.DeletedAt, at)));
+        var negotiationsBefore = (await NegotiationsOfListingAsync(_factory, id)).ToDictionary(n => n.Id, NegotiationRowOf);
+        var offersBefore = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
+        Assert.Equal(NegotiationStatus.Open, negotiationsBefore[deleted].Status);
+        Assert.Equal(NegotiationStatus.Open, negotiationsBefore[deletedLapsed].Status);
+        Assert.Equal(OfferStatus.Open, offersBefore[deletedOffer].Status);
+
+        await RemoveOkAsync(owner.Client, id);
+
+        var negotiationsAfter = (await NegotiationsOfListingAsync(_factory, id)).ToDictionary(n => n.Id, NegotiationRowOf);
+        var offersAfter = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
+        Assert.Equal(negotiationsBefore[deleted], negotiationsAfter[deleted]);
+        Assert.Equal(negotiationsBefore[deletedLapsed], negotiationsAfter[deletedLapsed]);
+        Assert.Equal(offersBefore[deletedOffer], offersAfter[deletedOffer]);
+        Assert.Equal(offersBefore[deletedLapsedOffer], offersAfter[deletedLapsedOffer]);
+
+        // The negotiation that is not deleted is ended as usual.
+        Assert.Equal(NegotiationStatus.Closed, negotiationsAfter[live].Status);
+        Assert.Equal(OfferStatus.Cancelled, offersAfter[liveOffer].Status);
+        await AssertNothingOpenOnTheListingAsync(_factory, id);
+    }
+
+    // Spec §8.6: the console shows an owner-removed listing as deleted, through its existing
+    // "show deleted" lists, and only there; without the toggle its detail read is 404.
+    [Fact]
+    public async Task T10_20_AnOwnerRemovedListing_IsInTheAdminListOnlyWithShowDeleted_AndItsDetailWithoutItIs404()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var id = await CreateIdAsync(owner.Client);
+        await RemoveOkAsync(owner.Client, id);
+        var session = await AdminSessionAsync(_factory);
+
+        using (var hidden = await AdminSendAsync(_factory, HttpMethod.Get, $"/admin/api/artifacts?artifactId={id:D}", session))
+        {
+            Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
+            var page = await JsonAsync(hidden);
+            Assert.Equal(0, page.GetProperty("total").GetInt32());
+            Assert.Empty(page.GetProperty("items").EnumerateArray());
+        }
+
+        using (var shown = await AdminSendAsync(
+                   _factory, HttpMethod.Get, $"/admin/api/artifacts?artifactId={id:D}&includeDeleted=true", session))
+        {
+            Assert.Equal(HttpStatusCode.OK, shown.StatusCode);
+            var item = Assert.Single((await JsonAsync(shown)).GetProperty("items").EnumerateArray());
+            Assert.Equal(id, item.GetProperty("id").GetGuid());
+            Assert.NotEqual(JsonValueKind.Null, item.GetProperty("deletedAt").ValueKind);
+        }
+
+        using (var detail = await AdminSendAsync(_factory, HttpMethod.Get, $"/admin/api/artifacts/{id:D}", session))
+            Assert.Equal(HttpStatusCode.NotFound, detail.StatusCode);
+
+        using (var detailShown = await AdminSendAsync(
+                   _factory, HttpMethod.Get, $"/admin/api/artifacts/{id:D}?includeDeleted=true", session))
+        {
+            Assert.Equal(HttpStatusCode.OK, detailShown.StatusCode);
+            Assert.NotEqual(JsonValueKind.Null, (await JsonAsync(detailShown)).GetProperty("deletedAt").ValueKind);
+        }
+    }
+
     [Fact]
     public async Task T10_20_ARemovalOfAListingWithNoNegotiation_204_OnlyTheListingRowChanges()
     {
@@ -524,6 +608,9 @@ public class ListingPauseRemoveTests
     /// <summary>Where inside the removal's transaction the fault is made to happen.</summary>
     public enum FaultPoint
     {
+        /// <summary>After the lapsed negotiations are Expired, before the others are Closed.</summary>
+        BetweenTheNegotiationStatements,
+
         /// <summary>After the negotiations are ended, before the offers' cancel runs.</summary>
         BeforeTheOffersAreCancelled,
 
@@ -534,12 +621,16 @@ public class ListingPauseRemoveTests
         AtTheCommit
     }
 
+    // Before the removal the owner has two Open negotiations (one past its end time), none
+    // Expired, three Open offers and no removed listing. The counts at each point show which of
+    // the removal's steps had run when the fault came, and that each was rolled back after it.
     [Theory]
-    [InlineData(FaultPoint.BeforeTheOffersAreCancelled, 0L, 2L, 0L)]
-    [InlineData(FaultPoint.BeforeTheListingIsSaved, 0L, 0L, 0L)]
-    [InlineData(FaultPoint.AtTheCommit, 0L, 0L, 1L)]
+    [InlineData(FaultPoint.BetweenTheNegotiationStatements, 1L, 1L, 3L, 0L)]
+    [InlineData(FaultPoint.BeforeTheOffersAreCancelled, 0L, 1L, 3L, 0L)]
+    [InlineData(FaultPoint.BeforeTheListingIsSaved, 0L, 1L, 0L, 0L)]
+    [InlineData(FaultPoint.AtTheCommit, 0L, 1L, 0L, 1L)]
     public async Task T10_21_AFaultInsideTheRemovalsTransaction_LeavesTheListingItsNegotiationsAndItsOffersAsTheyWere(
-        FaultPoint point, long openNegotiationsSeen, long openOffersSeen, long removedSeen)
+        FaultPoint point, long openSeen, long expiredSeen, long openOffersSeen, long removedSeen)
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
@@ -547,6 +638,9 @@ public class ListingPauseRemoveTests
         var open = await StartIdAsync(owner.Client, id, buyer.Sub);
         await CreatedIdAsync(PlaceAsync(owner.Client, open, 500m));
         await CreatedIdAsync(PlaceAsync(buyer.Client, open, 450m));
+        var lapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
+        await CreatedIdAsync(PlaceAsync(buyer.Client, lapsed, 440m));
+        await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
         var closed = await StartIdAsync(owner.Client, id, buyer.Sub);
         await OkAsync(CloseAsync(buyer.Client, closed));
 
@@ -563,7 +657,7 @@ public class ListingPauseRemoveTests
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal(1, fault.Fired);
         // Inside the transaction, at the fault, the removal's steps up to that point had run.
-        Assert.Equal((openNegotiationsSeen, openOffersSeen, removedSeen), fault.Seen);
+        Assert.Equal((openSeen, expiredSeen, openOffersSeen, removedSeen), fault.Seen);
 
         // After it, nothing of the removal is left.
         AssertSameRow(listing, await ListingAsync(_factory, id));
@@ -575,9 +669,14 @@ public class ListingPauseRemoveTests
             Assert.Equal(Tag(0), read.Headers.ETag?.Tag);
         }
 
+        // The lapsed negotiation is still Open in its row: its Expired write was rolled back too.
+        Assert.Equal(NegotiationStatus.Open, (await NegotiationAsync(_factory, lapsed)).Status);
+
         // Without the fault, the same removal goes through.
         await RemoveOkAsync(owner.Client, id);
         await AssertNothingOpenOnTheListingAsync(_factory, id);
+        Assert.Equal(NegotiationStatus.Expired, (await NegotiationAsync(_factory, lapsed)).Status);
+        Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, open)).Status);
     }
 
     // ---- T10-22: removal from every status, and who may remove ------------------------------
@@ -786,15 +885,18 @@ public class ListingPauseRemoveTests
     /// <see cref="Point"/> inside the removal's transaction. Just before it
     /// throws, it counts, on the transaction's own connection, what the
     /// removal has done so far to the owner's rows: the negotiations still
-    /// Open, the offers still Open, the listings removed.
+    /// Open, the negotiations Expired, the offers still Open, the listings
+    /// removed.
     /// </summary>
     private sealed class Fault(FaultPoint point, string ownerSub)
     {
+        private int _negotiationStatements;
+
         public FaultPoint Point { get; } = point;
 
         public int Fired { get; private set; }
 
-        public (long Negotiations, long Offers, long Removed) Seen { get; private set; }
+        public (long Open, long Expired, long Offers, long Removed) Seen { get; private set; }
 
         public DbCommandInterceptor OnCommand => new CommandHook(this);
 
@@ -806,6 +908,8 @@ public class ListingPauseRemoveTests
             Seen = (
                 await CountAsync(connection, transaction,
                     "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner AND \"Status\" = 0 AND \"DeletedAt\" IS NULL"),
+                await CountAsync(connection, transaction,
+                    "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner AND \"Status\" = 2"),
                 await CountAsync(connection, transaction,
                     "SELECT COUNT(*) FROM \"Offers\" WHERE \"Status\" = 0 AND \"DeletedAt\" IS NULL AND \"NegotiationId\" IN "
                     + "(SELECT \"Id\" FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner)"),
@@ -826,13 +930,21 @@ public class ListingPauseRemoveTests
             return Convert.ToInt64(await count.ExecuteScalarAsync());
         }
 
-        private bool Matches(string sql) => Point switch
+        private bool Matches(string sql)
         {
-            FaultPoint.BeforeTheOffersAreCancelled => sql.Contains("UPDATE \"Offers\"", StringComparison.Ordinal),
-            FaultPoint.BeforeTheListingIsSaved => sql.Contains("UPDATE \"Artifacts\" SET", StringComparison.Ordinal)
-                                                  && sql.Contains("\"DeletedAt\" = @", StringComparison.Ordinal),
-            _ => false
-        };
+            if (sql.Contains("UPDATE \"Negotiations\"", StringComparison.Ordinal))
+                _negotiationStatements++;
+
+            return Point switch
+            {
+                // The second of the two: the Expired one has run, the Closed one has not.
+                FaultPoint.BetweenTheNegotiationStatements => _negotiationStatements == 2,
+                FaultPoint.BeforeTheOffersAreCancelled => sql.Contains("UPDATE \"Offers\"", StringComparison.Ordinal),
+                FaultPoint.BeforeTheListingIsSaved => sql.Contains("UPDATE \"Artifacts\" SET", StringComparison.Ordinal)
+                                                      && sql.Contains("\"DeletedAt\" = @", StringComparison.Ordinal),
+                _ => false
+            };
+        }
 
         private sealed class CommandHook(Fault fault) : DbCommandInterceptor
         {

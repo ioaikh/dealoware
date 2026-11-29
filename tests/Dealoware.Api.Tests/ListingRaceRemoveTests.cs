@@ -699,6 +699,103 @@ public class ListingRaceRemoveTests
         }
     }
 
+    // ---- Table 11.5: the removal against a material edit, and against an expiring read -------
+
+    // The edit holds the row: claimed, offers cancelled, content replaced, not committed. The
+    // removal's claim at the version it read waits, and when the edit commits, matches nothing:
+    // 409, nothing of the removal. The edit stands.
+    [PostgresOnlyFact]
+    public async Task PostgresLive_TheEditHoldsTheRow_TheRemovalWaitsThen409_TheEditStands()
+    {
+        var deal = await DealAsync();
+        Task<HttpResponseMessage>? removing = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            removing = RemoveAsync(deal.Owner.Client, deal.Listing);
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(removing.IsCompleted);
+        });
+        using var owner = ClientOf(host, deal.Owner);
+
+        await EditOkAsync(owner, deal.Listing, Material(), 0);
+
+        Assert.NotNull(removing);
+        using (var removal = await removing)
+            await AssertEngineWriteConflictAsync(removal);
+        await AssertEditedAndActiveAsync(deal);
+        Assert.Null((await ListingAsync(_factory, deal.Listing)).DeletedAt);
+        var negotiation = await NegotiationAsync(_factory, deal.Negotiation);
+        Assert.Equal(NegotiationStatus.Open, negotiation.Status);
+        Assert.Equal(0u, negotiation.Version);
+    }
+
+    // The removal holds the row: claimed, negotiations ended, offers cancelled, not committed. The
+    // edit's claim waits, and when the removal commits, matches nothing; the listing is gone: 404,
+    // nothing of the edit. The offer was cancelled once, by the removal.
+    [PostgresOnlyFact]
+    public async Task PostgresLive_TheRemovalHoldsTheRow_TheEditWaitsThen404_NothingOfTheEdit()
+    {
+        var deal = await DealAsync();
+        var rows = await ContentRowIdsAsync(_factory, deal.Listing);
+        Task<HttpResponseMessage>? editing = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            editing = EditAsync(deal.Owner.Client, deal.Listing, Material(), Tag(0));
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(editing.IsCompleted);
+        });
+        using var owner = ClientOf(host, deal.Owner);
+
+        await RemoveOkAsync(owner, deal.Listing);
+
+        Assert.NotNull(editing);
+        using (var edit = await editing)
+            Assert.Equal(HttpStatusCode.NotFound, edit.StatusCode);
+        var listing = await ListingWithContentAsync(_factory, deal.Listing);
+        Assert.Equal("Listing item", listing.Entities.Single().Name);
+        Assert.Equal(0u, listing.ContentVersion);
+        Assert.Equal(rows, await ContentRowIdsAsync(_factory, deal.Listing));
+        await AssertCancelledByTheRemovalAsync(deal.Offer);
+        await AssertRemovedWithNothingOpenAsync(deal);
+    }
+
+    // The last rows of table 11.5: a party's read of a negotiation past its end time expires it as
+    // it reads. The removal lands inside that read, after it changed the negotiation in memory and
+    // before its save: the save finds the version moved (R4), and the read answers 409. Reading
+    // again shows what the removal made of it.
+    [Fact]
+    public async Task ARemovalInsideAnExpiringRead_TheRead409_ReadingAgainShowsTheRemovalsEnd()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var id = await CreateIdAsync(owner.Client);
+        var lapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
+        var offer = await CreatedIdAsync(PlaceAsync(owner.Client, lapsed, 500m));
+        await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
+        var landed = 0;
+        await using var host = WithDbInterceptor(new BeforeSave<Negotiation>(async () =>
+        {
+            landed++;
+            await RemoveOkAsync(owner.Client, id);
+        }));
+        using var reader = ClientOf(host, buyer);
+
+        using var read = await reader.GetAsync($"/negotiations/{lapsed}");
+
+        Assert.Equal(1, landed);
+        await AssertEngineWriteConflictAsync(read);
+        var negotiation = await NegotiationAsync(_factory, lapsed);
+        Assert.Equal(NegotiationStatus.Expired, negotiation.Status);
+        Assert.Equal(1u, negotiation.Version);
+        Assert.NotNull(negotiation.UpdatedAt);
+        await AssertCancelledByTheRemovalAsync(offer);
+        await AssertNothingOpenOnTheListingAsync(_factory, id);
+
+        using var again = await buyer.Client.GetAsync($"/negotiations/{lapsed}");
+        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        Assert.Equal("Expired", (await JsonAsync(again)).GetProperty("status").GetString());
+    }
+
     // ---- From T10-35: the owner's edit and the owner's pause ---------------------------------
 
     // The pause lands after the owner read the listing for the edit: the edit's If-Match is old.
@@ -943,7 +1040,11 @@ public class ListingRaceRemoveTests
         return await CreatedIdAsync(PlaceAsync(third.Client, negotiation, 450m));
     }
 
-    /// <summary>The offer was cancelled once, by the removal's cancel: its version moved, its time of last change set.</summary>
+    /// <summary>
+    /// The offer was cancelled once, by a T10 cancel: its version moved, its time of last change
+    /// set. It was made against the listing's content as it stands: T10-37 for an offer that is no
+    /// longer Open, since after a removal none is.
+    /// </summary>
     private async Task AssertCancelledByTheRemovalAsync(Guid offerId)
     {
         var offer = await OfferAsync(_factory, offerId);
@@ -951,6 +1052,7 @@ public class ListingRaceRemoveTests
         Assert.Equal(1u, offer.Version);
         Assert.NotNull(offer.UpdatedAt);
         Assert.Equal(TermsAsSent, offer.Terms);
+        await AssertMadeAgainstTheListingsContentAsync(offer);
     }
 
     /// <summary>The accept is whole: Accepted, its version not moved, both contact grants stored.</summary>
@@ -961,6 +1063,17 @@ public class ListingRaceRemoveTests
         Assert.Equal(0u, offer.Version);
         Assert.Null(offer.UpdatedAt);
         Assert.Equal(2, await AcceptGrantCountAsync(_factory, offerId));
+        await AssertMadeAgainstTheListingsContentAsync(offer);
+    }
+
+    /// <summary>The offer records the content version its listing has now (spec §5.8, R5).</summary>
+    private async Task AssertMadeAgainstTheListingsContentAsync(Offer offer)
+    {
+        var listingId = (await NegotiationAsync(_factory, offer.NegotiationId)).ArtifactId;
+        var contentVersion = (await ListingAsync(_factory, listingId)).ContentVersion;
+        Assert.True(
+            offer.ArtifactVersion == contentVersion,
+            $"Offer {offer.Id} records content version {offer.ArtifactVersion?.ToString() ?? "null"}; the listing is at {contentVersion}.");
     }
 
     /// <summary>The listing is removed and nothing on it is left open; T10-37 holds.</summary>
