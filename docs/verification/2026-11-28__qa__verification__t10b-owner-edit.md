@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | Scope | T10b of the T10 implementation plan, section 3: spec §5 (5.1 to 5.10), §9 (the edit, place and counter rows, and `contentVersion`), §10 and §10.1 (the T10b rows), and §11 (rules R1 to R6, table 11.5) |
-| Branch | `claude/t10b-owner-edit` at `180f74a`, with `main` at `fc5718c` (T10a, #92) merged in (pull request #93, draft) |
+| Branch | `claude/t10b-owner-edit` at `180f74a`, with `main` at `fc5718c` (T10a, #92) merged in (pull request #93); review fixes in `2d90389` and `7b8080c` |
 | Date | 2026-11-29 |
 | Review | Three independent, adversarial lenses: race safety and transactions; data integrity and the database; spec conformance, the API and the tests. A verifier then checked each finding again against the code. None of them wrote the change. |
 | Result | **Merge.** No blocker. The should-fix (finding 1) and nits 2, 3, 5, 6 and 7 are fixed in this pull request, each with a test where one applies; nits 4, 8 and 9 are recorded. Ivan's answer to architecture §8.2, question 2 is now needed before the T10 release, not before this merge (the architecture step, spec §5.10 and plan §1 item 0 say so); the code follows the recommended answer. |
