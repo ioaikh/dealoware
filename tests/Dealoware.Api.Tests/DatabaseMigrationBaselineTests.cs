@@ -35,7 +35,8 @@ public class DatabaseMigrationBaselineTests
         DatabaseMigrationBaseline.BootstrapTokensMigrationId,
         AdminSessionStepUps.MigrationId,
         AdminSessionRecoveryNotices.MigrationId,
-        DatabaseMigrationBaseline.DeleteConfirmTokensMigrationId
+        DatabaseMigrationBaseline.DeleteConfirmTokensMigrationId,
+        ListingStatusKindCategoryLocation.MigrationId
     ];
 
     [Fact]
@@ -727,7 +728,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(AdminSessionRecoveryNotices.MigrationId, migrations[9]);
         Assert.Equal(DatabaseMigrationBaseline.DeleteConfirmTokensMigrationId, migrations[10]);
         Assert.Equal(AdminDeleteConfirmTokens.MigrationId, migrations[10]);
-        Assert.Equal(11, migrations.Count);
+        Assert.Equal(ListingStatusKindCategoryLocation.MigrationId, migrations[11]);
+        Assert.Equal(12, migrations.Count);
     }
 
     [Fact]

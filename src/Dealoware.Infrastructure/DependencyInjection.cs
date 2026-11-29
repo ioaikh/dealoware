@@ -82,7 +82,10 @@ public static class DependencyInjection
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
-        
+
+        // T10: one transaction for an engine write that claims its listing first.
+        services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();
+
         services.AddSingleton<IFieldPolicy, FieldPolicy>();
         
         services.AddSingleton<IToolAllowlist, ToolAllowlist>();

@@ -63,6 +63,36 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
         builder.Property(e => e.Version)
             .IsConcurrencyToken()
             .HasDefaultValue(0u);
+
+        // T10a (spec §10): status, kind, category and the US location in three
+        // plain columns. Each required one has a database default, the same as
+        // the domain's, so an insert of the previous release, which does not
+        // name them, gets Active, single and "other". Removed is never stored:
+        // the Status column keeps the status a removed listing had.
+        builder.Property(e => e.StoredStatus)
+            .HasColumnName("Status")
+            .HasConversion<int>()
+            .HasDefaultValue(ListingStatus.Active);
+
+        builder.Ignore(e => e.Status);
+
+        builder.Property(e => e.Kind)
+            .HasConversion<int>()
+            .HasDefaultValue(ListingKind.Single);
+
+        builder.Property(e => e.Category)
+            .IsRequired()
+            .HasMaxLength(ListingCategories.MaxLength)
+            .HasDefaultValue(ListingCategories.Default);
+
+        builder.Property(e => e.LocationState)
+            .HasMaxLength(Artifact.LocationStateLength);
+
+        builder.Property(e => e.LocationCity)
+            .HasMaxLength(Artifact.LocationCityMaxLength);
+
+        builder.Property(e => e.LocationZip)
+            .HasMaxLength(Artifact.LocationZipLength);
     }
 }
 

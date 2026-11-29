@@ -6,7 +6,8 @@ namespace Dealoware.Infrastructure.Persistence;
 /// <remarks>
 /// The engine's party lookups. A soft-deleted artifact (admin delete,
 /// Spec §11) is not found, exactly like an id that does not exist, and is
-/// left out of the owner's list and of search.
+/// left out of the owner's list and of search. Search also leaves out every
+/// listing that is not Active (T10 spec §4.3).
 /// </remarks>
 public class ArtifactRepository : IArtifactRepository
 {
@@ -62,6 +63,11 @@ public class ArtifactRepository : IArtifactRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
+    public Task<int> ClaimForNewNegotiationAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id && a.DeletedAt == null && a.StoredStatus == ListingStatus.Active)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
     public async Task<IReadOnlyList<Artifact>> SearchDiscoverableAsync(
         string query, 
         string callerParticipantId,
@@ -74,9 +80,10 @@ public class ArtifactRepository : IArtifactRepository
         }
 
         var normalizedQuery = query.Trim().ToLowerInvariant();
-        
+
+        // T10 (spec §4.3): search shows only listings that are Active and not removed.
         var matchingArtifactIds = await _context.Artifacts
-            .Where(a => a.DeletedAt == null && (
+            .Where(a => a.DeletedAt == null && a.StoredStatus == ListingStatus.Active && (
                 EF.Functions.Like(a.Intent.ToLower(), $"%{normalizedQuery}%") ||
                 a.Entities.Any(e => 
                     EF.Functions.Like(e.Name.ToLower(), $"%{normalizedQuery}%") ||

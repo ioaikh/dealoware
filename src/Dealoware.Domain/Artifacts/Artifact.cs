@@ -63,22 +63,83 @@ public sealed class Artifact
     /// </summary>
     public uint Version { get; private set; }
 
+    /// <summary>
+    /// T10 (spec §4.1): the status kept in the Status column. Never
+    /// <see cref="ListingStatus.Removed"/>: a removed listing keeps here the
+    /// status it had. Read <see cref="Status"/> for the listing's status.
+    /// </summary>
+    public ListingStatus StoredStatus { get; private set; }
+
+    /// <summary>
+    /// T10 (spec §4.1): the listing's status. Removed while
+    /// <see cref="DeletedAt"/> is set, otherwise the stored status.
+    /// </summary>
+    public ListingStatus Status => DeletedAt is null ? StoredStatus : ListingStatus.Removed;
+
+    /// <summary>T10 (spec §3.2): single (the default) or repeatable.</summary>
+    public ListingKind Kind { get; private set; }
+
+    /// <summary>T10 (spec §3.3): one of <see cref="ListingCategories.All"/>.</summary>
+    public string Category { get; private set; } = ListingCategories.Default;
+
+    /// <summary>
+    /// T10 (spec §3.4): the structured US location, apart from the free-text
+    /// <see cref="Locations"/>. The state is one of <see cref="UsStates.Codes"/>,
+    /// and is set whenever the city or the ZIP is; all three null is no location.
+    /// </summary>
+    public string? LocationState { get; private set; }
+
+    /// <inheritdoc cref="LocationState"/>
+    public string? LocationCity { get; private set; }
+
+    /// <inheritdoc cref="LocationState"/>
+    public string? LocationZip { get; private set; }
+
+    public const int LocationStateLength = 2;
+    public const int LocationCityMaxLength = 100;
+    public const int LocationZipLength = 5;
+
     private Artifact() { }
 
+    /// <summary>
+    /// A new listing: Active (T10 spec §3.1). The kind, the category and the
+    /// structured location are as the caller normalized and checked them
+    /// (the create validator); left out, single, "other" and no location.
+    /// </summary>
     public static Artifact Create(
         string ownerParticipantId,
         IEnumerable<SubjectEntity> entities,
         string intent,
         IEnumerable<ArtifactValue>? values = null,
         IEnumerable<string>? locations = null,
-        IEnumerable<TimePeriod>? timePeriods = null)
+        IEnumerable<TimePeriod>? timePeriods = null,
+        ListingKind kind = ListingKind.Single,
+        string? category = null,
+        string? locationState = null,
+        string? locationCity = null,
+        string? locationZip = null)
     {
+        if (!Enum.IsDefined(kind))
+            throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a listing kind.");
+        if (category is not null && !ListingCategories.All.Contains(category))
+            throw new ArgumentException("Not a listing category key.", nameof(category));
+        if (locationState is not null && !UsStates.Codes.Contains(locationState))
+            throw new ArgumentException("Not a state code.", nameof(locationState));
+        if (locationState is null && (locationCity is not null || locationZip is not null))
+            throw new ArgumentException("A city or a ZIP needs a state.", nameof(locationState));
+
         var artifact = new Artifact
         {
             Id = Guid.NewGuid(),
             OwnerParticipantId = ownerParticipantId,
             Intent = intent,
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            StoredStatus = ListingStatus.Active,
+            Kind = kind,
+            Category = category ?? ListingCategories.Default,
+            LocationState = locationState,
+            LocationCity = locationCity,
+            LocationZip = locationZip
         };
 
         artifact._entities.AddRange(entities);
@@ -129,6 +190,29 @@ public sealed class Artifact
         DeletedAt = at;
         Version++;
         UpdatedAt = at;
+        return true;
+    }
+
+    /// <summary>
+    /// T10 (spec §4.2): the one way a listing's status changes; the owner's
+    /// pause and resume (T10c), and later T13's and T23's moves, go through
+    /// it. False, with nothing changed, when <see cref="ListingMoves"/> does
+    /// not allow the move. Otherwise the listing takes the new status, the
+    /// next <see cref="Version"/> and the time of the change (spec §11.2, R1).
+    /// A move to Removed is the soft delete: the Status column keeps the
+    /// status the listing had.
+    /// </summary>
+    internal bool MoveTo(ListingStatus to, DateTimeOffset now)
+    {
+        if (!ListingMoves.IsAllowed(Status, to))
+            return false;
+
+        if (to == ListingStatus.Removed)
+            return SoftDelete(now);
+
+        StoredStatus = to;
+        Version++;
+        UpdatedAt = now.ToUniversalTime();
         return true;
     }
 }
