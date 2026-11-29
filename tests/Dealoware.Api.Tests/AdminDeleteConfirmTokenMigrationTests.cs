@@ -54,10 +54,20 @@ public class AdminDeleteConfirmTokenMigrationTests
             db.AdminSessionStepUps.Add(AdminSessionStepUp.Create(session.Id, now));
             db.AdminSessionRecoveryNotices.Add(AdminSessionRecoveryNotice.Create(session.Id, now));
             db.Participants.AddRange(partyA, partyB);
-            db.Artifacts.Add(artifact);
             db.Negotiations.Add(negotiation);
             db.Offers.Add(offer!);
             await db.SaveChangesAsync();
+
+            // The listing with the previous release's columns only: the current model also
+            // names the columns that later migrations add (T10a), which this schema has not got.
+            var entity = artifact.Entities.Single();
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\") VALUES ({0}, {1}, {2}, {3}, '[]')",
+                artifact.Id, artifact.OwnerParticipantId, artifact.Intent,
+                artifact.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture));
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"SubjectEntities\" (\"Id\", \"Name\", \"Description\", \"ArtifactId\", \"Facts\") VALUES ({0}, {1}, {2}, {3}, '[]')",
+                entity.Id, entity.Name, entity.Description, artifact.Id);
         }
 
         await using (var db = new DealowareDbContext(options))

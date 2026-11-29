@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- T10: the listing's one move method stays internal; its tests try every pair of statuses through it. -->
+    <InternalsVisibleTo Include="Dealoware.Api.Tests" />
+  </ItemGroup>
+
 </Project>

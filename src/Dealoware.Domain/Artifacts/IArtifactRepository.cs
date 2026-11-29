@@ -21,6 +21,16 @@ public interface IArtifactRepository
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T10 (spec §6.4, §11.3): the start's claim on the listing row, the first
+    /// statement of the start's transaction. An update that changes nothing
+    /// and matches only while the listing is not removed and is Active.
+    /// Matching, it holds the row until the transaction ends, so a pause or a
+    /// removal waits for the start, or the start waits for it and then sees
+    /// it. Returns the rows matched, 1 or 0; it never throws for 0.
+    /// </summary>
+    Task<int> ClaimForNewNegotiationAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Searches discoverable artifacts by query string across D1-D5 fields.
     /// 
     /// SECURITY: This is a DISCOVERY surface, SEPARATE from owner inventory (GetByOwnerAsync).
