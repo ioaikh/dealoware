@@ -124,14 +124,53 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
     }
 
     /// <summary>
-    /// No table that a search reads is read from end to end (§13.7, rule 2). A plan may walk
-    /// index 2 with no word condition on it, as the statement stops at one page.
+    /// No table that a search reads is read from end to end (§13.7, rule 2): no full read of
+    /// the table, and no read of a whole index in its place. Every index scan must have an index
+    /// condition that holds more than the Active clause, which a partial index already holds.
+    /// The one exception is a walk of index 2 in its own order (an index scan, not a bitmap),
+    /// with or without its place as a condition, as the statement stops at one page.
     /// </summary>
     public static void AssertNoFullRead(IReadOnlyList<string> plan)
     {
+        var text = string.Join('\n', plan);
         foreach (var table in new[] { "Artifacts", "ArtifactValues", "TimePeriods" })
-            Assert.DoesNotContain(plan, l => l.Contains($"Seq Scan on \"{table}\"", StringComparison.Ordinal));
+            Assert.False(plan.Any(l => l.Contains($"Seq Scan on \"{table}\"", StringComparison.Ordinal)), $"A full read of {table}:\n{text}");
+
+        for (var i = 0; i < plan.Count; i++)
+        {
+            var node = NodeText(plan[i], out var column);
+            if (!node.Contains("Index Scan", StringComparison.Ordinal) && !node.Contains("Index Only Scan", StringComparison.Ordinal))
+                continue;
+            if (node.StartsWith($"Index Scan using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)
+                || node.StartsWith($"Index Scan Backward using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal))
+                continue;
+
+            // The node's own detail lines: those after it, indented past it, until the next node.
+            var condition = plan.Skip(i + 1)
+                .TakeWhile(l => !l.TrimStart().StartsWith("->", StringComparison.Ordinal) && Indent(l) > column)
+                .Select(l => l.Trim())
+                .FirstOrDefault(l => l.StartsWith("Index Cond:", StringComparison.Ordinal));
+            Assert.True(condition is not null, $"An index read whole, with no condition: {node}\n{text}");
+            var rest = condition!["Index Cond:".Length..]
+                .Replace("\"DeletedAt\" IS NULL", string.Empty, StringComparison.Ordinal)
+                .Replace("\"Status\" = 0", string.Empty, StringComparison.Ordinal)
+                .Replace("AND", string.Empty, StringComparison.Ordinal);
+            Assert.True(rest.Any(char.IsLetterOrDigit), $"An index read with the Active clause alone: {node}\n{text}");
+        }
     }
+
+    /// <summary>A plan line's node text, without its arrow, and the column it starts at.</summary>
+    private static string NodeText(string line, out int column)
+    {
+        var arrow = line.IndexOf("->", StringComparison.Ordinal);
+        var start = arrow >= 0 && line[..arrow].Trim().Length == 0 ? arrow + 2 : 0;
+        while (start < line.Length && line[start] == ' ')
+            start++;
+        column = start;
+        return line[start..];
+    }
+
+    private static int Indent(string line) => line.Length - line.TrimStart().Length;
 }
 
 /// <summary>
@@ -243,5 +282,48 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
             ListingSearchPlanDatabase.Caller, ["item17"], ListingSearchOrder.Best, new ListingSearchPlace(5, LaterPlace.CreatedAt, LaterPlace.Id), Take: 51, ListingSearchLastWord.Start));
         Assert.Contains(later, l => l.Contains($"Bitmap Index Scan on \"{ListingSearchRules.WordsIndex}\"", StringComparison.Ordinal));
         ListingSearchPlanDatabase.AssertNoFullRead(later);
+    }
+
+    /// <summary>
+    /// The check of a full read refuses a whole index read in place of the table, as PostgreSQL
+    /// chose once for a word search, when the word index's pending list was full, and lets a walk
+    /// of index 2 through. Plans as PostgreSQL 16 writes them.
+    /// </summary>
+    [Fact]
+    public void T11_42_TheFullReadCheck_RefusesAWholeIndexRead_AndLetsAWalkOfIndex2Through()
+    {
+        var wholeZipIndex = new[]
+        {
+            "Limit  (cost=325.22..325.30 rows=30 width=24)",
+            "  ->  Sort  (cost=325.22..325.30 rows=30 width=24)",
+            "        Sort Key: \"CreatedAt\" DESC, \"Id\" DESC",
+            "        ->  Bitmap Heap Scan on \"Artifacts\" a  (cost=111.29..324.49 rows=30 width=24)",
+            "              Recheck Cond: ((\"DeletedAt\" IS NULL) AND (\"Status\" = 0))",
+            "              Filter: ((\"SearchWords\" @@ '''word7'''::tsquery))",
+            "              ->  Bitmap Index Scan on \"IX_Artifacts_Search_Zip\"  (cost=0.00..111.28 rows=3040 width=0)",
+        };
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => ListingSearchPlanDatabase.AssertNoFullRead(wholeZipIndex));
+
+        var activeClauseOnly = wholeZipIndex.Append("                    Index Cond: ((\"DeletedAt\" IS NULL) AND (\"Status\" = 0))").ToArray();
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => ListingSearchPlanDatabase.AssertNoFullRead(activeClauseOnly));
+
+        var byWords = new[]
+        {
+            "Limit  (cost=91.02..91.09 rows=30 width=24)",
+            "  ->  Sort  (cost=91.02..91.09 rows=30 width=24)",
+            "        ->  Bitmap Heap Scan on \"Artifacts\" a  (cost=12.97..90.28 rows=30 width=24)",
+            "              Recheck Cond: ((\"SearchWords\" @@ '''word7'''::tsquery) AND (\"DeletedAt\" IS NULL) AND (\"Status\" = 0))",
+            "              ->  Bitmap Index Scan on \"IX_Artifacts_Search_Words\"  (cost=0.00..12.96 rows=30 width=0)",
+            "                    Index Cond: (\"SearchWords\" @@ '''word7'''::tsquery)",
+        };
+        ListingSearchPlanDatabase.AssertNoFullRead(byWords);
+
+        var walk = new[]
+        {
+            "Limit  (cost=0.28..20.11 rows=51 width=24)",
+            "  ->  Index Scan using \"IX_Artifacts_Search_Newest\" on \"Artifacts\" a  (cost=0.28..1180.42 rows=3036 width=24)",
+            "        Filter: (((\"OwnerParticipantId\")::text <> 'participant:plan-caller'::text) AND (\"SearchWords\" @@ '''item'':*'::tsquery))",
+        };
+        ListingSearchPlanDatabase.AssertNoFullRead(walk);
     }
 }
