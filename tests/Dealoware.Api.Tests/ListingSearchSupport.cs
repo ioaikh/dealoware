@@ -194,6 +194,25 @@ internal static class ListingSearchSupport
         Assert.Equal(0, result.StaleLeft);
     }
 
+    /// <summary>
+    /// No statement selects one of the three text columns: none stands in a select list, the
+    /// text between a SELECT and its FROM. Search's find statement names them only in its
+    /// condition, where they are matched and not loaded (T11 spec §5.7, §9.5).
+    /// </summary>
+    public static void AssertNoTextColumnSelected(IEnumerable<string> statements)
+    {
+        foreach (var statement in statements)
+        {
+            foreach (System.Text.RegularExpressions.Match select in System.Text.RegularExpressions.Regex.Matches(
+                         statement, @"\bSELECT\b(.*?)\bFROM\b",
+                         System.Text.RegularExpressions.RegexOptions.Singleline | System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                foreach (var column in new[] { ListingSearchRules.NamesColumn, ListingSearchRules.DescriptionsColumn, ListingSearchRules.PropertiesColumn })
+                    Assert.False(select.Groups[1].Value.Contains(column, StringComparison.Ordinal), $"A statement selects {column}: {statement}");
+            }
+        }
+    }
+
     /// <summary>The statements' text holds none of the three text columns.</summary>
     public static void AssertNoTextColumn(IEnumerable<string> statements)
     {

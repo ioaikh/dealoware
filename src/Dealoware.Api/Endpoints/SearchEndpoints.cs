@@ -1,34 +1,39 @@
+using System.Text.Json.Serialization;
 using Dealoware.Api.Auth;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
-using Dealoware.Domain.Artifacts;
+using Dealoware.Application.Search;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Microsoft.Extensions.Primitives;
 
 namespace Dealoware.Api.Endpoints;
 
 /// <summary>
-/// Discovery search API endpoints (MVP Stage B #40).
-/// 
+/// Discovery search, <c>GET /search/artifacts</c> (T11 spec §3).
+///
 /// SECURITY ARCHITECTURE:
-/// This is a DISCOVERY surface, SEPARATE from owner inventory (GET /artifacts).
-/// 
-/// 1. Authentication REQUIRED (#5 principal): Unauthenticated → 401
-/// 2. Discovery returns only DISCOVERABLE fields (D1-D5 Artifact fields already on path)
-/// 3. OMITTED from search payloads per #31 IFieldPolicy + #40 AC:
-///    - OwnerParticipantId (prevents inventory enumeration)
-///    - LoginEmail (FieldClass: never discoverable)
-///    - ContactEmail (FieldClass: no share-after-Accept yet - #42 HOLD)
-///    - StrategyBody (Strategy ACL - #41 HOLD)
-///    - Auth secrets (never in any DTO)
-///    - Private account lists/inventory
-/// 4. Query-plane filter: search predicate applied at DB level, not fetch-all-then-filter
-/// 5. Uniform deny: errors do not leak private fields
-/// 
-/// See: Issue #40, #31 IFieldPolicy, #18 Option A Stage B
+/// This is a DISCOVERY surface, SEPARATE from the owner's own list (GET /artifacts).
+///
+/// 1. Sign-in REQUIRED, and checked before any parameter: no sign-in, or one that is not
+///    valid → 401 with no body. Only <c>limit</c> is read before it, by the web framework.
+/// 2. Who is shown (spec §4): only Active listings that are not removed, never the caller's
+///    own, and never their owner.
+/// 3. A result holds only the seven fields of <see cref="DiscoverableArtifactResponse"/>:
+///    no owner, no login or contact email, no strategy, no secret, no searchable text.
+/// 4. Query-plane filter: the words and every other value reach the database only as
+///    parameters, and the match is made there, not by reading every listing.
+/// 5. Refusals name a parameter, never a listing or a person. A search that reaches its
+///    time limit is refused with 422 and writes one Warning line with no typed value in it.
+///
+/// The route reads the caller and the parameters; the one search function
+/// (<see cref="ListingSearch"/>) does the rest.
 /// </summary>
 public static class SearchEndpoints
 {
+    /// <summary>The category of the time-limit line (spec §10.3).</summary>
+    public const string LogCategory = "Dealoware.Api.Search";
+
     public static void MapSearchEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/search");
@@ -37,53 +42,92 @@ public static class SearchEndpoints
             .WithName("SearchArtifacts")
             .Produces<SearchArtifactsResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
-            .Produces(StatusCodes.Status400BadRequest);
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status422UnprocessableEntity);
     }
 
     /// <summary>
-    /// Instant search over discoverable Artifact fields.
-    /// 
-    /// Authentication: REQUIRED (401 if missing/invalid)
-    /// Search fields: Subject entities (name/description), Intent, Locations
-    /// Omitted: OwnerParticipantId, LoginEmail, ContactEmail, StrategyBody, auth secrets
+    /// Search by words over the listings of others.
+    ///
+    /// Authentication: REQUIRED (401 if missing or not valid).
+    /// Searched fields: each entity's name and description, each property's name and value,
+    /// and the intent. Facts, a property's type and the free-text locations are not searched.
+    /// Parameters: <c>q</c> (required), <c>limit</c>, <c>sort</c>, <c>cursor</c>, and the filters.
+    /// Omitted from results: the owner, login and contact emails, strategies, secrets.
     /// </summary>
     private static async Task<IResult> SearchArtifacts(
         HttpContext context,
-        string? q,
         int? limit,
-        IArtifactRepository artifactRepository,
+        ListingSearch search,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
             context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
-        
+
         if (string.IsNullOrWhiteSpace(sub))
         {
             return Results.Unauthorized();
         }
 
-        if (string.IsNullOrWhiteSpace(q))
+        // Every parameter but limit is read from the query string, so that one given more
+        // than once is its values joined with commas, as the framework reads q today (spec
+        // §3.3, rule 2). Names are matched without regard to case. The filters are read here
+        // and passed on.
+        var query = context.Request.Query;
+        var request = new ListingSearchRequest(
+            Q: Read(query, "q"),
+            Limit: limit,
+            Sort: Read(query, "sort"),
+            Cursor: Read(query, "cursor"),
+            Intent: Read(query, "intent"),
+            Category: Read(query, "category"),
+            State: Read(query, "state"),
+            City: Read(query, "city"),
+            Zip: Read(query, "zip"),
+            ValueUnit: Read(query, "valueUnit"),
+            ValueMin: Read(query, "valueMin"),
+            ValueMax: Read(query, "valueMax"),
+            TimeFrom: Read(query, "timeFrom"),
+            TimeTo: Read(query, "timeTo"));
+
+        ListingSearchResult result;
+        try
         {
-            return Results.BadRequest(new { error = "Query parameter 'q' is required" });
+            result = await search.SearchAsync(sub, request, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller dropped the call: no answer, and no line (spec §10.2, rule 4).
+            return Results.Empty;
         }
 
-        var effectiveLimit = Math.Clamp(limit ?? 50, 1, 100);
-
-        var artifacts = await artifactRepository.SearchDiscoverableAsync(
-            q, sub, effectiveLimit, cancellationToken);
-
-        var response = new SearchArtifactsResponse
+        switch (result.Outcome)
         {
-            Query = q,
-            Results = ArtifactMapper.ToDiscoverableResponseList(artifacts),
-            TotalCount = artifacts.Count
-        };
+            case ListingSearchOutcome.Refused:
+                return Results.BadRequest(new { error = result.Error });
 
-        return Results.Ok(response);
+            case ListingSearchOutcome.TimeLimitReached:
+                var line = result.TimeLimitLine!;
+                loggerFactory.CreateLogger(LogCategory).LogWarning(
+                    ListingSearch.TimeLimitLogTemplate, line.Sort, line.Words, line.Filters, line.Page, line.LimitMs);
+                return Results.Json(new { error = result.Error }, statusCode: StatusCodes.Status422UnprocessableEntity);
+        }
+
+        return Results.Ok(new SearchArtifactsResponse
+        {
+            Query = request.Q!,
+            Results = ArtifactMapper.ToDiscoverableResponseList(result.Listings),
+            TotalCount = result.Listings.Count,
+            NextCursor = result.NextCursor
+        });
     }
+
+    private static string? Read(IQueryCollection query, string name)
+        => query.TryGetValue(name, out StringValues values) ? values.ToString() : null;
 }
 
 /// <summary>
@@ -92,17 +136,23 @@ public static class SearchEndpoints
 public sealed record SearchArtifactsResponse
 {
     /// <summary>
-    /// The search query that was executed.
+    /// The <c>q</c> parameter exactly as sent.
     /// </summary>
     public string Query { get; init; } = string.Empty;
 
     /// <summary>
-    /// Discoverable artifact results (no private fields).
+    /// The listings of this page, in the order asked for (no private fields).
     /// </summary>
     public List<DiscoverableArtifactResponse> Results { get; init; } = new();
 
     /// <summary>
-    /// Number of results returned.
+    /// The number of results on this page; not the number of listings that match.
     /// </summary>
     public int TotalCount { get; init; }
+
+    /// <summary>
+    /// T11 (spec §3.4): the cursor of the next page; null on the last. Always present.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? NextCursor { get; init; }
 }

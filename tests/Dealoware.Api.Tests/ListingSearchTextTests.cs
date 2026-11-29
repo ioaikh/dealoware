@@ -374,7 +374,6 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var id = await CreateIdAsync(owner.Client, Body("Quokka lantern"));
         var session = await AdminSessionAsync(_factory);
 
-        _factory.CommandCounter.Reset();
         var bodies = new List<string>();
         foreach (var send in new Func<Task<HttpResponseMessage>>[]
                  {
@@ -384,13 +383,20 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
                      () => searcher.Client.GetAsync("/search/artifacts?q=quokka"),
                  })
         {
+            _factory.CommandCounter.Reset();
             using var response = await send();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             bodies.Add(await response.Content.ReadAsStringAsync());
+
+            // The reads name no text column at all. The search (T11b) matches its words in
+            // them, in its find statement's condition, and selects none (spec §5.7, §9.5).
+            Assert.NotEmpty(_factory.CommandCounter.Statements);
+            if (bodies.Count < 4)
+                ListingSearchSupport.AssertNoTextColumn(_factory.CommandCounter.Statements);
+            else
+                ListingSearchSupport.AssertNoTextColumnSelected(_factory.CommandCounter.Statements);
         }
 
-        Assert.NotEmpty(_factory.CommandCounter.Statements);
-        ListingSearchSupport.AssertNoTextColumn(_factory.CommandCounter.Statements);
         Assert.Contains(id.ToString(), bodies[3], StringComparison.OrdinalIgnoreCase);
         foreach (var body in bodies)
         {
