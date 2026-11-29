@@ -58,6 +58,7 @@ mkdir -p "$OUT"
 SECRETS="$OUT/.secrets"
 TLS="$OUT/.tls"
 API_PID=""
+API_WINPID=""
 
 # Docker and .NET on Windows want Windows paths; elsewhere the path is used as it is.
 native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
@@ -65,6 +66,10 @@ export MSYS_NO_PATHCONV=1
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "== $(date -u +%H:%M:%S) $*"; }
+
+# Only containers and volumes of this proof are ever removed.
+case "$CONTAINER" in dealoware-speed-proof*) ;; *) fail "PROOF_CONTAINER must start with dealoware-speed-proof" ;; esac
+case "$VOLUME" in dealoware-speed-proof*) ;; *) fail "PROOF_VOLUME must start with dealoware-speed-proof" ;; esac
 
 cleanup() { stop_engine; }
 trap cleanup EXIT
@@ -103,9 +108,10 @@ wait_db() {
   fail "PostgreSQL did not become ready"
 }
 
-# Production settings, logs at the shipped level, tracing off (no exporter set).
+# Production settings, logs at the shipped level, tracing off (no exporter set). Run as the
+# last command of a subshell, so that the subshell's process becomes the engine's.
 engine_env() {
-  env -u OTEL_TRACES_EXPORTER ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="$ENGINE" \
+  exec env -u OTEL_TRACES_EXPORTER ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="$ENGINE" \
       DB_HOST=localhost DB_PORT="$PORT" DB_NAME="$DB_NAME" DB_USERNAME="$1" DB_PASSWORD="$2" \
       DEALOWARE_RDS_CERT_PATH="$(CA)" \
       DEALOWARE_DB_APP_PASSWORD="$APP_PW" DEALOWARE_DB_MIGRATE_PASSWORD="$MIGRATE_PW" \
@@ -122,8 +128,11 @@ engine_command() { (cd "$API_DIR" && engine_env "$1" "$2" dotnet Dealoware.Api.d
 
 start_engine() {
   local log="$OUT/engine-$1.log"
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$ENGINE/health" || true)" = "000" ] || fail "something already answers on $ENGINE"
   (cd "$API_DIR" && engine_env dealoware_app "$APP_PW" dotnet Dealoware.Api.dll) >"$log" 2>&1 &
   API_PID=$!
+  # On Windows, the engine's own Windows process number, so that only it is ever ended.
+  API_WINPID="$(cat "/proc/$API_PID/winpid" 2>/dev/null || true)"
   for _ in $(seq 1 120); do
     kill -0 "$API_PID" 2>/dev/null || fail "the engine stopped; see $log"
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$ENGINE/health" || true)" = "200" ] && { echo "engine up"; return 0; }
@@ -135,13 +144,29 @@ start_engine() {
 stop_engine() {
   if [ -n "$API_PID" ]; then
     kill "$API_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do kill -0 "$API_PID" 2>/dev/null || break; sleep 0.5; done
+    if kill -0 "$API_PID" 2>/dev/null && [ -n "$API_WINPID" ]; then
+      taskkill /PID "$API_WINPID" /T /F >/dev/null 2>&1 || true
+    fi
     wait "$API_PID" 2>/dev/null || true
     API_PID=""
-    # On Windows the engine may outlive its shell; end any left on the engine's port.
-    if command -v powershell.exe >/dev/null 2>&1; then
-      powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort $API_PORT -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force }" >/dev/null 2>&1 || true
-    fi
+    API_WINPID=""
   fi
+}
+
+# Waits until no statement of the engine's login has run for 5 seconds, and at least 10 seconds
+# after /health: the engine's own warm-up and refill pass run when it starts (spec §9.4, §10.2).
+# Reads only PostgreSQL's activity view, so it warms no page of the data. Prints what it did.
+wait_engine_quiet() {
+  local quiet=0 waited=0 n
+  while [ "$waited" -lt 120 ]; do
+    n="$(psql_super -d "$DB_NAME" -At -c "SELECT count(*) FROM pg_stat_activity WHERE usename = 'dealoware_app' AND state = 'active'")"
+    if [ "$n" = "0" ]; then quiet=$((quiet + 1)); else quiet=0; fi
+    [ "$quiet" -ge 5 ] && [ "$waited" -ge 10 ] && break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo "the run began $waited s after the engine answered /health, once none of its statements had run for $quiet s (an overlap with a statement shorter than the 1 s poll is not excluded)."
 }
 
 secrets
@@ -210,12 +235,18 @@ SQL
     docker start "$CONTAINER" >/dev/null
     wait_db
     echo "ok: stopped, page cache emptied, started"
+    # One check that reads now come from the disk: a direct read (no cache) of the listing table's first file.
+    file="$(psql_super -d "$DB_NAME" -At -c "SELECT pg_relation_filepath('\"Artifacts\"')")"
+    docker exec "$CONTAINER" sh -c "dd if=/var/lib/postgresql/data/$file of=/dev/null bs=1M count=512 iflag=direct 2>&1 | tail -n 1" >"$OUT/disk-read.txt"
+    echo "disk read: $(cat "$OUT/disk-read.txt")"
     ;;
 
   run)
     step "run: $ROUNDS rounds"
     start_engine run
-    tool run --engine "$ENGINE" --rounds "$ROUNDS"
+    quiet="$(wait_engine_quiet)"
+    echo "$quiet"
+    tool run --engine "$ENGINE" --rounds "$ROUNDS" --before-run "$quiet"
     ;;
 
   plans)
@@ -232,7 +263,8 @@ SQL
 
   machine)
     step "machine"
-    docker inspect "$CONTAINER" >"$OUT/container.json"
+    # The container's settings, without the superuser's password that docker inspect shows.
+    docker inspect "$CONTAINER" | sed -E 's/"POSTGRES_PASSWORD=[^"]*"/"POSTGRES_PASSWORD=(removed)"/g' >"$OUT/container.json"
     disk="(unknown)"
     if command -v powershell.exe >/dev/null 2>&1; then
       disk="$(powershell.exe -NoProfile -Command "(Get-PhysicalDisk | ForEach-Object { \"\$(\$_.FriendlyName), \$(\$_.MediaType), \$(\$_.BusType), \$([math]::Round(\$_.Size/1GB)) GB\" }) -join '; '" | tr -d '\r')"
@@ -241,9 +273,14 @@ SQL
     fi
     shm="$(docker exec "$CONTAINER" df -h /dev/shm | tail -n 1 | awk '{print $2 " (" $1 ")"}')"
     commit="$(git -C "$(native_path "$REPO_ROOT")" rev-parse HEAD)"
+    if [ -n "$(git -C "$(native_path "$REPO_ROOT")" status --porcelain --untracked-files=no)" ]; then
+      engine_commit="$commit (with changes not committed)"
+    else
+      engine_commit="$commit"
+    fi
     tool machine --disk "$disk" --shm "$shm" --container "$(native_path "$OUT/container.json")" \
       --cache "docker stop; 'sync; echo 3 > /proc/sys/vm/drop_caches' in a privileged container on Docker's Linux machine; docker start" \
-      --tool-commit "$commit" --engine-commit "$commit"
+      --disk-read "$(cat "$OUT/disk-read.txt" 2>/dev/null || echo '(cold step not run)')"       --tool-commit "$commit" --engine-commit "$engine_commit"
     ;;
 
   report)
