@@ -238,7 +238,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
     // ---- The engine's background pass ----------------------------------------------------------
 
     [Fact]
-    public async Task T11_54_AFaultInOneListing_IsLoggedAtErrorWithItsTypeAndNoText_TheListingsAfterItGoOn_AndTheNextRunTriesItAgain()
+    public async Task T11_54_AListingFault_IsLoggedOnce_TenInARowEndTheRun_AtMostTwoErrorLinesARun_TheListingsAfterThemAreReached_AndTheNextRunTriesThemAgain()
     {
         await using var database = await ListingSearchDatabase.CreateAsync("dealoware_t11a_refill_fault");
 
@@ -278,19 +278,36 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
             loggers.CreateLogger<SearchTextRefillService>(),
             new ConfigurationBuilder().Build());
 
-        // Each failing listing is tried once in the run and logged with the fault's type only;
-        // the good one after them is filled.
-        Assert.Equal(new SearchTextRefillResult(1, faulty, 0), await service.RunOnceAsync(CancellationToken.None));
-        var errors = logs.Lines.Where(l => l.Contains("|Error|", StringComparison.Ordinal)).ToList();
-        Assert.Equal(faulty, errors.Count);
-        Assert.All(errors, l => Assert.Equal($"{typeof(SearchTextRefillService).FullName}|Error|Search text refill failed: InvalidOperationException||", l));
-        Assert.Equal(
-            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings=1, StaleLeft={faulty}, StaleNew=0||",
-            logs.Lines[^1]);
-        await using (var db = database.Context())
-            Assert.True((await ListingSearchSupport.RowAsync(db, good)).InStep);
+        // A run stops after ten faults in a row, and writes two lines at Error: its first
+        // fault, with its type only, and the summary.
+        var errorLine = $"{typeof(SearchTextRefillService).FullName}|Error|Search text refill failed: InvalidOperationException||";
+        var summaryLine = $"{typeof(SearchTextRefillService).FullName}|Error|Search text refill: {SearchTextRefillService.MostFaultsInARow} listings failed (InvalidOperationException)||";
+        var first = await service.RunOnceAsync(CancellationToken.None);
+        Assert.NotNull(first);
+        Assert.Equal((0, SearchTextRefillService.MostFaultsInARow), (first.Listings, first.Failed));
+        Assert.Equal(Guid.Parse($"00000000-0000-4000-8000-{SearchTextRefillService.MostFaultsInARow - 1:D12}"), first.StoppedAfter);
+        Assert.Equal(SearchTextRefillService.MostFaultsInARow, fault.Seen);
+        Assert.Equal([errorLine, summaryLine], logs.Lines);
 
-        // The next run tries them again.
+        // Each run starts after the last listing the one before tried, so the good listing
+        // after the failing ones is reached: in the run that comes to it, at the 51st here.
+        var runs = 1;
+        while (!(await RowOfAsync(database, good)).InStep)
+        {
+            logs.Clear();
+            Assert.NotNull(await service.RunOnceAsync(CancellationToken.None));
+            runs++;
+            var errors = logs.Lines.Where(l => l.Contains("|Error|", StringComparison.Ordinal)).ToList();
+            Assert.InRange(errors.Count, 1, 2);
+            Assert.Equal(errorLine, errors[0]);
+            Assert.True(runs <= faulty / SearchTextRefillService.MostFaultsInARow + 1, $"The good listing was not reached in {runs} runs.");
+        }
+
+        Assert.Equal(faulty / SearchTextRefillService.MostFaultsInARow + 1, runs);
+        Assert.Contains(logs.Lines, l => l.Contains("|Information|Search text refilled: Listings=1,", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs.Lines, l => l.Contains("kettle", StringComparison.OrdinalIgnoreCase));
+
+        // Once the fault is gone, the next run fills the failing ones.
         fault.Hook = null;
         logs.Clear();
         Assert.Equal(new SearchTextRefillResult(faulty, 0, 0), await service.RunOnceAsync(CancellationToken.None));
@@ -526,6 +543,12 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
     {
         using var scope = _factory.Services.CreateScope();
         await work(scope.ServiceProvider.GetRequiredService<DealowareDbContext>());
+    }
+
+    private static async Task<ListingSearchRow> RowOfAsync(ListingSearchDatabase database, Guid id)
+    {
+        await using var db = database.Context();
+        return await ListingSearchSupport.RowAsync(db, id);
     }
 
     private Task<ListingSearchRow> RowAsync(Guid id) => WithDbAsync(db => ListingSearchSupport.RowAsync(db, id));

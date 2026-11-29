@@ -11,6 +11,16 @@ namespace Dealoware.Infrastructure.Persistence;
 /// </summary>
 public sealed record SearchTextRefillResult(int Listings, int StaleLeft, int StaleNew)
 {
+    /// <summary>The listings whose refill failed in this pass (the engine's pass only).</summary>
+    public int Failed { get; init; }
+
+    /// <summary>
+    /// When the pass stopped after too many listing faults in a row: the last listing it
+    /// tried. The next pass starts after it, so the listings after a run of failing ones
+    /// are reached. Null when the pass ran to its end.
+    /// </summary>
+    public Guid? StoppedAfter { get; init; }
+
     /// <summary>The pass's one line. It holds counts and nothing of the text.</summary>
     public string Line => $"Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}";
 }
@@ -81,7 +91,9 @@ public static class SearchTextRefill
     /// Runs the pass on <paramref name="db"/> to its end; the rows already written stay
     /// written. A fault in one listing (its transaction rolled back) goes to
     /// <paramref name="listingFault"/>, and the pass goes on with the next listing; that
-    /// listing is tried again by the next pass. With no <paramref name="listingFault"/>, as
+    /// listing is tried again by the next pass. After <paramref name="mostFaultsInARow"/>
+    /// listing faults in a row the pass stops, and says where (<see cref="SearchTextRefillResult.StoppedAfter"/>);
+    /// a pass given <paramref name="startAfter"/> starts its first sweep after that ID. With no <paramref name="listingFault"/>, as
     /// in the migrate step, the first fault is thrown to the caller. A fault in a round's
     /// read or in the counts is always thrown.
     /// </summary>
@@ -89,7 +101,9 @@ public static class SearchTextRefill
         DealowareDbContext db,
         TimeProvider? clock = null,
         CancellationToken cancellationToken = default,
-        Action<Exception>? listingFault = null)
+        Action<Exception>? listingFault = null,
+        int mostFaultsInARow = int.MaxValue,
+        Guid? startAfter = null)
     {
         ArgumentNullException.ThrowIfNull(db);
         var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
@@ -97,12 +111,17 @@ public static class SearchTextRefill
         var filled = 0;
         var sweepsWithNothingFilled = 0;
         var failed = new HashSet<Guid>();
+        var faultsInARow = 0;
+        Guid? stoppedAfter = null;
+        var start = startAfter;
         while (true)
         {
-            // One sweep, from the lowest ID.
+            // One sweep: from the lowest ID, or the first time from where the last pass stopped.
+            var fromLowest = start is null;
             var (read, filledThisSweep, skipped) = (0, 0, 0);
-            Guid? after = null;
-            while (true)
+            var after = start;
+            start = null;
+            while (stoppedAfter is null)
             {
                 var ids = await StaleIdsAsync(db, after, cancellationToken).ConfigureAwait(false);
                 if (ids.Count == 0)
@@ -124,9 +143,19 @@ public static class SearchTextRefill
                         db.ChangeTracker.Clear();
                         failed.Add(id);
                         listingFault(ex);
+
+                        // Many faults in a row are likely one cause (the database is away, say):
+                        // the rest wait for the next pass, which starts after this listing.
+                        if (++faultsInARow >= mostFaultsInARow)
+                        {
+                            stoppedAfter = id;
+                            break;
+                        }
+
                         continue;
                     }
 
+                    faultsInARow = 0;
                     if (written)
                         filledThisSweep++;
                     else
@@ -137,6 +166,12 @@ public static class SearchTextRefill
             }
 
             filled += filledThisSweep;
+            if (stoppedAfter is not null)
+                break;
+
+            // A sweep that started from where the last pass stopped goes on from the lowest ID.
+            if (!fromLowest)
+                continue;
 
             // Nothing stale at all: nothing to count.
             if (read == 0)
@@ -157,7 +192,7 @@ public static class SearchTextRefill
         var staleLeft = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) < startedAt, cancellationToken).ConfigureAwait(false);
         var staleNew = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) >= startedAt, cancellationToken).ConfigureAwait(false);
 
-        return new SearchTextRefillResult(filled, staleLeft, staleNew);
+        return new SearchTextRefillResult(filled, staleLeft, staleNew) { Failed = failed.Count, StoppedAfter = stoppedAfter };
     }
 
     private static Task<List<Guid>> StaleIdsAsync(DealowareDbContext db, Guid? after, CancellationToken cancellationToken)
