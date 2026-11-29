@@ -634,7 +634,8 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
     [Fact]
     public async Task TheEngineAndTheConsole_FindTheSettingByItsKey()
     {
-        var otherId = Guid.Parse("5e1d0c7a-0000-4000-8000-00000000abcd");
+        // A new id each run: the audit log keeps its rows, and a database can be used again.
+        var otherId = Guid.NewGuid();
         await ReplaceSettingRowAsync(otherId, "1");
         try
         {
