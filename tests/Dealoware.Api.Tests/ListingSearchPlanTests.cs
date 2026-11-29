@@ -232,7 +232,13 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
 
             var depth = line.Length - line.TrimStart().Length;
             var details = plan.Skip(i + 1).TakeWhile(l => !l.TrimStart().StartsWith("->", StringComparison.Ordinal) && l.Length - l.TrimStart().Length > depth);
-            Assert.True(details.Any(l => l.Contains("Index Cond:", StringComparison.Ordinal)), $"An index read from end to end at line {i}: " + text);
+            var condition = details.FirstOrDefault(l => l.Contains("Index Cond:", StringComparison.Ordinal));
+            Assert.True(condition is not null, $"An index read from end to end at line {i}: " + text);
+
+            // An index of §9.6 has a condition on its first column, as §13.7 rule 1 asks.
+            var own = ListingSearchRules.Indexes.FirstOrDefault(x => x.FirstColumn is not null && line.Contains($"\"{x.Name}\"", StringComparison.Ordinal));
+            if (own is not null)
+                Assert.True(condition!.Contains(own.FirstColumn!, StringComparison.Ordinal), $"{own.Name}'s condition is not on {own.FirstColumn} at line {i}: " + text);
         }
     }
 
@@ -285,6 +291,7 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
                     var at = plan.ToList().FindIndex(l => l.Contains($"Index Scan using \"{index}\"", StringComparison.Ordinal));
                     Assert.True(at >= 0, $"{name}, {page}: not on {index}:\n" + string.Join('\n', plan));
                     Assert.Contains("Index Cond:", plan[at + 1], StringComparison.Ordinal);
+                    Assert.Contains(ListingSearchRules.Indexes.Single(x => x.Name == index).FirstColumn!, plan[at + 1], StringComparison.Ordinal);
                 }
             }
         }
