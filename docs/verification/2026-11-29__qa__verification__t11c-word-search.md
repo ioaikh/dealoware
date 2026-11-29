@@ -35,6 +35,7 @@ The SQLite path keeps T11b's simple match.
 | `ListingSearch*`, `DiscoverySearchTests` (reviewer) | SQLite / PostgreSQL 16.15 | 280 passed, 40 skipped / 202 passed on a fresh run |
 | The four touched classes after the review additions (builder) | PostgreSQL 16 / SQLite | 68 passed / 44 passed, 24 skipped |
 | After merging `main` (T11b, the listing-read fix) | SQLite | `ListingSearch*` and discovery: 176 passed, 36 skipped; the largest-listing and overlapping classes: 20 passed, 1 skipped |
+| CI on `17284d8` | GitHub | The PostgreSQL job: 940 run, 937 passed, 3 failed: the three cases of T11b's new T11-07 race test (`ListingSearchWhoTests`), which expected rank 0 in the best-match cursor, true only before T11c. Fixed in the next commit: the test reads the find's rank by database (above 0 on PostgreSQL, 0 on SQLite); `ListingSearchWhoTests` and `ListingSearchPageTests` then passed 49 of 49 on a fresh PostgreSQL 16 and 6 of 6 on SQLite. A WebKit console test (recovery codes) failed in the same run; T11c touches no admin console code |
 
 ## Findings
 
