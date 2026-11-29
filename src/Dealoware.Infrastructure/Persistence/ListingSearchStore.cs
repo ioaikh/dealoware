@@ -264,7 +264,8 @@ public sealed class ListingSearchStore
 
         const long TicksPerMicrosecond = TimeSpan.TicksPerMillisecond / 1000;
         var below = utc.UtcTicks % TicksPerMicrosecond;
-        if (below == 0)
+        // The last moment is kept by the driver as infinity, and is left as it is.
+        if (below == 0 || utc.UtcTicks == DateTimeOffset.MaxValue.UtcTicks)
             return utc;
         if (!roundUp)
             return new DateTimeOffset(utc.UtcTicks - below, TimeSpan.Zero);

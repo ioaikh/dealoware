@@ -360,6 +360,12 @@ public class ListingSearchFilterTests : IClassFixture<ListingSearchWebApplicatio
         // The last moment the engine holds, which on PostgreSQL cannot be rounded up.
         Assert.Empty(await FindAsync(searcher.Client, fourth, "&timeFrom=9999-12-31T23:59:59.9999999Z"));
         Assert.Equal(new[] { starts }, await FindAsync(searcher.Client, fourth, "&timeTo=9999-12-31T23:59:59.9999999Z"));
+
+        // A period at the last moment itself, which PostgreSQL's driver keeps as infinity.
+        var fifth = Word();
+        var last = await CreateWithAsync(owner.Client, fifth, new Fields(Periods: [("9999-12-31T23:59:59.9999999Z", "9999-12-31T23:59:59.9999999Z")]));
+        Assert.Equal(new[] { last }, await FindAsync(searcher.Client, fifth, "&timeTo=9999-12-31T23:59:59.9999999Z"));
+        Assert.Equal(new[] { last }, await FindAsync(searcher.Client, fifth, "&timeFrom=9999-12-31T23:59:59.9999999Z&timeTo=9999-12-31T23:59:59.9999999Z"));
     }
 
     // ---- T11-25 -------------------------------------------------------------------------------
