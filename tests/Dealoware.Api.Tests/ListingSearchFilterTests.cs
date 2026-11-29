@@ -233,11 +233,13 @@ public class ListingSearchFilterTests : IClassFixture<ListingSearchWebApplicatio
         var touchesTo = await CreateWithAsync(owner.Client, word, new Fields(Periods: [(to, "2027-04-15T00:00:00Z")]));
         var after = await CreateWithAsync(owner.Client, word, new Fields(Periods: [("2027-03-31T00:00:01Z", "2027-06-01T00:00:00Z")]));
         var oneOfTwo = await CreateWithAsync(owner.Client, word, new Fields(Periods: [("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"), ("2027-03-15T00:00:00Z", "2027-03-16T00:00:00Z")]));
+        // Two periods, one before the window and one after it: neither overlaps, so it is left out.
+        var aroundIt = await CreateWithAsync(owner.Client, word, new Fields(Periods: [("2027-01-01T00:00:00Z", "2027-01-02T00:00:00Z"), ("2027-06-01T00:00:00Z", "2027-06-02T00:00:00Z")]));
 
         var window = NewestFirst(touchesFrom, inside, covers, touchesTo, oneOfTwo);
         Assert.Equal(window, await FindAsync(searcher.Client, word, $"&timeFrom={from}&timeTo={to}"));
-        Assert.Equal(NewestFirst(touchesFrom, inside, covers, touchesTo, after, oneOfTwo), await FindAsync(searcher.Client, word, $"&timeFrom={from}"));
-        Assert.Equal(NewestFirst(before, touchesFrom, inside, covers, touchesTo, oneOfTwo), await FindAsync(searcher.Client, word, $"&timeTo={to}"));
+        Assert.Equal(NewestFirst(touchesFrom, inside, covers, touchesTo, after, oneOfTwo, aroundIt), await FindAsync(searcher.Client, word, $"&timeFrom={from}"));
+        Assert.Equal(NewestFirst(before, touchesFrom, inside, covers, touchesTo, oneOfTwo, aroundIt), await FindAsync(searcher.Client, word, $"&timeTo={to}"));
 
         // The same window written with offsets.
         Assert.Equal(window, await FindAsync(searcher.Client, word, "&timeFrom=2027-02-28T19:00:00-05:00&timeTo=2027-03-31T09:30:00%2B09:30"));
@@ -343,6 +345,21 @@ public class ListingSearchFilterTests : IClassFixture<ListingSearchWebApplicatio
             Assert.Equal(new[] { ends }, await FindAsync(searcher.Client, third, "&timeFrom=" + moment));
         foreach (var moment in new[] { "2027-03-01T12:00:01Z", "2027-03-01T07:00:01-05:00" })
             Assert.Empty(await FindAsync(searcher.Client, third, "&timeFrom=" + moment));
+
+        // To the 100-nanosecond step, on both databases, though PostgreSQL keeps microseconds: a
+        // bound one step past a period's end or before its start leaves it out, and one step on
+        // the other side keeps it.
+        var fourth = Word();
+        var starts = await CreateWithAsync(owner.Client, fourth, new Fields(Periods: [("2027-03-01T12:00:00Z", "2027-03-02T00:00:00Z")]));
+        Assert.Empty(await FindAsync(searcher.Client, third, "&timeFrom=2027-03-01T12:00:00.0000001Z"));
+        Assert.Empty(await FindAsync(searcher.Client, third, "&timeFrom=2027-03-01T12:00:00.0000009Z"));
+        Assert.Equal(new[] { ends }, await FindAsync(searcher.Client, third, "&timeFrom=2027-03-01T11:59:59.9999999Z"));
+        Assert.Empty(await FindAsync(searcher.Client, fourth, "&timeTo=2027-03-01T11:59:59.9999999Z"));
+        Assert.Empty(await FindAsync(searcher.Client, fourth, "&timeTo=2027-03-01T11:59:59.9999991Z"));
+        Assert.Equal(new[] { starts }, await FindAsync(searcher.Client, fourth, "&timeTo=2027-03-01T12:00:00.0000001Z"));
+        // The last moment the engine holds, which on PostgreSQL cannot be rounded up.
+        Assert.Empty(await FindAsync(searcher.Client, fourth, "&timeFrom=9999-12-31T23:59:59.9999999Z"));
+        Assert.Equal(new[] { starts }, await FindAsync(searcher.Client, fourth, "&timeTo=9999-12-31T23:59:59.9999999Z"));
     }
 
     // ---- T11-25 -------------------------------------------------------------------------------

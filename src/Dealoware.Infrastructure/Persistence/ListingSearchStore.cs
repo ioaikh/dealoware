@@ -235,24 +235,42 @@ public sealed class ListingSearchStore
             if (filters.TimeTo is { } to)
             {
                 where.Append(" AND t.\"Start\" <= @to");
-                parameters.Add(new("to", Moment(to, postgres)));
+                parameters.Add(new("to", Moment(to, postgres, roundUp: false)));
             }
 
             if (filters.TimeFrom is { } from)
             {
                 where.Append(" AND t.\"End\" >= @from");
-                parameters.Add(new("from", Moment(from, postgres)));
+                parameters.Add(new("from", Moment(from, postgres, roundUp: true)));
             }
 
             where.Append(')');
         }
     }
 
-    /// <summary>A moment as the database stores one: UTC; on SQLite as its fixed-width text.</summary>
-    private static object Moment(DateTimeOffset moment, bool postgres)
-        => postgres
-            ? moment.ToUniversalTime()
-            : moment.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, CultureInfo.InvariantCulture);
+    /// <summary>
+    /// A moment as the database stores one: UTC; on SQLite as its fixed-width text, to the
+    /// 100-nanosecond step. PostgreSQL keeps a time to the microsecond, and its driver would
+    /// round a finer bound to the nearest one, so that <c>timeFrom</c> 12:00:00.0000001 met a
+    /// period that ends at 12:00:00. There the bound goes to the whole microsecond on its own
+    /// side: <c>timeFrom</c> up (<paramref name="roundUp"/>) and <c>timeTo</c> down. A stored
+    /// time is a whole microsecond, so the comparison is the exact one.
+    /// </summary>
+    private static object Moment(DateTimeOffset moment, bool postgres, bool roundUp)
+    {
+        var utc = moment.ToUniversalTime();
+        if (!postgres)
+            return utc.ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, CultureInfo.InvariantCulture);
+
+        const long TicksPerMicrosecond = TimeSpan.TicksPerMillisecond / 1000;
+        var below = utc.UtcTicks % TicksPerMicrosecond;
+        if (below == 0)
+            return utc;
+        if (!roundUp)
+            return new DateTimeOffset(utc.UtcTicks - below, TimeSpan.Zero);
+        var up = utc.UtcTicks - below + TicksPerMicrosecond;
+        return up > DateTimeOffset.MaxValue.UtcTicks ? DateTimeOffset.MaxValue : new DateTimeOffset(up, TimeSpan.Zero);
+    }
 
     /// <summary>
     /// The cursor's place as parameters, in the form each database stores: on PostgreSQL a
