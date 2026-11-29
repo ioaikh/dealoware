@@ -192,6 +192,11 @@ public class ArtifactRepository : IArtifactRepository
     // T11 (spec §9.5): search's own statements are in one store, which builds each part of
     // the find and loads the page table by table.
 
+    public Task<IReadOnlyList<bool>> FindIgnoredSearchWordsAsync(
+        IReadOnlyList<string> words,
+        CancellationToken cancellationToken = default)
+        => _search.FindIgnoredWordsAsync(words, cancellationToken);
+
     public Task<IReadOnlyList<ListingSearchPlace>> FindSearchPageAsync(
         ListingSearchPageQuery query,
         CancellationToken cancellationToken = default)

@@ -23,10 +23,16 @@ public sealed record ListingSearchPlace(long Rank, DateTimeOffset CreatedAt, Gui
 /// database only as parameters (spec §11.1). <see cref="Take"/> is the page's
 /// <c>limit</c> and one more (spec §8.2, rule 2). <see cref="After"/> is the cursor's
 /// place, or null for the first page. T11d adds the filters.
+/// <para>
+/// <see cref="Words"/> are the words the search sends, each matched whole on PostgreSQL but the
+/// last, which <see cref="LastWord"/> says how to match (spec §5.4, §5.5). The ignored words are
+/// already left out (spec §5.6).
+/// </para>
 /// </summary>
 public sealed record ListingSearchPageQuery(
     string CallerParticipantId,
     IReadOnlyList<string> Words,
     ListingSearchOrder Order,
     ListingSearchPlace? After,
-    int Take);
+    int Take,
+    ListingSearchLastWord LastWord = ListingSearchLastWord.Whole);
