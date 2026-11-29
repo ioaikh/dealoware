@@ -10,4 +10,9 @@
     <ProjectReference Include="..\Dealoware.Domain\Dealoware.Domain.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- T11: the search function writes its time-limit line itself, for every caller of it. -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.4" />
+  </ItemGroup>
+
 </Project>
