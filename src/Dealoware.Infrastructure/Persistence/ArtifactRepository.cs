@@ -83,6 +83,14 @@ public class ArtifactRepository : IArtifactRepository
                             || a.StoredStatus == ListingStatus.Held))
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
 
+    public Task<int> ClaimForOwnerRemovalAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id
+                        && a.OwnerParticipantId == ownerParticipantId
+                        && a.DeletedAt == null
+                        && a.Version == version)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
     public Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts
             .AsNoTracking()

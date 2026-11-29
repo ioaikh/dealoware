@@ -34,9 +34,10 @@ public interface IOfferRepository
     Task<IReadOnlyList<Offer>> GetOpenByNegotiationAsync(Guid negotiationId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// T10 (spec §5.6, §11.2, R3 and R4): cancels the open offers of a
-    /// listing, for a material edit, inside its transaction and after its
-    /// claim on the listing. One conditional update in the database: it
+    /// T10 (spec §5.6, §6.3, §11.2, R3 and R4): cancels the open offers of a
+    /// listing, for a material edit and for the owner's removal (after it
+    /// has ended the negotiations), inside that write's transaction and after
+    /// its claim on the listing. One conditional update in the database: it
     /// changes only offers that are still Open and not deleted, in the
     /// listing's negotiations, and never writes a copy loaded earlier, so an
     /// offer accepted meanwhile stays Accepted. Each offer it changes becomes

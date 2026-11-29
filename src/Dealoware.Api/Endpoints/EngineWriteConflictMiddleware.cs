@@ -12,19 +12,23 @@ namespace Dealoware.Api.Endpoints;
 /// The four admin entities carry a <c>Version</c> that every save checks.
 /// The parties' own actions on negotiations and offers (accept, decline,
 /// counter, close) and a profile update never move it. An admin write moves
-/// it; since T10, so do the owner's writes to a listing and the cancels of a
-/// material edit, which move the version of each offer they cancel (T10 spec
-/// §11.2, R1 and R4). An engine request that had read the row before such a
-/// write then fails the check as it saves
+/// it; since T10, so do the owner's writes to a listing, the cancels of a
+/// material edit and of a removal, which move the version of each offer they
+/// cancel, and a removal's end of the open negotiations, which moves the
+/// version of each negotiation it ends (T10 spec §11.2, R1 and R4). An
+/// engine request that had read the row before such a write then fails the
+/// check as it saves
 /// (<see cref="DbUpdateConcurrencyException"/>), and without this it would be
 /// answered 500. Nothing of the losing request is stored: the save that
 /// failed is rolled back as a whole.
 /// </para>
 /// <para>
-/// Placing an offer and countering throw the same exception when their claim
-/// on the listing row matches nothing (T10 spec §11.3; <see cref="ListingClaims"/>),
-/// inside the engine's transaction, which then rolls back; they are answered
-/// the same way, and a retry records the listing's new content version.
+/// Placing an offer, countering and the owner's removal throw the same
+/// exception when their claim on the listing row matches nothing (T10 spec
+/// §11.3; <see cref="ListingClaims"/>), inside the engine's transaction,
+/// which then rolls back; they are answered the same way. A retried offer
+/// records the listing's new content version; a retried removal of a listing
+/// removed meanwhile is 404.
 /// </para>
 /// <para>
 /// A save that PostgreSQL stopped because its transaction collided with

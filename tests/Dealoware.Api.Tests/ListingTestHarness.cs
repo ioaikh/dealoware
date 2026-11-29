@@ -26,7 +26,7 @@ public sealed record ListingParty(HttpClient Client, string Sub, string ApiKey);
 /// through the real create call, and the statuses that no T10 call reaches
 /// yet, set directly in the database.
 /// </summary>
-internal static class ListingTestHarness
+internal static partial class ListingTestHarness
 {
     /// <summary>A create body of the previous release: none of the T10 fields.</summary>
     public const string PreviousReleaseBody = """
@@ -328,7 +328,8 @@ internal static class ListingTestHarness
         string path,
         Guid session,
         string? body = null,
-        string? ifMatch = null)
+        string? ifMatch = null,
+        IReadOnlyDictionary<string, string>? headers = null)
     {
         var client = host.CreateClient(new WebApplicationFactoryClientOptions
         {
@@ -353,6 +354,8 @@ internal static class ListingTestHarness
         request.Headers.TryAddWithoutValidation("Origin", AdminHostOptions.ProductionAdminOrigin);
         if (ifMatch is not null)
             request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+        foreach (var (name, value) in headers ?? new Dictionary<string, string>())
+            request.Headers.TryAddWithoutValidation(name, value);
         if (body is not null)
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         return await client.SendAsync(request);
