@@ -111,7 +111,8 @@ public static class DatabaseCheck
 
     /// <summary>
     /// The tables the engine hard-deletes rows from (expired or used tokens, sessions, recovery
-    /// codes, failure events). Their count on the live database may be lower than on a copy
+    /// codes, failure events, and a listing's content rows, which the owner's edit replaces).
+    /// Their count on the live database may be lower than on a copy
     /// restored to an earlier moment. <c>DatabaseCheckCommandTests</c> scans the source for
     /// deletes, and the cascades they set off in the model, and fails when they and this list differ.
     /// </summary>
@@ -138,10 +139,12 @@ public static class DatabaseCheck
     /// the artifact's change times (as an admin edit does). So a row is counted, and taken as a
     /// known record, only while its artifact was created at or before the cutoff and has not
     /// changed since: each of the artifact's change times is empty or at or before the cutoff.
-    /// An edit after the cutoff can then only lower the live count, which the restore test
-    /// allows for these tables (<see cref="HardDeleteTables"/>). Each step is the foreign-key
-    /// column and the table it points at, ending at <see cref="ParentTable"/>. A row with no
-    /// parent cannot be cut; it is counted apart (<see cref="DatabaseCheckTable.UncutRows"/>).
+    /// An edit committed after the cutoff can then only lower the live count, which the restore
+    /// test allows for these tables (<see cref="HardDeleteTables"/>), unless the edit's time is
+    /// just before the cutoff. The edit takes its time right after its claim on the listing, so
+    /// that gap is as narrow as for any other write that stamps a time. Each step is the
+    /// foreign-key column and the table it points at, ending at <see cref="ParentTable"/>. A row
+    /// with no parent cannot be cut; it is counted apart (<see cref="DatabaseCheckTable.UncutRows"/>).
     /// <c>DatabaseCheckCommandTests</c> checks each step against the model's foreign keys.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, (string Column, string Table)[]> ParentCuts =
@@ -366,8 +369,9 @@ public static class DatabaseCheck
 public sealed record DatabaseCheckRecord(string KeySha256, string RowSha256);
 
 /// <summary>
-/// One table: <see cref="Rows"/>, the rows up to the cutoff (null when the table cannot be cut:
-/// no creation time of its own or through a parent); <see cref="UncutRows"/>, the rows no cut
+/// One table: <see cref="Rows"/>, the rows up to the cutoff, and for a parent cut only those
+/// whose artifact is unchanged since the cutoff (null when the table cannot be cut: no creation
+/// time of its own or through a parent); <see cref="UncutRows"/>, the rows no cut
 /// reaches (all of them for such a table, the rows with no parent for a parent cut, else 0);
 /// and its known records (newest first).
 /// </summary>
