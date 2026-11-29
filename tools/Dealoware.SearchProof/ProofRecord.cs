@@ -140,6 +140,8 @@ public static class ProofRecord
             Line($"{run.Rounds} rounds, interleaved in one fixed mixed order, no warm-up; each call timed whole at the client, signed in with a key. "
                  + $"Run time {run.RunMinutes.ToString("0.0", CultureInfo.InvariantCulture)} minutes. Wrong answers: {N(run.WrongAnswers)}.");
             Line();
+            Line($"The order of every round: {string.Join(", ", run.Order)}.");
+            Line();
             Line("| # | Search | Parameters (first call) | Cold first call ms | Median ms | 95th percentile ms | Slowest ms | Failed calls | Refused at the time limit | Pass |");
             Line("|---|--------|-------------------------|-------------------:|----------:|-------------------:|-----------:|-------------:|--------------------------:|------|");
             foreach (var s in run.Searches)

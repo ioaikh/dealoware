@@ -60,8 +60,12 @@ public sealed record CategoryStateCount(string Word, string Category, string Sta
 /// </summary>
 public static class DataCounter
 {
-    /// <summary>The 26 three-letter starts looked at for N9 come from these words, besides the class words and the intents.</summary>
-    public const int StartCandidatesFromCommonWords = 300;
+    /// <summary>
+    /// N9's candidates are the three-letter starts of the intents, the 10% and 5% words and this
+    /// many of the most common ordinary words: the words with the most matches. Rarer words cannot
+    /// lend their start the most matches, and each candidate costs a test on every row of the pass.
+    /// </summary>
+    public const int StartCandidatesFromCommonWords = 200;
 
     public static async Task<CountResult> CountAsync(
         ProofDatabase database, ProofWords words, MakeResult made, ProofFiles files, TextWriter log, CancellationToken cancellationToken = default)
@@ -113,7 +117,7 @@ public static class DataCounter
         // N9's candidates: the three-letter starts of the intents, the class words and the most common
         // ordinary words, each one that PostgreSQL does not ignore.
         var startCandidates = ProofDataSpec.Intents.Select(i => i.Intent)
-            .Concat(words.PlacedWords)
+            .Concat(words[ProofWords.Share10]).Concat(words[ProofWords.Share5])
             .Concat(words.Background.Take(StartCandidatesFromCommonWords))
             .Where(w => w.Length >= 3)
             .Select(w => w[..3])
