@@ -103,8 +103,9 @@ public class IsolatedWebApplicationFactory : WebApplicationFactory<Program>
     /// How long a pooled PostgreSQL connection may sit idle before it is closed, and how often
     /// the pool looks. The tests run one at a time, but some fixtures have a database of their own
     /// and the rest share the default one; each database has its own pool, and a parallel
-    /// burst (40 requests in the reset tests) leaves that many idle connections behind. Npgsql's default keeps them for 300 seconds, long enough for the
-    /// idle connections of several classes to fill postgres:16's 100 slots; the logins test,
+    /// burst (40 requests in the reset tests) leaves that many idle connections behind.
+    /// Npgsql's default keeps them for 300 seconds, long enough for the idle connections of
+    /// several classes to fill postgres:16's 100 slots; the logins test,
     /// which signs in as roles without SUPERUSER, then gets "remaining connection slots are
     /// reserved" (53300). Short values close them a few seconds after their test.
     /// </summary>
