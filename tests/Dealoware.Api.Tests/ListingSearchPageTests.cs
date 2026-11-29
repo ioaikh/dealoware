@@ -162,7 +162,10 @@ public class ListingSearchPageTests : IClassFixture<ListingSearchWebApplicationF
             Assert.Equal(ids[1], last);
             var stored = await ReadAsync(_factory, db => db.Artifacts.AsNoTracking().Where(a => a.Id == last).Select(a => a.CreatedAt).SingleAsync());
             var time = stored.UtcTicks.ToString(CultureInfo.InvariantCulture);
-            var expected = sort == "best" ? $"1:b:0:{time}:{last:N}" : $"1:n:{time}:{last:N}";
+            // The rank is the one the find returned for that listing: 0 on SQLite, PostgreSQL's on PostgreSQL (T11c).
+            var rank = await ReadAsync(_factory, async db => (await new Infrastructure.Persistence.ArtifactRepository(db).FindSearchPageAsync(
+                new ListingSearchPageQuery(searcher.Sub, [word], ListingSearchOrder.Best, After: null, Take: 3, ListingSearchLastWord.Start))).Single(p => p.Id == last).Rank);
+            var expected = sort == "best" ? $"1:b:{rank}:{time}:{last:N}" : $"1:n:{time}:{last:N}";
             Assert.Equal(expected, Decode(cursor));
 
             // Nothing of the owner, the search text or a filter.
