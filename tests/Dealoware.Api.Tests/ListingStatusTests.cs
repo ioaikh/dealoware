@@ -51,8 +51,6 @@ public class ListingStatusTests
         Assert.Equal(JsonValueKind.Null, body.GetProperty("location").ValueKind);
         Assert.Equal(JsonValueKind.Number, body.GetProperty("version").ValueKind);
         Assert.Equal(0u, body.GetProperty("version").GetUInt32());
-        Assert.Equal(JsonValueKind.Number, body.GetProperty("contentVersion").ValueKind);
-        Assert.Equal(0u, body.GetProperty("contentVersion").GetUInt32());
 
         // Every field the previous release answered, with its name, type and value.
         var id = body.GetProperty("id").GetGuid();
@@ -95,7 +93,6 @@ public class ListingStatusTests
         Assert.Null(row.LocationCity);
         Assert.Null(row.LocationZip);
         Assert.Equal(0u, row.Version);
-        Assert.Equal(0u, row.ContentVersion);
     }
 
     // ---- T10-02: kind, category and location --------------------------------------------

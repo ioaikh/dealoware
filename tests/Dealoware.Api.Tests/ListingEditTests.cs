@@ -11,9 +11,9 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T10 spec §5 (E1.2): the owner's edit, <c>PUT /artifacts/{id}</c>, through
-/// the real calls. T10-04, T10-08 to T10-16, and the content-version part of
-/// T10-14 (its pause and resume come with T10c). Statuses that no T10b call
-/// reaches are set directly in the database.
+/// the real calls. T10-04, T10-08 to T10-16 (T10-14 without its pause and
+/// resume, which come with T10c), and the content-version part of T10-01.
+/// Statuses that no T10b call reaches are set directly in the database.
 /// <para>
 /// Runs on SQLite, and in CI's PostgreSQL job, which runs this class by its
 /// name: the length and size rules (T10-04) and the comparison of amounts
@@ -70,6 +70,30 @@ public class ListingEditTests
     public ListingEditTests(IsolatedWebApplicationFactory factory)
     {
         _factory = factory;
+    }
+
+    // ---- T10-01, the content-version part: a create body of the previous release --------------
+
+    [Fact]
+    public async Task T10_01_APreviousReleaseBody_GivesContentVersionZero_InTheAnswerAndTheRow()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+
+        using var response = await PostJsonAsync(owner.Client, "/artifacts", PreviousReleaseBody);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var body = await JsonAsync(response);
+        Assert.Equal(JsonValueKind.Number, body.GetProperty("contentVersion").ValueKind);
+        Assert.Equal(0u, body.GetProperty("contentVersion").GetUInt32());
+        Assert.Equal(0u, body.GetProperty("version").GetUInt32());
+        var row = await ListingAsync(_factory, body.GetProperty("id").GetGuid());
+        Assert.Equal(0u, row.ContentVersion);
+
+        // The owner's read and list give it too.
+        using var read = await owner.Client.GetAsync($"/artifacts/{row.Id}");
+        Assert.Equal(0u, (await JsonAsync(read)).GetProperty("contentVersion").GetUInt32());
+        using var list = await owner.Client.GetAsync("/artifacts");
+        Assert.Equal(0u, Assert.Single((await JsonAsync(list)).EnumerateArray()).GetProperty("contentVersion").GetUInt32());
     }
 
     // ---- T10-04: the validator lined up with the database (spec §5.9) ------------------------
