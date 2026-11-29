@@ -48,12 +48,12 @@ public partial class AdminConsoleShellTests
     private static readonly string[] NavOrder =
     [
         "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/audit",
-        "/admin/settings/security"
+        "/admin/settings/engine", "/admin/settings/security"
     ];
 
     private static readonly string[] NavLabels =
     [
-        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Security settings"
+        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Security settings"
     ];
 
     // ---- the shell ----
@@ -93,7 +93,7 @@ public partial class AdminConsoleShellTests
         Assert.Contains("</head><body><a class=\"skip-link\" href=\"#main\">Skip to main content</a>", html, StringComparison.Ordinal);
         Assert.Contains("<main id=\"main\" class=\"console-main\" tabindex=\"-1\"><h1 ", html, StringComparison.Ordinal);
 
-        // The nav: the seven pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
+        // The nav: the eight pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
         var links = NavLinks().Matches(html).Select(m => (Href: m.Groups["href"].Value, Current: m.Groups["current"].Success, Label: m.Groups["label"].Value)).ToArray();
         Assert.Equal(NavOrder, links.Select(l => l.Href).ToArray());
         Assert.Equal(NavLabels, links.Select(l => WebUtility.HtmlDecode(l.Label)).ToArray());
@@ -165,8 +165,11 @@ public partial class AdminConsoleShellTests
             Assert.Contains("<h1 id=\"page-heading\">We can't find that page.</h1>", text, StringComparison.Ordinal);
             Assert.Contains("<a id=\"go-to-stats\" href=\"/admin/\">Go to Stats</a>", text, StringComparison.Ordinal);
             Assert.Contains("<title>Page not found · Dealoware admin</title>", text, StringComparison.Ordinal);
-            // The page names nothing of what was asked for.
-            Assert.DoesNotContain(path, text.Replace("href=\"/admin/settings/security\"", string.Empty, StringComparison.Ordinal), StringComparison.Ordinal);
+            // The page names nothing of what was asked for (the nav's two settings links aside).
+            var named = text
+                .Replace("href=\"/admin/settings/security\"", string.Empty, StringComparison.Ordinal)
+                .Replace("href=\"/admin/settings/engine\"", string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain(path, named, StringComparison.Ordinal);
         }
 
         // A GET of the sign-out path keeps its 405 and signs nobody out.

@@ -137,6 +137,7 @@ public static class AdminRouteTable
         Page(AdminAuditPages.ListPath, "S-D1"),
         Page(AdminAuditPages.ListPath + "/{id:guid}", "S-D2"),
         Page(AdminSignedInPage.SecuritySettings, "S-A12"),
+        Page(AdminSignedInPage.EngineSettings, "S-E1"),
 
         // ---- Signed in: the JSON routes ----
         Api(Get, "/admin/api/me"),
@@ -160,6 +161,8 @@ public static class AdminRouteTable
         Api(Post, AdminSecuritySettingsEndpoints.AuthenticatorPath),
         Api(Post, AdminSecuritySettingsEndpoints.AuthenticatorConfirmPath),
         Api(Post, AdminRecoveryNotice.DismissPath),
+        Api(Get, AdminEngineSettingsEndpoints.ListingLimitPath),
+        Api(Patch, AdminEngineSettingsEndpoints.ListingLimitPath),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),
@@ -175,8 +178,9 @@ public static class AdminRouteTable
 
     /// <summary>
     /// The Spec's X01 screen inventory (test design TD-ADM-UI-na-X01 step 1:
-    /// S-A1 to S-A12, S-B1 to S-B6, S-C1, Toggle, S-D1 to S-D4). Each screen
-    /// is a page row of the table, or says here why it has no route of its own.
+    /// S-A1 to S-A12, S-B1 to S-B6, S-C1, Toggle, S-D1 to S-D4), and S-E1
+    /// Engine settings (T10 spec §8.3). Each screen is a page row of the
+    /// table, or says here why it has no route of its own.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string?> SpecScreens = new Dictionary<string, string?>
     {
@@ -189,6 +193,7 @@ public static class AdminRouteTable
         ["Toggle"] = "Show deleted: a query parameter of the four lists.",
         ["S-D1"] = null, ["S-D2"] = null,
         ["S-D3"] = "We can't find that page: the answer to a signed-in GET of a page path no route answers (UseAdminPageNotFound).",
-        ["S-D4"] = "You can't do that: not built; no signed-in page is refused (T08 architecture step, question 2)."
+        ["S-D4"] = "You can't do that: not built; no signed-in page is refused (T08 architecture step, question 2).",
+        ["S-E1"] = null
     };
 }

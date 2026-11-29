@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 
 namespace Dealoware.Api.Admin;
 
@@ -81,6 +82,15 @@ public static partial class AdminEditToken
 
     public static string For(Offer offer)
         => Build("offer", offer.Id, offer.Version, offer.UpdatedAt, offer.DeletedAt, [Number((int)offer.Status)]);
+
+    /// <summary>
+    /// An engine setting (T10 spec §8.3): its row, version, time of last
+    /// change and value. Only the console changes a setting, and each change
+    /// moves the version; the value is covered too, so a token can only match
+    /// the state it was read in.
+    /// </summary>
+    public static string For(EngineSetting setting)
+        => Build("engine-setting", setting.Id, setting.Version, setting.UpdatedAt, deletedAt: null, [setting.Key, setting.Value]);
 
     /// <summary>The token as an <c>ETag</c> header value: a strong validator, in quotes.</summary>
     public static string ToHeader(string token) => $"\"{token}\"";

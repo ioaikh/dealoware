@@ -1094,6 +1094,13 @@ public static class AdminListPages
                 Item(AdminConsoleCopy.CoreIdentifier, Text(record, "sub"));
                 Item(AdminConsoleCopy.LoginEmail, Text(record, "loginEmail"));
                 Item(AdminConsoleCopy.ContactEmail, Text(record, "contactEmail"));
+                // T10 (spec §8.4): the participant's own listing limit, where the policy shows it.
+                if (record.ContainsKey("listingLimitOverride"))
+                {
+                    Item(AdminConsoleCopy.ListingLimit, ListingLimitText(record),
+                        edit is null ? null : AdminEditPage.ListingLimitOverride(edit, record));
+                }
+
                 break;
             case AdminListKind.Artifacts:
                 Item(AdminConsoleCopy.ColumnName, Text(record, "name"));
@@ -1135,6 +1142,12 @@ public static class AdminListPages
             html.Append(AdminDeletePage.Dialog(list.Kind, state.Url(list)));
         return html.ToString();
     }
+
+    /// <summary>A participant's own listing limit, or that the engine setting applies.</summary>
+    private static string ListingLimitText(Dictionary<string, object?> record)
+        => record.TryGetValue("listingLimitOverride", out var v) && v is int limit
+            ? limit.ToString(CultureInfo.InvariantCulture)
+            : E(AdminConsoleCopy.ListingLimitFromSetting);
 
     /// <summary>The owner as the edit mode's picker shows it: the name, or the Core identifier when there is none.</summary>
     private static string OwnerShown(Dictionary<string, object?> record)

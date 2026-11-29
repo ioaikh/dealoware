@@ -3,6 +3,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 
 namespace Dealoware.Api.Admin;
 
@@ -108,11 +109,42 @@ public static class AdminReadProjection
             dto["contactEmail"] = participant.ContactEmail;
         if (Can(policy, principal, FieldClass.ParticipantActive, action, ctx))
             dto["isActive"] = participant.IsActive;
+        // T10 (spec §8.4): the participant's own listing limit, on the detail only, never in a list row.
+        if (detail && Can(policy, principal, FieldClass.ParticipantListingLimit, action, ctx))
+            dto["listingLimitOverride"] = participant.ListingLimitOverride;
         AddTimes(dto, participant.CreatedAt, participant.UpdatedAt, policy, principal, action, ctx);
         if (Can(policy, principal, FieldClass.SoftDeletedAt, action, ctx))
             dto["deletedAt"] = participant.DeletedAt;
         if (detail && Can(policy, principal, FieldClass.EntityVersion, FieldAction.Read, ctx))
             dto["version"] = participant.Version;
+
+        return dto;
+    }
+
+    /// <summary>
+    /// T10 (spec §8.3): the listing-limit setting as the settings read gives
+    /// it. Its value is the limit in force, a whole number: what the engine
+    /// uses at the next create.
+    /// </summary>
+    public static Dictionary<string, object?> ListingLimitSetting(
+        EngineSetting setting,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+    {
+        var ctx = FieldResourceContext.ForSelfProfile(string.Empty);
+        var dto = new Dictionary<string, object?>
+        {
+            ["id"] = setting.Id,
+            ["key"] = setting.Key
+        };
+
+        if (Can(policy, principal, FieldClass.EngineSettingValue, FieldAction.Read, ctx))
+            dto["value"] = EngineSetting.ListingLimitFrom(setting.Value);
+        // The policy has one class for an entity's timestamps.
+        if (Can(policy, principal, FieldClass.EntityCreatedAt, FieldAction.Read, ctx))
+            dto["updatedAt"] = setting.UpdatedAt;
+        if (Can(policy, principal, FieldClass.EntityVersion, FieldAction.Read, ctx))
+            dto["version"] = setting.Version;
 
         return dto;
     }

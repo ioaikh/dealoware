@@ -22,7 +22,8 @@ namespace Dealoware.Api.Admin;
 /// <para>
 /// What can be written is what the field policy lets the Core owner write
 /// (no second list of permissions) and this API has a path for: a
-/// participant's display name and active flag (E1, E2); an artifact's
+/// participant's display name and active flag (E1, E2) and own listing
+/// limit (T10, spec §8.4); an artifact's
 /// subject name and description and its owner (E3 to E5); a negotiation's
 /// end time, and Open to Closed or Expired (E6 to E8); an offer's Open to
 /// Cancelled (E12). An offer's amount, currency and terms are never written:
@@ -89,7 +90,7 @@ public static partial class AdminEditEndpoints
     /// API has a path that writes it. A key outside the table, a key with no
     /// path and a key the policy refuses all get the same reply.
     /// </summary>
-    private sealed record Key(FieldClass Field, bool HasEditPath = false);
+    internal sealed record Key(FieldClass Field, bool HasEditPath = false);
 
     private static Dictionary<string, Key> Keys(params (string Name, Key Key)[] own)
     {
@@ -108,6 +109,7 @@ public static partial class AdminEditEndpoints
     private static readonly Dictionary<string, Key> ParticipantKeys = Keys(
         ("displayName", new(FieldClass.DisplayName, HasEditPath: true)),
         ("isActive", new(FieldClass.ParticipantActive, HasEditPath: true)),
+        ("listingLimitOverride", new(FieldClass.ParticipantListingLimit, HasEditPath: true)),
         ("loginEmail", new(FieldClass.LoginEmail)),
         ("contactEmail", new(FieldClass.ContactEmail)));
 
@@ -142,7 +144,7 @@ public static partial class AdminEditEndpoints
         api.MapPatch("/offers/{id:guid}", PatchOffer).WithName("AdminPatchOffer");
     }
 
-    // ---- Participant: E1 isActive, E2 displayName ---------------------------
+    // ---- Participant: E1 isActive, E2 displayName, T10 listingLimitOverride ---
 
     private static async Task<IResult> PatchParticipant(
         HttpContext context,
@@ -186,6 +188,15 @@ public static partial class AdminEditEndpoints
             }
         }
 
+        // T10 (spec §8.4): null, or a whole number from 1 to 10,000. Any other value gets the
+        // rule's sentence: 0 is not a stop for one participant (that is suspension).
+        int? listingLimit = null;
+        if (request.Fields.TryGetValue("listingLimitOverride", out var listingLimitValue)
+            && !TryListingLimitOverride(listingLimitValue, out listingLimit))
+        {
+            errors["listingLimitOverride"] = AdminEditCopy.ListingLimitOverrideInvalid;
+        }
+
         if (errors.Count > 0)
             return AdminDeny.ValidationResult(errors);
 
@@ -202,10 +213,13 @@ public static partial class AdminEditEndpoints
         var hadDisplayName = participant.DisplayName;
         var wasUpdatedAt = participant.UpdatedAt;
 
+        // The participant's claim and token do not cover the override: only an admin write
+        // changes it, and every admin write moves the version they cover (spec §8.4).
         Dictionary<FieldClass, object?> Values() => Named(
             request,
             ("displayName", FieldClass.DisplayName, participant.DisplayName),
-            ("isActive", FieldClass.ParticipantActive, participant.IsActive));
+            ("isActive", FieldClass.ParticipantActive, participant.IsActive),
+            ("listingLimitOverride", FieldClass.ParticipantListingLimit, participant.ListingLimitOverride));
 
         var before = Values();
         if (request.Has("displayName"))
@@ -214,6 +228,8 @@ public static partial class AdminEditEndpoints
             participant.Activate();
         else if (isActive == false)
             participant.Deactivate();
+        if (request.Has("listingLimitOverride"))
+            participant.SetListingLimitOverride(listingLimit);
 
         var after = Values();
         if (Same(before, after))
@@ -673,7 +689,7 @@ public static partial class AdminEditEndpoints
 
     // ---- The request ---------------------------------------------------------
 
-    private sealed record EditRequest(
+    internal sealed record EditRequest(
         FieldPrincipal Principal,
         string ActorEmail,
         string IfMatch,
@@ -689,7 +705,7 @@ public static partial class AdminEditEndpoints
     /// table, be writable by the policy, and have an edit path. Nothing is
     /// read from the database before these pass.
     /// </summary>
-    private static async Task<(EditRequest? Request, IResult? Refusal)> ReadRequestAsync(
+    internal static async Task<(EditRequest? Request, IResult? Refusal)> ReadRequestAsync(
         HttpContext context,
         IFieldPolicy fieldPolicy,
         IReadOnlyDictionary<string, Key> keys,
@@ -825,7 +841,32 @@ public static partial class AdminEditEndpoints
     }
 
     /// <summary>The time of this edit, for the rows and their audit rows alike.</summary>
-    private static DateTimeOffset EditTime(IAdminClock clock) => ToMillisecond(clock.UtcNow);
+    internal static DateTimeOffset EditTime(IAdminClock clock) => ToMillisecond(clock.UtcNow);
+
+    /// <summary>
+    /// A listing limit as the API takes it (T10 spec §8.2, §8.4): a JSON whole
+    /// number from 1 to 10,000. Text, a fraction, true or false, and a number
+    /// out of range are not one.
+    /// </summary>
+    internal static bool TryListingLimit(JsonElement value, out int limit)
+    {
+        limit = 0;
+        return value.ValueKind == JsonValueKind.Number
+               && value.TryGetInt32(out limit)
+               && Domain.Settings.EngineSetting.IsListingLimit(limit);
+    }
+
+    /// <summary>A participant's override: null (the setting applies), or a listing limit.</summary>
+    private static bool TryListingLimitOverride(JsonElement value, out int? limit)
+    {
+        limit = null;
+        if (value.ValueKind == JsonValueKind.Null)
+            return true;
+        if (!TryListingLimit(value, out var given))
+            return false;
+        limit = given;
+        return true;
+    }
 
     // ---- Refusals -------------------------------------------------------------
 
@@ -839,7 +880,7 @@ public static partial class AdminEditEndpoints
         return AdminDeny.BadRequestResult();
     }
 
-    private static IResult NoChanges(DealowareDbContext db)
+    internal static IResult NoChanges(DealowareDbContext db)
     {
         db.ChangeTracker.Clear();
         return AdminDeny.ValidationResult(new Dictionary<string, string>
@@ -879,7 +920,7 @@ public static partial class AdminEditEndpoints
     /// its keyed hash; with no address, the hash is of the same stand-in the
     /// session gate uses (<see cref="AdminAuthService.NormalizeIp"/>).
     /// </summary>
-    private static AdminAuditEntry Audit(
+    internal static AdminAuditEntry Audit(
         HttpContext context,
         EditRequest request,
         IAdminAuditRecorder recorder,
@@ -971,7 +1012,7 @@ public static partial class AdminEditEndpoints
     /// row until the transaction ends, so nothing can change it before the
     /// write itself lands. Not matching, the write stops here.
     /// </summary>
-    private static async Task ClaimAsync(Task<int> rowStillAsRead)
+    internal static async Task ClaimAsync(Task<int> rowStillAsRead)
     {
         if (await rowStillAsRead != 1)
             throw new StaleEditException();
@@ -984,7 +1025,7 @@ public static partial class AdminEditEndpoints
     /// PostgreSQL stopped because it collided with another (a deadlock or a
     /// serialization failure): it was rolled back, and the admin reads again.
     /// </summary>
-    private static async Task<IResult> SaveAsync(
+    internal static async Task<IResult> SaveAsync(
         HttpContext context,
         DealowareDbContext db,
         IAdminAuditUnitOfWork unitOfWork,

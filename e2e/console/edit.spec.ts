@@ -181,7 +181,8 @@ test('participant: Edit shows Display name and Active or Suspended; Save waits f
   await expect(saveButton(page)).toBeDisabled();
   // What cannot change stays text.
   await expect(page.locator('.details')).toContainText('casey.novak@example.test');
-  await expect(page.locator('main input:visible, main textarea:visible, main select:visible')).toHaveCount(3);
+  // Display name, the listing limit (T10) and the two radios.
+  await expect(page.locator('main input:visible, main textarea:visible, main select:visible')).toHaveCount(4);
   expect(here(page)).toBe(`/admin/participants/${casey.id}`);
   await expectNoSeriousAxeFindings(page, 'edit_participant_edit');
   await shot(page, 'edit_participant_desktop');

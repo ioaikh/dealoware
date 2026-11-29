@@ -28,6 +28,10 @@ public static class AdminConsoleCopy
     public const string NavNegotiations = "Negotiations";
     public const string NavOffers = "Offers";
     public const string NavSecuritySettings = "Security settings";
+
+    /// <summary>Screen S-E1's nav entry, title and heading (T10 spec §8.3).</summary>
+    public const string NavEngineSettings = "Engine settings";
+
     public const string SignOut = "Sign out";
 
     // ---- S-B1 Stats (Spec §6) ----
@@ -317,4 +321,24 @@ public static class AdminConsoleCopy
 
     public static string CancelOfferTitle(string id) => "Cancel offer " + id + "?";
     public static string OfferCancelled(string id) => "Offer " + id + " cancelled.";
+
+    // ---- The listing limit (T10, spec §7 and §8): S-E1 and the participant's own limit ----
+    // New copy. The rules' sentences are the edit API's own (AdminEditCopy).
+
+    /// <summary>The setting's label on S-E1, and the participant's own limit on S-B6.</summary>
+    public const string ListingLimit = "Listing limit";
+
+    /// <summary>Under S-E1's heading.</summary>
+    public const string EngineSettingsLede = "Settings that apply to every participant of the engine. Every change is written to the audit log.";
+
+    /// <summary>Under the setting's input.</summary>
+    public const string ListingLimitHint =
+        "The most listings one participant can hold, from 1 to 10,000. Listings that are not completed or removed count. "
+        + "A limit set on a participant's page comes first. Lowering it removes no listing; it only stops new ones.";
+
+    /// <summary>A participant with no limit of their own: the setting applies.</summary>
+    public const string ListingLimitFromSetting = "Engine setting";
+
+    /// <summary>Under the participant's own limit's input.</summary>
+    public const string ListingLimitOverrideHint = "Leave empty to use the engine setting. Otherwise a whole number from 1 to 10,000.";
 }

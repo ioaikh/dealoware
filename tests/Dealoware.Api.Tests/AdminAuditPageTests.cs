@@ -154,10 +154,10 @@ public partial class AdminAuditPageTests
             html,
             StringComparison.Ordinal);
 
-        // TD-ADM-UI-na-X03: the nav lists Audit log, between Offers and Security settings, and marks it.
+        // TD-ADM-UI-na-X03: the nav lists Audit log, between Offers and the settings (T10 adds Engine settings), and marks it.
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"( aria-current=\"page\")?>([^<]+)</a></li>");
         Assert.Equal(
-            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Security settings" },
+            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Security settings" },
             links.Select(m => m.Groups[3].Value).ToArray());
         Assert.Equal("/admin/audit", Assert.Single(links, m => m.Groups[2].Success).Groups[1].Value);
 
@@ -176,7 +176,8 @@ public partial class AdminAuditPageTests
         Assert.Contains(
             "<label for=\"entityType\">Entity type</label><select id=\"entityType\" name=\"entityType\" data-auto>"
             + "<option value=\"\">All types</option><option value=\"Participant\">Participant</option><option value=\"Artifact\">Artifact</option>"
-            + "<option value=\"Negotiation\">Negotiation</option><option value=\"Offer\">Offer</option></select>",
+            + "<option value=\"Negotiation\">Negotiation</option><option value=\"Offer\">Offer</option>"
+            + "<option value=\"EngineSetting\">EngineSetting</option></select>",
             html,
             StringComparison.Ordinal);
         Assert.Contains("<label for=\"from\">From</label><input type=\"date\" id=\"from\" name=\"from\" value=\"\">", html, StringComparison.Ordinal);

@@ -441,6 +441,7 @@ app.MapAdminCsrfProbeEndpoint();
 app.MapAdminPasswordReset();
 app.MapAdminBootstrap();
 app.MapAdminSecuritySettings();
+app.MapAdminEngineSettings();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

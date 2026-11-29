@@ -48,6 +48,7 @@ const SIGNED_IN_PAGES = [
   '/admin/audit',
   '/admin/audit/{id:guid}',
   '/admin/settings/security',
+  '/admin/settings/engine',
 ];
 
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';

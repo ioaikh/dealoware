@@ -70,7 +70,8 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
         "edit-participant", "edit-artifact", "edit-negotiation-end-time",
         "close-negotiation", "expire-negotiation", "cancel-offer",
         "delete-offer", "delete-open-negotiation", "delete-closed-negotiation",
-        "delete-participant", "delete-artifact"
+        "delete-participant", "delete-artifact",
+        "edit-listing-limit-setting", "edit-participant-listing-limit"
     };
 
     [Theory]
@@ -95,7 +96,8 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
     {
         "stale-version", "write-amount", "write-currency", "write-terms", "write-sent-time",
         "write-sender", "write-receiver", "write-negotiation", "set-accepted", "set-withdrawn",
-        "set-open-again", "delete-without-confirm-token", "blocked-artifact-delete"
+        "set-open-again", "delete-without-confirm-token", "blocked-artifact-delete",
+        "listing-limit-out-of-range", "listing-limit-stale", "listing-limit-override-out-of-range"
     };
 
     [Theory]
@@ -162,6 +164,29 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
                 attempt = () => SendAsync(HttpMethod.Post, $"/admin/api/artifacts/{seed.Artifact.Id}/delete-intent", session);
                 expected = HttpStatusCode.Conflict;
                 break;
+            case "listing-limit-out-of-range":
+            {
+                var setting = await SettingETagAsync(session);
+                attempt = () => SendAsync(HttpMethod.Patch, AdminEngineSettingsEndpoints.ListingLimitPath, session, """{"value":0}""", setting);
+                break;
+            }
+            case "listing-limit-stale":
+            {
+                // Read, let the setting move on, then write with what was read.
+                var stale = await SettingETagAsync(session);
+                var moved = await SendAsync(HttpMethod.Patch, AdminEngineSettingsEndpoints.ListingLimitPath, session,
+                    JsonSerializer.Serialize(new { value = await OtherLimitAsync(session) }), stale);
+                Assert.Equal(200, moved.Status);
+                attempt = () => SendAsync(HttpMethod.Patch, AdminEngineSettingsEndpoints.ListingLimitPath, session, """{"value":42}""", stale);
+                expected = HttpStatusCode.Conflict;
+                break;
+            }
+            case "listing-limit-override-out-of-range":
+            {
+                var party = await ETagAsync("participants", seed.PartyA.Id, session);
+                attempt = () => PatchAsync("participants", seed.PartyA.Id, new { listingLimitOverride = 0 }, session, party);
+                break;
+            }
             default:
                 throw new ArgumentOutOfRangeException(nameof(refusal));
         }
@@ -300,6 +325,12 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
                 Assert.Equal(200, first.Status);
                 return await DeleteAsync("artifacts", seed.OtherArtifact.Id, session);
             }
+            case "edit-listing-limit-setting":
+                return await SendAsync(HttpMethod.Patch, AdminEngineSettingsEndpoints.ListingLimitPath, session,
+                    JsonSerializer.Serialize(new { value = await OtherLimitAsync(session) }), await SettingETagAsync(session));
+            case "edit-participant-listing-limit":
+                return await PatchAsync("participants", seed.PartyA.Id, new { listingLimitOverride = 9 },
+                    session, await ETagAsync("participants", seed.PartyA.Id, session));
             default:
                 throw new ArgumentOutOfRangeException(nameof(action));
         }
@@ -511,13 +542,13 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
                     o.DeletedAt));
     }
 
-    /// <summary>Every row of the four entity tables, every column, as one string.</summary>
+    /// <summary>Every row of the four entity tables and of the engine settings, every column, as one string.</summary>
     private async Task<string> EntityTablesAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var participants = (await db.Participants.AsNoTracking().ToListAsync())
-            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
+            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
             .OrderBy(p => p.Id);
         var artifacts = (await db.Artifacts.AsNoTracking().Include(a => a.Entities).ToListAsync())
             .Select(a => new
@@ -532,7 +563,10 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
         var offers = (await db.Offers.AsNoTracking().ToListAsync())
             .Select(o => new { o.Id, o.NegotiationId, o.FromParticipantId, o.ToParticipantId, o.Status, o.Amount, o.Currency, o.Terms, o.CreatedAt, o.UpdatedAt, o.DeletedAt, o.Version })
             .OrderBy(o => o.Id);
-        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers });
+        var engineSettings = (await db.EngineSettings.AsNoTracking().ToListAsync())
+            .Select(s => new { s.Id, s.Key, s.Value, s.UpdatedAt, s.Version })
+            .OrderBy(s => s.Id);
+        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings });
     }
 
     // ---- requests ----
@@ -555,6 +589,21 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
         var reply = await SendAsync(HttpMethod.Get, $"/admin/api/{type}/{id}", session);
         Assert.True(reply.Status == 200 && reply.ETag is not null, $"GET {type}/{id}: {reply.Status} {reply.Body}");
         return reply.ETag!;
+    }
+
+    /// <summary>The listing-limit setting's edit token (T10d).</summary>
+    private async Task<string> SettingETagAsync(Guid session)
+    {
+        var reply = await SendAsync(HttpMethod.Get, AdminEngineSettingsEndpoints.ListingLimitPath, session);
+        Assert.True(reply.Status == 200 && reply.ETag is not null, $"GET the listing limit: {reply.Status} {reply.Body}");
+        return reply.ETag!;
+    }
+
+    /// <summary>A listing limit other than the one in force, so that a change is a change.</summary>
+    private async Task<int> OtherLimitAsync(Guid session)
+    {
+        var reply = await SendAsync(HttpMethod.Get, AdminEngineSettingsEndpoints.ListingLimitPath, session);
+        return JsonDocument.Parse(reply.Body).RootElement.GetProperty("value").GetInt32() == 150 ? 151 : 150;
     }
 
     private Task<Reply> PatchAsync(string type, Guid id, object body, Guid session, string ifMatch)

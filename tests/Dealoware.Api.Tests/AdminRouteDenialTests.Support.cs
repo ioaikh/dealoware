@@ -442,15 +442,16 @@ public partial class AdminRouteDenialTests
     // ---- readings ----
 
     /// <summary>
-    /// Every row of the four entity tables, every column the admin can see or
-    /// change, as one string. Equal strings: nothing in them changed.
+    /// Every row of the four entity tables and of the engine settings, every
+    /// column the admin can see or change, as one string. Equal strings:
+    /// nothing in them changed.
     /// </summary>
     private async Task<string> EntityTablesAsync()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var participants = (await db.Participants.AsNoTracking().ToListAsync())
-            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
+            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
             .OrderBy(p => p.Id);
         var artifacts = (await db.Artifacts.AsNoTracking().Include(a => a.Entities).ToListAsync())
             .Select(a => new
@@ -465,7 +466,10 @@ public partial class AdminRouteDenialTests
         var offers = (await db.Offers.AsNoTracking().ToListAsync())
             .Select(o => new { o.Id, o.NegotiationId, o.FromParticipantId, o.ToParticipantId, o.Status, o.Amount, o.Currency, o.Terms, o.CreatedAt, o.UpdatedAt, o.DeletedAt, o.Version })
             .OrderBy(o => o.Id);
-        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers });
+        var engineSettings = (await db.EngineSettings.AsNoTracking().ToListAsync())
+            .Select(s => new { s.Id, s.Key, s.Value, s.UpdatedAt, s.Version })
+            .OrderBy(s => s.Id);
+        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings });
     }
 
     private async Task<int> AuditCountAsync()
