@@ -14,8 +14,8 @@ namespace Dealoware.Infrastructure.Persistence;
 /// table. A PostgreSQL branch and a SQLite branch, in the pattern of the engine's other
 /// two-database stores.
 /// <para>
-/// Statement 2 is built from separate parts: who is shown, the words, the filters (T11d)
-/// and the place after the cursor. Every value reaches the database as a parameter; the
+/// Statement 2 is built from separate parts: who is shown, the words, the filters and the
+/// place after the cursor. Every value reaches the database as a parameter; the
 /// statement's text is fixed text and never holds a typed value (spec §11.1). The statements
 /// only read: none writes, none opens a transaction (spec §5.4).
 /// </para>
@@ -79,7 +79,7 @@ public sealed class ListingSearchStore
         var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
         var where = new StringBuilder(WhoIsShownSql);
         AppendWords(where, parameters, query.Words, postgres);
-        // T11d: the filter part goes here.
+        AppendFilters(where, parameters, query.Filters, postgres);
 
         var sql = new StringBuilder();
         if (query.Order == ListingSearchOrder.Newest)
@@ -158,6 +158,101 @@ public sealed class ListingSearchStore
         => word.Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The filters (spec §7, §9.5): one line for each filter set, and for a value range or a
+    /// time window only the bounds given. Each value is a parameter; the lines are fixed text.
+    /// Intent and city are compared by the database's own <c>lower</c> on both sides, and the
+    /// stored intent with its ordinary spaces removed (spec §7.3); the rest exactly. A listing
+    /// without the field never meets its line (spec §7.2).
+    /// <para>
+    /// On SQLite an amount is kept as text, so <c>&gt;=</c> would compare it as text ("9.0" is
+    /// above "10.0"). There it is compared by <c>ef_compare</c>, the function EF Core's SQLite
+    /// provider adds to every connection it opens for its own decimal comparisons, which reads
+    /// both sides as decimals. A time is kept there as fixed-width UTC text
+    /// (<see cref="SqliteSortableUtcDateTimeOffsetConverter"/>), which compares in time order.
+    /// </para>
+    /// </summary>
+    private static void AppendFilters(StringBuilder where, List<KeyValuePair<string, object>> parameters, ListingSearchFilters? filters, bool postgres)
+    {
+        if (filters is null)
+            return;
+
+        if (filters.Intent is { } intent)
+        {
+            where.Append(postgres
+                ? " AND lower(btrim(a.\"Intent\")) = lower(@intent)"
+                : " AND lower(trim(a.\"Intent\")) = lower(@intent)");
+            parameters.Add(new("intent", intent));
+        }
+
+        if (filters.Category is { } category)
+        {
+            where.Append(" AND a.\"Category\" = @category");
+            parameters.Add(new("category", category));
+        }
+
+        if (filters.State is { } state)
+        {
+            where.Append(" AND a.\"LocationState\" = @state");
+            parameters.Add(new("state", state));
+        }
+
+        if (filters.City is { } city)
+        {
+            where.Append(" AND lower(a.\"LocationCity\") = lower(@city)");
+            parameters.Add(new("city", city));
+        }
+
+        if (filters.Zip is { } zip)
+        {
+            where.Append(" AND a.\"LocationZip\" = @zip");
+            parameters.Add(new("zip", zip));
+        }
+
+        if (filters.ValueUnit is { } unit)
+        {
+            where.Append(" AND EXISTS (SELECT 1 FROM \"ArtifactValues\" AS v WHERE v.\"ArtifactId\" = a.\"Id\" AND v.\"Currency\" = @unit");
+            parameters.Add(new("unit", unit));
+            if (filters.ValueMin is { } min)
+            {
+                where.Append(postgres ? " AND v.\"Amount\" >= @min" : " AND ef_compare(v.\"Amount\", @min) >= 0");
+                parameters.Add(new("min", min));
+            }
+
+            if (filters.ValueMax is { } max)
+            {
+                where.Append(postgres ? " AND v.\"Amount\" <= @max" : " AND ef_compare(v.\"Amount\", @max) <= 0");
+                parameters.Add(new("max", max));
+            }
+
+            where.Append(')');
+        }
+
+        if (filters.TimeFrom is not null || filters.TimeTo is not null)
+        {
+            where.Append(" AND EXISTS (SELECT 1 FROM \"TimePeriods\" AS t WHERE t.\"ArtifactId\" = a.\"Id\"");
+            if (filters.TimeTo is { } to)
+            {
+                where.Append(" AND t.\"Start\" <= @to");
+                parameters.Add(new("to", Moment(to, postgres)));
+            }
+
+            if (filters.TimeFrom is { } from)
+            {
+                where.Append(" AND t.\"End\" >= @from");
+                parameters.Add(new("from", Moment(from, postgres)));
+            }
+
+            where.Append(')');
+        }
+    }
+
+    /// <summary>A moment as the database stores one: UTC; on SQLite as its fixed-width text.</summary>
+    private static object Moment(DateTimeOffset moment, bool postgres)
+        => postgres
+            ? moment.ToUniversalTime()
+            : moment.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The cursor's place as parameters, in the form each database stores: on PostgreSQL a
