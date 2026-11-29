@@ -67,6 +67,7 @@ public static class SqliteDateTimeOffsetRewrite
         ("Artifacts", "CreatedAt"),
         ("Artifacts", "DeletedAt"),
         ("Artifacts", "UpdatedAt"),
+        ("EngineSettings", "UpdatedAt"),
         ("Negotiations", "CreatedAt"),
         ("Negotiations", "DeletedAt"),
         ("Negotiations", "EndsAt"),

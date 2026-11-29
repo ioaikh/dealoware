@@ -31,6 +31,7 @@ public static class DatabaseTableGrants
         "ApiKeyCredentials",
         "Artifacts",
         "ArtifactValues",
+        "EngineSettings",
         "EntityProperties",
         "Negotiations",
         "Offers",

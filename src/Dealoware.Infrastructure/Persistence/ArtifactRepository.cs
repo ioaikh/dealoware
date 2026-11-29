@@ -68,6 +68,11 @@ public class ArtifactRepository : IArtifactRepository
             .Where(a => a.Id == id && a.DeletedAt == null && a.StoredStatus == ListingStatus.Active)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
 
+    public Task<int> CountTowardListingLimitAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts.CountAsync(
+            a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null && a.StoredStatus != ListingStatus.Completed,
+            cancellationToken);
+
     public async Task<IReadOnlyList<Artifact>> SearchDiscoverableAsync(
         string query, 
         string callerParticipantId,

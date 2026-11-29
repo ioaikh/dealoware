@@ -1,3 +1,5 @@
+using Dealoware.Domain.Settings;
+
 namespace Dealoware.Domain.Participants;
 
 /// <summary>
@@ -70,6 +72,13 @@ public sealed class Participant
     /// </summary>
     public uint Version { get; private set; }
 
+    /// <summary>
+    /// T10 (spec §7.2, §8.4): the most listings this participant may hold,
+    /// set by the operator, from 1 to 10,000. Null: the engine setting applies.
+    /// FieldClass: ParticipantListingLimit - CoreOwner R/W; every other caller Deny.
+    /// </summary>
+    public int? ListingLimitOverride { get; private set; }
+
     private Participant() { }
 
     /// <summary>
@@ -131,6 +140,18 @@ public sealed class Participant
         Version++;
         UpdatedAt = at;
         return true;
+    }
+
+    /// <summary>
+    /// Admin edit (T10 spec §8.4): sets the participant's own listing limit,
+    /// or clears it with null so that the engine setting applies. The caller
+    /// moves the <see cref="Version"/> (<see cref="MarkEdited"/>).
+    /// </summary>
+    public void SetListingLimitOverride(int? limit)
+    {
+        if (limit is { } value && !EngineSetting.IsListingLimit(value))
+            throw new ArgumentOutOfRangeException(nameof(limit), value, "A listing limit is a whole number from 1 to 10,000.");
+        ListingLimitOverride = limit;
     }
 
     /// <summary>

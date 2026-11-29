@@ -91,7 +91,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal("20261128000100_ListingStatusKindCategoryLocation", a.Migration);
+        Assert.Equal("20261128000400_EngineSettingsAndListingLimit", a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);

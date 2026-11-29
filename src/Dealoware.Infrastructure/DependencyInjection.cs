@@ -6,6 +6,7 @@ using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.AgentGateway;
@@ -82,6 +83,7 @@ public static class DependencyInjection
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
+        services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.
         services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();

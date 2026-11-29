@@ -31,6 +31,13 @@ public interface IArtifactRepository
     Task<int> ClaimForNewNegotiationAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T10 (spec §7.1): how many of the owner's listings count toward the
+    /// listing limit: those that are not Completed and not removed (Active,
+    /// Paused, Held and Reserved).
+    /// </summary>
+    Task<int> CountTowardListingLimitAsync(string ownerParticipantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Searches discoverable artifacts by query string across D1-D5 fields.
     /// 
     /// SECURITY: This is a DISCOVERY surface, SEPARATE from owner inventory (GetByOwnerAsync).

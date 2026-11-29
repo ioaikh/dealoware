@@ -38,4 +38,16 @@ public class ParticipantRepository : IParticipantRepository
     {
         await _context.SaveChangesAsync(cancellationToken);
     }
+
+    public Task<int> ClaimForNewListingAsync(string sub, CancellationToken cancellationToken = default)
+        => _context.Participants
+            .Where(p => p.Sub == sub && p.DeletedAt == null && p.IsActive)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), cancellationToken);
+
+    public Task<int?> GetListingLimitOverrideAsync(string sub, CancellationToken cancellationToken = default)
+        => _context.Participants
+            .AsNoTracking()
+            .Where(p => p.Sub == sub)
+            .Select(p => p.ListingLimitOverride)
+            .FirstOrDefaultAsync(cancellationToken);
 }
