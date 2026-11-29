@@ -31,6 +31,13 @@ public interface IArtifactRepository
     Task<int> ClaimForNewNegotiationAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T10 (spec §7.1): how many of the owner's listings count toward the
+    /// listing limit: those that are not Completed and not removed (Active,
+    /// Paused, Held and Reserved).
+    /// </summary>
+    Task<int> CountTowardListingLimitAsync(string ownerParticipantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §11.3): the owner's edit's claim on the listing row, the
     /// first statement of the edit's transaction. Matches only while the
     /// listing is the owner's, not removed, at the version the edit's

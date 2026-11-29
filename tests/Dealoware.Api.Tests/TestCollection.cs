@@ -100,7 +100,21 @@ public class IsolatedWebApplicationFactory : WebApplicationFactory<Program>
     protected virtual IEnumerable<IInterceptor> ExtraDbInterceptors => [];
 
     /// <summary>
-    /// CI postgres:16 has no TLS. Build a throwaway SSL Mode=Disable string from DB_*.
+    /// How long a pooled PostgreSQL connection may sit idle before it is closed, and how often
+    /// the pool looks. The tests run one at a time, but each fixture has its own database and so
+    /// its own pool, and a parallel burst (40 requests in the reset tests) leaves that many idle
+    /// connections behind. Npgsql's default keeps them for 300 seconds, long enough for the
+    /// idle connections of several classes to fill postgres:16's 100 slots; the logins test,
+    /// which signs in as roles without SUPERUSER, then gets "remaining connection slots are
+    /// reserved" (53300). Short values close them a few seconds after their test.
+    /// </summary>
+    internal const int TestPoolIdleLifetimeSeconds = 5;
+
+    internal const int TestPoolPruningIntervalSeconds = 1;
+
+    /// <summary>
+    /// CI postgres:16 has no TLS. Build a throwaway SSL Mode=Disable string from DB_*, with
+    /// the short idle lifetime above.
     /// </summary>
     internal static bool TryBuildTestPostgresConnectionString(out string connectionString)
         => TryBuildTestPostgresConnectionString(out connectionString, databaseOverride: null);
@@ -129,7 +143,8 @@ public class IsolatedWebApplicationFactory : WebApplicationFactory<Program>
             username = "dealoware_ci";
         var password = Environment.GetEnvironmentVariable("DB_PASSWORD") ?? string.Empty;
         connectionString =
-            $"Host={host};Port={port};Database={database};Username={username};Password={password};SSL Mode=Disable";
+            $"Host={host};Port={port};Database={database};Username={username};Password={password};SSL Mode=Disable"
+            + $";Connection Idle Lifetime={TestPoolIdleLifetimeSeconds};Connection Pruning Interval={TestPoolPruningIntervalSeconds}";
         return true;
     }
 
@@ -259,6 +274,14 @@ public class IsolatedWebApplicationFactory : WebApplicationFactory<Program>
         if (disposing)
         {
             _keeper?.Dispose();
+
+            // The fixture is done with its database: close its pool's idle connections now,
+            // rather than leave them for the next classes' slots.
+            if (_postgresConnectionString is not null)
+            {
+                using var pooled = new NpgsqlConnection(_postgresConnectionString);
+                NpgsqlConnection.ClearPool(pooled);
+            }
         }
     }
 }

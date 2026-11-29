@@ -12,6 +12,7 @@ public enum AdminConsoleSection
     Negotiations,
     Offers,
     AuditLog,
+    EngineSettings,
     SecuritySettings
 }
 
@@ -65,7 +66,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Audit log, Security settings, and Sign out (a POST form, driven by
+/// Audit log, Engine settings, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -103,6 +104,9 @@ public static class AdminSignedInPage
     public const string AuditLog = "/admin/audit";
     public const string SecuritySettings = "/admin/settings/security";
 
+    /// <summary>Screen S-E1 (T10 spec §8.3).</summary>
+    public const string EngineSettings = "/admin/settings/engine";
+
     /// <summary>The nav, in order: path, label, the section it marks as current.</summary>
     public static readonly IReadOnlyList<(string Path, string Label, AdminConsoleSection Section)> Nav =
     [
@@ -112,6 +116,7 @@ public static class AdminSignedInPage
         (Negotiations, AdminConsoleCopy.NavNegotiations, AdminConsoleSection.Negotiations),
         (Offers, AdminConsoleCopy.NavOffers, AdminConsoleSection.Offers),
         (AuditLog, AdminConsoleCopy.NavAuditLog, AdminConsoleSection.AuditLog),
+        (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
         (SecuritySettings, AdminConsoleCopy.NavSecuritySettings, AdminConsoleSection.SecuritySettings)
     ];
 

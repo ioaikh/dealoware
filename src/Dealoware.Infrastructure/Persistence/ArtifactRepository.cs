@@ -68,6 +68,11 @@ public class ArtifactRepository : IArtifactRepository
             .Where(a => a.Id == id && a.DeletedAt == null && a.StoredStatus == ListingStatus.Active)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
 
+    public Task<int> CountTowardListingLimitAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts.CountAsync(
+            a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null && a.StoredStatus != ListingStatus.Completed,
+            cancellationToken);
+
     // The claims below set a column to itself, as the admin code's claims do: they change no
     // value, so another claim on the row still matches after them (spec §11.3).
 

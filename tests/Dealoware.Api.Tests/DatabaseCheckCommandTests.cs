@@ -140,7 +140,7 @@ public class DatabaseCheckCommandTests
         // cannot be cut (their counts get the weaker check). A new table forces a choice here.
         var uncuttable = DatabaseCheck.CreatedColumns.Where(kv => kv.Value is null && !DatabaseCheck.ParentCuts.ContainsKey(kv.Key))
             .Select(kv => kv.Key).ToList();
-        Assert.Equal(["AdminAuthLockouts", "AdminCredentials", "AdminResetIpCounters", "AdminSessionStepUps"], uncuttable);
+        Assert.Equal(["AdminAuthLockouts", "AdminCredentials", "AdminResetIpCounters", "AdminSessionStepUps", "EngineSettings"], uncuttable);
 
         // Each parent-cut step is a foreign key of the model, from that column to that table.
         foreach (var (table, path) in DatabaseCheck.ParentCuts)

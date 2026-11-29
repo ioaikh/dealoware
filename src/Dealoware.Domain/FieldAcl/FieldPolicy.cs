@@ -42,7 +42,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.OfferNegotiationId.Name,
         FieldClass.SoftDeletedAt.Name,
         FieldClass.EntityVersion.Name,
-        FieldClass.EntityCreatedAt.Name
+        FieldClass.EntityCreatedAt.Name,
+        FieldClass.EngineSettingValue.Name,
+        FieldClass.ParticipantListingLimit.Name
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -122,6 +124,11 @@ public sealed class FieldPolicy : IFieldPolicy
             || fieldClass == FieldClass.EntityVersion
             || fieldClass == FieldClass.EntityCreatedAt)
             return action is FieldAction.Read or FieldAction.List;
+
+        // T10 (spec §8.5): the listing-limit setting and a participant's own limit are the
+        // operator's alone. No other caller has a rule for them, so every other caller is denied.
+        if (fieldClass == FieldClass.EngineSettingValue || fieldClass == FieldClass.ParticipantListingLimit)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
         return false;
     }

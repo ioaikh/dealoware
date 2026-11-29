@@ -11,12 +11,17 @@ namespace Dealoware.Api.Admin;
 /// A control is written only when the field policy lets the owner write that
 /// field (the same question the edit API asks, so there is no second list of
 /// permissions), the API has a path for it, and the record is in a state
-/// that takes the change: a participant's display name and Active or
-/// Suspended; an artifact's subject entity name and description and its
+/// that takes the change: a participant's display name, Active or
+/// Suspended, and own listing limit (T10); an artifact's subject entity name and description and its
 /// owner; an open negotiation's end time while it has not lapsed; Close
 /// (open, not lapsed) and Expire (open) on a negotiation; Cancel on an open
 /// offer. An offer's amount, currency and terms are never an input: on an
 /// offer the console can only cancel (owner's decision, 26 Nov 2026).
+/// </para>
+/// <para>
+/// T10: screen S-E1 (<see cref="AdminEngineSettingsPage"/>) is built of the
+/// same parts (<see cref="StartSetting"/>, <see cref="ListingLimitSetting"/>,
+/// <see cref="End"/>), so the same script drives its one field.
 /// </para>
 /// <para>
 /// A soft-deleted record, and a read that carries no edit token, gets
@@ -49,9 +54,10 @@ public static class AdminEditPage
         bool EndsAt,
         bool Close,
         bool Expire,
-        bool CancelOffer)
+        bool CancelOffer,
+        bool ListingLimit = false)
     {
-        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt;
+        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit;
 
         public bool Any => Fields || Close || Expire || CancelOffer;
     }
@@ -88,7 +94,8 @@ public static class AdminEditPage
                 plan = new Plan(token,
                     DisplayName: record.ContainsKey("displayName") && W(FieldClass.DisplayName),
                     Active: record.ContainsKey("isActive") && W(FieldClass.ParticipantActive),
-                    false, false, false, false, false, false, false);
+                    false, false, false, false, false, false, false,
+                    ListingLimit: record.ContainsKey("listingLimitOverride") && W(FieldClass.ParticipantListingLimit));
                 break;
             case AdminListKind.Artifacts:
                 var entities = Entities(record);
@@ -150,12 +157,7 @@ public static class AdminEditPage
     {
         var id = IdOf(record);
         var html = new StringBuilder(2048);
-        html.Append("<div id=\"record\" class=\"record\"");
-        html.Append($" data-id=\"{id:D}\" data-api=\"{E(ApiPath(kind, id))}\" data-etag=\"{E(AdminEditToken.ToHeader(plan.Token))}\"");
-        html.Append($" data-retry=\"{E(AdminSignInCopy.SubmitRetry)}\" data-refused=\"{E(AdminConsoleCopy.EditRefused)}\"");
-        html.Append($" data-nothing=\"{E(AdminConsoleCopy.NothingChanged)}\" data-retry-label=\"{E(AdminConsoleCopy.Retry)}\"");
-        html.Append($" data-conflict=\"{E(AdminEditCopy.Conflict)}\"");
-        html.Append($" data-saving=\"{E(AdminConsoleCopy.Saving)}\" data-save=\"{E(AdminConsoleCopy.Save)}\"");
+        html.Append(RecordOpen(id, ApiPath(kind, id), plan.Token));
         // What the page says after it has loaded itself anew over a change it made (#edit-{note}).
         var shortId = id.ToString("D");
         if (kind != AdminListKind.Offers)
@@ -201,13 +203,51 @@ public static class AdminEditPage
         html.Append("</div>");
 
         if (plan.Fields)
-        {
-            html.Append("<form id=\"edit-form\" class=\"edit-form\" autocomplete=\"off\" novalidate>");
-            html.Append("<div id=\"edit-summary\" class=\"error-summary\" tabindex=\"-1\" hidden>");
-            html.Append($"<h2 id=\"edit-summary-title\">{E(AdminConsoleCopy.ErrorSummaryTitle)}</h2>");
-            html.Append("<ul id=\"edit-summary-list\"></ul></div>");
-        }
+            html.Append(FormStart());
 
+        return html.ToString();
+    }
+
+    /// <summary>
+    /// The record's settings for the script, up to the notes: its id, its API
+    /// path and edit token, and the shared sentences. The element is left open.
+    /// </summary>
+    private static string RecordOpen(Guid id, string api, string token)
+    {
+        var html = new StringBuilder(1024);
+        html.Append("<div id=\"record\" class=\"record\"");
+        html.Append($" data-id=\"{id:D}\" data-api=\"{E(api)}\" data-etag=\"{E(AdminEditToken.ToHeader(token))}\"");
+        html.Append($" data-retry=\"{E(AdminSignInCopy.SubmitRetry)}\" data-refused=\"{E(AdminConsoleCopy.EditRefused)}\"");
+        html.Append($" data-nothing=\"{E(AdminConsoleCopy.NothingChanged)}\" data-retry-label=\"{E(AdminConsoleCopy.Retry)}\"");
+        html.Append($" data-conflict=\"{E(AdminEditCopy.Conflict)}\"");
+        html.Append($" data-saving=\"{E(AdminConsoleCopy.Saving)}\" data-save=\"{E(AdminConsoleCopy.Save)}\"");
+        return html.ToString();
+    }
+
+    /// <summary>The start of the edit form, with its error summary.</summary>
+    private static string FormStart()
+        => "<form id=\"edit-form\" class=\"edit-form\" autocomplete=\"off\" novalidate>"
+           + "<div id=\"edit-summary\" class=\"error-summary\" tabindex=\"-1\" hidden>"
+           + $"<h2 id=\"edit-summary-title\">{E(AdminConsoleCopy.ErrorSummaryTitle)}</h2>"
+           + "<ul id=\"edit-summary-list\"></ul></div>";
+
+    /// <summary>
+    /// T10, S-E1: before the setting's details list, as <see cref="Start"/>
+    /// writes a record's: the setting's id, its API and edit token, the Edit
+    /// button and the start of the form. The page then says "Changes saved."
+    /// after a save, as a detail page does.
+    /// </summary>
+    internal static string StartSetting(Guid id, string api, Plan plan)
+    {
+        var html = new StringBuilder(2048);
+        html.Append(RecordOpen(id, api, plan.Token));
+        html.Append($" data-note-saved=\"{E(AdminConsoleCopy.ChangesSaved)}\">");
+        if (!plan.Fields)
+            return html.ToString();
+        html.Append("<div id=\"record-actions\" class=\"record-actions\" hidden>");
+        html.Append($"<button type=\"button\" id=\"edit-button\">{E(AdminConsoleCopy.Edit)}</button>");
+        html.Append("</div>");
+        html.Append(FormStart());
         return html.ToString();
     }
 
@@ -385,6 +425,35 @@ public static class AdminEditPage
             + Error("ownerParticipantId")
             + "</div>");
     }
+
+    /// <summary>
+    /// A listing limit typed as text (T10): whole numbers only, up to 10,000.
+    /// The script sends the digits as a number and an empty box as null, and
+    /// anything else as typed, which the server answers with its rule.
+    /// </summary>
+    private static string LimitInput(string key, string hint, string? value)
+        => $"<label for=\"edit-{key}\">{E(AdminConsoleCopy.ListingLimit)}</label>"
+           + $"<p id=\"edit-{key}-hint\" class=\"hint\">{E(hint)}</p>"
+           + $"<input type=\"text\" id=\"edit-{key}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"5\""
+           + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-{key}-hint edit-{key}-error\" value=\"{E(value)}\">"
+           + Error(key);
+
+    /// <summary>Participant (T10, spec §8.4): the own listing limit; empty for "the setting applies".</summary>
+    internal static string? ListingLimitOverride(Plan plan, Dictionary<string, object?> record)
+    {
+        if (!plan.ListingLimit)
+            return null;
+        var value = record.TryGetValue("listingLimitOverride", out var v) && v is int limit
+            ? limit.ToString(CultureInfo.InvariantCulture)
+            : string.Empty;
+        return Edit(LimitInput("listingLimitOverride", AdminConsoleCopy.ListingLimitOverrideHint, value));
+    }
+
+    /// <summary>S-E1 (T10, spec §8.3): the listing-limit setting.</summary>
+    internal static string? ListingLimitSetting(Plan plan, int value)
+        => plan.ListingLimit
+            ? Edit(LimitInput("value", AdminConsoleCopy.ListingLimitHint, value.ToString(CultureInfo.InvariantCulture)))
+            : null;
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>
     internal static string? EndsAt(Plan plan, Dictionary<string, object?> record)

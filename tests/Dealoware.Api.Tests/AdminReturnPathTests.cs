@@ -15,6 +15,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/audit")]
     [InlineData("/admin/participants/11111111-1111-1111-1111-111111111111")]
     [InlineData("/admin/audit/22222222-2222-2222-2222-222222222222")]
+    [InlineData("/admin/settings/engine")]
     public void TdAdm023_C6_AllowsRemappedInventory(string input)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -42,6 +43,18 @@ public class AdminReturnPathTests
         Assert.False(AdminReturnPath.TryValidate(input, out _));
         Assert.Equal("/admin/", AdminReturnPath.Resolve(input));
     }
+
+    // T10, S-E1: the engine settings page is returned to after sign-in, exactly as asked, and
+    // takes no query. Below it, or beside it, nothing is.
+    [Theory]
+    [InlineData("/admin/settings/engine", "/admin/settings/engine")]
+    [InlineData("/admin/settings/engine?value=1&x=%3Cy%3E", "/admin/settings/engine")]
+    [InlineData("/admin/settings/engine/listing-limit", "/admin/")]
+    [InlineData("/admin/settings", "/admin/")]
+    [InlineData("/admin/settings/engine/", "/admin/")]
+    [InlineData("/admin/api/settings/engine/listing-limit", "/admin/")]
+    public void T10_TheEngineSettingsPage_IsOnTheList_AsOneExactPath(string input, string expected)
+        => Assert.Equal(expected, AdminReturnPath.Resolve(input));
 
     [Fact]
     public void TdAdm023_C6_NormalizesBareAdminToStats()

@@ -1,6 +1,7 @@
 /**
  * Edit mode of the detail pages (S-B6, AdminEditPage; A7 Step 9, UXR-B14 to
- * B17). Served only with a valid session.
+ * B17), and of S-E1 Engine settings, written in the same pattern (T10).
+ * Served only with a valid session.
  *
  * The server writes the page as text, with every control it allows hidden:
  * the Edit button, the actions (Close and Expire on an open negotiation,
@@ -809,6 +810,16 @@
       return new Date(wall - offsetAt(first)).toISOString();
     };
 
+    /**
+     * A whole number typed into a number field (data-number, a listing limit): the digits as a
+     * JSON number, an empty box as null, anything else as typed, so the server says its rule.
+     */
+    var wholeNumber = function (typed) {
+      var trimmed = typed.trim();
+      if (trimmed === "") return null;
+      return /^[0-9]{1,9}$/.test(trimmed) ? Number(trimmed) : typed;
+    };
+
     /** The changed fields, as the API takes them; null when nothing changed. */
     var changes = function () {
       var body = {};
@@ -820,6 +831,7 @@
         var value = read(control);
         if (key === "isActive") body.isActive = value === "true";
         else if (key === "endsAt") body.endsAt = value === "" ? null : (easternToIso(value) || value);
+        else if (control.hasAttribute("data-number")) body[key] = wholeNumber(value);
         else body[key] = value;
         any = true;
       }

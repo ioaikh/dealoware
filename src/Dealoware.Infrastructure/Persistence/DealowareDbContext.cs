@@ -3,6 +3,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -97,6 +98,12 @@ public class DealowareDbContext : DbContext
     /// </summary>
     public DbSet<AdminDeleteConfirmToken> AdminDeleteConfirmTokens => Set<AdminDeleteConfirmToken>();
 
+    /// <summary>
+    /// T10d: the engine settings, one row per setting; the listing limit is the first.
+    /// Incremental after the frozen 15-table stamp — not a BaselineSchema table.
+    /// </summary>
+    public DbSet<EngineSetting> EngineSettings => Set<EngineSetting>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -177,6 +184,9 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AdminSessionStepUpEntityConfiguration());
         modelBuilder.ApplyConfiguration(new AdminSessionRecoveryNoticeEntityConfiguration());
         modelBuilder.ApplyConfiguration(new AdminDeleteConfirmTokenEntityConfiguration());
+
+        // T10d: the engine settings
+        modelBuilder.ApplyConfiguration(new EngineSettingEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

@@ -91,6 +91,12 @@ public sealed class FieldClass
 
     /// <summary>Created-at timestamp. CoreOwner Read.</summary>
     public static readonly FieldClass EntityCreatedAt = new("EntityCreatedAt");
+
+    /// <summary>An engine setting's value (T10 spec §8.5). CoreOwner R/W; every other caller Deny.</summary>
+    public static readonly FieldClass EngineSettingValue = new("EngineSettingValue");
+
+    /// <summary>A participant's own listing limit (T10 spec §8.5). CoreOwner R/W; every other caller Deny.</summary>
+    public static readonly FieldClass ParticipantListingLimit = new("ParticipantListingLimit");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

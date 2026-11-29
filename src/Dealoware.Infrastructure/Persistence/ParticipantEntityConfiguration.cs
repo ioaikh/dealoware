@@ -41,6 +41,9 @@ public class ParticipantEntityConfiguration : IEntityTypeConfiguration<Participa
         builder.Property(p => p.Version)
             .IsConcurrencyToken()
             .HasDefaultValue(0u);
+
+        // T10 (spec §8.4): nullable, no default; null is "the setting applies".
+        builder.Property(p => p.ListingLimitOverride);
     }
 }
 

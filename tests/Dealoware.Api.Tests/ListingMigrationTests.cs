@@ -2,6 +2,7 @@ using System.Data.Common;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Persistence;
 using Dealoware.Infrastructure.Persistence.Migrations;
 using Microsoft.Data.Sqlite;
@@ -15,8 +16,9 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T10 spec §10 and §13.2: the T10a migration,
-/// <see cref="ListingStatusKindCategoryLocation"/>, and the T10b migration,
-/// <see cref="ListingContentVersion"/>. T10-38, T10-39 and T10-41 for each.
+/// <see cref="ListingStatusKindCategoryLocation"/>, the T10b migration,
+/// <see cref="ListingContentVersion"/>, and the T10d migration,
+/// <see cref="EngineSettingsAndListingLimit"/>. T10-38, T10-39 and T10-41 for each.
 /// <para>
 /// Rows of the previous release are written with its columns only, by name,
 /// before the migrations and after them (the previous release runs on the new
@@ -146,6 +148,7 @@ public class ListingMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         Assert.Contains(ListingStatusKindCategoryLocation.MigrationId, migrations.Keys);
+        // After the previous release's last migration: a migration of this release (T10b's and T10d's come after it).
         Assert.True(string.CompareOrdinal(ListingStatusKindCategoryLocation.MigrationId, PreviousMigrationId) > 0);
 
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
@@ -173,12 +176,14 @@ public class ListingMigrationTests
 
     // T10-39 for T10b: the release check passes, and the migration only adds the two columns.
     [Fact]
-    public void T10_39_TheContentVersionMigration_IsTheLast_PassesTheReleaseCheck_AndOnlyAddsTwoColumns()
+    public void T10_39_TheContentVersionMigration_FollowsT10as_PassesTheReleaseCheck_AndOnlyAddsTwoColumns()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(ListingContentVersion.MigrationId, ordered[^1]);
-        Assert.Equal(ListingStatusKindCategoryLocation.MigrationId, ordered[^2]);
+        // Right after T10a's; T10d's comes after it, so it is not asserted to be the newest.
+        var at = ordered.IndexOf(ListingContentVersion.MigrationId);
+        Assert.True(at > 0);
+        Assert.Equal(ListingStatusKindCategoryLocation.MigrationId, ordered[at - 1]);
 
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
@@ -217,6 +222,329 @@ public class ListingMigrationTests
         Assert.Equal(15, DatabaseMigrationBaseline.BaselineTableNames.Count);
         Assert.Equal(13, DatabaseMigrationBaseline.Pre20TableNames.Count);
     }
+
+    // ---- T10d: the engine settings table and the participant's override ----------------------
+
+    private const string SettingsPostgresDatabase = "dealoware_t10d_settings_migration";
+
+    private static readonly string[] SettingsColumns = ["Id", "Key", "UpdatedAt", "Value", "Version"];
+
+    private static readonly Guid OwnerBefore = Guid.Parse("7a10d000-0000-4000-8000-000000000001");
+    private static readonly Guid OwnerAfter = Guid.Parse("7a10d000-0000-4000-8000-000000000002");
+
+    [Fact]
+    public async Task T10_38_T10_41_OnSqlite_TheSettingsMigrationApplies_WithItsRow_AndThePreviousReleasesParticipantsHaveNoOverride()
+    {
+        await using var connection = new SqliteConnection($"Data Source=SettingsMig_{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite(connection).Options;
+
+        await RunSettingsAsync(options);
+
+        // The SQLite columns: the new table's five, and the override, nullable with no default.
+        var settings = await SqliteColumnsAsync(connection, "EngineSettings");
+        Assert.Equal(SettingsColumns, settings.Keys.Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(("TEXT", true, null), settings["Id"]);
+        Assert.Equal(("TEXT", true, null), settings["Key"]);
+        Assert.Equal(("TEXT", true, null), settings["Value"]);
+        Assert.Equal(("INTEGER", true, "0"), settings["Version"]);
+        Assert.Equal(("TEXT", false, null), settings["UpdatedAt"]);
+        Assert.Equal(("INTEGER", false, null), (await SqliteColumnsAsync(connection, "Participants"))["ListingLimitOverride"]);
+        Assert.Equal(1L, await ScalarAsync(connection,
+            "SELECT COUNT(*) FROM pragma_index_list('EngineSettings') WHERE name = 'IX_EngineSettings_Key' AND \"unique\" = 1"));
+
+        // Down takes away the table and the column, and nothing else.
+        var before = MigrationBefore(EngineSettingsAndListingLimit.MigrationId);
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(before);
+        }
+
+        Assert.Equal(0L, await ScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'EngineSettings'"));
+        var participants = await SqliteColumnsAsync(connection, "Participants");
+        Assert.DoesNotContain("ListingLimitOverride", participants.Keys);
+        Assert.Contains("Version", participants.Keys);
+        Assert.Equal(2L, await ScalarAsync(connection, "SELECT COUNT(*) FROM \"Participants\""));
+    }
+
+    [PostgresOnlyFact]
+    public async Task T10_38_T10_41_OnPostgres_TheSettingsMigrationApplies_WithItsRow_AndThePreviousReleasesParticipantsHaveNoOverride()
+    {
+        await using (var server = OpenPostgres("postgres"))
+        {
+            await server.OpenAsync();
+            foreach (var sql in new[] { $"DROP DATABASE IF EXISTS {SettingsPostgresDatabase} WITH (FORCE)", $"CREATE DATABASE {SettingsPostgresDatabase}" })
+            {
+                await using var cmd = new NpgsqlCommand(sql, server);
+                await cmd.ExecuteNonQueryAsync();
+            }
+        }
+
+        await using var connection = OpenPostgres(SettingsPostgresDatabase);
+        var options = new DbContextOptionsBuilder<DealowareDbContext>().UseNpgsql(connection).Options;
+
+        await RunSettingsAsync(options);
+
+        await connection.OpenAsync();
+        var columns = new Dictionary<string, (string Type, int? Length, bool Nullable, string? Default)>();
+        await using (var cmd = new NpgsqlCommand(
+                         "SELECT table_name || '.' || column_name, data_type, character_maximum_length, is_nullable, column_default "
+                         + "FROM information_schema.columns WHERE table_name IN ('EngineSettings', 'Participants')", connection))
+        await using (var reader = await cmd.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+            {
+                columns[reader.GetString(0)] = (
+                    reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    reader.GetString(3) == "YES",
+                    reader.IsDBNull(4) ? null : reader.GetString(4));
+            }
+        }
+
+        Assert.Equal(SettingsColumns, columns.Keys.Where(k => k.StartsWith("EngineSettings.", StringComparison.Ordinal))
+            .Select(k => k["EngineSettings.".Length..]).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(("uuid", null, false, null), columns["EngineSettings.Id"]);
+        Assert.Equal(("character varying", 64, false, null), columns["EngineSettings.Key"]);
+        Assert.Equal(("character varying", 256, false, null), columns["EngineSettings.Value"]);
+        // The version as on every other record, with the same default.
+        Assert.Equal(columns["Participants.Version"], columns["EngineSettings.Version"]);
+        Assert.Equal(("timestamp with time zone", null, true, null), columns["EngineSettings.UpdatedAt"]);
+        Assert.Equal(("integer", null, true, null), columns["Participants.ListingLimitOverride"]);
+
+        await using (var index = new NpgsqlCommand(
+                         "SELECT indexdef FROM pg_indexes WHERE tablename = 'EngineSettings' AND indexname = 'IX_EngineSettings_Key'", connection))
+        {
+            Assert.Contains("CREATE UNIQUE INDEX", (string)(await index.ExecuteScalarAsync())!, StringComparison.Ordinal);
+        }
+
+        // Down takes away the table and the column on PostgreSQL too, and nothing else.
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(MigrationBefore(EngineSettingsAndListingLimit.MigrationId));
+        }
+
+        Assert.Equal(0L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = 'EngineSettings'"));
+        Assert.Equal(0L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'Participants' AND column_name = 'ListingLimitOverride'"));
+        Assert.Equal(1L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'Participants' AND column_name = 'Version'"));
+        Assert.Equal(2L, await ScalarAsync(connection, "SELECT count(*) FROM \"Participants\""));
+    }
+
+    // T10-39: the release check passes for this migration, and it only adds.
+    [Fact]
+    public void T10_39_TheSettingsMigration_PassesTheReleaseCheck_AndOnlyAdds()
+    {
+        var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
+        Assert.Contains(EngineSettingsAndListingLimit.MigrationId, migrations.Keys);
+        // After the previous release's last migration, and after T10a's: a migration of this release.
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, PreviousMigrationId) > 0);
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, ListingStatusKindCategoryLocation.MigrationId) > 0);
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, ListingContentVersion.MigrationId) > 0);
+
+        var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
+        var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
+            released.Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+        Assert.DoesNotContain("EngineSettings", releasedTables);
+        var migration = ReleaseMigrationRules.Read(
+            EngineSettingsAndListingLimit.MigrationId, string.Empty, migrations[EngineSettingsAndListingLimit.MigrationId]);
+
+        Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
+
+        // Each provider: the override column, the new table with its unique index, and its one row.
+        foreach (var operations in migration.OperationsByProvider)
+        {
+            Assert.Equal(4, operations.Count);
+            var column = Assert.Single(operations.OfType<AddColumnOperation>());
+            Assert.Equal(("Participants", "ListingLimitOverride", typeof(int), true), (column.Table, column.Name, column.ClrType, column.IsNullable));
+            Assert.Null(column.DefaultValue);
+
+            var table = Assert.Single(operations.OfType<CreateTableOperation>());
+            Assert.Equal("EngineSettings", table.Name);
+            Assert.Equal(SettingsColumns, table.Columns.Select(c => c.Name).Order(StringComparer.Ordinal).ToArray());
+            Assert.Equal(["Id"], table.PrimaryKey!.Columns);
+            Assert.Empty(table.ForeignKeys);
+
+            var index = Assert.Single(operations.OfType<CreateIndexOperation>());
+            Assert.Equal(("EngineSettings", true), (index.Table, index.IsUnique));
+            Assert.Equal(["Key"], index.Columns);
+
+            var seed = Assert.Single(operations.OfType<SqlOperation>()).Sql;
+            Assert.StartsWith("INSERT INTO \"EngineSettings\"", seed, StringComparison.Ordinal);
+            Assert.Contains(EngineSetting.ListingLimitId.ToString("D").ToUpperInvariant(), seed, StringComparison.Ordinal);
+            Assert.Contains("'listing-limit'", seed, StringComparison.Ordinal);
+            Assert.Contains("'100'", seed, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void T10_39_TheFrozenBaseline_HasNeitherTheSettingsTableNorTheOverride()
+    {
+        Assert.DoesNotContain("EngineSettings", DatabaseMigrationBaseline.BaselineTableNames);
+        Assert.DoesNotContain("EngineSettings", DatabaseMigrationBaseline.Pre20TableNames);
+        Assert.DoesNotContain(BaselineSchema.Columns, c => c.Table == "EngineSettings" || c.Name == "ListingLimitOverride");
+        Assert.DoesNotContain(BaselineSchema.Pre20Columns, c => c.Table == "EngineSettings" || c.Name == "ListingLimitOverride");
+    }
+
+    // The row is the model's seed too (spec §8.2), and its value there stays 100: a later
+    // migration would write a changed seed over the operator's value. A new default is a change
+    // to EngineSetting.ListingLimitDefault, the value used when the row is missing.
+    [Fact]
+    public void T10_38_TheModelsSeed_IsTheListingLimitRowAt100()
+    {
+        using var db = new DealowareDbContext(new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite("Data Source=:memory:").Options);
+        var model = db.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
+        var seed = Assert.Single(model.FindEntityType(typeof(EngineSetting))!.GetSeedData());
+        Assert.Equal(EngineSetting.ListingLimitId, seed["Id"]);
+        Assert.Equal("listing-limit", seed["Key"]);
+        Assert.Equal(EngineSetting.ListingLimitKey, seed["Key"]);
+        Assert.Equal("100", seed["Value"]);
+        Assert.Equal(100, EngineSetting.ListingLimitDefault);
+    }
+
+    // T10-41's last clause: the owner pauses, edits (T10b) and removes (T10c) a listing that the
+    // previous release wrote, as a participant the previous release wrote, through the real calls.
+    [Fact]
+    public async Task T10_41_TheOwnerPausesEditsAndRemovesAListingOfThePreviousRelease()
+    {
+        var connectionString = $"Data Source=OldListing_{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        await using var keeper = new SqliteConnection(connectionString);
+        await keeper.OpenAsync();
+        var options = new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite(keeper).Options;
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(PreviousMigrationId);
+            await InsertAsThePreviousReleaseAsync(db, Before);
+            await InsertParticipantAsThePreviousReleaseAsync(db, OwnerBefore, "participant:old-owner");
+        }
+
+        string apiKey;
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync();
+            var (credential, raw) = Dealoware.Domain.Participants.ApiKeyCredential.Create(OwnerBefore);
+            db.ApiKeyCredentials.Add(credential);
+            await db.SaveChangesAsync();
+            apiKey = raw;
+        }
+
+        await using var host = new SharedStoreWebApplicationFactory(
+            connectionString,
+            Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)));
+        using var owner = host.CreateClient();
+        owner.DefaultRequestHeaders.Add("Authorization", $"ApiKey {apiKey}");
+
+        using (var paused = await owner.PostAsync($"/artifacts/{Before.Listing}/pause", null))
+            Assert.Equal(System.Net.HttpStatusCode.OK, paused.StatusCode);
+
+        // A material edit: the old open offer, with no content version, is cancelled (spec §5.8).
+        var edited = await ListingTestHarness.EditOkAsync(owner, Before.Listing, ListingTestHarness.Body("Heirloom clock, restored"), version: 1);
+        Assert.Equal("Paused", edited.GetProperty("status").GetString());
+        Assert.Equal(1u, edited.GetProperty("contentVersion").GetUInt32());
+        await using (var db = new DealowareDbContext(options))
+        {
+            Assert.Equal(OfferStatus.Cancelled, (await db.Offers.AsNoTracking().SingleAsync(o => o.Id == Before.Offer)).Status);
+        }
+
+        // The removal closes its open negotiation, and the listing is gone for its owner.
+        using (var removed = await owner.DeleteAsync($"/artifacts/{Before.Listing}"))
+            Assert.Equal(System.Net.HttpStatusCode.NoContent, removed.StatusCode);
+        using (var gone = await owner.GetAsync($"/artifacts/{Before.Listing}"))
+            Assert.Equal(System.Net.HttpStatusCode.NotFound, gone.StatusCode);
+        await using (var db = new DealowareDbContext(options))
+        {
+            Assert.Equal(NegotiationStatus.Closed, (await db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == Before.Negotiation)).Status);
+            var listing = await db.Artifacts.AsNoTracking().SingleAsync(a => a.Id == Before.Listing);
+            Assert.NotNull(listing.DeletedAt);
+            Assert.Equal(ListingStatus.Paused, listing.StoredStatus);
+        }
+    }
+
+    /// <summary>
+    /// The previous release's schema and a participant, the migration, a
+    /// second participant written as the previous release writes it, and both
+    /// read back through the new code; the setting row as the migration wrote it.
+    /// </summary>
+    private static async Task RunSettingsAsync(DbContextOptions<DealowareDbContext> options)
+    {
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(PreviousMigrationId);
+            await InsertParticipantAsThePreviousReleaseAsync(db, OwnerBefore, "participant:owner-before");
+        }
+
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync();
+            Assert.Contains(EngineSettingsAndListingLimit.MigrationId, await db.Database.GetAppliedMigrationsAsync());
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        }
+
+        // The previous release, run again on the new schema (a rollback): its insert names only its columns.
+        await using (var db = new DealowareDbContext(options))
+        {
+            await InsertParticipantAsThePreviousReleaseAsync(db, OwnerAfter, "participant:owner-after");
+        }
+
+        foreach (var (id, sub) in new[] { (OwnerBefore, "participant:owner-before"), (OwnerAfter, "participant:owner-after") })
+        {
+            await using var db = new DealowareDbContext(options);
+            var participant = await db.Participants.AsNoTracking().SingleAsync(p => p.Id == id);
+            Assert.Equal(sub, participant.Sub);
+            Assert.Null(participant.ListingLimitOverride);
+            Assert.Equal(0u, participant.Version);
+
+            // Such a participant can create: the create's claim matches the row and changes nothing.
+            var repository = new ParticipantRepository(db);
+            await using (var tx = await db.Database.BeginTransactionAsync())
+            {
+                Assert.Equal(1, await repository.ClaimForNewListingAsync(sub));
+                Assert.Null(await repository.GetListingLimitOverrideAsync(sub));
+                await tx.RollbackAsync();
+            }
+
+            Assert.Equal(0u, (await db.Participants.AsNoTracking().SingleAsync(p => p.Id == id)).Version);
+        }
+
+        await using (var db = new DealowareDbContext(options))
+        {
+            var row = Assert.Single(await db.EngineSettings.AsNoTracking().ToListAsync());
+            Assert.Equal(EngineSetting.ListingLimitId, row.Id);
+            Assert.Equal(EngineSetting.ListingLimitKey, row.Key);
+            Assert.Equal("100", row.Value);
+            Assert.Equal(0u, row.Version);
+            Assert.Null(row.UpdatedAt);
+            Assert.Equal("100", await new EngineSettingRepository(db).GetValueAsync(EngineSetting.ListingLimitKey));
+
+            // Found by its id as the code writes it, on both databases.
+            Assert.True(await db.EngineSettings.AnyAsync(s => s.Id == EngineSetting.ListingLimitId));
+
+            // The key is unique.
+            await Assert.ThrowsAnyAsync<DbException>(() => db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"EngineSettings\" (\"Id\", \"Key\", \"Value\", \"Version\") VALUES ({0}, {1}, '5', 0)",
+                Guid.NewGuid(), EngineSetting.ListingLimitKey));
+        }
+    }
+
+    /// <summary>A participant with the previous release's columns named.</summary>
+    private static Task InsertParticipantAsThePreviousReleaseAsync(DealowareDbContext db, Guid id, string sub)
+        => db.Database.ExecuteSqlRawAsync(
+            "INSERT INTO \"Participants\" (\"Id\", \"Sub\", \"DisplayName\", \"LoginEmail\", \"ContactEmail\", \"CreatedAt\", "
+            + "\"UpdatedAt\", \"IsActive\", \"DeletedAt\", \"Version\") "
+            // The time as a literal, so that each database reads it as its own column type.
+            + "VALUES ({0}, {1}, 'Old owner', NULL, NULL, '2026-11-20T08:00:00.0000000Z', NULL, TRUE, NULL, 0)",
+            id, sub);
+
+    /// <summary>The app's migration just before <paramref name="id"/>.</summary>
+    private static string MigrationBefore(string id)
+        => ReleaseMigrationRules.MigrationsOfTheApp().Keys
+            .Where(k => string.CompareOrdinal(k, id) < 0)
+            .Order(StringComparer.Ordinal)
+            .Last();
 
     // ---- the shared run -----------------------------------------------------------------
 

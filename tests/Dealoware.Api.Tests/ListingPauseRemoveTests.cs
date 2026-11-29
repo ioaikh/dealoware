@@ -502,11 +502,12 @@ public class ListingPauseRemoveTests
         Assert.Equal(10, (await OffersOfListingAsync(_factory, id)).Count);
     }
 
-    // Plan §4, spec §6.3: the end of the negotiations changes only those still Open and not
-    // deleted. The admin console soft-deletes a negotiation (or a participant, with their
-    // negotiations) and its offers with their status as it was, so a deleted row can still say
-    // Open. Neither of the removal's two statements may touch it: not the Closed one, and not the
-    // Expired one for a deleted negotiation past its end time. Their offers stay as they were too.
+    // Plan §4: the end of the negotiations changes only those still Open and not deleted (spec
+    // §6.3 says "still Open"; the plan's repository row adds "not deleted"). The admin console
+    // soft-deletes a negotiation (or a participant, with their negotiations) and its offers with
+    // their status as it was, so a deleted row can still say Open. Neither of the removal's two
+    // statements may touch it: not the Closed one, and not the Expired one for a deleted
+    // negotiation past its end time. Their offers stay as they were too.
     [Fact]
     public async Task T10_20_ARemoval_LeavesSoftDeletedNegotiationsAndTheirOffers_StillOpenInTheirRows_AsTheyWere()
     {

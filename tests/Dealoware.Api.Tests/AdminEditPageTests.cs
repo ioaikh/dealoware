@@ -176,7 +176,7 @@ public class AdminEditPageTests
         var (response, html) = await PageAsync($"/admin/participants/{g.Alpha.Id:D}", session);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(["edit-button", "delete-button"], Actions(html));
-        Assert.Equal(["displayName", "isActive"], Keys(html));
+        Assert.Equal(["displayName", "listingLimitOverride", "isActive"], Keys(html));
         Assert.Contains($"<input type=\"text\" id=\"edit-displayName\" data-key=\"displayName\" maxlength=\"256\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-displayName-error\" value=\"{prefix}-Alpha\">", html, StringComparison.Ordinal);
         Assert.Contains("<input type=\"radio\" id=\"edit-isActive-active\" name=\"isActive\" value=\"true\" checked", html, StringComparison.Ordinal);
         Assert.Contains("<input type=\"radio\" id=\"edit-isActive-suspended\" name=\"isActive\" value=\"false\" aria-describedby", html, StringComparison.Ordinal);
@@ -185,7 +185,8 @@ public class AdminEditPageTests
 
         // Everything the script shows starts hidden: without JavaScript the page only reads.
         Assert.Contains("<div id=\"record-actions\" class=\"record-actions\" hidden>", html, StringComparison.Ordinal);
-        Assert.Equal(2, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
+        // Display name, the listing limit (T10, AdminEngineSettingsTests holds its control) and Status.
+        Assert.Equal(3, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
         Assert.DoesNotMatch("<div class=\"edit\">", html);
         Assert.Contains("<div id=\"edit-buttons\" class=\"edit-buttons\" hidden><button type=\"submit\" id=\"edit-save\" disabled>Save</button><button type=\"button\" id=\"edit-cancel\" class=\"secondary\">Cancel</button></div></form>", html, StringComparison.Ordinal);
         // The form has no method or action: nothing can send it but the script. A browser keeps no typed value of it.

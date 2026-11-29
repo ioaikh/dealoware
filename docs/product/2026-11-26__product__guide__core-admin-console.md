@@ -16,6 +16,7 @@ The console lets the Core owner look after the data the negotiation engine holds
 - **Participants**, **Artifacts**, **Negotiations** and **Offers**: list them, search and filter them, open one record, change the few fields the owner may change, and delete.
 - **Stats**: five totals.
 - **Audit log**: a read-only record of every sign-in event and every change made in the console.
+- **Engine settings**: the listing limit setting, for every participant without a limit of their own (section 8, "The listing limit").
 - **Security settings**: the owner's own password, authenticator app and recovery codes.
 
 There is one owner and no other admin. The owner is the one email address set in the server's configuration. Nobody else can sign in, and there is no list of admin users to add to.
@@ -125,7 +126,7 @@ Press "Edit" on a detail page. Only these can change:
 
 | Record | What can change |
 |--------|-----------------|
-| Participant | "Display name"; Active or Suspended |
+| Participant | "Display name"; Active or Suspended; "Listing limit" |
 | Artifact | Each subject entity's "Name" and "Description"; the owner participant |
 | Negotiation | "Ends at", typed in "Eastern Time (ET).", while it is open and its end time has not passed |
 | Offer | Nothing. An offer can only be cancelled. |
@@ -143,6 +144,18 @@ Press "Edit" on a detail page. Only these can change:
 **When something changed meanwhile.** A party may act while the owner is editing. The party's action always wins. The console then says "This record changed after you opened it. Reload it and try again." and offers "Reload". Nothing of the owner's change is saved. A value that is not allowed gets its own sentence under the field, for example "Enter a valid end time.", and the summary "Your changes were not saved." Any other refused change says "You can't do that. Nothing was changed."
 
 Every edit, close, expiry and cancel is written to the audit log with the values before and after.
+
+### The listing limit
+
+"Engine settings" is in the menu. It holds the listing limit setting, "Listing limit": the most listings a participant can hold, unless they have a limit of their own. It is 100 until it is changed. Press "Edit", type a whole number and press "Save". A value outside the rule gets "The listing limit must be a whole number from 1 to 10,000." If no setting is stored, the page says "No listing limit setting is stored, so the default of 100 is in use." and offers no change.
+
+One participant can have a limit of their own. On the participant's page, "Listing limit" shows "Uses the listing limit setting" until one is set. In edit mode the field says "Leave empty to use the listing limit setting. Otherwise a whole number from 1 to 10,000." A value outside the rule gets "Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000."
+
+- Listings that are not completed or removed count: active, paused, held and reserved ones.
+- The limit is checked only when a participant creates a listing. At the limit, the engine answers "You have reached your limit of {n} listings. Listings that are not completed or removed count toward it. Remove one to add another."
+- Lowering a limit removes no listing. A participant above it keeps every listing and cannot create one until below the limit. Handing a listing to another participant in the console is not a create, so it is allowed even when that participant is at the limit.
+- A limit of 0 is not allowed. To stop one participant, suspend them.
+- Each change is written to the audit log with the value and the version before and after: the setting under the entity type "EngineSetting", as it was stored, whose entries link to the Engine settings page; and a participant's own limit under "Participant".
 
 ## 9. Deleting, with confirmation
 

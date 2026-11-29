@@ -40,7 +40,7 @@ const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
 const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 
-const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Audit log', 'Security settings'];
+const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Audit log', 'Engine settings', 'Security settings'];
 const COLUMNS = ['Time (ET)', 'Actor', 'Action', 'Entity type', 'Entity ID', 'Outcome'];
 /** The seeded entries of early March 2025, and the day that holds the 130 for paging. */
 const MARCH = 'from=2025-03-01&to=2025-03-31';
@@ -226,7 +226,7 @@ test.afterEach(() => {
 test('the audit log, from the nav: the locked columns, newest first with this sign-in on top, its filters, no search box; axe; a screenshot', async ({ page }) => {
   await signIn(page);
   const nav = page.getByRole('navigation', { name: 'Admin' });
-  // X03: the nav lists Audit log, between Offers and Security settings.
+  // X03: the nav lists Audit log, between Offers and the settings.
   await expect(nav.getByRole('link')).toHaveText(NAV);
   await nav.getByRole('link', { name: 'Audit log', exact: true }).click();
   await expect(page).toHaveURL(ORIGIN + AUDIT);
@@ -271,7 +271,7 @@ test('the audit log, from the nav: the locked columns, newest first with this si
   await expect(page.locator('fieldset.statuses input:checked')).toHaveCount(0);
   await expect(page.locator('fieldset.statuses legend')).toHaveText('Action');
   expect(await page.getByLabel('Entity type', { exact: true }).locator('option').allTextContents())
-    .toEqual(['All types', 'Participant', 'Artifact', 'Negotiation', 'Offer']);
+    .toEqual(['All types', 'Participant', 'Artifact', 'Negotiation', 'Offer', 'EngineSetting']);
   await expect(page.getByLabel('From', { exact: true })).toHaveAttribute('type', 'date');
   await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('type', 'date');
   await expect(page.locator('#chips')).toHaveCount(0);

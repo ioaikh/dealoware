@@ -27,6 +27,15 @@ public static class AdminReturnPath
         "/admin/audit"
     };
 
+    /// <summary>
+    /// Pages that are not lists, returned to by their exact path and with no query: S-E1
+    /// Engine settings (T10).
+    /// </summary>
+    private static readonly HashSet<string> PagePaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        AdminSignedInPage.EngineSettings
+    };
+
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "participants",
@@ -110,7 +119,7 @@ public static class AdminReturnPath
     {
         if (string.Equals(path, Stats, StringComparison.OrdinalIgnoreCase))
             return true;
-        if (ListPaths.Contains(path))
+        if (ListPaths.Contains(path) || PagePaths.Contains(path))
             return true;
 
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);

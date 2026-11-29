@@ -985,6 +985,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("ListingLimitOverride")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("LoginEmail")
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
@@ -1033,6 +1036,48 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("ExpiresAt");
 
                     b.ToTable("RevokedTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Settings.EngineSetting", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Key")
+                        .IsUnique();
+
+                    b.ToTable("EngineSettings", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100100"),
+                            Key = "listing-limit",
+                            Value = "100",
+                            Version = 0u
+                        });
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Strategies.Strategy", b =>

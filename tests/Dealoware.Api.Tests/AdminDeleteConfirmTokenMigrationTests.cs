@@ -53,13 +53,21 @@ public class AdminDeleteConfirmTokenMigrationTests
             db.AdminSessions.Add(session);
             db.AdminSessionStepUps.Add(AdminSessionStepUp.Create(session.Id, now));
             db.AdminSessionRecoveryNotices.Add(AdminSessionRecoveryNotice.Create(session.Id, now));
-            db.Participants.AddRange(partyA, partyB);
             db.Negotiations.Add(negotiation);
             await db.SaveChangesAsync();
 
-            // The listing and the offer with the previous release's columns only: the current
-            // model also names the columns that later migrations add (T10a on the listing, T10b
-            // on both), which this schema has not got.
+            // The participants, the listing and the offer with the previous release's columns
+            // only: the current model also names the columns that later migrations add (T10a on
+            // the listing, T10b on the listing and the offer, T10d on the participants), which
+            // this schema has not got.
+            foreach (var party in new[] { partyA, partyB })
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    "INSERT INTO \"Participants\" (\"Id\", \"Sub\", \"DisplayName\", \"CreatedAt\", \"IsActive\", \"Version\") VALUES ({0}, {1}, {2}, {3}, 1, 0)",
+                    party.Id, party.Sub, party.DisplayName!,
+                    party.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture));
+            }
+
             var entity = artifact.Entities.Single();
             await db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\") VALUES ({0}, {1}, {2}, {3}, '[]')",

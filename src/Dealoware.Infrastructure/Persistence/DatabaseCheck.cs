@@ -50,6 +50,7 @@ public static class DatabaseCheck
             ["ApiKeyCredentials"] = "CreatedAt",
             ["Artifacts"] = "CreatedAt",
             ["ArtifactValues"] = null,
+            ["EngineSettings"] = null,
             ["EntityProperties"] = null,
             ["Negotiations"] = "CreatedAt",
             ["Offers"] = "CreatedAt",
@@ -89,6 +90,7 @@ public static class DatabaseCheck
         {
             ["ApiKeyCredentials"] = ["RevokedAt"],
             ["Artifacts"] = ["UpdatedAt", "DeletedAt"],
+            ["EngineSettings"] = ["UpdatedAt"],
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
             ["ParticipantBudgets"] = ["UpdatedAt"],
