@@ -14,6 +14,7 @@ public sealed class ProofFiles
     public const string Counts = "counts.json";
     public const string Cursors = "cursors.json";
     public const string Run = "run.json";
+    public const string Calls = "calls.json";
     public const string Plans = "plans.json";
     public const string Writes = "writes.json";
     public const string Machine = "machine.json";
@@ -33,7 +34,22 @@ public sealed class ProofFiles
     public ProofFiles(string directory)
     {
         Directory = Path.GetFullPath(directory);
+        if (InsideGitWorkTree(Directory) is { } root)
+            throw new ProofException($"The output folder is inside the git work tree at {root}: choose one outside any repository, so no key or output is committed.");
         System.IO.Directory.CreateDirectory(Directory);
+    }
+
+    /// <summary>The root of the git work tree that holds <paramref name="directory"/>, or null.</summary>
+    public static string? InsideGitWorkTree(string directory)
+    {
+        for (var dir = new DirectoryInfo(directory); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (System.IO.Directory.Exists(git) || File.Exists(git))
+                return dir.FullName;
+        }
+
+        return null;
     }
 
     public string PathOf(string name) => Path.Combine(Directory, name);

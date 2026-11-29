@@ -11,6 +11,7 @@ public sealed record MachineResult
     public required long MemoryBytes { get; init; }
     public required string OperatingSystem { get; init; }
     public required string Disk { get; init; }
+    public required string DiskRead { get; init; }
     public required string CacheEmptied { get; init; }
     public required string ToolCommit { get; init; }
     public required string EngineCommit { get; init; }
@@ -67,6 +68,7 @@ public static class MachineInfo
             MemoryBytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes,
             OperatingSystem = RuntimeInformation.OSDescription,
             Disk = Option("disk"),
+            DiskRead = Option("disk-read"),
             CacheEmptied = Option("cache"),
             ToolCommit = Option("tool-commit"),
             EngineCommit = Option("engine-commit"),

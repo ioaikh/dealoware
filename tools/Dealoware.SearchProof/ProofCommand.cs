@@ -41,10 +41,10 @@ public static class ProofCommand
             return 2;
         }
 
-        var files = new ProofFiles(options.GetValueOrDefault("out", "proof-out"));
         var watch = Stopwatch.StartNew();
         try
         {
+            var files = new ProofFiles(options.GetValueOrDefault("out", "proof-out"));
             await RunModeAsync(args[0], options, files, output, cancellationToken);
             await output.WriteLineAsync($"{args[0]}: done in {watch.Elapsed:hh\\:mm\\:ss}.");
             return 0;
@@ -82,8 +82,9 @@ public static class ProofCommand
             case "cursors":
             {
                 var counts = await files.ReadAsync<CountResult>(ProofFiles.Counts);
+                var made = await files.ReadAsync<MakeResult>(ProofFiles.Make);
                 using var runner = new SearchRunner(Engine(options), await KeyAsync(files));
-                var cursors = await runner.ReadCursorsAsync(new ProofSearches(words, counts.MostMatchedStart), output, cancellationToken);
+                var cursors = await runner.ReadCursorsAsync(new ProofSearches(words, counts.MostMatchedStart, made.FewUnderFilter), output, cancellationToken);
                 await files.WriteAsync(ProofFiles.Cursors, cursors);
                 break;
             }
@@ -96,8 +97,9 @@ public static class ProofCommand
             {
                 var counts = await files.ReadAsync<CountResult>(ProofFiles.Counts);
                 var cursors = await files.ReadAsync<CursorsResult>(ProofFiles.Cursors);
-                await PlanCapture.CaptureAsync(ProofDatabase.FromEnvironment(), await files.ReadAsync<MakeResult>(ProofFiles.Make),
-                    new ProofSearches(words, counts.MostMatchedStart, cursors.Cursors), files, output, cancellationToken);
+                var made = await files.ReadAsync<MakeResult>(ProofFiles.Make);
+                await PlanCapture.CaptureAsync(ProofDatabase.FromEnvironment(), made,
+                    new ProofSearches(words, counts.MostMatchedStart, made.FewUnderFilter, cursors.Cursors), files, output, cancellationToken);
                 break;
             }
 
@@ -112,6 +114,8 @@ public static class ProofCommand
 
             case "report":
             {
+                // Required, so that the record is searched for every part of the connection too.
+                var database = ProofDatabase.FromEnvironment();
                 var inputs = new ProofInputs(
                     await files.ReadAsync<MakeResult>(ProofFiles.Make),
                     await files.ReadAsync<CountResult>(ProofFiles.Counts),
@@ -120,7 +124,7 @@ public static class ProofCommand
                     await files.ReadIfExistsAsync<PlansResult>(ProofFiles.Plans),
                     await files.ReadIfExistsAsync<WritesResult>(ProofFiles.Writes),
                     await files.ReadIfExistsAsync<MachineResult>(ProofFiles.Machine));
-                await ProofRecord.WriteAsync(inputs, files, Environment.GetEnvironmentVariable(ProofDatabase.ConnectionSetting));
+                await ProofRecord.WriteAsync(inputs, files, database.ConnectionString);
                 await output.WriteLineAsync($"Wrote {ProofFiles.Record}.");
                 break;
             }
@@ -134,21 +138,34 @@ public static class ProofCommand
         var counts = await files.ReadAsync<CountResult>(ProofFiles.Counts);
         var cursors = await files.ReadAsync<CursorsResult>(ProofFiles.Cursors);
         var rounds = int.Parse(options.GetValueOrDefault("rounds", ProofSearches.Rounds.ToString(CultureInfo.InvariantCulture)), CultureInfo.InvariantCulture);
-        var searches = new ProofSearches(words, counts.MostMatchedStart, cursors.Cursors);
+        var searches = new ProofSearches(words, counts.MostMatchedStart, made.FewUnderFilter, cursors.Cursors);
         var database = ProofDatabase.FromEnvironment();
 
-        var started = DateTimeOffset.UtcNow;
-        var watch = Stopwatch.StartNew();
+        DateTimeOffset started;
+        double minutes;
+        PrimingCall priming;
         List<CallResult> calls;
         using (var runner = new SearchRunner(Engine(options), await KeyAsync(files)))
+        {
+            priming = await runner.PrimeAsync(cancellationToken);
+            started = DateTimeOffset.UtcNow;
+            var watch = Stopwatch.StartNew();
             calls = await runner.RunAsync(searches, rounds, output, cancellationToken);
-        var minutes = watch.Elapsed.TotalMinutes;
+            minutes = watch.Elapsed.TotalMinutes;
+        }
+
+        // The raw calls, kept before anything else is done with them.
+        await files.WriteAsync(ProofFiles.Calls, calls);
 
         await output.WriteLineAsync("Checking every answer.");
         var checker = new AnswerChecker(database, made.CallerSub);
         var wrong = await checker.CheckAsync(calls, c => searches.CallFor(c.Search, c.Round), output, cancellationToken);
 
-        var result = Summarize(searches, calls, rounds, started, minutes, wrong);
+        var result = Summarize(searches, calls, rounds, started, minutes, wrong) with
+        {
+            Priming = priming,
+            BeforeRun = options.GetValueOrDefault("before-run")
+        };
         await files.WriteAsync(ProofFiles.Run, result);
         var judged = result.Searches.Where(s => s.Judged).ToList();
         await output.WriteLineAsync($"Judged searches passed: {judged.Count(s => s.Pass == true)} of {judged.Count}; wrong answers: {wrong}.");

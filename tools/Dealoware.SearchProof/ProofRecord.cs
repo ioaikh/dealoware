@@ -87,8 +87,8 @@ public static class ProofRecord
         Line($"| N16: `the` alone, as a start of a word / its Active matches | {N(counts.TheAloneMatches)} |");
         Line($"| Old-only words held by a listing of the last year (must be 0) | {N(counts.OldOnlyWordsOnNewListings)} |");
         Line($"| 10% words under N18's state and category, shown (must be 0) | {N(counts.Share10UnderVoid)} |");
-        foreach (var cs in counts.CategoryState)
-            Line($"| N19: `{cs.Word}` ({cs.Category}, {cs.State}): shown under its filter (under 51) / held elsewhere (0) | {N(cs.ShownUnderFilter)} / {N(cs.Elsewhere)} |");
+        foreach (var f in counts.FewUnderFilter)
+            Line($"| N19: `{f.Word}`, share of all listings / held older and newer than a year / shown under category {f.Category}, state {f.State}, city {f.City} (placed; 1 to 50) | {Pct(f.ShareOfAll)} / {N(f.OlderThanAYear)} and {N(f.Newer)} / {N(f.ShownUnderFilter)} ({f.Placed}) |");
         Line();
         Line("Every class word, with the Active listings it matches typed as the last word (a start of a word):");
         Line();
@@ -113,6 +113,7 @@ public static class ProofRecord
             Line($"| Memory | {N(machine.MemoryBytes / (1024 * 1024))} MB |");
             Line($"| Operating system | {machine.OperatingSystem} |");
             Line($"| Disk | {machine.Disk} |");
+            Line($"| Disk read after the cache was emptied (a direct read of the listing table's first file) | {machine.DiskRead} |");
             foreach (var (name, value) in machine.Container)
                 Line($"| Container: {name} | {value} |");
             Line($"| Shared memory in the container | {machine.SharedMemory} |");
@@ -141,6 +142,10 @@ public static class ProofRecord
                  + $"Run time {run.RunMinutes.ToString("0.0", CultureInfo.InvariantCulture)} minutes. Wrong answers: {N(run.WrongAnswers)}.");
             Line();
             Line($"The order of every round: {string.Join(", ", run.Order)}.");
+            if (run.Priming is { } priming)
+                Line($"Before round 1, one signed-in call refused before the database (`GET {SearchRunner.PrimePath}` with no `q`) took the engine process's first-request work: {priming.Status} in {Ms(priming.Milliseconds)} ms; it is in no search's times.");
+            if (run.BeforeRun is { Length: > 0 } before)
+                Line($"The engine's own start-up work (its search warm-up and refill pass): {before}");
             Line();
             Line("| # | Search | Parameters (first call) | Cold first call ms | Median ms | 95th percentile ms | Slowest ms | Failed calls | Refused at the time limit | Pass |");
             Line("|---|--------|-------------------------|-------------------:|----------:|-------------------:|-----------:|-------------:|--------------------------:|------|");
@@ -236,6 +241,14 @@ public static class ProofRecord
         }
 
         Line();
+        Line("## Notes on what was measured");
+        Line();
+        Line("- The indexes were built once by `CREATE INDEX` on the filled table, so they are packed, and the word index's list of pending entries is empty. A live table's indexes carry the slack and the pending entries of years of writes; the times here do not include them.");
+        Line("- The engine runs its own search warm-up and refill pass when it starts (spec §9.4, §10.2); they are part of the engine, not of the proof. The tool makes no warm-up call of its own beyond the one call refused before the database (section 3).");
+        Line("- The plans of section 4 were read after the timed run, so on a warm cache: their times and reads show the plan's shape, not a cold call.");
+        Line("- A call refused at the time limit (422) is timed at about the limit: its time is a lower bound of what the search would have taken.");
+        Line("- The refill's time is the whole pass for one stale listing: its round reads and its end counts as well as the listing's write.");
+        Line();
         Line("## 8. What this proof is");
         Line();
         Line(LocalProofStatement);
@@ -256,6 +269,9 @@ public static class ProofRecord
     public static IEnumerable<string?> PrivateValues(MakeResult make, string? rawKey, string? connectionString)
     {
         yield return rawKey;
+        // Each part of the key between underscores, of 8 characters or more, alone.
+        foreach (var part in (rawKey ?? "").Split('_').Where(p => p.Length >= 8))
+            yield return part;
         yield return make.CallerSub;
         yield return make.CallerSub.Replace("participant:", "", StringComparison.Ordinal);
         yield return Environment.MachineName;

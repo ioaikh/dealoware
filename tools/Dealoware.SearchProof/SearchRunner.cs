@@ -39,7 +39,16 @@ public sealed record RunResult
     public required TimeLimitCheck TimeLimit { get; init; }
     public required int WrongAnswers { get; init; }
     public required List<CallResult> Calls { get; init; }
+
+    /// <summary>The one call made before round 1, not timed into any search (see <see cref="SearchRunner.PrimePath"/>).</summary>
+    public PrimingCall? Priming { get; init; }
+
+    /// <summary>What the script says of the engine before round 1: how long it waited for the engine's own start-up work.</summary>
+    public string? BeforeRun { get; init; }
 }
+
+/// <summary>The call before round 1: its answer's status and its time.</summary>
+public sealed record PrimingCall(int Status, double Milliseconds);
 
 /// <summary>
 /// The timed searches over HTTP (spec §13.5, §13.6): every call is a real call to the engine,
@@ -138,6 +147,22 @@ public sealed class SearchRunner : IDisposable
     /// <c>run</c>: <paramref name="rounds"/> rounds; in each, every search once, in the fixed mixed
     /// order. No warm-up: the first call of each search is a cold one.
     /// </summary>
+    /// <summary>
+    /// The call made once before round 1: signed in, and refused before the database is asked,
+    /// because <c>q</c> is left out (400). It takes on the engine process's own first-request work
+    /// (the route, the sign-in path, the serializer), which would otherwise fall on the first timed
+    /// call and could set the time limit; it reads no listing, so it warms no page of the data.
+    /// </summary>
+    public const string PrimePath = "/search/artifacts";
+
+    public async Task<PrimingCall> PrimeAsync(CancellationToken cancellationToken)
+    {
+        var (status, ms, _, _) = await CallAsync(PrimePath, cancellationToken);
+        if (status != 400)
+            throw new ProofException($"The call before round 1 answered {status}, not 400.");
+        return new PrimingCall(status, Math.Round(ms, 3));
+    }
+
     public async Task<List<CallResult>> RunAsync(ProofSearches searches, int rounds, TextWriter log, CancellationToken cancellationToken)
     {
         var order = ProofSearches.RoundOrder();
