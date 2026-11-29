@@ -10,12 +10,21 @@ namespace Dealoware.Api.Endpoints;
 /// conflict (<c>{ "error": "..." }</c>).
 /// <para>
 /// The four admin entities carry a <c>Version</c> that every save checks.
-/// The engine's own actions never move it, so until the admin console could
-/// write, the check never failed. An admin write moves it; an engine request
-/// that had read the row before that write then fails the check as it saves
+/// The parties' own actions on negotiations and offers (accept, decline,
+/// counter, close) and a profile update never move it. An admin write moves
+/// it; since T10, so do the owner's writes to a listing and the cancels of a
+/// material edit, which move the version of each offer they cancel (T10 spec
+/// §11.2, R1 and R4). An engine request that had read the row before such a
+/// write then fails the check as it saves
 /// (<see cref="DbUpdateConcurrencyException"/>), and without this it would be
 /// answered 500. Nothing of the losing request is stored: the save that
-/// failed is rolled back as a whole. No engine action's own logic is changed.
+/// failed is rolled back as a whole.
+/// </para>
+/// <para>
+/// Placing an offer and countering throw the same exception when their claim
+/// on the listing row matches nothing (T10 spec §11.3; <see cref="ListingClaims"/>),
+/// inside the engine's transaction, which then rolls back; they are answered
+/// the same way, and a retry records the listing's new content version.
 /// </para>
 /// <para>
 /// A save that PostgreSQL stopped because its transaction collided with

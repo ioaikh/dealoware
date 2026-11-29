@@ -3,8 +3,10 @@ using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -16,7 +18,8 @@ namespace Dealoware.Api.Endpoints;
 /// - POST /artifacts - Create artifact (requires valid credential)
 /// - GET /artifacts/{id} - Get artifact (requires valid credential + owner-scope)
 /// - GET /artifacts - List own artifacts (requires valid credential)
-/// 
+/// - PUT /artifacts/{id} - The owner's edit (requires valid credential + owner-scope; T10 spec §5)
+///
 /// All endpoints use the Authorization header only (no query string or body tokens).
 /// The authenticated principal's sub claim maps to Artifact.OwnerParticipantId.
 /// 
@@ -25,11 +28,21 @@ namespace Dealoware.Api.Endpoints;
 /// - ApiKey {api_key}    - API key authentication
 /// - Bearer {api_key}    - API key as bearer (also supported)
 /// 
-/// T10 (spec §5.2): the create and the read answer the listing's version in
-/// an <c>ETag</c> header, <c>"&lt;version&gt;"</c>, for a later edit's <c>If-Match</c>.
+/// T10 (spec §5.2): the create, the read and the edit answer the listing's
+/// version in an <c>ETag</c> header, <c>"&lt;version&gt;"</c>, for a later
+/// edit's <c>If-Match</c>.
 /// </summary>
 public static class ArtifactEndpoints
 {
+    /// <summary>T10 (spec §9.4): an edit sent without <c>If-Match</c>, 428.</summary>
+    public const string IfMatchRequired = "Send If-Match with the listing's version from your last read.";
+
+    /// <summary>T10 (spec §9.4): an edit whose <c>If-Match</c> is not one version, 400.</summary>
+    public const string IfMatchMalformed = "If-Match must be one version, as the ETag gave it.";
+
+    /// <summary>T10 (spec §9.4): the edit of a Reserved or Completed listing, 409. Only ever said to the owner.</summary>
+    public static string NotEditable(ListingStatus status) => $"This listing is {status} and cannot be edited.";
+
     /// <summary>The listing's version as a strong entity tag, for example <c>"3"</c>.</summary>
     internal static string ETagOf(Artifact artifact)
         => "\"" + artifact.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"";
@@ -43,6 +56,15 @@ public static class ArtifactEndpoints
             .Produces<ArtifactResponse>(StatusCodes.Status201Created)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPut("/{id:guid}", EditArtifact)
+            .WithName("EditArtifact")
+            .Produces<ArtifactResponse>(StatusCodes.Status200OK)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status428PreconditionRequired);
 
         group.MapGet("/{id:guid}", GetArtifact)
             .WithName("GetArtifact")
@@ -91,6 +113,122 @@ public static class ArtifactEndpoints
         context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Created($"/artifacts/{artifact.Id}", response);
     }
+
+    /// <summary>
+    /// T10 (spec §5): the owner's edit, a full replace of the listing's
+    /// content with the create body. The checks, in this order: sign-in;
+    /// <c>If-Match</c> present (428) and well formed (400); the body valid
+    /// (400, the create's validator); the listing the caller's and not removed
+    /// (404, before any 409, so that no reason tells anyone else the listing's
+    /// state); the version the <c>If-Match</c> names (409); a status that
+    /// allows an edit (409). The same content writes nothing: 200, the version
+    /// as it was.
+    /// <para>
+    /// Otherwise one transaction (spec §11): its first statement claims the
+    /// listing at that version, owner and status; a material change then
+    /// cancels the open offers, with conditional updates that move each one's
+    /// version (R3, R4); the old content rows are replaced; the save moves the
+    /// listing's version, and on a material change its content version. A
+    /// claim that matches nothing rolls back with nothing written, and the
+    /// listing is read again: 404 when it is gone, otherwise 409.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> EditArtifact(
+        HttpContext context,
+        Guid id,
+        CreateArtifactRequest request,
+        IArtifactRepository artifactRepository,
+        IOfferRepository offerRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            return Results.Unauthorized();
+        }
+
+        switch (ListingIfMatch.Read(context.Request, out var expected))
+        {
+            case ListingIfMatch.Presented.Missing:
+                return Results.Json(new { error = IfMatchRequired }, statusCode: StatusCodes.Status428PreconditionRequired);
+            case ListingIfMatch.Presented.Malformed:
+                return Results.BadRequest(new { error = IfMatchMalformed });
+        }
+
+        var validation = ArtifactValidator.Validate(request);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    { "errors", validation.Errors.ToArray() }
+                });
+        }
+
+        var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
+        if (artifact is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (artifact.Version != expected)
+        {
+            return Stale();
+        }
+
+        if (!artifact.CanBeEdited)
+        {
+            return Results.Conflict(new { error = NotEditable(artifact.Status) });
+        }
+
+        // The same path from request to content as the create (spec §5.11).
+        var content = ArtifactMapper.ToContent(request);
+        var change = artifact.CompareContent(content);
+        if (change != ListingChange.None)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var stored = await unitOfWork.ExecuteAsync(
+                async ct =>
+                {
+                    if (await artifactRepository.ClaimForOwnerEditAsync(id, sub, expected, ct) != 1)
+                        return false;
+
+                    // R6: the listing first, then the offers. The cancel runs after the claim,
+                    // so it sees every offer whose write held the listing before.
+                    if (change == ListingChange.Material)
+                        await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
+
+                    await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
+                    return true;
+                },
+                cancellationToken);
+
+            if (!stored)
+            {
+                // Rolled back, nothing written. Read again: gone (or no longer the caller's)
+                // is 404; a status that no longer allows an edit is named; anything else
+                // moved the version.
+                var again = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
+                if (again is null)
+                    return Results.NotFound();
+                return again.Version == expected && !again.CanBeEdited
+                    ? Results.Conflict(new { error = NotEditable(again.Status) })
+                    : Stale();
+            }
+        }
+
+        context.Response.Headers.ETag = ETagOf(artifact);
+        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+    }
+
+    /// <summary>An edit prepared against another version: the engine's own 409 for a lost race.</summary>
+    private static IResult Stale() => Results.Conflict(new { error = EngineWriteConflictMiddleware.Message });
 
     private static async Task<IResult> GetArtifact(
         HttpContext context,
