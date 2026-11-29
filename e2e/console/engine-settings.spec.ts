@@ -219,12 +219,12 @@ test('S-E1 at 320 px: nothing scrolls sideways in view or edit mode; axe', async
   await shot(page, 'engine_settings_320');
 });
 
-test('S-B6: a participant\'s own listing limit; set to 5, refused at 0, cleared back to the engine setting', async ({ page }) => {
+test('S-B6: a participant\'s own listing limit; set to 5, refused at 0, cleared back to the listing limit setting', async ({ page }) => {
   await signIn(page);
   const alex = seeded.participants['Alex Rivera'];
   await open(page, `/admin/participants/${alex.id}`);
   const row = page.locator('.detail', { has: page.locator('dt', { hasText: 'Listing limit' }) });
-  await expect(row.locator('.view')).toHaveText('Engine setting');
+  await expect(row.locator('.view')).toHaveText('Uses the listing limit setting');
 
   const patches = patchesOf(page);
   await editButton(page).click();
@@ -241,12 +241,12 @@ test('S-B6: a participant\'s own listing limit; set to 5, refused at 0, cleared 
   await expect(row.locator('.view')).toHaveText('5');
   expect(patches[1].postDataJSON()).toEqual({ listingLimitOverride: 5 });
 
-  // An empty box clears it: the engine setting applies again.
+  // An empty box clears it: the listing limit setting applies again.
   await editButton(page).click();
   await expect(limitBox(page)).toHaveValue('5');
   await limitBox(page).fill('');
   await saveButton(page).click();
   await expect(live(page)).toHaveText('Changes saved.');
-  await expect(row.locator('.view')).toHaveText('Engine setting');
+  await expect(row.locator('.view')).toHaveText('Uses the listing limit setting');
   expect(patches[2].postDataJSON()).toEqual({ listingLimitOverride: null });
 });

@@ -382,9 +382,13 @@ public partial class AdminRouteDenialTests
         var session = await NewSessionAsync();
         var tables = await EntityTablesAsync();
         var probe = "probe" + Guid.NewGuid().ToString("N");
+        // A write that takes an edit token gets the record's real one, so that the refusal can
+        // only come from the body (the listing-limit setting is such a write, with no id).
         var etag = TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers"
             ? await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session)
-            : "\"0\"";
+            : row.Pattern == AdminEngineSettingsEndpoints.ListingLimitPath
+                ? await ETagAsync(AdminEngineSettingsEndpoints.ListingLimitPath, session)
+                : "\"0\"";
 
         // Editable fields with values that break their rules, and every field the owner may not write.
         var body = JsonSerializer.Serialize(new Dictionary<string, object?>

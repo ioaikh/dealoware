@@ -39,6 +39,11 @@ namespace Dealoware.Api.Admin;
 /// request that cannot be read, a value of the wrong JSON type), always the
 /// same body, with no word about the record's state; the same 400 with a
 /// <c>fields</c> map when a value breaks a rule (<see cref="AdminEditCopy"/>).
+/// One exception to "a value of the wrong JSON type": a listing limit, the
+/// participant's <c>listingLimitOverride</c> here and the setting's
+/// <c>value</c> (<see cref="AdminEngineSettingsEndpoints"/>), gets its rule's
+/// sentence for any value that is not one, text and true included (T10 spec
+/// §8.3, §8.4; tests T10-25, T10-26).
 /// </para>
 /// <para>
 /// Expired is final even before the status says so: a negotiation whose end

@@ -259,6 +259,20 @@ public class ListingMigrationTests
         {
             Assert.Contains("CREATE UNIQUE INDEX", (string)(await index.ExecuteScalarAsync())!, StringComparison.Ordinal);
         }
+
+        // Down takes away the table and the column on PostgreSQL too, and nothing else.
+        await using (var db = new DealowareDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(MigrationBefore(EngineSettingsAndListingLimit.MigrationId));
+        }
+
+        Assert.Equal(0L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = 'EngineSettings'"));
+        Assert.Equal(0L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'Participants' AND column_name = 'ListingLimitOverride'"));
+        Assert.Equal(1L, await ScalarAsync(connection,
+            "SELECT count(*) FROM information_schema.columns WHERE table_name = 'Participants' AND column_name = 'Version'"));
+        Assert.Equal(2L, await ScalarAsync(connection, "SELECT count(*) FROM \"Participants\""));
     }
 
     // T10-39: the release check passes for this migration, and it only adds.
@@ -266,7 +280,10 @@ public class ListingMigrationTests
     public void T10_39_TheSettingsMigration_PassesTheReleaseCheck_AndOnlyAdds()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
-        Assert.Equal(EngineSettingsAndListingLimit.MigrationId, migrations.Keys.Order(StringComparer.Ordinal).Last());
+        Assert.Contains(EngineSettingsAndListingLimit.MigrationId, migrations.Keys);
+        // After the previous release's last migration, and after T10a's: a migration of this release.
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, PreviousMigrationId) > 0);
+        Assert.True(string.CompareOrdinal(EngineSettingsAndListingLimit.MigrationId, ListingStatusKindCategoryLocation.MigrationId) > 0);
 
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(

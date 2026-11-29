@@ -111,7 +111,82 @@ public class ListingRaceLimitTests
         Assert.Equal(0u, participant.Version);
     }
 
+    // The claim sets the version to itself: a committed create leaves the participant's row as it
+    // was, so an admin edit page open on that participant stays valid (spec §11.3).
+    [Fact]
+    public async Task ACommittedCreate_LeavesTheParticipantsVersionAndUpdatedAtAsTheyWere()
+    {
+        var owner = await OneBelowTheLimitAsync(limit: 5);
+        var before = await StampParticipantAsync(owner.Sub);
+
+        await CreateIdAsync(owner.Client, Body("Committed"));
+
+        Assert.Equal(before, await ParticipantStampAsync(owner.Sub));
+        Assert.Equal(5, await CountAsync(owner.Sub));
+    }
+
     // ---- Both live: PostgreSQL row locks -----------------------------------------------------
+
+    // An admin suspension holds the participant row and has not committed. The create's claim
+    // waits on it, and when the suspension commits, matches nothing: 401, nothing stored.
+    [PostgresOnlyFact]
+    public async Task PostgresLive_ASuspensionHoldsTheParticipantRow_TheCreateWaits_Then401()
+    {
+        var owner = await OneBelowTheLimitAsync(limit: 5);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+        await using (var suspension = await db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(1, await db.Participants
+                .Where(p => p.Sub == owner.Sub)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.IsActive, false)
+                    .SetProperty(p => p.Version, p => p.Version + 1)
+                    .SetProperty(p => p.UpdatedAt, DateTimeOffset.UtcNow)));
+
+            var creating = PostJsonAsync(owner.Client, "/artifacts", Body("After the suspension"));
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(creating.IsCompleted);
+            await suspension.CommitAsync();
+
+            using var response = await creating;
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+
+        Assert.Equal(4, await CountAsync(owner.Sub));
+        Assert.False(await NamedAsync("After the suspension"));
+    }
+
+    // An admin change of the owner's own limit holds the row. The create waits, and when the
+    // change commits, counts against the new limit: 409 naming it.
+    [PostgresOnlyFact]
+    public async Task PostgresLive_AnOverrideChangeHoldsTheParticipantRow_TheCreateWaits_ThenUsesTheNewLimit()
+    {
+        var owner = await OneBelowTheLimitAsync(limit: 5);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+        await using (var change = await db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(1, await db.Participants
+                .Where(p => p.Sub == owner.Sub)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.ListingLimitOverride, 2)
+                    .SetProperty(p => p.Version, p => p.Version + 1)
+                    .SetProperty(p => p.UpdatedAt, DateTimeOffset.UtcNow)));
+
+            var creating = PostJsonAsync(owner.Client, "/artifacts", Body("Over the new limit"));
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(creating.IsCompleted);
+            await change.CommitAsync();
+
+            await AssertAtLimitAsync(await creating, 2);
+        }
+
+        Assert.Equal(4, await CountAsync(owner.Sub));
+        Assert.False(await NamedAsync("Over the new limit"));
+    }
 
     // Another create holds the owner's participant row and has stored its listing, not yet
     // committed. This create's claim waits on the row; once the other commits, it counts the
@@ -147,6 +222,7 @@ public class ListingRaceLimitTests
     public async Task PostgresLive_TheFirstCreateHoldsTheRow_TheSecondWaits_Then409()
     {
         var owner = await OneBelowTheLimitAsync(limit: 2);
+        var stamp = await StampParticipantAsync(owner.Sub);
         Task<HttpResponseMessage>? second = null;
         await using var host = WithUnitOfWork(afterWrite: async () =>
         {
@@ -164,6 +240,8 @@ public class ListingRaceLimitTests
         Assert.Equal(2, await CountAsync(owner.Sub));
         Assert.True(await NamedAsync("First"));
         Assert.False(await NamedAsync("Second"));
+        // The committed create, and the refused one, left the participant's row as it was.
+        Assert.Equal(stamp, await ParticipantStampAsync(owner.Sub));
     }
 
     // T10-36: no order arranged. Two creates by one owner at one below the limit, sent together,
@@ -204,6 +282,28 @@ public class ListingRaceLimitTests
             await AddListingAsync(owner.Sub, $"Held {i}");
         return owner;
     }
+
+    /// <summary>
+    /// Gives the participant a version and a time of last change, as an earlier admin edit
+    /// would, so that a write moving either shows. Returns them.
+    /// </summary>
+    private async Task<(uint Version, DateTimeOffset? UpdatedAt)> StampParticipantAsync(string sub)
+    {
+        var at = new DateTimeOffset(2026, 11, 20, 8, 30, 0, TimeSpan.Zero);
+        await ReadAsync(_factory, db => db.Participants
+            .Where(p => p.Sub == sub)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, 3u).SetProperty(p => p.UpdatedAt, at)));
+        var stamp = await ParticipantStampAsync(sub);
+        Assert.Equal((3u, (DateTimeOffset?)at), stamp);
+        return stamp;
+    }
+
+    private Task<(uint Version, DateTimeOffset? UpdatedAt)> ParticipantStampAsync(string sub)
+        => ReadAsync(_factory, async db =>
+        {
+            var p = await db.Participants.AsNoTracking().SingleAsync(x => x.Sub == sub);
+            return (p.Version, p.UpdatedAt);
+        });
 
     private Task SetOverrideAsync(string sub, int? value)
         => ReadAsync(_factory, db => db.Participants

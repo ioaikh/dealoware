@@ -22,7 +22,8 @@ namespace Dealoware.Api.Admin;
 /// <para>
 /// The control is written only when the field policy lets the Core owner
 /// write the value and the read carries an edit token. With the row missing
-/// the page shows the default the engine then uses, and offers no change.
+/// the page shows the default the engine then uses, says so, and offers no
+/// change.
 /// </para>
 /// </summary>
 public static class AdminEngineSettingsPage
@@ -40,6 +41,7 @@ public static class AdminEngineSettingsPage
         var detail = await AdminEngineSettingsEndpoints.ReadListingLimitAsync(db, policy, principal, cancellationToken);
         var editable = detail is { EditToken: not null }
                        && detail.Dto.ContainsKey("value")
+                       && detail.Dto.TryGetValue("id", out var id) && id is Guid
                        && policy.Evaluate(principal, FieldClass.EngineSettingValue, FieldAction.Write, FieldResourceContext.ForSelfProfile(string.Empty));
         var plan = editable
             ? new AdminEditPage.Plan(detail!.EditToken!, false, false, false, false, false, false, false, false, false, ListingLimit: true)
@@ -61,8 +63,11 @@ public static class AdminEngineSettingsPage
         var limit = record is not null && record.TryGetValue("value", out var v) && v is int n ? n : (int?)null;
         var html = new StringBuilder(4096);
         html.Append($"<p class=\"lede\">{E(AdminConsoleCopy.EngineSettingsLede)}</p>");
+        if (record is null)
+            html.Append($"<p id=\"listing-limit-missing\" class=\"hint\">{E(AdminConsoleCopy.ListingLimitSettingMissing(EngineSetting.ListingLimitDefault))}</p>");
+        // The row's own id: the edit script checks that the save's answer is this record.
         if (plan is not null)
-            html.Append(AdminEditPage.StartSetting(EngineSetting.ListingLimitId, AdminEngineSettingsEndpoints.ListingLimitPath, plan));
+            html.Append(AdminEditPage.StartSetting((Guid)record!["id"]!, AdminEngineSettingsEndpoints.ListingLimitPath, plan));
 
         html.Append("<dl id=\"details\" class=\"details\">");
         var shown = limit ?? (record is null ? EngineSetting.ListingLimitDefault : null);

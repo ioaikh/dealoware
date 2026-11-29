@@ -323,22 +323,28 @@ public static class AdminConsoleCopy
     public static string OfferCancelled(string id) => "Offer " + id + " cancelled.";
 
     // ---- The listing limit (T10, spec §7 and §8): S-E1 and the participant's own limit ----
-    // New copy. The rules' sentences are the edit API's own (AdminEditCopy).
+    // New copy, to be approved before the release. The rules' sentences are the edit API's own
+    // (AdminEditCopy); "listing limit setting" is the name they give the setting.
 
     /// <summary>The setting's label on S-E1, and the participant's own limit on S-B6.</summary>
     public const string ListingLimit = "Listing limit";
 
     /// <summary>Under S-E1's heading.</summary>
-    public const string EngineSettingsLede = "Settings that apply to every participant of the engine. Every change is written to the audit log.";
+    public const string EngineSettingsLede = "Settings for the whole engine. Every change is written to the audit log.";
 
     /// <summary>Under the setting's input.</summary>
     public const string ListingLimitHint =
-        "The most listings one participant can hold, from 1 to 10,000. Listings that are not completed or removed count. "
-        + "A limit set on a participant's page comes first. Lowering it removes no listing; it only stops new ones.";
+        "The most listings a participant can hold, unless they have a limit of their own. A whole number from 1 to 10,000. "
+        + "Listings that are not completed or removed count. Lowering it removes no listing; it only stops new ones.";
+
+    /// <summary>S-E1 with no setting stored: the engine uses the default (spec §8.2).</summary>
+    public static string ListingLimitSettingMissing(int defaultLimit)
+        => "No listing limit setting is stored, so the default of "
+           + defaultLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " is in use.";
 
     /// <summary>A participant with no limit of their own: the setting applies.</summary>
-    public const string ListingLimitFromSetting = "Engine setting";
+    public const string ListingLimitFromSetting = "Uses the listing limit setting";
 
     /// <summary>Under the participant's own limit's input.</summary>
-    public const string ListingLimitOverrideHint = "Leave empty to use the engine setting. Otherwise a whole number from 1 to 10,000.";
+    public const string ListingLimitOverrideHint = "Leave empty to use the listing limit setting. Otherwise a whole number from 1 to 10,000.";
 }

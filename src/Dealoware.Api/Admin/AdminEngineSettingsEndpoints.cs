@@ -23,7 +23,12 @@ namespace Dealoware.Api.Admin;
 /// the same claim on the row inside the transaction, and one
 /// <c>entity_edit</c> audit row stored with the change or not at all. The
 /// audit row's record type is <c>EngineSetting</c>, its id the row's, and its
-/// before and after hold the value and the version.
+/// before and after hold the value as stored (text) and the version.
+/// </para>
+/// <para>
+/// The row is found by its key, as the engine finds it at a create
+/// (<see cref="IEngineSettingRepository"/>): one handle, so the
+/// console always shows and changes the value the engine uses.
 /// </para>
 /// </summary>
 public static class AdminEngineSettingsEndpoints
@@ -69,7 +74,8 @@ public static class AdminEngineSettingsEndpoints
     /// <summary>
     /// The setting as the read gives it, with its edit token (null where the
     /// policy does not let the reader see the version), or null when its row
-    /// is missing; the engine then uses the default (spec §8.2).
+    /// is missing; the engine then uses the default (spec §8.2). Found by its
+    /// key, as the engine finds it.
     /// </summary>
     internal static async Task<AdminReadEndpoints.Detail?> ReadListingLimitAsync(
         DealowareDbContext db,
@@ -78,7 +84,7 @@ public static class AdminEngineSettingsEndpoints
         CancellationToken cancellationToken)
     {
         var setting = await db.EngineSettings.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == EngineSetting.ListingLimitId, cancellationToken);
+            .FirstOrDefaultAsync(s => s.Key == EngineSetting.ListingLimitKey, cancellationToken);
         if (setting is null)
             return null;
 
@@ -109,7 +115,7 @@ public static class AdminEngineSettingsEndpoints
         }
 
         var setting = await db.EngineSettings
-            .FirstOrDefaultAsync(s => s.Id == EngineSetting.ListingLimitId, cancellationToken);
+            .FirstOrDefaultAsync(s => s.Key == EngineSetting.ListingLimitKey, cancellationToken);
         if (setting is null)
             return AdminDeny.NotFoundResult();
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
@@ -125,13 +131,15 @@ public static class AdminEngineSettingsEndpoints
         if (string.Equals(value, hadValue, StringComparison.Ordinal))
             return AdminEditEndpoints.NoChanges(db);
 
+        // Before and after as stored: a value written by hand that is not a limit shows as it
+        // was, and saving 100 over it is a change, not "No changes".
         var now = AdminEditEndpoints.EditTime(clock);
         setting.Edit(value, now);
         var audit = AdminEditEndpoints.Audit(
             context, request, recorder, fieldPolicy, AuditEntityType, id,
-            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = EngineSetting.ListingLimitFrom(hadValue) },
+            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = hadValue },
             version,
-            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = limit },
+            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = value },
             setting.Version,
             correlationId: null,
             now);

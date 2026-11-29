@@ -161,6 +161,43 @@ public class ListingLimitTests : IClassFixture<ListingLimitWebApplicationFactory
         }
     }
 
+    // An override that is not a limit (only a hand edit of the database can store one: the
+    // console and the domain refuse it) is ignored, and the setting applies.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(10_001)]
+    public async Task T10_24_AStoredOverrideThatIsNotALimit_IsIgnored_TheSettingApplies(int stored)
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        await AddListingsAsync(owner.Sub, 3);
+        await SetOverrideAsync(owner.Sub, stored);
+        await SetSettingAsync("3");
+        try
+        {
+            await AssertAtLimitAsync(await PostJsonAsync(owner.Client, "/artifacts", Body()), 3);
+            Assert.Equal(3, await CountAsync(owner.Sub));
+        }
+        finally
+        {
+            await SetSettingAsync("100");
+        }
+    }
+
+    [Theory]
+    [InlineData(null, "100", 100)]
+    [InlineData(null, "7", 7)]
+    [InlineData(null, null, 100)]
+    [InlineData(5, "100", 5)]
+    [InlineData(1, "100", 1)]
+    [InlineData(10_000, "100", 10_000)]
+    [InlineData(0, "7", 7)]
+    [InlineData(-1, "7", 7)]
+    [InlineData(10_001, "7", 7)]
+    [InlineData(0, null, 100)]
+    public void T10_24_TheLimitInForce_IsAValidOverride_ElseTheSetting_ElseTheDefault(int? participantOverride, string? setting, int expected)
+        => Assert.Equal(expected, EngineSetting.ListingLimitFor(participantOverride, setting));
+
     [Fact]
     public async Task T10_24_ANewSetting_AppliesAtTheNextCreate()
     {

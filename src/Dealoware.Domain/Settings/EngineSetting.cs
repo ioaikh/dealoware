@@ -78,8 +78,10 @@ public sealed class EngineSetting
 
     /// <summary>
     /// The limit in force for one participant (spec §7.2): the participant's
-    /// override if it is set, otherwise the setting.
+    /// override if it is set, otherwise the setting. An override that is not a
+    /// limit (only a hand edit of the database can store one) is ignored, as a
+    /// setting value that is not one is.
     /// </summary>
     public static int ListingLimitFor(int? participantOverride, string? settingValue)
-        => participantOverride ?? ListingLimitFrom(settingValue);
+        => participantOverride is { } own && IsListingLimit(own) ? own : ListingLimitFrom(settingValue);
 }

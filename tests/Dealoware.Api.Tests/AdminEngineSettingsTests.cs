@@ -184,6 +184,38 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
         await AssertSettingUntouchedAsync(auditBefore);
     }
 
+    // The audit row holds the value as stored, before and after: a value written by hand that is
+    // not a limit (read as 100 by the engine) shows as it was, and saving 100 over it is a change.
+    [Fact]
+    public async Task T10_25_TheAuditRowHoldsTheValueAsStored_BeforeAndAfter()
+    {
+        await ResetSettingAsync();
+        await ReadAsync(db => db.EngineSettings
+            .Where(s => s.Key == EngineSetting.ListingLimitKey)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Value, "12abc")));
+        try
+        {
+            var session = await NewSessionAsync();
+            var read = await ReadSettingAsync(session);
+            Assert.Equal(100, read.Body.GetProperty("value").GetInt32());
+            var earlier = (await AuditAsync(EngineSetting.ListingLimitId)).Select(a => a.Id).ToHashSet();
+
+            using var response = await PatchAsync(new { value = 100 }, session, read.ETag);
+
+            Assert.Equal(100, (await OkAsync(response)).GetProperty("value").GetInt32());
+            Assert.Equal("100", (await SettingAsync()).Value);
+            var audit = Assert.Single((await AuditAsync(EngineSetting.ListingLimitId)).Where(a => !earlier.Contains(a.Id)));
+            AssertSnapshot(audit.BeforeSnapshot, ("EngineSettingValue", "12abc"), ("EntityVersion", "0"));
+            AssertSnapshot(audit.AfterSnapshot, ("EngineSettingValue", "100"), ("EntityVersion", "1"));
+            foreach (var snapshot in new[] { audit.BeforeSnapshot!, audit.AfterSnapshot! })
+                Assert.Equal(JsonValueKind.String, JsonDocument.Parse(snapshot).RootElement.GetProperty("EngineSettingValue").ValueKind);
+        }
+        finally
+        {
+            await ResetSettingAsync();
+        }
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(10_000)]
@@ -595,6 +627,78 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
         Assert.Equal(ListingLimitTests.LimitReason(1), (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
+    // ---- One handle for the row, and a missing row -------------------------------------------
+
+    // The engine and the console find the setting by its key, both of them: under another id the
+    // console reads and changes the same row the engine uses at the next create.
+    [Fact]
+    public async Task TheEngineAndTheConsole_FindTheSettingByItsKey()
+    {
+        var otherId = Guid.Parse("5e1d0c7a-0000-4000-8000-00000000abcd");
+        await ReplaceSettingRowAsync(otherId, "1");
+        try
+        {
+            var session = await NewSessionAsync();
+            var read = await ReadSettingAsync(session);
+            Assert.Equal(otherId, read.Body.GetProperty("id").GetGuid());
+            Assert.Equal(1, read.Body.GetProperty("value").GetInt32());
+            var page = await PageAsync(AdminSignedInPage.EngineSettings, session);
+            Assert.Equal(otherId.ToString("D"), Attribute(page, "record", "data-id"));
+
+            using (var saved = await PatchAsync(new { value = 2 }, session, read.ETag))
+                Assert.Equal(otherId, (await OkAsync(saved)).GetProperty("id").GetGuid());
+            Assert.Equal("2", (await ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == EngineSetting.ListingLimitKey))).Value);
+            Assert.Single(await AuditAsync(otherId));
+
+            var owner = await RegisterAsync();
+            for (var i = 0; i < 2; i++)
+            {
+                using var created = await CreateListingAsync(owner.Client);
+                Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            }
+
+            using var refused = await CreateListingAsync(owner.Client);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal(ListingLimitTests.LimitReason(2), (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+        finally
+        {
+            await ReplaceSettingRowAsync(EngineSetting.ListingLimitId, "100");
+        }
+    }
+
+    // With the row missing, the engine uses the default (spec §8.2). The page says so and offers
+    // no change; the read and the change find no record.
+    [Fact]
+    public async Task S_E1_WithTheSettingRowMissing_SaysTheDefaultIsInUse_AndOffersNoChange()
+    {
+        await ReadAsync(db => db.EngineSettings.Where(s => s.Key == EngineSetting.ListingLimitKey).ExecuteDeleteAsync());
+        try
+        {
+            var session = await NewSessionAsync();
+            var html = await PageAsync(AdminSignedInPage.EngineSettings, session);
+            Assert.Contains(
+                "<p id=\"listing-limit-missing\" class=\"hint\">No listing limit setting is stored, so the default of 100 is in use.</p>",
+                html, StringComparison.Ordinal);
+            Assert.Contains("<dt>Listing limit</dt><dd>100</dd>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("id=\"record\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("edit-button", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("console-edit.js", html, StringComparison.Ordinal);
+
+            using (var get = await SendAsync(HttpMethod.Get, Path, null, session))
+                Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
+            var auditBefore = await AuditCountAsync();
+            using (var patch = await SendAsync(HttpMethod.Patch, Path, """{"value":150}""", session, "\"0-0000000000000000\""))
+                Assert.Equal(HttpStatusCode.NotFound, patch.StatusCode);
+            Assert.Equal(auditBefore, await AuditCountAsync());
+            Assert.False(await ReadAsync(db => db.EngineSettings.AnyAsync()));
+        }
+        finally
+        {
+            await ReplaceSettingRowAsync(EngineSetting.ListingLimitId, "100");
+        }
+    }
+
     // ---- S-E1, the settings page, and the override on S-B6 -----------------------------------
 
     [Fact]
@@ -659,7 +763,7 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
         var session = await NewSessionAsync();
 
         var html = await PageAsync($"/admin/participants/{party.Id:D}", session);
-        Assert.Contains("<dt>Listing limit</dt><dd><div class=\"view\">Engine setting</div>", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Listing limit</dt><dd><div class=\"view\">Uses the listing limit setting</div>", html, StringComparison.Ordinal);
         Assert.Contains(
             "<input type=\"text\" id=\"edit-listingLimitOverride\" data-key=\"listingLimitOverride\" data-number inputmode=\"numeric\" maxlength=\"5\""
             + " autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-listingLimitOverride-hint edit-listingLimitOverride-error\" value=\"\">",
@@ -713,6 +817,16 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
                 .SetProperty(x => x.Value, "100")
                 .SetProperty(x => x.Version, 0u)
                 .SetProperty(x => x.UpdatedAt, (DateTimeOffset?)null)));
+
+    /// <summary>The listing-limit row, and only it, under this id and value, at version 0, never changed.</summary>
+    private Task ReplaceSettingRowAsync(Guid id, string value)
+        => ReadAsync(async db =>
+        {
+            await db.EngineSettings.Where(s => s.Key == EngineSetting.ListingLimitKey).ExecuteDeleteAsync();
+            return await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"EngineSettings\" (\"Id\", \"Key\", \"Value\", \"Version\") VALUES ({0}, {1}, {2}, 0)",
+                id, EngineSetting.ListingLimitKey, value);
+        });
 
     private Task<EngineSetting> SettingAsync()
         => ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Id == EngineSetting.ListingLimitId));
