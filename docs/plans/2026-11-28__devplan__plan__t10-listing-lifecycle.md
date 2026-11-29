@@ -61,7 +61,7 @@
 
 | Tests | Class |
 |-------|-------|
-| T10-01, T10-02, T10-03, T10-06 and T10-07 (the parts without pause and removal: other statuses are set directly in the database) | `ListingStatusTests` |
+| T10-01 (without the content version, which T10b adds and checks), T10-02, T10-03, T10-06 and T10-07 (the parts without pause and removal: other statuses are set directly in the database) | `ListingStatusTests` |
 | T10-05 | `ListingMovesTests` |
 | T10-18 (the part without resume) | `ListingStartTests` |
 | The start against a status change: a raw transaction sets Paused and holds the row; the start waits, then 409 when it commits; and the reverse order (**PG**) | `ListingRaceStartTests` |
@@ -120,7 +120,7 @@ The reviewer checks, at least:
 
 | Tests | Class |
 |-------|-------|
-| T10-04 and T10-13 (also on **PG**), T10-08 to T10-16 | `ListingEditTests` (added to the PostgreSQL filter for T10-04 and T10-13) |
+| T10-04 and T10-13 (also on **PG**), T10-08 to T10-16 (T10-14 without its pause-and-resume clause, which T10c runs), and the content-version part of T10-01 | `ListingEditTests` (added to the PostgreSQL filter for T10-04 and T10-13) |
 | T10-29, T10-30, T10-31, T10-37, and from T10-35 the owner edit against an admin edit (**PG** for the live placements) | `ListingRaceEditTests` |
 | T10-38, T10-39, T10-41 for this migration | `ListingMigrationTests` |
 | T10-44 (**PG**), and the scan and list tests of T10-42 and T10-43 for the four content tables | `DatabaseCheckPostgresTests`, `DatabaseCheckCommandTests` |
@@ -168,7 +168,7 @@ No migration.
 
 | Tests | Class |
 |-------|-------|
-| T10-17, T10-19, T10-20, T10-21, T10-22; the rest of T10-06, T10-07 and T10-18 (with pause, resume and removal through the real calls) | `ListingPauseRemoveTests` |
+| T10-17, T10-19, T10-20, T10-21, T10-22; the rest of T10-06, T10-07 and T10-18 (with pause, resume and removal through the real calls); T10-14's clause that pause and resume leave the content version as it was | `ListingPauseRemoveTests` |
 | T10-32, T10-33, T10-34, T10-37 (for T10-32), and from T10-35 the owner edit against the owner pause and the owner removal against an admin delete | `ListingRaceRemoveTests` |
 
 T10-21 makes a fault happen between the end of the negotiations and the commit, with a test hook in the database layer that throws at a chosen point, as the admin race tests do, and checks that nothing changed.
@@ -245,7 +245,7 @@ E1.7 is a *Should* item. T10a to T10c do not depend on T10d, but they do not clo
 | T10-36 (**PG**) | `ListingRaceLimitTests` |
 | T10-25, T10-26, T10-28 | `AdminEngineSettingsTests` (added to the PostgreSQL filter, like the other admin edit classes) |
 | T10-27 | the existing `AdminRouteDenialTests` and `AdminOfferHistoryTests`, with the new rows |
-| T10-38, T10-39, T10-41, T10-42 for this migration | `ListingMigrationTests`, and the existing grants, PostgreSQL logins, database-check list and SQLite rewrite-list tests |
+| T10-38, T10-39, T10-41, T10-42 for this migration; and T10-41's last clause (the owner pauses, edits and removes a listing written with only the previous release's columns), which needs T10b and T10c | `ListingMigrationTests`, and the existing grants, PostgreSQL logins, database-check list and SQLite rewrite-list tests |
 
 ### Review
 
