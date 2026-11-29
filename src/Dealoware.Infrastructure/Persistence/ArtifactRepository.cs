@@ -41,12 +41,12 @@ public class ArtifactRepository : IArtifactRepository
     /// every content row a new key. Every write of a listing's content moves its version
     /// in the same commit, and every write checks the version that the listing row was
     /// read with, so no write is made from such a read: it answers 409 with nothing
-    /// written. What the owner's read (<see cref="GetByIdForOwnerAsync"/>) answers is
-    /// one snapshot on PostgreSQL, for the reason given there; on SQLite, and in the
-    /// owner's list (<see cref="GetByOwnerAsync"/>) on both, a read in that race can show
-    /// such a mixture once, under the version from before, which the next read corrects.
-    /// The start of a negotiation (<see cref="GetByIdAsync"/>) uses only that the listing
-    /// is there.
+    /// written. What the owner's read (<see cref="GetByIdForOwnerAsync"/>) and the owner's
+    /// list (<see cref="GetByOwnerAsync"/>) answer is one snapshot on PostgreSQL, for the
+    /// reason given at the read; on SQLite, and in today's search on both, a read in that
+    /// race can show such a mixture once, under the version from before, which the next
+    /// read corrects. The start of a negotiation asks only whether the listing is there
+    /// (<see cref="ExistsAsync"/>).
     /// </para>
     /// </remarks>
     private IQueryable<Artifact> WithContent()
@@ -62,6 +62,9 @@ public class ArtifactRepository : IArtifactRepository
         return await WithContent()
             .FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
     }
+
+    public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts.AnyAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
 
     /// <remarks>
     /// The owner's edit relies on one snapshot: when the content it is sent is the content
@@ -82,11 +85,14 @@ public class ArtifactRepository : IArtifactRepository
             cancellationToken);
     }
 
+    /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByIdForOwnerAsync"/>.</remarks>
     public async Task<IReadOnlyList<Artifact>> GetByOwnerAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
     {
-        var artifacts = await WithContent()
-            .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null)
-            .ToListAsync(cancellationToken);
+        var artifacts = await InOneSnapshotOnPostgresAsync(
+            ct => WithContent()
+                .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null)
+                .ToListAsync(ct),
+            cancellationToken);
 
         return artifacts.OrderByDescending(a => a.CreatedAt).ToList();
     }
@@ -278,11 +284,7 @@ public class ArtifactRepository : IArtifactRepository
             return Array.Empty<Artifact>();
         }
 
-        var artifacts = await _context.Artifacts
-            .Include(a => a.Entities)
-                .ThenInclude(e => e.Properties)
-            .Include(a => a.Values)
-            .Include(a => a.TimePeriods)
+        var artifacts = await WithContent()
             .Where(a => matchingArtifactIds.Contains(a.Id))
             .ToListAsync(cancellationToken);
 

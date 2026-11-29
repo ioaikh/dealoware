@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Dealoware.Application.Artifacts.Validation;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Xunit.Abstractions;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -46,10 +47,11 @@ public sealed class ListingStatementRecorder : DbCommandInterceptor
 /// The listing's reads load each collection by its own statement (split query), so that a
 /// listing at the validator's limits, all at once, is read in a few statements of at most
 /// 2,500 rows rather than one of 2,500 x 20 x 50. The owner's read, the owner's list, the
-/// owner's edit and the start of a negotiation, on such a listing with short text: each
-/// finishes within <see cref="Bound"/>, answers with the whole listing, and sends the same
-/// five statements to read it as for a listing of one entity. Runs on SQLite, and in the
-/// PostgreSQL CI job, which runs this class by its name.
+/// owner's edit and today's search, on such a listing with short text: each finishes within
+/// <see cref="Bound"/>, answers with the whole listing, and sends the same five statements to
+/// read it as for a listing of one entity. The start of a negotiation asks only whether the
+/// listing is there, in one statement. Runs on SQLite, and in the PostgreSQL CI job, which
+/// runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
 public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplicationFactory>
@@ -63,10 +65,12 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
     private static readonly string[] ListingTables = ["Artifacts", "SubjectEntities", "EntityProperties", "ArtifactValues", "TimePeriods"];
 
     private readonly ListingLargestReadWebApplicationFactory _factory;
+    private readonly ITestOutputHelper _output;
 
-    public ListingLargestReadTests(ListingLargestReadWebApplicationFactory factory)
+    public ListingLargestReadTests(ListingLargestReadWebApplicationFactory factory, ITestOutputHelper output)
     {
         _factory = factory;
+        _output = output;
     }
 
     /// <summary>A statement that reads one of a listing's tables.</summary>
@@ -75,7 +79,7 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
            && ListingTables.Any(t => sql.Contains($"\"{t}\"", StringComparison.Ordinal));
 
     [Fact]
-    public async Task TheLargestListing_IsRead_Listed_Edited_AndNegotiated_InFiveStatementsEach_WithinTheBound()
+    public async Task TheLargestListing_IsRead_Listed_Edited_Searched_AndNegotiated_InFewFixedStatements_WithinTheBound()
     {
         // The shape is the validator's largest, every limit at once.
         Assert.Equal((50, 50, 100, 20, 50, 50), (ArtifactValidator.MaxEntities, ArtifactValidator.MaxPropertiesPerEntity,
@@ -123,48 +127,66 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
             AssertLargest(await JsonAsync(after), "second", byKey: true);
         }
 
-        // The start of a negotiation on it.
+        // Today's search, by another participant: the statement that finds the listings, then
+        // the five that read them. The listing found has no ids in the answer.
         var smallBuyer = await RegisterAsync(_factory, "small-buyer");
+        var (smallSearch, smallSearchStatements) = await TimedAsync(() => smallBuyer.Client.GetAsync("/search/artifacts?q=Another%20item"));
+        Assert.Equal(HttpStatusCode.OK, smallSearch.StatusCode);
+        Assert.NotEmpty((await JsonAsync(smallSearch)).GetProperty("results").EnumerateArray());
+        var (search, searchStatements) = await TimedAsync(() => buyer.Client.GetAsync($"/search/artifacts?q={Uri.EscapeDataString(EntityName("second", 7))}"));
+        Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        AssertLargest(Assert.Single((await JsonAsync(search)).GetProperty("results").EnumerateArray().ToList()), "second", byKey: false);
+        Assert.Equal(1 + StatementsPerRead, searchStatements.Count(IsListingRead));
+        Assert.Equal(smallSearchStatements.Count, searchStatements.Count);
+
+        // The start of a negotiation on it: one statement asks whether the listing is there.
         var (smallStart, smallStartStatements) = await TimedAsync(() => StartAsync(smallBuyer.Client, smallId, smallOwner.Sub));
         Assert.Equal(HttpStatusCode.Created, smallStart.StatusCode);
         var (start, startStatements) = await TimedAsync(() => StartAsync(buyer.Client, id, owner.Sub));
         Assert.True(start.StatusCode == HttpStatusCode.Created, $"start: {(int)start.StatusCode} {await start.Content.ReadAsStringAsync()}");
         Assert.Equal(id, (await JsonAsync(start)).GetProperty("artifactId").GetGuid());
-        Assert.Equal(StatementsPerRead, startStatements.Count(IsListingRead));
+        Assert.Equal(1, startStatements.Count(IsListingRead));
+        Assert.Equal(1, smallStartStatements.Count(IsListingRead));
         Assert.Equal(smallStartStatements.Count, startStatements.Count);
+        Assert.DoesNotContain(startStatements, s => s.Contains("\"EntityProperties\"", StringComparison.Ordinal));
         Assert.Equal(1, await NegotiationCountAsync(_factory, id));
     }
 
     [Fact]
-    public async Task TheOwnersRead_RunsItsFiveStatementsInOneRepeatableReadTransaction_OnPostgresOnly()
+    public async Task TheOwnersReadAndList_EachRunTheirFiveStatementsInOneRepeatableReadTransaction_OnPostgresOnly()
     {
         var owner = await RegisterAsync(_factory, "owner");
         var id = await CreateIdAsync(owner.Client, PreviousReleaseBody);
 
-        _factory.Recorder.Reset();
-        using (var read = await owner.Client.GetAsync($"/artifacts/{id}"))
-            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
-        var reads = _factory.Recorder.Reads;
-        Assert.Equal(StatementsPerRead, reads.Count);
-
-        if (ListingSearchDatabase.OnPostgres)
+        foreach (var path in new[] { $"/artifacts/{id}", "/artifacts" })
         {
-            Assert.All(reads, r => Assert.Equal(IsolationLevel.RepeatableRead, r.Isolation));
-            Assert.Single(reads.Select(r => r.Transaction).Distinct());
-        }
-        else
-        {
-            Assert.All(reads, r => Assert.Null(r.Transaction));
+            _factory.Recorder.Reset();
+            using (var read = await owner.Client.GetAsync(path))
+                Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            var reads = _factory.Recorder.Reads;
+            Assert.Equal(StatementsPerRead, reads.Count);
+
+            if (ListingSearchDatabase.OnPostgres)
+            {
+                Assert.All(reads, r => Assert.Equal(IsolationLevel.RepeatableRead, r.Isolation));
+                Assert.Single(reads.Select(r => r.Transaction).Distinct());
+            }
+            else
+            {
+                Assert.All(reads, r => Assert.Null(r.Transaction));
+            }
         }
 
-        // The owner's list and the start of a negotiation read without one, on both.
+        // The start of a negotiation asks whether the listing is there, and today's search
+        // reads, without a transaction, on both.
         _factory.Recorder.Reset();
-        using (var list = await owner.Client.GetAsync("/artifacts"))
-            Assert.Equal(HttpStatusCode.OK, list.StatusCode);
         var buyer = await RegisterAsync(_factory, "buyer");
         using (var start = await StartAsync(buyer.Client, id, owner.Sub))
             Assert.Equal(HttpStatusCode.Created, start.StatusCode);
-        Assert.Equal(2 * StatementsPerRead, _factory.Recorder.Reads.Count);
+        Assert.Single(_factory.Recorder.Reads);
+        using (var search = await buyer.Client.GetAsync("/search/artifacts?q=Road%20bike"))
+            Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+        Assert.Equal(2 + StatementsPerRead, _factory.Recorder.Reads.Count);
         Assert.All(_factory.Recorder.Reads, r => Assert.Null(r.Transaction));
     }
 
@@ -176,6 +198,7 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
         var response = await send();
         await response.Content.LoadIntoBufferAsync();
         clock.Stop();
+        _output.WriteLine($"{response.RequestMessage?.Method} {response.RequestMessage?.RequestUri?.PathAndQuery}: {clock.Elapsed.TotalSeconds:F2} s");
         Assert.True(clock.Elapsed < Bound, $"The call took {clock.Elapsed.TotalSeconds:F1} s; the bound is {Bound.TotalSeconds} s.");
         return (response, _factory.CommandCounter.Statements);
     }
