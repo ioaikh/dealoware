@@ -500,7 +500,9 @@ test('the count said after a move moves nothing: the filters and the first row s
 
   // The page's clock holds still, so the count (said 100 ms after load) waits until it is let go.
   await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  // A second ahead: the test runner's clock can be a few milliseconds behind the page's,
+  // and pausing at an earlier time fails ("Cannot fast-forward to the past").
+  await page.clock.pauseAt(Date.now() + 1_000);
   // Each a new address, so each is a whole page load (the same address with a new mark is not).
   for (const [width, limit] of [[1280, 100], [320, 200]]) {
     await page.setViewportSize({ width, height: 900 });
