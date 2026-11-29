@@ -11,7 +11,8 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T11 spec §10.2 and §10.3: the time limit. A search past it gets 422 and one Warning line
 /// (T11-33); a call the caller drops is no refusal (T11-34); the limit counts all statements
-/// together (T11-50, but its clause on statement 1, which is T11c's). The statements are made
+/// together (T11-50, but its clause on statement 1, which is T11c's). T11d adds the line's
+/// filter names. The statements are made
 /// slow by the test host's interceptor: on PostgreSQL by a wait in the database, which a cancel
 /// stops; on SQLite by a wait nothing can stop. Runs on SQLite, and in the PostgreSQL CI job,
 /// which runs this class by its name.
@@ -166,6 +167,39 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
                 "Dealoware.Api.Search|Warning|Search time limit reached: Sort=best, Words=1, Filters=none, Page=first, LimitMs=500||",
                 "Dealoware.Api.Search|Warning|Search time limit reached: Sort=best, Words=2, Filters=none, Page=later, LimitMs=500||",
             },
+            lines);
+        Assert.Empty(ErrorLines(LinesSince(logged)));
+    }
+
+    // ---- T11d: the line's Filters (spec §10.3) ------------------------------------------------
+
+    [Fact]
+    public async Task T11_33_TheLinesFilters_NameTheFiltersSet_InTheirOrder_AndNoValue()
+    {
+        var (searcher, red, lamp) = await ListingAsync();
+        _factory.TimeLimit = TimeSpan.FromMilliseconds(300);
+        _factory.Slow.Find = OnPostgres ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(800);
+        var logged = _factory.LogCollector.Lines.Count;
+
+        var cases = new (string Filters, string Names)[]
+        {
+            (ListingSearchFilterCalls.AllFilters, "intent,category,state,city,zip,value,time"),
+            ("&zip=78701&state=TX", "state,zip"),
+            ("&timeTo=2027-03-31T00:00:00Z", "time"),
+            ("&timeFrom=2027-03-01T00:00:00Z", "time"),
+            ("&valueMax=100&valueUnit=USD", "value"),
+            ("&category=goods&intent=%20", "category"),
+            ("&intent=%20Sell%20&valueUnit=USD&valueMin=1&timeFrom=2027-03-01T00:00:00Z", "intent,value,time"),
+        };
+        foreach (var (filters, _) in cases)
+        {
+            using var response = await searcher.Client.GetAsync(Url($"{red} {lamp}", filters));
+            await AssertTimeLimitRefusalAsync(response);
+        }
+
+        var lines = LinesSince(logged).Where(l => l.StartsWith(LineCategory, StringComparison.Ordinal)).ToList();
+        Assert.Equal(
+            cases.Select(c => $"Dealoware.Api.Search|Warning|Search time limit reached: Sort=newest, Words=2, Filters={c.Names}, Page=first, LimitMs=300||"),
             lines);
         Assert.Empty(ErrorLines(LinesSince(logged)));
     }
