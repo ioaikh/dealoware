@@ -217,9 +217,13 @@ public static class SearchTextRefill
             return false;
         }
 
+        // The entities by one statement and their properties by another: joined, each
+        // property row would repeat its entity's columns, its facts included. The builder
+        // sorts what it is given, so the order of the rows does not matter.
         var entities = await db.SubjectEntities.AsNoTracking()
             .Include(e => e.Properties)
             .Where(e => EF.Property<Guid?>(e, "ArtifactId") == id)
+            .AsSplitQuery()
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var texts = ListingSearchText.Build(entities);
 

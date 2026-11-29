@@ -116,8 +116,8 @@ public static class NegotiationEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var artifact = await artifactRepository.GetByIdAsync(request.ArtifactId, cancellationToken);
-        if (artifact is null)
+        // Only whether the listing is there: its status is the claim's below.
+        if (!await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken))
             return Results.NotFound(new { error = "Artifact not found" });
 
         if (request.CounterpartyParticipantId == sub)
@@ -170,9 +170,9 @@ public static class NegotiationEndpoints
         {
             // Rolled back, nothing stored. Read again: gone is the 404 above; still
             // there is 409, with no word about its status.
-            return await artifactRepository.GetByIdAsync(request.ArtifactId, cancellationToken) is null
-                ? Results.NotFound(new { error = "Artifact not found" })
-                : Results.Conflict(new { error = ListingNotTakingNegotiations });
+            return await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken)
+                ? Results.Conflict(new { error = ListingNotTakingNegotiations })
+                : Results.NotFound(new { error = "Artifact not found" });
         }
 
         var response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);

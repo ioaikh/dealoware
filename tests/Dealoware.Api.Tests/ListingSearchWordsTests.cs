@@ -177,6 +177,27 @@ public class ListingSearchWordsTests : IClassFixture<ListingSearchWebApplication
         await AssertRefusedAsync(searcher.Client, Url($"{nine} {lamp} {lamp}"), ListingSearch.QTooManyWordsMessage);
     }
 
+    [PostgresOnlyFact("Counts the words PostgreSQL ignores; DB_HOST is not set.")]
+    public async Task T11_51_OnPostgreSQL_IgnoredWords_CountTowardTheLimit_AndFindWhatTheOtherWordFinds()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var lamp = Word();
+        var ids = new[] { await CreateListingAsync(owner.Client, $"{lamp} one"), await CreateListingAsync(owner.Client, $"{lamp} two") };
+        var once = Ids(await OkAsync(searcher.Client, Url(lamp)));
+        Assert.Equal(Enumerable.Reverse(ids), once);
+
+        // Ten words of which nine are ignored words: accepted, and they find what the tenth finds.
+        const string nine = "the of a an and or but is it";
+        Assert.Equal(once, Ids(await OkAsync(searcher.Client, Url($"{nine} {lamp}"))));
+        Assert.Equal(once, Ids(await OkAsync(searcher.Client, Url($"{lamp} {nine}"))));
+
+        // Eleven words of which ten are ignored: refused with row 5, before the database is asked.
+        _factory.CommandCounter.Reset();
+        await AssertRefusedAsync(searcher.Client, Url($"{nine} to {lamp}"), ListingSearch.QTooManyWordsMessage);
+        Assert.DoesNotContain(_factory.CommandCounter.Statements, SlowSearchStatements.IsIgnoredWords);
+    }
+
     [SqliteOnlyFact(SqliteOnly)]
     public async Task T11_20_OnSqlite_EveryRankIs0_AndBestMatchGivesTheNewestFirstOrder()
     {

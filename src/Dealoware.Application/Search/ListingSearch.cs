@@ -8,7 +8,8 @@ namespace Dealoware.Application.Search;
 /// T11 (spec §3.2, §3.3): the parameters of one search call, as the route read them, before
 /// any check: each the query string's value, a repeat joined with commas, or null when left
 /// out. <see cref="Limit"/> is the web framework's reading, as built (spec §3.3, rule 6).
-/// The filters are read here and passed on; T11d checks and applies them.
+/// The filters are checked by <see cref="ListingSearchFilterReader"/> (spec §3.5, rows 2 and
+/// 8 to 20).
 /// </summary>
 public sealed record ListingSearchRequest(
     string? Q,
@@ -83,6 +84,9 @@ public sealed record ListingSearchTimeLimit(TimeSpan Value)
 /// nothing is sent to the database.</item>
 /// <item>A search text with no word is answered with no results, and no statement is sent
 /// (spec §5.2).</item>
+/// <item>The database is asked which words it ignores (statement 1, on PostgreSQL); they are
+/// left out, and a search with nothing left to match is answered with no results and no
+/// further statement (spec §5.6, <see cref="WordsToSend"/>).</item>
 /// <item>The find (statement 2) asks for one listing more than the page holds; the page's
 /// listings are then loaded by their IDs, with the rules of who is shown again, and put in
 /// the find's order. The cursor is made from what the find returned (spec §8.2).</item>
@@ -174,8 +178,16 @@ public sealed class ListingSearch
         using var joined = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, limit.Token);
         try
         {
+            // Statement 1 (spec §5.4, §5.6): which words are ignored. They are left out; when no
+            // word is left and the last is too short to be tried as a start, no search is sent.
+            var ignored = await _listings.FindIgnoredSearchWordsAsync(query.Words, joined.Token);
+            if (limit.IsCancellationRequested)
+                return TimeLimitReached(query);
+            if (WordsToSend(query.Words, ignored) is not { } sent)
+                return ListingSearchResult.Found([], null);
+
             var found = await _listings.FindSearchPageAsync(
-                new ListingSearchPageQuery(callerParticipantId, query.Words, query.Order, query.After, query.Limit + 1),
+                new ListingSearchPageQuery(callerParticipantId, sent.Words, query.Order, query.After, query.Limit + 1, sent.LastWord, Filters: query.Filters),
                 joined.Token);
             if (limit.IsCancellationRequested)
                 return TimeLimitReached(query);
@@ -198,10 +210,53 @@ public sealed class ListingSearch
         }
     }
 
+    /// <summary>The fewest characters of a last word that is matched as the start of a word (spec §5.5).</summary>
+    public const int LeastStart = 3;
+
+    /// <summary>
+    /// The words a search sends, and how its last is matched (spec §5.5, §5.6), from the words
+    /// typed and, for each, whether the database ignores it. Null when nothing is to be sent.
+    /// <list type="number">
+    /// <item>An ignored word is left out and asks nothing of a listing (§5.6, rule 2).</item>
+    /// <item>The word typed last, kept and of 3 characters or more, is matched as the start of a
+    /// word. Kept and shorter, or ignored, it gives no start to the word before it: every word
+    /// sent is matched whole (§5.5, rules 1, 3 and 4).</item>
+    /// <item>When every word is ignored, the last is tried as the start of a word, as typed, if it
+    /// has 3 characters or more; else nothing is sent (§5.5, rule 5; §5.6, rule 3).</item>
+    /// <item>A word typed twice asks nothing more than the word typed once (§5.1, rule 6): it is
+    /// sent once, and an earlier copy of the last word gives way to the last word's start.</item>
+    /// </list>
+    /// </summary>
+    public static (IReadOnlyList<string> Words, ListingSearchLastWord LastWord)? WordsToSend(
+        IReadOnlyList<string> words, IReadOnlyList<bool> ignored)
+    {
+        ArgumentNullException.ThrowIfNull(words);
+        ArgumentNullException.ThrowIfNull(ignored);
+        if (words.Count != ignored.Count)
+            throw new ArgumentException("One answer for each word is needed.", nameof(ignored));
+        if (words.Count == 0)
+            return null;
+
+        var last = words[^1];
+        var kept = words.Where((_, i) => !ignored[i]).ToList();
+        if (kept.Count == 0)
+            return last.Length >= LeastStart ? ([last], ListingSearchLastWord.StartAsTyped) : null;
+
+        if (!ignored[^1] && last.Length >= LeastStart)
+        {
+            var whole = kept.Where(w => !string.Equals(w, last, StringComparison.Ordinal)).Distinct(StringComparer.Ordinal);
+            return ([.. whole, last], ListingSearchLastWord.Start);
+        }
+
+        return (kept.Distinct(StringComparer.Ordinal).ToList(), ListingSearchLastWord.Whole);
+    }
+
     /// <summary>The checks of spec §3.5, in its order. The query, or the first refusal.</summary>
     private static (ListingSearchQuery? Query, string? Error) Check(string caller, ListingSearchRequest request)
     {
-        // T11d: row 2, a control character in intent, city or valueUnit, comes first.
+        // Row 2, a control character in intent, city or valueUnit, comes first.
+        if (ListingSearchFilterReader.ControlCharacterRefusal(request) is { } controlCharacters)
+            return (null, controlCharacters);
 
         // Rows 3 to 5: the search text.
         if (string.IsNullOrWhiteSpace(request.Q))
@@ -227,7 +282,9 @@ public sealed class ListingSearch
         else
             return (null, SortMessage);
 
-        // T11d: rows 8 to 20, the filters.
+        // Rows 8 to 20: the filters.
+        if (!ListingSearchFilterReader.TryRead(request, out var filters, out var filterError))
+            return (null, filterError);
 
         // Rows 21 and 22: the cursor, not trimmed.
         ListingSearchPlace? after = null;
@@ -243,7 +300,7 @@ public sealed class ListingSearch
                 : new ListingSearchPlace(0, Time(place.Numbers[0]), place.Id);
         }
 
-        return (new ListingSearchQuery(caller, words, order, after, limit), null);
+        return (new ListingSearchQuery(caller, words, order, after, limit, filters), null);
     }
 
     /// <summary>The cursor of the last listing of a page, from its place as the find returned it.</summary>

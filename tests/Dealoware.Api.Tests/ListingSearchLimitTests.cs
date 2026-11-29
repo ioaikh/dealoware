@@ -14,7 +14,8 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T11 spec §10.2 and §10.3: the time limit. A search past it gets 422 and one Warning line
 /// (T11-33); a call the caller drops is no refusal (T11-34); the limit counts all statements
-/// together (T11-50, but its clause on statement 1, which is T11c's). The statements are made
+/// together (T11-50, but its clause on statement 1, which is T11c's). T11d adds the line's
+/// filter names. The statements are made
 /// slow by the test host's interceptor: on PostgreSQL by a wait in the database, which a cancel
 /// stops; on SQLite by a wait nothing can stop. Runs on SQLite, and in the PostgreSQL CI job,
 /// which runs this class by its name.
@@ -174,6 +175,39 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
         Assert.Empty(ErrorLines(LinesSince(logged)));
     }
 
+    // ---- T11d: the line's Filters (spec §10.3) ------------------------------------------------
+
+    [Fact]
+    public async Task T11_33_TheLinesFilters_NameTheFiltersSet_InTheirOrder_AndNoValue()
+    {
+        var (searcher, red, lamp) = await ListingAsync();
+        _factory.TimeLimit = TimeSpan.FromMilliseconds(300);
+        _factory.Slow.Find = OnPostgres ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(800);
+        var logged = _factory.LogCollector.Lines.Count;
+
+        var cases = new (string Filters, string Names)[]
+        {
+            (ListingSearchFilterCalls.AllFilters, "intent,category,state,city,zip,value,time"),
+            ("&zip=78701&state=TX", "state,zip"),
+            ("&timeTo=2027-03-31T00:00:00Z", "time"),
+            ("&timeFrom=2027-03-01T00:00:00Z", "time"),
+            ("&valueMax=100&valueUnit=USD", "value"),
+            ("&category=goods&intent=%20", "category"),
+            ("&intent=%20Sell%20&valueUnit=USD&valueMin=1&timeFrom=2027-03-01T00:00:00Z", "intent,value,time"),
+        };
+        foreach (var (filters, _) in cases)
+        {
+            using var response = await searcher.Client.GetAsync(Url($"{red} {lamp}", filters));
+            await AssertTimeLimitRefusalAsync(response);
+        }
+
+        var lines = LinesSince(logged).Where(l => l.StartsWith(LineCategory, StringComparison.Ordinal)).ToList();
+        Assert.Equal(
+            cases.Select(c => $"Dealoware.Api.Search|Warning|Search time limit reached: Sort=newest, Words=2, Filters={c.Names}, Page=first, LimitMs=300||"),
+            lines);
+        Assert.Empty(ErrorLines(LinesSince(logged)));
+    }
+
     // ---- The warm-up at start ---------------------------------------------------------------------
 
     [Fact]
@@ -238,6 +272,42 @@ public class ListingSearchLimitTests : IClassFixture<ListingSearchSlowFactory>, 
         // Each a third of it: together under it.
         _factory.Slow.Find = limit / 3;
         _factory.Slow.Load = limit / 3;
+        Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
+    }
+
+    [PostgresOnlyFact("Slows the statement that asks PostgreSQL which words are ignored; DB_HOST is not set.")]
+    public async Task T11_50_OnPostgreSQL_TheStatementThatAsksWhichWordsAreIgnored_CountsTowardTheLimit()
+    {
+        var (searcher, red, lamp) = await ListingAsync();
+        var limit = TimeSpan.FromMilliseconds(1500);
+        _factory.TimeLimit = limit;
+        var logged = _factory.LogCollector.Lines.Count;
+
+        // Statement 1 and the find each a little over half the limit.
+        _factory.Slow.Ignored = limit * 0.55;
+        _factory.Slow.Find = limit * 0.55;
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}")))
+            await AssertTimeLimitRefusalAsync(response);
+
+        // Statement 1 alone past the limit: cancelled while it runs, and no find is sent.
+        _factory.Slow.Ignored = TimeSpan.FromSeconds(6);
+        _factory.Slow.Find = TimeSpan.Zero;
+        _factory.CommandCounter.Reset();
+        var clock = Stopwatch.StartNew();
+        using (var response = await searcher.Client.GetAsync(Url($"{red} {lamp}", "&sort=best")))
+        {
+            clock.Stop();
+            await AssertTimeLimitRefusalAsync(response);
+        }
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(4), $"answered after {clock.Elapsed}");
+        Assert.DoesNotContain(_factory.CommandCounter.Statements, SlowSearchStatements.IsFind);
+        Assert.Equal(0, await SleepsRunningAsync());
+        Assert.Empty(ErrorLines(LinesSince(logged)));
+
+        // Each a third of it: together under it.
+        _factory.Slow.Ignored = limit / 3;
+        _factory.Slow.Find = limit / 3;
         Assert.Equal(2, Ids(await OkAsync(searcher.Client, Url($"{red} {lamp}"))).Count);
     }
 }

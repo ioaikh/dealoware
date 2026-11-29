@@ -12,7 +12,7 @@ namespace Dealoware.Api.Tests;
 /// T11 spec §4: who is shown. Not the caller's own listings (T11-06), only Active listings
 /// that are not removed (T11-07, but its filter clause, which is T11d's), and never an owner
 /// (T11-08), in both orders and on every page. T11-09 is the seven existing tests that now
-/// search as a second participant. Runs on SQLite, and in the PostgreSQL CI job, which runs
+/// search as a second participant. T11d adds T11-07's filter clause. Runs on SQLite, and in the PostgreSQL CI job, which runs
 /// this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -145,7 +145,25 @@ public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFa
             var time = stored.UtcTicks.ToString(CultureInfo.InvariantCulture);
             var cursor = Next(page);
             Assert.NotNull(cursor);
-            Assert.Equal(sort == "best" ? $"1:b:0:{time}:{last:N}" : $"1:n:{time}:{last:N}", Decode(cursor!));
+            if (sort == "best")
+            {
+                // The rank is the find's own: PostgreSQL's (T11c), 0 on SQLite. The place is the
+                // hidden listing's stored time and ID.
+                var parts = Decode(cursor!).Split(':', 3);
+                Assert.Equal("1", parts[0]);
+                Assert.Equal("b", parts[1]);
+                var rest = parts[2].Split(':', 2);
+                var rank = long.Parse(rest[0], CultureInfo.InvariantCulture);
+                if (ListingSearchDatabase.OnPostgres)
+                    Assert.True(rank > 0, $"rank {rank}");
+                else
+                    Assert.Equal(0, rank);
+                Assert.Equal($"{time}:{last:N}", rest[1]);
+            }
+            else
+            {
+                Assert.Equal($"1:n:{time}:{last:N}", Decode(cursor!));
+            }
 
             var next = await OkAsync(searcher.Client, Url(word, "&limit=2&sort=" + sort + "&cursor=" + cursor));
             Assert.Equal(new[] { ids[1], ids[0] }, Ids(next));
@@ -194,6 +212,45 @@ public class ListingSearchWhoTests : IClassFixture<ListingSearchWebApplicationFa
             using var response = await searcher.Client.GetAsync(url);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
             AssertNoOwner(await response.Content.ReadAsStringAsync(), owners);
+        }
+    }
+
+    // ---- T11d: T11-07's filter clause --------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_07_WithEachFilterSet_OnlyActiveListingsThatAreNotRemoved_AreShown_InBothOrders_AndOnLaterPages()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var word = Word();
+        var fields = ListingSearchFilterCalls.Full;
+
+        // As above, each listing held by every filter.
+        var first = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{word} first", fields);
+        var hidden = new List<Guid>();
+        foreach (var status in new[] { ListingStatus.Paused, ListingStatus.Held, ListingStatus.Reserved, ListingStatus.Completed })
+        {
+            var id = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{word} {status}", fields);
+            await SetStatusAsync(_factory, id, status);
+            hidden.Add(id);
+        }
+
+        var removed = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{word} removed", fields);
+        await SetRemovedAsync(_factory, removed);
+        hidden.Add(removed);
+        var own = await ListingSearchFilterCalls.CreateWithAsync(searcher.Client, $"{word} own", fields);
+        hidden.Add(own);
+        var last = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{word} last", fields);
+
+        foreach (var filter in ListingSearchFilterCalls.EachFilter.Append(ListingSearchFilterCalls.AllFilters))
+        {
+            foreach (var sort in Sorts)
+            {
+                Assert.Equal(new[] { last, first }, Ids(await OkAsync(searcher.Client, Url(word, filter + "&sort=" + sort))));
+                var pages = await WalkAsync(searcher.Client, Url(word, filter + "&sort=" + sort), limit: 1);
+                Assert.Equal(new[] { last, first }, pages.SelectMany(p => p));
+                Assert.DoesNotContain(pages.SelectMany(p => p), hidden.Contains);
+            }
         }
     }
 
