@@ -24,7 +24,8 @@ namespace Dealoware.Api.Tests;
 /// and what an answer shows. Parameters only (T11-35), logs (T11-36), traces (T11-37), and found
 /// by but not shown (T11-38: the answer's fields; owner, kind and status narrow nothing; the
 /// rulebook's classes as they were). The searches use marker texts as their words and as every
-/// part of their cursors; T11d adds the filter values. Runs on SQLite, and in the PostgreSQL CI
+/// part of their cursors; T11d adds searches with the filter values as markers, and the found-by
+/// list of T11-38. Runs on SQLite, and in the PostgreSQL CI
 /// job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -317,6 +318,216 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "SoftDeletedAt", "EntityVersion", "EntityCreatedAt", "EngineSettingValue", "ParticipantListingLimit",
             },
             classes);
+    }
+
+    // ---- T11d: the filter values as markers (T11-35 to T11-37), and the found-by list (T11-38) ----
+
+    /// <summary>
+    /// The filter values of one run as marker texts. Intent, city, unit, the two amounts and the
+    /// two times are markers. State and category come from fixed lists, so they cannot be: the
+    /// listings use <c>TX</c> and <c>goods</c>. A ZIP is five digits, which could stand by chance
+    /// in a log line or a trace; it is a marker in the statements, and elsewhere only in the
+    /// form <c>zip=…</c> in which a query string would carry it.
+    /// </summary>
+    private sealed record FilterMarkers(string Word, string Intent, string City, string Unit, string Zip)
+    {
+        public const string Min = "4718.2938";
+        public const string Max = "8293.4718";
+        public const string From = "2031-07-13T05:17:29.4718293+03:00";
+        public const string To = "2031-09-13T05:17:29.5928374-04:00";
+
+        public static FilterMarkers New()
+        {
+            var zip = (10000 + Random.Shared.Next(90000)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return new(
+                "mkw" + Guid.NewGuid().ToString("N")[..12],
+                "mki" + Guid.NewGuid().ToString("N")[..12],
+                "Mkc" + Guid.NewGuid().ToString("N")[..12],
+                "MKU" + Guid.NewGuid().ToString("N")[..12].ToUpperInvariant(),
+                zip);
+        }
+
+        /// <summary>Every filter at once, as the query string carries them.</summary>
+        public string Filters
+            => $"&intent={Intent}&category=goods&state=TX&city={City}&zip={Zip}&valueUnit={Unit}"
+               + $"&valueMin={Min}&valueMax={Max}&timeFrom={Uri.EscapeDataString(From)}&timeTo={Uri.EscapeDataString(To)}";
+
+        /// <summary>Every form a marker could take in a log line or a trace, plain and URL-coded.</summary>
+        public IEnumerable<string> Forms()
+        {
+            var moments = new[] { DateTimeOffset.Parse(From, System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse(To, System.Globalization.CultureInfo.InvariantCulture) };
+            foreach (var text in new[]
+                     {
+                         Intent, City, Unit, Min, Max, From, To, "4718293", "5928374", "zip=" + Zip,
+                         moments[0].UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                         moments[1].UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                         moments[0].UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                         moments[1].UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                     })
+            {
+                yield return text;
+                yield return Uri.EscapeDataString(text);
+            }
+        }
+
+        /// <summary>The statements also may not hold the ZIP itself.</summary>
+        public IEnumerable<string> StatementForms() => Forms().Append(Zip);
+    }
+
+    /// <summary>Two listings held by every marker filter, and one held by none, of one owner.</summary>
+    private static async Task<(ListingParty Searcher, FilterMarkers Markers)> FilteredListingsAsync(IsolatedWebApplicationFactory host)
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var searcher = await RegisterAsync(host, "searcher");
+        var markers = FilterMarkers.New();
+        var fields = new ListingSearchFilterCalls.Fields(
+            Intent: markers.Intent, Category: "goods", State: "TX", City: markers.City, Zip: markers.Zip,
+            Values: [(5000m, markers.Unit)], Periods: [("2031-08-01T00:00:00Z", "2031-08-02T00:00:00Z")]);
+        await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{markers.Word} one", fields);
+        await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{markers.Word} two", fields);
+        await ListingSearchFilterCalls.CreateWithAsync(owner.Client, $"{markers.Word} three", new ListingSearchFilterCalls.Fields());
+        return (searcher, markers);
+    }
+
+    /// <summary>The searches with every filter: both orders, a first and a later page.</summary>
+    private static async Task<List<HttpResponseMessage>> RunFilteredSearchesAsync(HttpClient client, FilterMarkers markers)
+    {
+        var responses = new List<HttpResponseMessage>();
+        foreach (var sort in new[] { "newest", "best" })
+        {
+            var url = Url(markers.Word, markers.Filters + "&sort=" + sort);
+            var all = await OkAsync(client, url);
+            Assert.Equal(2, Ids(all).Count);
+            var first = await OkAsync(client, url + "&limit=1");
+            responses.Add(await client.GetAsync(url + "&limit=1&cursor=" + Next(first)));
+        }
+
+        return responses;
+    }
+
+    private static void AssertNoMarker(string text, IEnumerable<string> forms, string where)
+    {
+        foreach (var form in forms)
+        {
+            var leak = text.Split('\n').FirstOrDefault(l => l.Contains(form, StringComparison.OrdinalIgnoreCase));
+            Assert.True(leak is null, $"{where} carries a marker: {leak}");
+        }
+    }
+
+    [Fact]
+    public async Task T11_35_NoFilterValueStandsInAnyStatement_AndEveryStatementOfTheSearchReads()
+    {
+        var (searcher, markers) = await FilteredListingsAsync(_factory);
+        _factory.CommandCounter.Reset();
+        _factory.Transactions.Count = 0;
+
+        foreach (var response in await RunFilteredSearchesAsync(searcher.Client, markers))
+        {
+            using (response)
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var statements = _factory.CommandCounter.Statements;
+        var search = SearchStatements(statements);
+        Assert.Contains(search, s => SlowSearchStatements.IsFind(s) && s.Contains("\"ArtifactValues\"", StringComparison.Ordinal) && s.Contains("\"TimePeriods\"", StringComparison.Ordinal));
+        Assert.Contains(search, SlowSearchStatements.IsLoad);
+        foreach (var statement in statements)
+            AssertNoMarker(statement, markers.StatementForms(), "A statement");
+        Assert.All(search, s => Assert.StartsWith("SELECT", s.TrimStart(), StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, _factory.Transactions.Count);
+    }
+
+    [Fact]
+    public async Task T11_36_NoFilterValueStandsInAnyLogLine_ATimeLimitRefusalIncluded()
+    {
+        var (searcher, markers) = await FilteredListingsAsync(_logs);
+        _logs.Capture.Clear();
+
+        foreach (var response in await RunFilteredSearchesAsync(searcher.Client, markers))
+            response.Dispose();
+
+        _logs.TimeLimit = TimeSpan.FromMilliseconds(300);
+        _logs.Slow.Find = ListingSearchDatabase.OnPostgres ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(800);
+        using (var refused = await searcher.Client.GetAsync(Url(markers.Word, markers.Filters)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+
+        var lines = _logs.Capture.Lines;
+        Assert.Contains(lines, l => l.Contains("\"Level\":\"Debug\"", StringComparison.Ordinal) || l.Contains("\"Level\":\"Trace\"", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("Filters=intent,category,state,city,zip,value,time", StringComparison.Ordinal));
+        AssertNoMarker(_logs.Capture.Text, markers.Forms(), "A log line");
+    }
+
+    [Fact]
+    public async Task T11_37_NoFilterValueStandsInAnyTraceSent_WithEveryTraceSampled_AndTheLibrarysDefault()
+    {
+        Assert.Null(Environment.GetEnvironmentVariable("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION"));
+        await using var receiver = await TraceReceiver.StartAsync();
+        using var host = new TracingHost(receiver.BaseAddress);
+        var (searcher, markers) = await FilteredListingsAsync(host);
+
+        var stopped = new ConcurrentDictionary<ActivityTraceId, TaskCompletionSource>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Microsoft.AspNetCore",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (activity.Kind == ActivityKind.Server && stopped.TryGetValue(activity.TraceId, out var done))
+                    done.TrySetResult();
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        foreach (var url in new[] { Url(markers.Word, markers.Filters), Url(markers.Word, markers.Filters + "&sort=best") })
+        {
+            var traceId = ActivityTraceId.CreateRandom();
+            var done = stopped.GetOrAdd(traceId, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId.ToHexString()}-00f067aa0ba902b7-01");
+            using var response = await searcher.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(2, Ids(JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement).Count);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        Assert.True(host.Services.GetRequiredService<TracerProvider>().ForceFlush(30_000), "the exporter did not flush");
+
+        var sent = string.Join("\n", receiver.Bodies.Select(b => Encoding.UTF8.GetString(b)));
+        Assert.Contains("/search/artifacts", sent, StringComparison.Ordinal);
+        if (ListingSearchDatabase.OnPostgres)
+            Assert.Contains("\"ArtifactValues\"", sent, StringComparison.Ordinal); // the find's span was sent too
+        AssertNoMarker(sent, markers.Forms(), "A trace");
+    }
+
+    [Fact]
+    public async Task T11_38_TheParametersThatNarrowAResult_AreExactlyTheFiltersOfSection7_2()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var word = Word();
+        var full = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, word, ListingSearchFilterCalls.Full);
+        var bare = await ListingSearchFilterCalls.CreateWithAsync(owner.Client, word, new ListingSearchFilterCalls.Fields(Intent: "buy"));
+        var both = new[] { bare, full };
+
+        // Each filter of §7.2 narrows the result to the listing it holds.
+        foreach (var filter in ListingSearchFilterCalls.EachFilter)
+            Assert.Equal(new[] { full }, Ids(await OkAsync(searcher.Client, Url(word, filter))));
+
+        // A parameter of any other name narrows nothing, with a value the full listing holds: the
+        // listing's other fields, the parts of the filters under other names, and the search columns.
+        foreach (var extra in new[]
+                 {
+                     "name=" + word, "description=A%20listed%20item", "entities=" + word, "properties=x", "facts=x", "locations=x",
+                     "location=TX", "locationState=TX", "locationCity=Austin", "locationZip=78701", "city=", "postalCode=78701",
+                     "country=US", "values=50", "value=50", "amount=50", "currency=USD", "unit=USD", "min=10", "max=100", "price=50",
+                     "valueFrom=10", "valueTo=100", "periods=x", "timePeriods=x", "start=2027-03-10T00:00:00Z", "end=2027-03-12T00:00:00Z",
+                     "time=2027-03-11T00:00:00Z", "from=2027-03-01T00:00:00Z", "to=2027-03-31T00:00:00Z", "createdAt=2027-01-01T00:00:00Z",
+                     "id=" + full, "kind=single", "type=goods", "categories=goods", "states=TX", "zips=78701", "intents=sell",
+                     "q2=" + word, "filter=state:TX", "where=1=1", "searchNames=" + word, "searchWords=" + word,
+                 })
+        {
+            Assert.Equal(both, Ids(await OkAsync(searcher.Client, Url(word, "&" + extra))));
+        }
     }
 
     /// <summary>An engine host with tracing on, every trace sampled, sending to the stand-in receiver.</summary>

@@ -176,7 +176,7 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
 /// <summary>
 /// T11-42 (spec §13.7), on PostgreSQL in CI: the plans of the search's statements use the
 /// indexes made for them. T11b's method: a later page, newest first, walks index 2 by its place.
-/// T11c adds the word searches and best match; T11d each filter.
+/// T11c adds the word searches and best match; T11d each filter (at the end of the class).
 /// </summary>
 [Collection("WebAppTests")]
 public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
@@ -325,5 +325,145 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
             "        Filter: (((\"OwnerParticipantId\")::text <> 'participant:plan-caller'::text) AND (\"SearchWords\" @@ '''item'':*'::tsquery))",
         };
         ListingSearchPlanDatabase.AssertNoFullRead(walk);
+    }
+
+    // ---- T11d: T11-42 rule 2 for each filter (spec §13.7), F1 to F9 and M1 and M2 in kind ----------
+
+    private static readonly DateTimeOffset WindowFrom = new(2025, 3, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset WindowTo = new(2025, 4, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// The filtered searches of spec §13.5, in kind, on the harness's data: each filter alone
+    /// (F1 to F9; the harness's four states are of one size, so the largest and the smallest
+    /// are two of them), and the two mixes (M1, M2). Where §9.6 made an index for the filter
+    /// (indexes 3 to 6), the plan names it with the filter as its condition; the others walk
+    /// index 2, newest first, as rule 2 allows, and look up the values or periods of each row.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Name, ListingSearchFilters Filters, string? Index)> FilteredSearches =
+    [
+        ("F1 intent", new ListingSearchFilters(Intent: "sell"), ListingSearchRules.IntentIndex),
+        ("F2 category goods", new ListingSearchFilters(Category: "goods"), null),
+        ("F3 category property", new ListingSearchFilters(Category: "property"), null),
+        ("F4 the largest state", new ListingSearchFilters(State: "TX"), null),
+        ("F5 the smallest state", new ListingSearchFilters(State: "WA"), null),
+        ("F6 a state and a city", new ListingSearchFilters(State: "TX", City: "city 0"), ListingSearchRules.CityIndex),
+        ("F7 a ZIP", new ListingSearchFilters(Zip: "10007"), ListingSearchRules.ZipIndex),
+        ("F8 a value range", new ListingSearchFilters(ValueUnit: "USD", ValueMin: 10m, ValueMax: 500m), null),
+        ("F9 a time window", new ListingSearchFilters(TimeFrom: WindowFrom, TimeTo: WindowTo), null),
+        ("F8 a lower bound alone", new ListingSearchFilters(ValueUnit: "USD", ValueMin: 10m), null),
+        ("F9 an upper bound alone", new ListingSearchFilters(TimeTo: WindowTo), null),
+        ("M1", new ListingSearchFilters(Category: "goods", State: "TX", ValueUnit: "USD", ValueMin: 10m, ValueMax: 500m, TimeFrom: WindowFrom, TimeTo: WindowTo), ListingSearchRules.StateCategoryIndex),
+        ("M2", new ListingSearchFilters(Category: "services", State: "CA", ValueUnit: "USD", ValueMin: 10m, ValueMax: 500m, TimeFrom: WindowFrom, TimeTo: WindowTo), ListingSearchRules.StateCategoryIndex),
+    ];
+
+    /// <summary>
+    /// The listing table is reached through one of the search's indexes of §9.6 (1 to 6), and
+    /// each table that a filter reads is reached by a condition on an index, never from end to end.
+    /// </summary>
+    private static void AssertFilteredPlan(string name, IReadOnlyList<string> plan)
+    {
+        var text = $"{name}:\n" + string.Join('\n', plan);
+
+        // T11c's check: no full read, and no index read whole or with the Active clause alone,
+        // but a walk of index 2.
+        ListingSearchPlanDatabase.AssertNoFullRead(plan);
+
+        var searchIndexes = ListingSearchRules.Indexes.Where(i => i.Number <= 6).Select(i => i.Name).ToList();
+        Assert.True(plan.Any(l => l.Contains("Scan", StringComparison.Ordinal) && searchIndexes.Any(i => l.Contains($"\"{i}\"", StringComparison.Ordinal))), "No index of §9.6: " + text);
+
+        // And each index scan but a walk of index 2 has a condition, which for an index of §9.6
+        // is on its first column.
+        for (var i = 0; i < plan.Count; i++)
+        {
+            var line = plan[i];
+            var indexScan = line.Contains("Index", StringComparison.Ordinal) && line.Contains(" using \"", StringComparison.Ordinal);
+            var bitmapScan = line.Contains("Bitmap Index Scan on \"", StringComparison.Ordinal);
+            if (!(indexScan || bitmapScan) || (indexScan && line.Contains($"\"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            var depth = line.Length - line.TrimStart().Length;
+            var details = plan.Skip(i + 1).TakeWhile(l => !l.TrimStart().StartsWith("->", StringComparison.Ordinal) && l.Length - l.TrimStart().Length > depth);
+            var condition = details.FirstOrDefault(l => l.Contains("Index Cond:", StringComparison.Ordinal));
+            Assert.True(condition is not null, $"An index read from end to end at line {i}: " + text);
+
+            // An index of §9.6 has a condition on its first column, as §13.7 rule 1 asks.
+            var own = ListingSearchRules.Indexes.FirstOrDefault(x => x.FirstColumn is not null && line.Contains($"\"{x.Name}\"", StringComparison.Ordinal));
+            if (own is not null)
+                Assert.True(condition!.Contains(own.FirstColumn!, StringComparison.Ordinal), $"{own.Name}'s condition is not on {own.FirstColumn} at line {i}: " + text);
+        }
+    }
+
+    /// <summary>
+    /// The plan of statement 2 for <paramref name="query"/>, planned as the harness plans (§13.7,
+    /// rule 4) and, for the planning only, with hash and merge joins switched off as well. On a
+    /// table of a few thousand rows PostgreSQL may join a filter's table whole, read from end to
+    /// end through an index: a full read by another road, which switching off the plain full read
+    /// does not prevent. At scale, with a page of 51, it walks the listings and looks each one up.
+    /// Where no index fits, a read with no condition still shows, which the checks above refuse.
+    /// The searches use a word every listing holds, so that the filter, not the word, has to
+    /// narrow them.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> PlanFilteredAsync(ListingSearchPageQuery query)
+    {
+        var statement = ListingSearchStore.BuildFind(query, postgres: true);
+        await using var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(ListingSearchPlanDatabase.Name));
+        await connection.OpenAsync();
+        foreach (var setting in new[] { "SET enable_seqscan = off", "SET enable_hashjoin = off", "SET enable_mergejoin = off" })
+        {
+            await using var set = new NpgsqlCommand(setting, connection);
+            await set.ExecuteNonQueryAsync();
+        }
+
+        await using var explain = new NpgsqlCommand("EXPLAIN " + statement.Sql, connection);
+        foreach (var (name, value) in statement.Parameters)
+            explain.Parameters.Add(new NpgsqlParameter(name, value));
+        var plan = new List<string>();
+        await using (var reader = await explain.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                plan.Add(reader.GetString(0));
+        }
+
+        return plan;
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_42_EachFilteredSearchNewestFirst_FirstAndLaterPage_UsesTheIndexes_AndReadsNoTableInFull()
+    {
+        var later = new ListingSearchPlace(0, new DateTimeOffset(2025, 3, 15, 0, 0, 0, TimeSpan.Zero), Guid.Parse("80000000-0000-4000-8000-000000000000"));
+        foreach (var (name, filters, index) in FilteredSearches)
+        {
+            foreach (var (page, after) in new[] { ("first page", (ListingSearchPlace?)null), ("later page", later) })
+            {
+                var plan = await PlanFilteredAsync(new ListingSearchPageQuery(
+                    ListingSearchPlanDatabase.Caller, [EveryListingsWord], ListingSearchOrder.Newest, after, Take: 51, Filters: filters));
+                AssertFilteredPlan($"{name}, {page}", plan);
+
+                // With a word that few listings hold, the word index may serve instead; still no full read.
+                AssertFilteredPlan($"{name}, {page}, a rare word", await PlanFilteredAsync(new ListingSearchPageQuery(
+                    ListingSearchPlanDatabase.Caller, ["word7"], ListingSearchOrder.Newest, after, Take: 51, Filters: filters)));
+
+                if (index is not null)
+                {
+                    var at = plan.ToList().FindIndex(l => l.Contains($"Index Scan using \"{index}\"", StringComparison.Ordinal)
+                                                          || l.Contains($"Bitmap Index Scan on \"{index}\"", StringComparison.Ordinal));
+                    Assert.True(at >= 0, $"{name}, {page}: not on {index}:\n" + string.Join('\n', plan));
+                    Assert.Contains("Index Cond:", plan[at + 1], StringComparison.Ordinal);
+                    Assert.Contains(ListingSearchRules.Indexes.Single(x => x.Name == index).FirstColumn!, plan[at + 1], StringComparison.Ordinal);
+                }
+            }
+        }
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11_42_TheHarnessHoldsMatchesForEachFilteredSearch()
+    {
+        // So the plans are of searches that find something: each filter holds some listings.
+        Assert.True(await _plans.CountAsync("SELECT count(*) FROM \"Artifacts\" WHERE lower(\"LocationCity\") = 'city 0' AND \"LocationState\" = 'TX'") > 0);
+        Assert.True(await _plans.CountAsync("SELECT count(*) FROM \"Artifacts\" WHERE \"LocationZip\" = '10007'") > 0);
+        Assert.True(await _plans.CountAsync("SELECT count(*) FROM \"ArtifactValues\" WHERE \"Amount\" BETWEEN 10 AND 500") > 0);
+        Assert.True(await _plans.CountAsync("SELECT count(*) FROM \"TimePeriods\" WHERE \"Start\" <= '2025-04-01' AND \"End\" >= '2025-03-01'") > 0);
     }
 }
