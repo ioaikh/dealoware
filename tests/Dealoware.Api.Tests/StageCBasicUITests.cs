@@ -327,17 +327,22 @@ public class StageCBasicUITests
     public async Task Search_DiscoveryOmitsPrivateFields()
     {
         var (client, _, _) = await CreateAuthenticatedClientAsync($"search-priv-{Guid.NewGuid()}");
+        var (searcher, _, _) = await CreateAuthenticatedClientAsync($"search-priv-searcher-{Guid.NewGuid()}");
 
-        await client.PostAsJsonAsync("/artifacts", new
+        var created = await client.PostAsJsonAsync("/artifacts", new
         {
             Entities = new[] { new { Name = "Searchable Item" } },
             Intent = "Sell"
         });
+        var listing = await created.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var response = await client.GetAsync("/search/artifacts?q=Searchable");
+        // T11-09: search leaves out the caller's own listings, so a second participant searches,
+        // and the listing must be found: an empty answer omits every field and proves nothing.
+        var response = await searcher.GetAsync("/search/artifacts?q=Searchable");
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(listing!.Id.ToString(), body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("OwnerParticipantId", body);
         Assert.DoesNotContain("LoginEmail", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ContactEmail", body, StringComparison.OrdinalIgnoreCase);

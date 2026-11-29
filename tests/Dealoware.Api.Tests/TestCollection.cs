@@ -36,7 +36,11 @@ internal static class SearchTextRefillOffForTests
 {
     [ModuleInitializer]
     internal static void TurnOff()
-        => Environment.SetEnvironmentVariable(Dealoware.Api.Search.SearchTextRefillService.DisabledSetting, "true");
+    {
+        Environment.SetEnvironmentVariable(Dealoware.Api.Search.SearchTextRefillService.DisabledSetting, "true");
+        // The search warm-up at start, likewise: a test host sends no statement of its own accord.
+        Environment.SetEnvironmentVariable(Dealoware.Api.Search.ListingSearchWarmUpService.DisabledSetting, "true");
+    }
 }
 
 /// <summary>

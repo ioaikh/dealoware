@@ -19,8 +19,15 @@ namespace Dealoware.Application.Artifacts.Dtos;
 /// - Locations
 /// - Time periods
 /// 
-/// See: Issue #40 AC - "search results return only Artifact / negotiation-scoped 
+/// See: Issue #40 AC - "search results return only Artifact / negotiation-scoped
 /// fields allowed for discovery — serializers omit denied classes"
+///
+/// Found by, but not shown (T11 spec §11.4): a listing's category, state, city and ZIP
+/// are search filters, so a signed-in caller can learn them for an Active listing by
+/// filtering, as intended; they are not in this type. Kind is neither shown nor filtered.
+/// This type's seven fields are what a search shows, and the filters of T11 spec §7.2
+/// are what it is found by: adding a shown field or a filter is a change to the
+/// specification, not to this type alone.
 /// </summary>
 public sealed record DiscoverableArtifactResponse
 {

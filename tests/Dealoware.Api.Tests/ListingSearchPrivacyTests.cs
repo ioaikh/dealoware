@@ -1,0 +1,347 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using Dealoware.Api.Observability;
+using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.FieldAcl;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry.Trace;
+using static Dealoware.Api.Tests.ListingSearchCalls;
+using static Dealoware.Api.Tests.ListingTestHarness;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T11 spec §11: what a search keeps out of the database's statements, the logs and the traces,
+/// and what an answer shows. Parameters only (T11-35), logs (T11-36), traces (T11-37), and found
+/// by but not shown (T11-38: the answer's fields; owner, kind and status narrow nothing; the
+/// rulebook's classes as they were). The searches use marker texts as their words and as every
+/// part of their cursors; T11d adds the filter values. Runs on SQLite, and in the PostgreSQL CI
+/// job, which runs this class by its name.
+/// </summary>
+[Collection("WebAppTests")]
+public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>, IClassFixture<ListingSearchLogCaptureFactory>, IDisposable
+{
+    private readonly ListingSearchSlowFactory _factory;
+    private readonly ListingSearchLogCaptureFactory _logs;
+
+    public ListingSearchPrivacyTests(ListingSearchSlowFactory factory, ListingSearchLogCaptureFactory logs)
+    {
+        _factory = factory;
+        _logs = logs;
+    }
+
+    public void Dispose()
+    {
+        foreach (var host in new[] { _factory, (ListingSearchSlowFactory)_logs })
+        {
+            host.Slow.Reset();
+            host.TimeLimit = Application.Search.ListingSearchTimeLimit.Default.Value;
+        }
+    }
+
+    /// <summary>The marker texts of one run: two words, and the parts of hand-built cursors.</summary>
+    private sealed record Markers(string Red, string Lamp, string Time, string Rank, Guid Id)
+    {
+        public static Markers New()
+            => new(
+                "mkr" + Guid.NewGuid().ToString("N")[..12],
+                "mkl" + Guid.NewGuid().ToString("N")[..12],
+                "631234567890123457",
+                "4242424242424242",
+                Guid.Parse("c0ffee00-" + Guid.NewGuid().ToString("D")[9..]));
+
+        public string NewestCursor => Encode($"1:n:{Time}:{Id:N}");
+
+        public string BestCursor => Encode($"1:b:{Rank}:{Time}:{Id:N}");
+
+        /// <summary>Every form a marker could take in a statement, a log line or a trace.</summary>
+        public IEnumerable<string> Forms()
+        {
+            foreach (var text in new[] { Red, Lamp, Time, Rank, Id.ToString("N"), Id.ToString("D"), NewestCursor, BestCursor })
+            {
+                yield return text;
+                yield return Uri.EscapeDataString(text);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The same searches for each test: both orders, with the markers as words, on a first and a
+    /// later page, a page from a cursor that the engine handed out, and hand-built cursors.
+    /// </summary>
+    private static async Task<List<HttpResponseMessage>> RunSearchesAsync(HttpClient client, Markers markers)
+    {
+        var responses = new List<HttpResponseMessage>();
+        var q = $"{markers.Red} {markers.Lamp}";
+        foreach (var url in new[]
+                 {
+                     Url(q), Url(q, "&sort=best"), Url(q, "&limit=1"), Url(q, "&sort=best&limit=1"),
+                     Url(q, "&cursor=" + markers.NewestCursor), Url(q, "&sort=best&cursor=" + markers.BestCursor),
+                 })
+        {
+            responses.Add(await client.GetAsync(url));
+        }
+
+        foreach (var sort in new[] { "newest", "best" })
+        {
+            var first = await OkAsync(client, Url(q, "&limit=1&sort=" + sort));
+            responses.Add(await client.GetAsync(Url(q, "&limit=1&sort=" + sort + "&cursor=" + Next(first))));
+        }
+
+        return responses;
+    }
+
+    private static async Task<(ListingParty Searcher, Markers Markers)> ListingsAsync(IsolatedWebApplicationFactory host)
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var searcher = await RegisterAsync(host, "searcher");
+        var markers = Markers.New();
+        await CreateListingAsync(owner.Client, $"{markers.Red} {markers.Lamp} one");
+        await CreateListingAsync(owner.Client, $"{markers.Red} {markers.Lamp} two");
+        return (searcher, markers);
+    }
+
+    private static void AssertNoMarker(string text, Markers markers, string where)
+    {
+        foreach (var form in markers.Forms())
+        {
+            var leak = text.Split('\n').FirstOrDefault(l => l.Contains(form, StringComparison.OrdinalIgnoreCase));
+            Assert.True(leak is null, $"{where} carries a marker: {leak}");
+        }
+    }
+
+    // ---- T11-35 -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_35_NoMarkerStandsInAnyStatement_EveryStatementOfTheSearchReads_AndNoneOpensATransaction()
+    {
+        var (searcher, markers) = await ListingsAsync(_factory);
+        _factory.CommandCounter.Reset();
+        _factory.Transactions.Count = 0;
+
+        foreach (var response in await RunSearchesAsync(searcher.Client, markers))
+        {
+            using (response)
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var statements = _factory.CommandCounter.Statements;
+        var search = SearchStatements(statements);
+        Assert.NotEmpty(search);
+        Assert.Contains(search, SlowSearchStatements.IsFind);
+        Assert.Contains(search, SlowSearchStatements.IsLoad);
+        foreach (var statement in statements)
+            AssertNoMarker(statement, markers, "A statement");
+        Assert.All(search, s => Assert.StartsWith("SELECT", s.TrimStart(), StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0, _factory.Transactions.Count);
+    }
+
+    // ---- T11-36 -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_36_NoMarkerStandsInAnyLogLine_FromTheLowestLevel_ATimeLimitRefusalIncluded()
+    {
+        var (searcher, markers) = await ListingsAsync(_logs);
+        _logs.Capture.Clear();
+
+        foreach (var response in await RunSearchesAsync(searcher.Client, markers))
+            response.Dispose();
+
+        // And one that reaches the time limit, with a cursor.
+        _logs.TimeLimit = TimeSpan.FromMilliseconds(300);
+        _logs.Slow.Find = ListingSearchDatabase.OnPostgres ? TimeSpan.FromSeconds(5) : TimeSpan.FromMilliseconds(800);
+        using (var refused = await searcher.Client.GetAsync(Url($"{markers.Red} {markers.Lamp}", "&cursor=" + markers.NewestCursor)))
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+
+        // Something was logged at the lowest levels, the search's own line among it, so the
+        // check is not vacuous.
+        var lines = _logs.Capture.Lines;
+        Assert.Contains(lines, l => l.Contains("\"Level\":\"Debug\"", StringComparison.Ordinal) || l.Contains("\"Level\":\"Trace\"", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("Search time limit reached:", StringComparison.Ordinal));
+        AssertNoMarker(_logs.Capture.Text, markers, "A log line");
+    }
+
+    // ---- T11-37 -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_37_NoMarkerStandsInAnyTraceSent_WithEveryTraceSampled_AndTheLibrarysDefault()
+    {
+        Assert.Null(Environment.GetEnvironmentVariable("OTEL_DOTNET_EXPERIMENTAL_ASPNETCORE_DISABLE_URL_QUERY_REDACTION"));
+        await using var receiver = await TraceReceiver.StartAsync();
+        using var host = new TracingHost(receiver.BaseAddress);
+        var (searcher, markers) = await ListingsAsync(host);
+
+        // Each request's server span is waited for, then the exporter is flushed (as in the
+        // export test): a flush before a span has ended finds nothing to send.
+        var stopped = new ConcurrentDictionary<ActivityTraceId, TaskCompletionSource>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Microsoft.AspNetCore",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.None,
+            ActivityStopped = activity =>
+            {
+                if (activity.Kind == ActivityKind.Server && stopped.TryGetValue(activity.TraceId, out var done))
+                    done.TrySetResult();
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var q = $"{markers.Red} {markers.Lamp}";
+        var urls = new[]
+        {
+            Url(q), Url(q, "&sort=best"), Url(q, "&cursor=" + markers.NewestCursor), Url(q, "&sort=best&cursor=" + markers.BestCursor)
+        };
+        foreach (var url in urls)
+        {
+            var traceId = ActivityTraceId.CreateRandom();
+            var done = stopped.GetOrAdd(traceId, _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.TryAddWithoutValidation("traceparent", $"00-{traceId.ToHexString()}-00f067aa0ba902b7-01");
+            using var response = await searcher.Client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        Assert.True(host.Services.GetRequiredService<TracerProvider>().ForceFlush(30_000), "the exporter did not flush");
+
+        // What was sent, as text: the protobuf's strings are UTF-8 within it.
+        var sent = string.Join("\n", receiver.Bodies.Select(b => Encoding.UTF8.GetString(b)));
+        Assert.Contains("/search/artifacts", sent, StringComparison.Ordinal);
+        if (ListingSearchDatabase.OnPostgres)
+            Assert.Contains("\"Artifacts\"", sent, StringComparison.Ordinal); // the database's spans were sent too
+        AssertNoMarker(sent, markers, "A trace");
+    }
+
+    // ---- T11-38 -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T11_38_AResultShowsTheSevenFieldsOnly_NotTheFieldsItIsFoundBy_AndOwnerKindAndStatusNarrowNothing()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        var word = Word();
+        var located = await CreateIdAsync(owner.Client, JsonSerializer.Serialize(new
+        {
+            entities = new[] { new { name = $"{word} truck", description = "Diesel", properties = new[] { new { name = "axles", type = "number", value = "3" } } } },
+            intent = "sell",
+            kind = "single",
+            category = "vehicles",
+            location = new { state = "TX", city = "Uvalde", zip = "78801" },
+            values = new[] { new { amount = 12000m, currency = "USD" } },
+            timePeriods = new[] { new { start = "2027-01-01T00:00:00Z", end = "2027-02-01T00:00:00Z" } }
+        }));
+        var plain = await CreateListingAsync(owner.Client, $"{word} cart");
+
+        using var response = await searcher.Client.GetAsync(Url(word));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(new[] { plain, located }, Ids(page));
+        Assert.Equal(new[] { "query", "results", "totalCount", "nextCursor" }, page.EnumerateObject().Select(p => p.Name));
+        foreach (var result in page.GetProperty("results").EnumerateArray())
+        {
+            Assert.Equal(new[] { "id", "entities", "intent", "values", "locations", "timePeriods", "createdAt" }, result.EnumerateObject().Select(p => p.Name));
+            Assert.All(result.GetProperty("entities").EnumerateArray(), e =>
+                Assert.Equal(new[] { "name", "description", "properties", "facts" }, e.EnumerateObject().Select(p => p.Name)));
+        }
+
+        // Found by, not shown: no category, state, city, ZIP or kind, by name or by value.
+        foreach (var text in new[] { "category", "vehicles", "\"state\"", "\"TX\"", "city", "\"Uvalde\"", "zip", "\"78801\"", "kind", "single", "location\"", "status" })
+            Assert.DoesNotContain(text, body, StringComparison.OrdinalIgnoreCase);
+        foreach (var column in ListingSearchRules.Columns)
+            Assert.DoesNotContain(column, body, StringComparison.OrdinalIgnoreCase);
+
+        // owner, ownerParticipantId, kind and status narrow nothing.
+        var all = Ids(page);
+        foreach (var extra in new[]
+                 {
+                     $"&owner={Uri.EscapeDataString(owner.Sub)}", $"&ownerParticipantId={Uri.EscapeDataString(searcher.Sub)}",
+                     "&kind=bundle", "&kind=single", "&status=Paused", "&status=Removed", "&Status=Active",
+                 })
+        {
+            Assert.Equal(all, Ids(await OkAsync(searcher.Client, Url(word, extra))));
+        }
+    }
+
+    [Fact]
+    public void T11_38_TheRulebooksListOfFieldClasses_IsAsItWasBeforeT11()
+    {
+        var classes = typeof(FieldClass)
+            .GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Where(f => f.FieldType == typeof(FieldClass))
+            .Select(f => ((FieldClass)f.GetValue(null)!).Name)
+            .ToArray();
+
+        Assert.Equal(
+            new[]
+            {
+                "LoginEmail", "ContactEmail", "DisplayName", "StrategyBody", "ParticipantActive", "ArtifactName", "ArtifactDescription",
+                "ArtifactOwnerParticipantId", "NegotiationStatus", "NegotiationEndsAt", "NegotiationPartyA", "NegotiationPartyB",
+                "NegotiationArtifactId", "OfferAmount", "OfferCurrency", "OfferTerms", "OfferStatus", "OfferNegotiationId",
+                "SoftDeletedAt", "EntityVersion", "EntityCreatedAt", "EngineSettingValue", "ParticipantListingLimit",
+            },
+            classes);
+    }
+
+    /// <summary>An engine host with tracing on, every trace sampled, sending to the stand-in receiver.</summary>
+    private sealed class TracingHost(string receiver) : IsolatedWebApplicationFactory
+    {
+        protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_traces";
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting(ObservabilityExtensions.TracesExporterKey, "otlp");
+            builder.UseSetting("OTEL_EXPORTER_OTLP_ENDPOINT", receiver);
+            builder.UseSetting("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf");
+            builder.UseSetting(ObservabilityExtensions.SampleRatioKey, "1");
+        }
+    }
+
+    /// <summary>A local OTLP/HTTP stand-in on 127.0.0.1 that keeps every body it is sent.</summary>
+    private sealed class TraceReceiver : IAsyncDisposable
+    {
+        private readonly WebApplication _app;
+        private readonly ConcurrentQueue<byte[]> _bodies;
+
+        private TraceReceiver(WebApplication app, ConcurrentQueue<byte[]> bodies, string baseAddress)
+        {
+            _app = app;
+            _bodies = bodies;
+            BaseAddress = baseAddress;
+        }
+
+        public string BaseAddress { get; }
+
+        public IReadOnlyList<byte[]> Bodies => _bodies.ToArray();
+
+        public static async Task<TraceReceiver> StartAsync()
+        {
+            var bodies = new ConcurrentQueue<byte[]>();
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            var app = builder.Build();
+            app.Run(async context =>
+            {
+                using var body = new MemoryStream();
+                await context.Request.Body.CopyToAsync(body);
+                bodies.Enqueue(body.ToArray());
+                context.Response.StatusCode = StatusCodes.Status200OK;
+            });
+            await app.StartAsync();
+            var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+            return new TraceReceiver(app, bodies, address);
+        }
+
+        public async ValueTask DisposeAsync() => await _app.DisposeAsync();
+    }
+}

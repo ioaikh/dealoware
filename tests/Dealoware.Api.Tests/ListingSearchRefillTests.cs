@@ -12,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using static Dealoware.Api.Tests.ListingSearchCalls;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -38,8 +39,8 @@ public sealed class ListingSearchRefillOnFactory : IsolatedWebApplicationFactory
 
 /// <summary>
 /// T11 spec §9.4 and §12.3: stale rows and the refill pass, as the migrate step and the
-/// engine's background service run it. T11-54 without its clauses that search (T11b adds
-/// them), and the migrate step's line and exit codes. Runs on SQLite, and in the PostgreSQL
+/// engine's background service run it: T11-54, its clauses that search added by T11b with
+/// T11-44, and the migrate step's line and exit codes. Runs on SQLite, and in the PostgreSQL
 /// CI job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -516,6 +517,57 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
 
         Assert.Contains(laterPlan, l => l.Contains(ListingSearchRules.StaleIndex, StringComparison.Ordinal));
         Assert.DoesNotContain(laterPlan, l => l.Contains("Seq Scan", StringComparison.Ordinal));
+    }
+
+    // ---- T11b: the clauses that search -------------------------------------------------------
+
+    [Fact]
+    public async Task T11_44_RowsWithOnlyThePreviousReleasesColumns_AreStale_AndAfterThePass_AreFoundByAWordOfTheirNameAPropertyAndTheirIntent()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        await WithDbAsync(ListingSearchSupport.SettleAsync);
+        var (name, property, intent) = (Word(), Word(), Word());
+        var id = Guid.NewGuid();
+        await WithDbAsync(db => ListingSearchSupport.InsertAsThePreviousReleaseAsync(
+            db, id, owner.Sub, $"Heirloom {name}", intent, property: ("maker", property)));
+        Assert.False((await RowAsync(id)).InStep);
+
+        Assert.Equal(new SearchTextRefillResult(1, 0, 0), await WithDbAsync(db => SearchTextRefill.RunAsync(db)));
+
+        Assert.True((await RowAsync(id)).InStep);
+        foreach (var word in new[] { name, property, intent })
+            Assert.Equal(new[] { id }, Ids(await OkAsync(searcher.Client, Url(word))));
+    }
+
+    [Fact]
+    public async Task T11_54_BeforeThePass_AnInsertedRowIsFoundOnlyByItsIntent_ARenamedOneOnlyByItsOldName_AndAfterIt_EachByItsCurrentWords()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var searcher = await RegisterAsync(_factory, "searcher");
+        await WithDbAsync(ListingSearchSupport.SettleAsync);
+
+        var (name, property, intent) = (Word(), Word(), Word());
+        var inserted = Guid.NewGuid();
+        await WithDbAsync(db => ListingSearchSupport.InsertAsThePreviousReleaseAsync(
+            db, inserted, owner.Sub, $"Heirloom {name}", intent, property: ("maker", property)));
+        var (oldName, newName) = (Word(), Word());
+        var renamed = await CreateListingAsync(owner.Client, $"{oldName} bench");
+        await WithDbAsync(db => ListingSearchSupport.RenameAsThePreviousReleaseAsync(db, renamed, $"{newName} bench", DateTimeOffset.UtcNow));
+
+        // Stale: the inserted row by its intent and by nothing else; the renamed one only by its old name.
+        Assert.Equal(new[] { inserted }, Ids(await OkAsync(searcher.Client, Url(intent))));
+        Assert.Empty(Ids(await OkAsync(searcher.Client, Url(name))));
+        Assert.Empty(Ids(await OkAsync(searcher.Client, Url(property))));
+        Assert.Equal(new[] { renamed }, Ids(await OkAsync(searcher.Client, Url(oldName))));
+        Assert.Empty(Ids(await OkAsync(searcher.Client, Url(newName))));
+
+        Assert.Equal(new SearchTextRefillResult(2, 0, 0), await WithDbAsync(db => SearchTextRefill.RunAsync(db)));
+
+        foreach (var word in new[] { name, property, intent })
+            Assert.Equal(new[] { inserted }, Ids(await OkAsync(searcher.Client, Url(word))));
+        Assert.Equal(new[] { renamed }, Ids(await OkAsync(searcher.Client, Url(newName))));
+        Assert.Empty(Ids(await OkAsync(searcher.Client, Url(oldName))));
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
