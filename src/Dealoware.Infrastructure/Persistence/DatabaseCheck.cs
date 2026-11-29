@@ -15,9 +15,10 @@ namespace Dealoware.Infrastructure.Persistence;
 /// cutoff) and against a copy restored to the cutoff.
 /// <list type="bullet">
 ///   <item>For each table of the model, the number of rows created at or before the cutoff
-///     (<see cref="CreatedColumns"/>, or through the artifact a row belongs to, <see cref="ParentCuts"/>),
-///     the rows no cut reaches (a table with no creation time: all of them), and
-///     whether the engine hard-deletes rows from it (<see cref="HardDeleteTables"/>).</item>
+///     (<see cref="CreatedColumns"/>, or through the artifact a row belongs to while that artifact
+///     has not changed since, <see cref="ParentCuts"/>), the rows no cut reaches (a table with no
+///     creation time: all of them), and whether the engine hard-deletes rows from it
+///     (<see cref="HardDeleteTables"/>).</item>
 ///   <item>The newest migration's ID.</item>
 ///   <item>The known records: up to <see cref="KnownRecords"/> of the newest rows created at or
 ///     before the cutoff that have not changed since it (<see cref="ChangedColumns"/>), each as
@@ -122,17 +123,26 @@ public static class DatabaseCheck
         "AdminSessionRecoveryNotices",
         "AdminSessions",
         "AdminSessionStepUps", // by cascade, with its session
+        // A listing's content rows: the owner's edit deletes them and writes new ones (T10 spec §10.1).
+        "ArtifactValues",
+        "EntityProperties", // by cascade, with its subject entity
         "RevokedTokens",
+        "SubjectEntities",
+        "TimePeriods",
     ];
 
     /// <summary>
     /// Tables with no creation time of their own, cut at the cutoff through the artifact they
-    /// belong to: their rows are written only when the artifact is created, so the artifact's
-    /// <c>CreatedAt</c> is theirs, and the artifact's change times (an admin edit stamps them)
-    /// count as theirs too. Each step is the foreign-key column and the table it points at,
-    /// ending at <see cref="ParentTable"/>. A row with no parent cannot be cut; it is counted
-    /// apart (<see cref="DatabaseCheckTable.UncutRows"/>). <c>DatabaseCheckCommandTests</c>
-    /// checks each step against the model's foreign keys.
+    /// belong to: a listing's content rows (T10 spec §10.1). They are written when the artifact
+    /// is created, and the owner's edit deletes them and writes new ones; every such edit stamps
+    /// the artifact's change times (as an admin edit does). So a row is counted, and taken as a
+    /// known record, only while its artifact was created at or before the cutoff and has not
+    /// changed since: each of the artifact's change times is empty or at or before the cutoff.
+    /// An edit after the cutoff can then only lower the live count, which the restore test
+    /// allows for these tables (<see cref="HardDeleteTables"/>). Each step is the foreign-key
+    /// column and the table it points at, ending at <see cref="ParentTable"/>. A row with no
+    /// parent cannot be cut; it is counted apart (<see cref="DatabaseCheckTable.UncutRows"/>).
+    /// <c>DatabaseCheckCommandTests</c> checks each step against the model's foreign keys.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, (string Column, string Table)[]> ParentCuts =
         new SortedDictionary<string, (string Column, string Table)[]>(StringComparer.Ordinal)
@@ -148,9 +158,13 @@ public static class DatabaseCheck
 
     private static readonly Regex Identifier = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
 
-    /// <summary>How one table is cut at the cutoff, as SQL over the alias <c>t</c> (and <c>p</c>).</summary>
+    /// <summary>
+    /// How one table is cut at the cutoff, as SQL over the alias <c>t</c> (and <c>p</c>).
+    /// <see cref="CountsUnchangedOnly"/>: the row count, like the known records, takes only rows
+    /// unchanged since the cutoff (<see cref="ChangedSql"/>); true for a parent cut.
+    /// </summary>
     private sealed record Cut(string? CreatedSql, string Joins, IReadOnlyList<string> ChangedSql, string? Label,
-        IReadOnlyList<string> ChangedLabels, string? OrphanSql);
+        IReadOnlyList<string> ChangedLabels, string? OrphanSql, bool CountsUnchangedOnly = false);
 
     private static Cut CutOf(string table)
     {
@@ -191,7 +205,8 @@ public static class DatabaseCheck
                 ownSql.Concat(parentChanged.Select(c => $"p.{Quote(c)}")).ToList(),
                 $"{ParentTable}.{parentCreated}",
                 Own(table).Concat(parentChanged.Select(c => $"{ParentTable}.{c}")).ToList(),
-                "p.\"Id\" IS NULL");
+                "p.\"Id\" IS NULL",
+                CountsUnchangedOnly: true);
         }
 
         return new Cut(null, string.Empty, ownSql, null, Own(table), null);
@@ -268,12 +283,19 @@ public static class DatabaseCheck
             var from = $"public.{Quote(table)} t{cut.Joins}";
             var createdBy = cut.CreatedSql is null ? null : $"{cut.CreatedSql} <= @cutoff";
 
-            // rows: cut at the cutoff (null when the table cannot be cut). uncut: the rows no cut
+            // Unchanged since the cutoff: each change time empty or at or before it.
+            var unchanged = cut.ChangedSql.Select(col => $"({col} IS NULL OR {col} <= @cutoff)").ToList();
+
+            // rows: cut at the cutoff (null when the table cannot be cut); for a parent cut, only
+            // the rows whose artifact has not changed since (T10 spec §10.1). uncut: the rows no cut
             // reaches (a table with no creation time: all; a parent cut: the rows with no parent).
             long? rows = null;
             long uncut = 0;
             if (createdBy is not null)
-                rows = await CountAsync(connection, tx, $"SELECT count(*) FROM {from} WHERE {createdBy}", at, cancellationToken).ConfigureAwait(false);
+            {
+                var counted = cut.CountsUnchangedOnly ? string.Join(" AND ", unchanged.Prepend(createdBy)) : createdBy;
+                rows = await CountAsync(connection, tx, $"SELECT count(*) FROM {from} WHERE {counted}", at, cancellationToken).ConfigureAwait(false);
+            }
             if (cut.CreatedSql is null)
                 uncut = await CountAsync(connection, tx, $"SELECT count(*) FROM {from}", at, cancellationToken).ConfigureAwait(false);
             else if (cut.OrphanSql is not null)
@@ -282,7 +304,7 @@ public static class DatabaseCheck
             var known = new List<DatabaseCheckRecord>();
             if ((rows ?? uncut) > 0)
             {
-                var filters = cut.ChangedSql.Select(col => $"({col} IS NULL OR {col} <= @cutoff)").ToList();
+                var filters = unchanged.ToList();
                 if (createdBy is not null)
                     filters.Insert(0, createdBy);
                 var where = filters.Count == 0 ? string.Empty : " WHERE " + string.Join(" AND ", filters);

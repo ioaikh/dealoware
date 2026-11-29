@@ -35,6 +35,10 @@ public sealed record ArtifactResponse
     [JsonPropertyName("version")]
     public uint Version { get; init; }
 
+    /// <summary>T10: the content version, which moves only on a material edit by the owner.</summary>
+    [JsonPropertyName("contentVersion")]
+    public uint ContentVersion { get; init; }
+
     /// <summary>T10: Active, Paused, Held, Reserved or Completed. A removed listing is not found.</summary>
     [JsonPropertyName("status")]
     public string Status { get; init; } = string.Empty;
