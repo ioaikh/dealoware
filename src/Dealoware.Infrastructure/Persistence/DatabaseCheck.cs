@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Domain.Artifacts;
 using Npgsql;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -22,9 +23,13 @@ namespace Dealoware.Infrastructure.Persistence;
 ///   <item>The newest migration's ID.</item>
 ///   <item>The known records: up to <see cref="KnownRecords"/> of the newest rows created at or
 ///     before the cutoff that have not changed since it (<see cref="ChangedColumns"/>), each as
-///     a SHA-256 of its primary key and a SHA-256 of all its stored columns. A row changed on
+///     a SHA-256 of its primary key and a SHA-256 of all its stored columns, but those of
+///     <see cref="UnhashedColumns"/>. A row changed on
 ///     the live database after the cutoff is left out there, so it cannot make two equal
-///     backups look different; the restore test compares the records both sides hold.</item>
+///     backups look different; the restore test compares the records both sides hold. For
+///     <c>Artifacts</c> the hash leaves out the five search columns (T11 spec §12.4): the refill
+///     pass writes them without moving <c>UpdatedAt</c>, so a listing refilled after the cutoff
+///     would otherwise differ between the live database and a copy restored to the cutoff.</item>
 /// </list>
 /// Everything runs in one read-only, repeatable-read transaction (<see cref="BeginReadOnlyAsync"/>),
 /// which is rolled back. PostgreSQL only. No column value leaves this class: only counts,
@@ -77,6 +82,17 @@ public static class DatabaseCheck
             ["AdminSessionRecoveryNotices"] = "CreatedAt",
             ["AdminSessions"] = "CreatedAt",
             ["AdminSessionStepUps"] = null,
+        };
+
+    /// <summary>
+    /// T11 (spec §12.4): the columns a known record's hash leaves out, by table. The hash then
+    /// reads the table's other columns, in their order, as <c>ROW(...)::text</c>, which is the
+    /// same text as the whole row when none of them exists. The output keeps its shape.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> UnhashedColumns =
+        new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+        {
+            [ListingSearchRules.Table] = ListingSearchRules.Columns,
         };
 
     /// <summary>
@@ -316,8 +332,17 @@ public static class DatabaseCheck
                 var keyList = string.Join(", ", keys.Select(k => "t." + Quote(k)));
                 var order = (cut.CreatedSql is null ? string.Empty : $"{cut.CreatedSql} DESC, ") +
                             string.Join(", ", keys.Select(k => $"t.{Quote(k)} DESC"));
+                var rowText = "t::text";
+                if (UnhashedColumns.TryGetValue(table, out var unhashed))
+                {
+                    var hashed = (await ColumnsAsync(connection, tx, table, cancellationToken).ConfigureAwait(false))
+                        .Where(c => !unhashed.Contains(c, StringComparer.Ordinal))
+                        .Select(c => "t." + Quote(c));
+                    rowText = $"ROW({string.Join(", ", hashed)})::text";
+                }
+
                 await using var read = new NpgsqlCommand(
-                    $"SELECT ROW({keyList})::text, t::text FROM {from}{where} ORDER BY {order} LIMIT {KnownRecords}",
+                    $"SELECT ROW({keyList})::text, {rowText} FROM {from}{where} ORDER BY {order} LIMIT {KnownRecords}",
                     connection, tx);
                 read.Parameters.AddWithValue("cutoff", at);
                 await using var reader = await read.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -358,6 +383,22 @@ public static class DatabaseCheck
 
         if (columns.Count == 0)
             throw new DatabaseStepException($"table {table} is missing or has no primary key");
+        return columns;
+    }
+
+    /// <summary>The table's columns, in their order, as the whole row's text has them.</summary>
+    private static async Task<IReadOnlyList<string>> ColumnsAsync(
+        NpgsqlConnection connection, NpgsqlTransaction tx, string table, CancellationToken cancellationToken)
+    {
+        var columns = new List<string>();
+        await using var cmd = new NpgsqlCommand(
+            "SELECT attname FROM pg_attribute " +
+            "WHERE attrelid = to_regclass(quote_ident('public') || '.' || quote_ident(@table)) AND attnum > 0 AND NOT attisdropped " +
+            "ORDER BY attnum", connection, tx);
+        cmd.Parameters.AddWithValue("table", table);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            columns.Add(reader.GetString(0));
         return columns;
     }
 

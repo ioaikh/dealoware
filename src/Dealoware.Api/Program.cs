@@ -84,6 +84,9 @@ catch (InvalidOperationException ex)
     throw;
 }
 
+// T11 (spec §9.4): the search-text refill pass, once at start and then every 5 minutes.
+builder.Services.AddHostedService<Dealoware.Api.Search.SearchTextRefillService>();
+
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here
 // aborts the runtime (exit 134/SIGABRT locally; some containers report 139/SIGSEGV) instead of a

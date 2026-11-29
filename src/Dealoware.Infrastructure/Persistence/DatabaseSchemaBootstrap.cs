@@ -1,3 +1,4 @@
+using Dealoware.Domain.Artifacts;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -20,6 +21,7 @@ public static class DatabaseSchemaBootstrap
     /// <summary>
     /// Creates the schema via EnsureCreated when running in Development.
     /// No-ops for every other environment so production schema changes use the migrate one-shot.
+    /// On PostgreSQL it then adds what the model does not hold (<see cref="ApplyRawSchemaAsync"/>).
     /// </summary>
     public static async Task ApplyStartupSchemaAsync(
         DealowareDbContext db,
@@ -34,6 +36,23 @@ public static class DatabaseSchemaBootstrap
         }
 
         await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
+        await ApplyRawSchemaAsync(db, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// T11 (spec §12.2, rule 7): on PostgreSQL, the part of the schema that is raw SQL and
+    /// not in the model: the word list and indexes 1, 5, 6 and 7, from the one class, the
+    /// same statements the migration runs. Each is safe to run twice, so this runs on every
+    /// start, whether or not EnsureCreated made the tables. Nothing on SQLite.
+    /// </summary>
+    public static async Task ApplyRawSchemaAsync(DealowareDbContext db, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        if (!db.Database.IsNpgsql())
+            return;
+
+        foreach (var sql in ListingSearchRules.PostgresStatements)
+            await db.Database.ExecuteSqlRawAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -1,0 +1,148 @@
+using Dealoware.Domain.Artifacts;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dealoware.Infrastructure.Persistence;
+
+/// <summary>
+/// What one refill pass did (T11 spec §9.4, point 6): <see cref="Listings"/> rows
+/// filled; <see cref="StaleLeft"/> rows still stale at its end and last changed
+/// before it started; <see cref="StaleNew"/> rows still stale at its end and
+/// changed after it started, which an older release wrote while it still served.
+/// </summary>
+public sealed record SearchTextRefillResult(int Listings, int StaleLeft, int StaleNew)
+{
+    /// <summary>The pass's one line. It holds counts and nothing of the text.</summary>
+    public string Line => $"Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}";
+}
+
+/// <summary>
+/// T11 (spec §9.4): the refill pass. It makes the three searchable texts again for
+/// every stale listing (its mark null or not its version), whatever its status,
+/// removed ones too, one listing at a time.
+/// <list type="number">
+/// <item>It notes the time it starts.</item>
+/// <item>A round reads the IDs of up to <see cref="RoundSize"/> stale rows, lowest ID
+/// first, with exactly <see cref="ListingSearchRules.StaleCondition"/>, so that the
+/// stale-rows index serves it on PostgreSQL. Rounds repeat until one finds no stale
+/// row.</item>
+/// <item>Each listing in a transaction of its own: its version read first, then its
+/// entities and properties; the three texts built by <see cref="ListingSearchText"/>;
+/// one conditional write of the texts and the mark, which matches only while the
+/// version is still the one read. An edit that lands in between moves the version,
+/// the write matches nothing, and the row stays stale for the next round: old words
+/// never get a current mark.</item>
+/// <item><c>Version</c>, <c>UpdatedAt</c> and <c>ContentVersion</c> never move, so an
+/// owner's <c>If-Match</c> and an operator's edit token stay good. Two passes at once
+/// can at worst write the same text twice.</item>
+/// </list>
+/// Its callers: the migrate step (<c>DatabaseMigrateCommand</c>), right after the
+/// migrations, and the engine's background service, at start and every 5 minutes.
+/// It reads the text columns; nothing else in the engine does (spec §9.5).
+/// </summary>
+public static class SearchTextRefill
+{
+    /// <summary>The most stale rows one round reads (spec §9.4, point 1).</summary>
+    public const int RoundSize = 500;
+
+    /// <summary>
+    /// Rounds in a row in which every row read was changed by another write before the
+    /// pass could write it. The pass then stops and leaves those rows to the next pass,
+    /// rather than spin while another writer keeps changing them.
+    /// </summary>
+    public const int MostRoundsWithNothingFilled = 3;
+
+    /// <summary>
+    /// One round's read (spec §9.4, point 1). On PostgreSQL index 7 serves it. The ID is
+    /// named <c>Value</c>, as EF Core reads a list of single values.
+    /// </summary>
+    public static readonly string RoundSql =
+        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.StaleCondition} ORDER BY \"Id\" LIMIT {RoundSize}";
+
+    /// <summary>
+    /// The conditional write of one listing's texts and mark: <c>{0}</c> to <c>{2}</c> the
+    /// texts, <c>{3}</c> the version read, <c>{4}</c> the listing's ID. Nothing else of
+    /// the row is set.
+    /// </summary>
+    internal static readonly string WriteSql =
+        $"UPDATE \"{ListingSearchRules.Table}\" SET \"{ListingSearchRules.NamesColumn}\" = {{0}}, "
+        + $"\"{ListingSearchRules.DescriptionsColumn}\" = {{1}}, \"{ListingSearchRules.PropertiesColumn}\" = {{2}}, "
+        + $"\"{ListingSearchRules.MarkColumn}\" = {{3}} WHERE \"Id\" = {{4}} AND \"Version\" = {{3}}";
+
+    /// <summary>
+    /// Runs the pass on <paramref name="db"/> to its end. A fault is thrown to the caller,
+    /// which logs it or fails the step; the rows already written stay written.
+    /// </summary>
+    public static async Task<SearchTextRefillResult> RunAsync(
+        DealowareDbContext db,
+        TimeProvider? clock = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
+
+        var filled = 0;
+        var roundsWithNothingFilled = 0;
+        while (true)
+        {
+            var ids = await StaleIdsAsync(db, cancellationToken).ConfigureAwait(false);
+            if (ids.Count == 0)
+                break;
+
+            var filledThisRound = 0;
+            foreach (var id in ids)
+            {
+                if (await RefillOneAsync(db, id, cancellationToken).ConfigureAwait(false))
+                    filledThisRound++;
+            }
+
+            filled += filledThisRound;
+            roundsWithNothingFilled = filledThisRound == 0 ? roundsWithNothingFilled + 1 : 0;
+            if (roundsWithNothingFilled >= MostRoundsWithNothingFilled)
+                break;
+        }
+
+        // What is still stale, by when it last changed: its UpdatedAt, or its CreatedAt when it has none.
+        var stale = db.Artifacts.AsNoTracking()
+            .Where(a => a.SearchTextVersion == null || a.SearchTextVersion != a.Version);
+        var staleLeft = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) < startedAt, cancellationToken).ConfigureAwait(false);
+        var staleNew = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) >= startedAt, cancellationToken).ConfigureAwait(false);
+
+        return new SearchTextRefillResult(filled, staleLeft, staleNew);
+    }
+
+    private static Task<List<Guid>> StaleIdsAsync(DealowareDbContext db, CancellationToken cancellationToken)
+        => db.Database.SqlQueryRaw<Guid>(RoundSql).ToListAsync(cancellationToken);
+
+    /// <summary>One listing, in a transaction of its own. True when its texts were written.</summary>
+    private static async Task<bool> RefillOneAsync(DealowareDbContext db, Guid id, CancellationToken cancellationToken)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+        // The version first, then the content: an edit landing between the two moves the
+        // version, and the write below then matches nothing.
+        var version = await db.Artifacts.AsNoTracking()
+            .Where(a => a.Id == id)
+            .Select(a => (uint?)a.Version)
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (version is not { } read)
+        {
+            await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        var entities = await db.SubjectEntities.AsNoTracking()
+            .Include(e => e.Properties)
+            .Where(e => EF.Property<Guid?>(e, "ArtifactId") == id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var texts = ListingSearchText.Build(entities);
+
+        // Fixed text; every value is a parameter. The version as the column's own type (bigint on PostgreSQL).
+        var written = await db.Database.ExecuteSqlRawAsync(
+            WriteSql,
+            [texts.Names, texts.Descriptions, texts.Properties, (long)read, id],
+            cancellationToken).ConfigureAwait(false);
+
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return written == 1;
+    }
+}

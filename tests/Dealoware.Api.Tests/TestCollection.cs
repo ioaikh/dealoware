@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -23,6 +25,19 @@ using Npgsql;
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
 namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T11 (spec §9.4): no test host runs the search-text refill pass by itself. The setting
+/// is made once for the whole test run, as an environment setting, so that the many
+/// factories that start the API need no change each. Tests call the pass directly; the
+/// one test that checks the API host runs it clears the setting for its own host.
+/// </summary>
+internal static class SearchTextRefillOffForTests
+{
+    [ModuleInitializer]
+    internal static void TurnOff()
+        => Environment.SetEnvironmentVariable(Dealoware.Api.Search.SearchTextRefillService.DisabledSetting, "true");
+}
 
 /// <summary>
 /// Custom WebApplicationFactory with isolated in-memory SQLite database.
@@ -350,23 +365,39 @@ public sealed class SharedStoreWebApplicationFactory : IsolatedWebApplicationFac
     }
 }
 
-/// <summary>Counts EF commands so owner vs non-owner reset-request DB work can be compared.</summary>
+/// <summary>
+/// Counts EF commands so owner vs non-owner reset-request DB work can be compared, and
+/// keeps the text of each (T11-38, and later T11-14 and T11-35): the statement only,
+/// never a parameter's value.
+/// </summary>
 public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
 {
     private int _count;
+    private readonly ConcurrentQueue<string> _statements = new();
 
     public int Count => Volatile.Read(ref _count);
 
-    public void Reset() => Volatile.Write(ref _count, 0);
+    /// <summary>The text of every statement sent since the last <see cref="Reset"/>, in order.</summary>
+    public IReadOnlyList<string> Statements => _statements.ToArray();
 
-    private void Hit() => Interlocked.Increment(ref _count);
+    public void Reset()
+    {
+        Volatile.Write(ref _count, 0);
+        _statements.Clear();
+    }
+
+    private void Hit(DbCommand command)
+    {
+        Interlocked.Increment(ref _count);
+        _statements.Enqueue(command.CommandText);
+    }
 
     public override InterceptionResult<DbDataReader> ReaderExecuting(
         DbCommand command,
         CommandEventData eventData,
         InterceptionResult<DbDataReader> result)
     {
-        Hit();
+        Hit(command);
         return base.ReaderExecuting(command, eventData, result);
     }
 
@@ -376,7 +407,7 @@ public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
         InterceptionResult<DbDataReader> result,
         CancellationToken cancellationToken = default)
     {
-        Hit();
+        Hit(command);
         return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
     }
 
@@ -385,7 +416,7 @@ public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
         CommandEventData eventData,
         InterceptionResult<int> result)
     {
-        Hit();
+        Hit(command);
         return base.NonQueryExecuting(command, eventData, result);
     }
 
@@ -395,7 +426,7 @@ public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
         InterceptionResult<int> result,
         CancellationToken cancellationToken = default)
     {
-        Hit();
+        Hit(command);
         return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
     }
 
@@ -404,7 +435,7 @@ public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
         CommandEventData eventData,
         InterceptionResult<object> result)
     {
-        Hit();
+        Hit(command);
         return base.ScalarExecuting(command, eventData, result);
     }
 
@@ -414,7 +445,7 @@ public sealed class CountingDbCommandInterceptor : DbCommandInterceptor
         InterceptionResult<object> result,
         CancellationToken cancellationToken = default)
     {
-        Hit();
+        Hit(command);
         return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
     }
 }

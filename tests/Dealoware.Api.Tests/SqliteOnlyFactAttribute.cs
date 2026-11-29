@@ -9,10 +9,20 @@ namespace Dealoware.Api.Tests;
 public sealed class SqliteOnlyFactAttribute : FactAttribute
 {
     public SqliteOnlyFactAttribute()
+        : this(reason: null)
+    {
+    }
+
+    /// <param name="reason">
+    /// What the test needs of its database, said in the skip message in place of the default
+    /// reason, which speaks of row locks (PostgreSQL) or triggers (SQLite) and would mislead
+    /// for other tests, such as T11's search tests.
+    /// </param>
+    public SqliteOnlyFactAttribute(string? reason)
     {
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DB_HOST")))
         {
-            Skip = "Forces the database fault with a SQLite trigger; DB_HOST is set, so the test host is on PostgreSQL.";
+            Skip = reason ?? "Forces the database fault with a SQLite trigger; DB_HOST is set, so the test host is on PostgreSQL.";
         }
     }
 }

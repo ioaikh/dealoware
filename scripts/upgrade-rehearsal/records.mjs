@@ -5,7 +5,8 @@
 //   node records.mjs write <baseUrl> <stateFile>             one write per kind of record, on the
 //                                                            upgraded schema, each read back
 // The two reads (before and after the new migrations) must be byte-identical. The writes show
-// the previous release can still write every kind of record on the new schema.
+// the previous release can still write every kind of record on the new schema, and a second
+// participant finds the new listing by search (T11-43).
 // Throwaway data on a throwaway CI database: the names are example.test addresses.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -93,6 +94,12 @@ if (mode === 'seed') {
   await call('PUT', `/strategies/${s.strategyId}`, { token, body: { name: 'Rehearsal strategy', strategyBody: 'Changed after the upgrade.' } });
   const buyerToken = await tokenFor(participant.apiKey);
   await call('POST', `/offers/${offer.id}/decline`, { token: buyerToken });
+  // T11-43: the second participant searches for a word of the listing written on the new
+  // schema, with its word list and indexes in place, and finds it.
+  const found = await call('GET', `/search/artifacts?q=${encodeURIComponent('van')}&limit=100`, { token: buyerToken });
+  if (!Array.isArray(found.results) || !found.results.some((r) => r.id === artifact.id)) {
+    throw new Error('the search did not find the listing written after the upgrade');
+  }
   // Read each write back.
   const profile = await call('GET', '/profile', { token });
   if (profile.displayName !== 'rehearsal.seller.renamed@example.test') throw new Error('the profile write did not hold');
@@ -103,7 +110,7 @@ if (mode === 'seed') {
   await call('GET', `/strategies/${strategy.id}`, { token });
   const changed = await call('GET', `/strategies/${s.strategyId}`, { token });
   if (changed.strategyBody !== 'Changed after the upgrade.') throw new Error('the strategy update did not hold');
-  console.log('written and read back: participant, profile, artifact, negotiation, offer and its decline, strategy and its update');
+  console.log('written and read back: participant, profile, artifact, negotiation, offer and its decline, strategy and its update; the artifact found by search');
 } else {
   const s = JSON.parse(readFileSync(stateFile, 'utf8'));
   // The token is fresh each time, so it is not part of what is compared.
