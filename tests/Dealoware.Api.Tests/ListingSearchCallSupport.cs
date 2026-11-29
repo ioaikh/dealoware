@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
@@ -24,7 +25,7 @@ namespace Dealoware.Api.Tests;
 /// the database itself, so a cancel can be seen there; on SQLite it is a wait that nothing can
 /// cancel, as a running SQLite statement cannot be.
 /// </summary>
-public sealed class ListingSearchSlowFactory : IsolatedWebApplicationFactory
+public class ListingSearchSlowFactory : IsolatedWebApplicationFactory
 {
     public SlowSearchStatements Slow { get; } = new();
 
@@ -41,6 +42,25 @@ public sealed class ListingSearchSlowFactory : IsolatedWebApplicationFactory
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureTestServices(services => services.AddTransient(_ => new ListingSearchTimeLimit(TimeLimit)));
+    }
+}
+
+/// <summary>
+/// The slow search host with every log category captured from the lowest level, through the
+/// engine's own log format, in the manner of the log-privacy test (T11-36).
+/// </summary>
+public sealed class ListingSearchLogCaptureFactory : ListingSearchSlowFactory
+{
+    public FormatterCapture Capture { get; } = new();
+
+    protected override string? PostgresDatabaseName => "dealoware_ci_listing_search_logs";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(logging => logging
+            .AddProvider(Capture)
+            .AddFilter<FormatterCapture>(category: null, level: Microsoft.Extensions.Logging.LogLevel.Trace));
     }
 }
 
