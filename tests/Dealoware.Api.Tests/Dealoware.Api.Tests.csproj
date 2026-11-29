@@ -24,6 +24,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dealoware.Api\Dealoware.Api.csproj" />
+    <!-- T11e (plan §7): the speed proof tool, whose data maker and logic ListingSearchProofToolTests check. -->
+    <ProjectReference Include="..\..\tools\Dealoware.SearchProof\Dealoware.SearchProof.csproj" />
   </ItemGroup>
 
 </Project>

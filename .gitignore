@@ -76,3 +76,6 @@ e2e/reset/test-results/
 # Signed-in console shell Playwright, the same way (see e2e/console/run.sh)
 !e2e/console/package-lock.json
 e2e/console/test-results/
+
+# T11e: the speed proof tool's output folder, should one be made here (the tool refuses one inside a work tree)
+proof-out/
