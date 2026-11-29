@@ -35,6 +35,85 @@ public class ListingPauseRemoveTests
         _factory = factory;
     }
 
+    // ---- The domain: pause, resume and removal go through the move table --------------------
+
+    public static TheoryData<ListingStatus> EveryStatus()
+    {
+        var data = new TheoryData<ListingStatus>();
+        foreach (var status in Enum.GetValues<ListingStatus>())
+            data.Add(status);
+        return data;
+    }
+
+    // Spec §4.2, §6: from each of the six statuses, the pause moves only from Active, the resume
+    // only from Paused, and the removal from all but Removed. A move made takes the next version
+    // and the time; one refused changes nothing. None of them moves the content version.
+    [Theory]
+    [MemberData(nameof(EveryStatus))]
+    public void Domain_PauseResumeAndRemoval_MoveOnlyFromTheStatusesTheSpecGives(ListingStatus from)
+    {
+        var now = new DateTimeOffset(2027, 3, 4, 5, 6, 7, TimeSpan.FromHours(-5));
+
+        AssertMove(from, (a, at) => a.Pause(at), from == ListingStatus.Active, ListingStatus.Paused, now);
+        AssertMove(from, (a, at) => a.Resume(at), from == ListingStatus.Paused, ListingStatus.Active, now);
+        AssertMove(from, (a, at) => a.MarkRemoved(at), from != ListingStatus.Removed, ListingStatus.Removed, now);
+    }
+
+    private static void AssertMove(
+        ListingStatus from, Func<Artifact, DateTimeOffset, bool> move, bool allowed, ListingStatus to, DateTimeOffset now)
+    {
+        var listing = InStatus(from);
+        var (stored, version, contentVersion, updatedAt, deletedAt) =
+            (listing.StoredStatus, listing.Version, listing.ContentVersion, listing.UpdatedAt, listing.DeletedAt);
+
+        Assert.Equal(allowed, move(listing, now));
+
+        Assert.Equal(contentVersion, listing.ContentVersion);
+        if (!allowed)
+        {
+            Assert.Equal(from, listing.Status);
+            Assert.Equal(stored, listing.StoredStatus);
+            Assert.Equal(version, listing.Version);
+            Assert.Equal(updatedAt, listing.UpdatedAt);
+            Assert.Equal(deletedAt, listing.DeletedAt);
+            return;
+        }
+
+        Assert.Equal(to, listing.Status);
+        Assert.Equal(version + 1, listing.Version);
+        Assert.Equal(now.ToUniversalTime(), listing.UpdatedAt);
+        Assert.Equal(TimeSpan.Zero, listing.UpdatedAt!.Value.Offset);
+        if (to == ListingStatus.Removed)
+        {
+            // Removed is the soft delete: the Status column keeps what the listing was.
+            Assert.Equal(stored, listing.StoredStatus);
+            Assert.Equal(now.ToUniversalTime(), listing.DeletedAt);
+        }
+        else
+        {
+            Assert.Equal(to, listing.StoredStatus);
+            Assert.Null(listing.DeletedAt);
+        }
+    }
+
+    /// <summary>A new listing brought to <paramref name="status"/> through the allowed moves.</summary>
+    private static Artifact InStatus(ListingStatus status)
+    {
+        var listing = Artifact.Create("participant:" + Guid.NewGuid(), [SubjectEntity.Create("Lamp", "Brass")], "sell");
+        var at = DateTimeOffset.UtcNow;
+        var path = status switch
+        {
+            ListingStatus.Active => [],
+            ListingStatus.Reserved => [ListingStatus.Reserved],
+            ListingStatus.Completed => [ListingStatus.Reserved, ListingStatus.Completed],
+            _ => new[] { status }
+        };
+        foreach (var step in path)
+            Assert.True(listing.MoveTo(step, at));
+        Assert.Equal(status, listing.Status);
+        return listing;
+    }
+
     // ---- T10-17: pause and resume -------------------------------------------------------------
 
     [Fact]

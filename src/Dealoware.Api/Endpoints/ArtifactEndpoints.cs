@@ -19,6 +19,8 @@ namespace Dealoware.Api.Endpoints;
 /// - GET /artifacts/{id} - Get artifact (requires valid credential + owner-scope)
 /// - GET /artifacts - List own artifacts (requires valid credential)
 /// - PUT /artifacts/{id} - The owner's edit (requires valid credential + owner-scope; T10 spec §5)
+/// - POST /artifacts/{id}/pause, POST /artifacts/{id}/resume - The owner's pause and resume (owner-scope; T10 spec §6.1, §6.2)
+/// - DELETE /artifacts/{id} - The owner's removal (owner-scope; T10 spec §6.3)
 ///
 /// All endpoints use the Authorization header only (no query string or body tokens).
 /// The authenticated principal's sub claim maps to Artifact.OwnerParticipantId.
@@ -28,9 +30,9 @@ namespace Dealoware.Api.Endpoints;
 /// - ApiKey {api_key}    - API key authentication
 /// - Bearer {api_key}    - API key as bearer (also supported)
 /// 
-/// T10 (spec §5.2): the create, the read and the edit answer the listing's
-/// version in an <c>ETag</c> header, <c>"&lt;version&gt;"</c>, for a later
-/// edit's <c>If-Match</c>.
+/// T10 (spec §5.2): the create, the read, the edit, the pause and the resume
+/// answer the listing's version in an <c>ETag</c> header,
+/// <c>"&lt;version&gt;"</c>, for a later edit's <c>If-Match</c>.
 /// </summary>
 public static class ArtifactEndpoints
 {
@@ -42,6 +44,12 @@ public static class ArtifactEndpoints
 
     /// <summary>T10 (spec §9.4): the edit of a Reserved or Completed listing, 409. Only ever said to the owner.</summary>
     public static string NotEditable(ListingStatus status) => $"This listing is {status} and cannot be edited.";
+
+    /// <summary>T10 (spec §9.4): a pause of a listing that is not Active, 409. Only ever said to the owner.</summary>
+    public static string NotPausable(ListingStatus status) => $"Only an Active listing can be paused. This listing is {status}.";
+
+    /// <summary>T10 (spec §9.4): a resume of a listing that is not Paused, 409. Only ever said to the owner.</summary>
+    public static string NotResumable(ListingStatus status) => $"Only a Paused listing can be resumed. This listing is {status}.";
 
     /// <summary>The listing's version as a strong entity tag, for example <c>"3"</c>.</summary>
     internal static string ETagOf(Artifact artifact)
@@ -65,6 +73,27 @@ public static class ArtifactEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict)
             .Produces(StatusCodes.Status428PreconditionRequired);
+
+        group.MapPost("/{id:guid}/pause", PauseArtifact)
+            .WithName("PauseArtifact")
+            .Produces<ArtifactResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/resume", ResumeArtifact)
+            .WithName("ResumeArtifact")
+            .Produces<ArtifactResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{id:guid}", RemoveArtifact)
+            .WithName("RemoveArtifact")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
 
         group.MapGet("/{id:guid}", GetArtifact)
             .WithName("GetArtifact")
@@ -229,6 +258,155 @@ public static class ArtifactEndpoints
 
     /// <summary>An edit prepared against another version: the engine's own 409 for a lost race.</summary>
     private static IResult Stale() => Results.Conflict(new { error = EngineWriteConflictMiddleware.Message });
+
+    /// <summary>T10 (spec §6.1): the owner's pause, only from Active (<see cref="MoveStatusAsync"/>).</summary>
+    private static Task<IResult> PauseArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifactRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+        => MoveStatusAsync(
+            context, id, (listing, now) => listing.Pause(now), NotPausable,
+            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+
+    /// <summary>T10 (spec §6.2): the owner's resume, only from Paused, back to Active (<see cref="MoveStatusAsync"/>).</summary>
+    private static Task<IResult> ResumeArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifactRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+        => MoveStatusAsync(
+            context, id, (listing, now) => listing.Resume(now), NotResumable,
+            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+
+    /// <summary>
+    /// T10 (spec §6.1, §6.2, §11.3): the pause and the resume. The checks, in
+    /// this order: sign-in; the listing the caller's and not removed (404,
+    /// before any 409, so that no reason tells anyone else the listing's
+    /// status); a status the move is made from (409 with the reason, nothing
+    /// written). Then one transaction whose one statement is the listing's
+    /// save: the concurrency check of the listing row changes it only while
+    /// its version is the one read here, and holds it until the commit, so a
+    /// start that comes after waits and then sees the pause. A save that finds
+    /// the version moved throws <c>DbUpdateConcurrencyException</c>, and
+    /// <see cref="EngineWriteConflictMiddleware"/> answers 409 with nothing
+    /// written. No offer, no negotiation and not the content version is
+    /// touched (spec §6.6). 200, with the listing and its new version in
+    /// <c>ETag</c>.
+    /// </summary>
+    private static async Task<IResult> MoveStatusAsync(
+        HttpContext context,
+        Guid id,
+        Func<Artifact, DateTimeOffset, bool> move,
+        Func<ListingStatus, string> refusal,
+        IArtifactRepository artifactRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            return Results.Unauthorized();
+        }
+
+        var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
+        if (artifact is null)
+        {
+            return Results.NotFound();
+        }
+
+        // Only from the status the spec gives, through the move table (spec §4.2); a move
+        // refused changes nothing, and its reason names the status, to the owner only.
+        if (!move(artifact, DateTimeOffset.UtcNow))
+        {
+            return Results.Conflict(new { error = refusal(artifact.Status) });
+        }
+
+        await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                await artifactRepository.SaveChangesAsync(ct);
+                return true;
+            },
+            cancellationToken);
+
+        context.Response.Headers.ETag = ETagOf(artifact);
+        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+    }
+
+    /// <summary>
+    /// T10 (spec §6.3, §11): the owner's removal, from any status. Sign-in;
+    /// the listing the caller's and not removed (404 otherwise: to anyone
+    /// else, and for a second removal). Then one transaction, in the order of
+    /// R6 (the listing, then negotiations, then offers): its first statement
+    /// claims the listing at the version read here; the listing's open
+    /// negotiations are ended, one past its end time Expired and the others
+    /// Closed; the open offers in the listing's negotiations are cancelled,
+    /// with the same conditional update as a material edit's; the listing is
+    /// soft-deleted (<see cref="Artifact.MarkRemoved"/>).
+    /// Each negotiation and offer it changes takes the next version (R3, R4),
+    /// so a party action that read one before fails its save with 409, and
+    /// an accept that committed first is skipped and stands. A claim that
+    /// matches nothing rolls back with nothing written, and the engine
+    /// answers 409 (<see cref="ListingClaims.ForOwnerRemovalAsync"/>).
+    /// 204, no body.
+    /// </summary>
+    private static async Task<IResult> RemoveArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifactRepository,
+        INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            return Results.Unauthorized();
+        }
+
+        var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
+        if (artifact is null)
+        {
+            return Results.NotFound();
+        }
+
+        var version = artifact.Version;
+        var removed = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                // The claim comes first: a start, an offer or a counter that held the listing
+                // before it is committed by now, so the statements below see what it made.
+                await ListingClaims.ForOwnerRemovalAsync(artifactRepository, id, sub, version, ct);
+
+                var now = DateTimeOffset.UtcNow;
+                await negotiationRepository.EndOpenNegotiationsOfListingAsync(id, now, ct);
+                await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
+                return artifact.MarkRemoved(now);
+            },
+            cancellationToken);
+
+        return removed ? Results.NoContent() : Results.NotFound();
+    }
 
     private static async Task<IResult> GetArtifact(
         HttpContext context,

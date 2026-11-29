@@ -250,10 +250,38 @@ public sealed class Artifact
     }
 
     /// <summary>
+    /// T10 (spec §6.1): the owner's pause, only from Active. True when the
+    /// listing is now Paused, with the next <see cref="Version"/> and the
+    /// time of the change; false, with nothing changed, from any other
+    /// status. The content version stays as it is (spec §6.6).
+    /// </summary>
+    public bool Pause(DateTimeOffset now)
+        => Status == ListingStatus.Active && MoveTo(ListingStatus.Paused, now);
+
+    /// <summary>
+    /// T10 (spec §6.2): the owner's resume, only from Paused, and always back
+    /// to Active. The move table also lets Held and Reserved go back to
+    /// Active, but those are the operator's release (T23) and the owner's
+    /// reopen (T13), not a resume. False, with nothing changed, from any
+    /// status but Paused.
+    /// </summary>
+    public bool Resume(DateTimeOffset now)
+        => Status == ListingStatus.Paused && MoveTo(ListingStatus.Active, now);
+
+    /// <summary>
+    /// T10 (spec §6.3): the owner's removal, from any status: the move to
+    /// Removed, which is the soft delete (<see cref="SoftDelete"/>). The
+    /// Status column keeps the status the listing had. False, with nothing
+    /// changed, when it is already removed. Its negotiations and offers are
+    /// the caller's: the removal ends them in the same transaction.
+    /// </summary>
+    public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
+
+    /// <summary>
     /// T10 (spec §4.2): the one way a listing's status changes; the owner's
-    /// pause and resume (T10c), and later T13's and T23's moves, go through
-    /// it. False, with nothing changed, when <see cref="ListingMoves"/> does
-    /// not allow the move. Otherwise the listing takes the new status, the
+    /// pause, resume and removal (T10c), and later T13's and T23's moves, go
+    /// through it. False, with nothing changed, when <see cref="ListingMoves"/>
+    /// does not allow the move. Otherwise the listing takes the new status, the
     /// next <see cref="Version"/> and the time of the change (spec §11.2, R1).
     /// A move to Removed is the soft delete: the Status column keeps the
     /// status the listing had.
