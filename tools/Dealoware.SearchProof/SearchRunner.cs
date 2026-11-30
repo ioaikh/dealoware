@@ -114,6 +114,9 @@ public sealed class SearchRunner : IDisposable
     /// walk can end sooner; the cursor of the last page it reached is then used (none for a word
     /// with a single page), and the record names that page.
     /// </summary>
+    /// <summary>How many times a cursor page refused by the time limit is asked for again.</summary>
+    private const int MostCursorRetries = 20;
+
     public async Task<CursorsResult> ReadCursorsAsync(ProofSearches searches, TextWriter log, CancellationToken cancellationToken)
     {
         var cursors = new List<ProofCursor>();
@@ -125,7 +128,15 @@ public sealed class SearchRunner : IDisposable
             {
                 var query = $"/search/artifacts?q={Uri.EscapeDataString(word)}" + (sort == "best" ? "&sort=best" : "")
                             + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
+                // Reading a cursor is not timed. A page refused by the time limit (422) is asked for
+                // again: each try leaves more of its rows in the cache, and the cache is emptied
+                // before the run anyway (the cold step). The retries are written to the log.
                 var (status, _, body, error) = await CallAsync(query, cancellationToken);
+                for (var retry = 1; status == 422 && retry <= MostCursorRetries; retry++)
+                {
+                    await log.WriteLineAsync($"{search}: page {p} refused by the time limit; asked again ({retry}).");
+                    (status, _, body, error) = await CallAsync(query, cancellationToken);
+                }
                 if (status != 200)
                     throw new ProofException($"Reading the cursor of {search} failed: {(error ?? "status " + status)}.");
                 var (_, next) = Read(body);
