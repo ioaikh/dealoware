@@ -188,7 +188,9 @@ public sealed class ListingSearchStore
     /// before any of them in newest order, and the order (time, then ID) has no ties. Otherwise
     /// the second step's rows are the answer, and they are by construction those of the single
     /// statement of <see cref="BuildFind"/>: the same conditions, the same place, the same order.
-    /// Every value is a parameter, as in <see cref="BuildFind"/>; K is a parameter too.
+    /// Every value is a parameter, as in <see cref="BuildFind"/>; K is a parameter too. The
+    /// statement starts with <c>SELECT</c>, the two steps inside it, so that, like every other
+    /// statement of the search, it is plainly a read (spec §11.1, T11-35).
     /// </summary>
     internal static Statement BuildNewestFind(ListingSearchPageQuery query, int recent = RecentListings)
     {
@@ -202,7 +204,7 @@ public sealed class ListingSearchStore
         var after = query.After is not null;
 
         var sql = new StringBuilder()
-            .Append("WITH \"Recent\" AS MATERIALIZED (SELECT a.\"Id\", a.\"CreatedAt\" FROM (SELECT ")
+            .Append("SELECT s.\"Id\", s.\"CreatedAt\" FROM (WITH \"Recent\" AS MATERIALIZED (SELECT a.\"Id\", a.\"CreatedAt\" FROM (SELECT ")
             .Append(RecentColumns)
             .Append(" FROM \"Artifacts\" WHERE ")
             .Append(ListingSearchRules.ActiveCondition)
@@ -213,8 +215,7 @@ public sealed class ListingSearchStore
             .Append("\"Matched\" AS MATERIALIZED (SELECT a.\"Id\", a.\"CreatedAt\" FROM \"Artifacts\" AS a WHERE ")
             .Append(where)
             .Append(after ? " AND (a.\"CreatedAt\", a.\"Id\") < (@time, @id)" : string.Empty)
-            .Append(") SELECT s.\"Id\", s.\"CreatedAt\" FROM (")
-            .Append("SELECT r.\"Id\", r.\"CreatedAt\" FROM \"Recent\" AS r WHERE (SELECT count(*) FROM \"Recent\") = @take")
+            .Append(") SELECT r.\"Id\", r.\"CreatedAt\" FROM \"Recent\" AS r WHERE (SELECT count(*) FROM \"Recent\") = @take")
             .Append(" UNION ALL ")
             .Append("SELECT m.\"Id\", m.\"CreatedAt\" FROM \"Matched\" AS m WHERE (SELECT count(*) FROM \"Recent\") < @take")
             .Append(") AS s ORDER BY s.\"CreatedAt\" DESC, s.\"Id\" DESC LIMIT @take");

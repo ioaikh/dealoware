@@ -441,7 +441,7 @@ public class ListingSearchStepsTests : IClassFixture<ListingSearchStepsDatabase>
 
         foreach (var marker in new[] { "caller-marker", "wordmarker", "secondmarker", "intent-marker", "category-marker", "city-marker", "99999", "UNIT-MARKER", "12.5", "99.5", "2031", "2032", "2030", "0d0d0d0d" })
             Assert.DoesNotContain(marker, statement.Sql, StringComparison.OrdinalIgnoreCase);
-        Assert.StartsWith("WITH ", statement.Sql, StringComparison.Ordinal);
+        Assert.StartsWith("SELECT ", statement.Sql, StringComparison.Ordinal);
         foreach (var write in new[] { "INSERT ", "UPDATE ", "DELETE ", "BEGIN" })
             Assert.DoesNotContain(write, statement.Sql, StringComparison.Ordinal);
         // The page's size is the only LIMIT @take, three times, as the search's checks find statement 2 by it.

@@ -702,6 +702,7 @@ LIMIT $limitPlusOne;
 2. **By the words.** Run only when step 1 did not fill its `$limitPlusOne` rows: every match of the lines above, after the place, in a common table expression kept apart (`MATERIALIZED`) with no order and no row bound inside, so that PostgreSQL finds the matches through the word index or a filter's index and never walks index 2; then ordered and bounded outside.
 
 ```sql
+SELECT s."Id", s."CreatedAt" FROM (
 WITH "Recent" AS MATERIALIZED (
   SELECT a."Id", a."CreatedAt"
   FROM (SELECT "Id", "CreatedAt", "DeletedAt", "Status", "OwnerParticipantId", "SearchWords",
@@ -717,7 +718,6 @@ WITH "Recent" AS MATERIALIZED (
 "Matched" AS MATERIALIZED (
   SELECT a."Id", a."CreatedAt" FROM "Artifacts" AS a
   WHERE ...)                                                      -- every line above, the cursor line too
-SELECT s."Id", s."CreatedAt" FROM (
   SELECT r."Id", r."CreatedAt" FROM "Recent" AS r WHERE (SELECT count(*) FROM "Recent") = $limitPlusOne
   UNION ALL
   SELECT m."Id", m."CreatedAt" FROM "Matched" AS m WHERE (SELECT count(*) FROM "Recent") < $limitPlusOne
@@ -728,7 +728,7 @@ LIMIT $limitPlusOne;
 
 - **The answer is always that of the statement above.** When step 1 fills its rows, no listing outside the K newest after the place comes before any of them in newest order, and the order (time, then ID) has no ties: they are the first rows of the statement above. Otherwise step 2's rows are, by construction. PostgreSQL runs step 2 only when step 1 did not fill; its plan then shows step 2 as never run. T11-59 compares every page and cursor of whole walks, with ties, against the statement above.
 - **K is 50,000**, a named number in the code (`ListingSearchStore.RecentListings`), sent as a parameter. Measured on 500,000 listings (section 10.2): a step 1 that fills nothing reads about 6,000 pages, 27 to 36 ms with them in memory; at 20,000 it reads 2,400 pages (11 to 19 ms) and at 100,000 12,000 pages (51 to 69 ms). A search whose matches are at least about 0.1% of the newest Active listings fills its page in step 1. Below that, step 2 reads about one page a match, and at 10 million listings that costs fewer pages than walking on from about 0.09%: K is set near that point. At 20,000, searches of 0.1% to 0.25% would go to step 2 and, at 10 million, read 8,000 to 20,000 pages where walking on reads 6,000 to 2,500.
-- It stays **one statement**: the count of section 10.2, rule 1, the time limit and the rules of section 11 are unchanged. Every value, K too, is a parameter.
+- It stays **one statement**, and it starts with `SELECT`, the two steps inside it, like every other statement of the search (T11-35): the count of section 10.2, rule 1, the time limit and the rules of section 11 are unchanged. Every value, K too, is a parameter.
 - **A small table.** When the Active listings after the place are not many more than K, PostgreSQL may read them whole and sort them in place of the walk: at most about K rows either way. Measured: on 1,200 listings it sorts; on 15,000 and 60,000 it walks.
 - **Best match keeps its single statement**, below: it scores every match anyway. **SQLite keeps the single statement**: it has no word index to choose.
 
