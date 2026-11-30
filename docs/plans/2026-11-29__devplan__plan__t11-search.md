@@ -49,7 +49,7 @@
 
 **Spec sections.** §5.1 (the fold table and the cut, as code), §9.1 to §9.4, §9.6, §9.7, §10.4 point 9 (the refill line), §11.4 (the new columns in no answer), §12, §13.7 rule 1.
 
-**Branch.** `claude/t11a-search-text`.
+**Branch.** `claude/t11a-search-text`. *(Corrected at T11's close: built on `claude/t11a-word-list`.)*
 
 ### Files touched
 
@@ -64,10 +64,10 @@
 | `src/Dealoware.Api/Admin/AdminEditEndpoints.cs` | The operator's correction writes `SearchNames` and `SearchDescriptions` from the loaded entities (`:335-337`), in the save's transaction, after the claim (`:398-409`). `SearchProperties` is never written, and never set to null. |
 | `src/Dealoware.Infrastructure/Persistence/SearchTextRefill.cs` (new) | The refill pass of spec §9.4: it notes the time it starts; rounds of up to 500 IDs by `"SearchTextVersion" IS DISTINCT FROM "Version"`; for each listing its own transaction; the version read first, then the content; one conditional write that matches only that version; no move of `Version`, `UpdatedAt` or `ContentVersion`. It returns `n`, the rows filled; `m`, the rows still stale at its end and last changed before it started; and `k`, those changed after it started (§9.4, point 6). |
 | `src/Dealoware.Api/DatabaseMigrateCommand.cs` | Right after the migrations (`:72-74`): run the pass, print `Search text refilled: Listings=<n>, StaleLeft=<m>, StaleNew=<k>` always, and return 1 on a fault or when `m` is not 0. `k` never fails the step. |
-| `src/Dealoware.Api/Search/SearchTextRefillService.cs` (new) | The background pass: once after start, then every 5 minutes. A fault is caught and logged at Error with its type and no text. The line is written when `n` is not 0. Registered in `src/Dealoware.Api/Program.cs`, after `AddInfrastructure` (`:70-73`). |
+| `src/Dealoware.Api/Search/SearchTextRefillService.cs` (new) | The background pass: once after start, then every 5 minutes. A fault is caught and logged at Error with its type and no text. The line is written when `n` is not 0. Registered in `src/Dealoware.Api/Program.cs`, after `AddInfrastructure` (`:70-73`). *(Corrected at T11's close, as built: a fault in one listing is logged and the pass goes on; ten in a row end it; at most two Error lines a pass; spec §9.4.)* |
 | `src/Dealoware.Infrastructure/Persistence/DatabaseSchemaBootstrap.cs` | After `EnsureCreated` (`:36`), on PostgreSQL only, the raw SQL of the migration's part 2, taken from the one class (§12.2, rule 7). Safe on every start. |
 | `src/Dealoware.Infrastructure/Persistence/DatabaseCheck.cs` | For `Artifacts`, the known-record hash reads a list of columns without the five search columns, in place of the whole row (`t::text`, `:320`). The comment at `:23-27` says so. The output keeps its shape (§12.4). |
-| `src/Dealoware.Infrastructure/Persistence/Migrations/20261129000100_ListingSearchWordList.cs`, its designer file and the model snapshot | The migration of spec §12.1: part 1 through the model, part 2 as raw SQL on PostgreSQL only, in the pattern of `src/Dealoware.Infrastructure/Persistence/Migrations/20261006000380_AdminAuditLogAppendOnly.cs:21-22`. It fills no row. |
+| `src/Dealoware.Infrastructure/Persistence/Migrations/20261129000100_ListingSearchWordList.cs` and the model snapshot (*corrected at T11's close:* no designer file, as T10's migrations have none) | The migration of spec §12.1: part 1 through the model, part 2 as raw SQL on PostgreSQL only, in the pattern of `src/Dealoware.Infrastructure/Persistence/Migrations/20261006000380_AdminAuditLogAppendOnly.cs:21-22`. It fills no row. |
 | `tests/Dealoware.Api.Tests/DatabaseMigrationBaselineTests.cs` | The pinned list of applied migrations, `AllAppliedMigrationIds` (`:26-42`, used at `:309`, `:352`, `:379`, `:401` and `:612`), and the list and count at `:721-736` gain the new one. The lookup of a table's entity type (`:260-261`) uses `.Single(...)` on the table name, which throws once two entity types share `Artifacts`; it becomes a lookup by type (`FindEntityType(typeof(Artifact))` for that table). No assertion is weakened. |
 | `tests/Dealoware.Api.Tests/DatabaseCheckPostgresTests.cs` | The newest migration it pins (`:97`) becomes the new one |
 | `src/Dealoware.Api/Search/SearchTextRefillService.cs`, `tests/Dealoware.Api.Tests/TestCollection.cs` | One setting turns the background pass off. The test project sets it once for the whole test run, as an environment setting, so the many test factories that start the API need no change each. Tests call the pass directly (§9.4). A test checks that the API host runs the pass when the setting is absent. |
@@ -221,7 +221,7 @@ The reviewer checks, at least:
 
 **Spec sections.** §3.2 and §3.5 (rows 2 and 8 to 20), §7, §9.5 (the filter lines), §11.4 (the found-by list), §13.7 rule 2 (for filters).
 
-**Branch.** `claude/t11d-search-filters`.
+**Branch.** `claude/t11d-search-filters`. *(Corrected at T11's close: built on `claude/t11d-filters`.)*
 
 ### Files touched
 
@@ -250,7 +250,7 @@ The reviewer checks, at least:
 - that a filter never widens who is shown;
 - that the plans use the indexes of §9.6.
 
-**Verification record.** `docs/verification/<date>__qa__verification__t11d-search-filters.md`.
+**Verification record.** `docs/verification/<date>__qa__verification__t11d-search-filters.md`. *(Corrected at T11's close: written as `docs/verification/2026-11-29__qa__verification__t11d-filters.md`.)*
 
 **Done when.** The tests above pass on SQLite and on PostgreSQL, and the pull request is merged.
 
@@ -266,7 +266,7 @@ The reviewer checks, at least:
 
 | File | Change |
 |------|--------|
-| `tools/Dealoware.SearchProof/` (new console project, added to `Dealoware.sln`) | **make**: the data maker. From a fixed seed it writes the data of §13.3 into a scratch PostgreSQL. It makes the schema with the engine's own migrations, records each search index's definition, and removes the word list and the indexes. It loads the rows in creation order, with the three texts built by T11a's `ListingSearchText` and the mark in step, so no refill is needed. It then adds the column and each index again, timing each, and checks that the catalog matches the migration (§13.8 item 5). **count**: T11-47's counts. **run**: the 200 interleaved rounds of §13.5 and §13.6 over HTTP with a key, every answer checked. **plans**: each search's statement 2, made by T11b's statement builder, run under `EXPLAIN (ANALYZE, BUFFERS)`. **writes**: the timings of §13.8 item 7. The output is a table the record copies. |
+| `tools/Dealoware.SearchProof/` (new console project, added to `Dealoware.sln`) | **make**: the data maker. From a fixed seed it writes the data of §13.3 into a scratch PostgreSQL. It makes the schema with the engine's own migrations, records each search index's definition, and removes the word list and the indexes. It loads the rows in creation order, with the three texts built by T11a's `ListingSearchText` and the mark in step, so no refill is needed. It then adds the column and each index again, timing each, and checks that the catalog matches the migration (§13.8 item 5). **count**: T11-47's counts. **run**: the 200 interleaved rounds of §13.5 and §13.6 over HTTP with a key, every answer checked. **plans**: each search's statement 2, made by T11b's statement builder, run under `EXPLAIN (ANALYZE, BUFFERS)`. **writes**: the timings of §13.8 item 7. The output is a table the record copies. *(Corrected at T11's close: the plans are taken of the statement the public search call sends, not from the builder; `make` drops and rebuilds every key and index of the five listing tables for the load; spec §13.8.)* |
 | `tools/Dealoware.SearchProof/words/` (new) | The 20,000-word list and the class words (§13.3) |
 | `tests/Dealoware.Api.Tests/ListingSearchProofToolTests.cs` (new), and a project reference from `tests/Dealoware.Api.Tests/Dealoware.Api.Tests.csproj` to the tool | One **PG** test: the data maker at 5,000 listings, made twice from one seed, gives the same counts. It keeps the tool working for T43. |
 
@@ -274,7 +274,7 @@ The tool may be started as soon as T11b has merged. It merges after T11c and T11
 
 ### Review
 
-The reviewer checks that the data matches §13.3 (shares, words older than a year, words of one category and state, the caller's 100 listings), that rows are loaded in creation order, that the run interleaves and keeps the cold first call, that a 422 on a judged search counts as a failed call, and that no output holds anything private.
+The reviewer checks that the data matches §13.3 (shares, words older than a year, words of one category and state, the caller's 100 listings; *corrected at T11's close:* the words of one category and state gave way to N19's common words under a narrow filter, spec §13.3), that rows are loaded in creation order, that the run interleaves and keeps the cold first call, that a 422 on a judged search counts as a failed call, and that no output holds anything private.
 
 **Verification record.** `docs/verification/<date>__qa__verification__t11e-speed-proof-tool.md`.
 
@@ -288,7 +288,7 @@ The reviewer checks that the data matches §13.3 (shares, words older than a yea
 | On what | PostgreSQL 16 in Docker: `--cpus=2 --memory=4g --memory-swap=4g --shm-size=1g`, data on a named Docker volume, `shared_buffers=1GB` and every other setting at PostgreSQL 16's default (§13.4). TLS with a throwaway certificate, the two limited logins made by `dbroles`, as the rehearsals do (`.github/workflows/ci.yml:281-310`; `scripts/upgrade-rehearsal/run.sh`). The engine at the merged commit, built for release, production settings, logs at the shipped level, tracing off, outside the container on the same machine. |
 | Order | 1. Fill and count (T11-47). 2. Stop the database, empty the Linux page cache of Docker's virtual machine, start it again; no warm-up. 3. The timed run (T11-48). 4. The plans. 5. The writes. |
 | How long | Fill: an estimate of 2 to 4 hours, unattended; it has not been measured in this project, and the record states the real times. The fill may start as soon as T11e's data maker has passed review; if the data maker changes after that, the fill is made again. Timed run: 7,200 calls, about 30 to 75 minutes, the slowest calls being best match at the time limit. Plans and writes: about 20 minutes. The record: 45 to 60 minutes. |
-| The record | `docs/verification/<date>__qa__verification__t11-speed-proof.md`, public, holding every item of §13.8: the tool's commit and seed, the counts, the machine by processor, memory and disk, the container's limits, each search's cold call, median, 95th percentile, slowest and pass or fail, the plans, the index sizes and build times, the writes, and the statement that this is a local proof for one caller at a time. Nothing private: no host names, accounts, costs or the first measurement's record. |
+| The record | `docs/verification/<date>__qa__verification__t11-speed-proof.md` (*corrected at T11's close:* the section "The speed proof" of the closing record, `docs/verification/2026-11-29__qa__verification__t11-close.md`), public, holding every item of §13.8: the tool's commit and seed, the counts, the machine by processor, memory and disk, the container's limits, each search's cold call, median, 95th percentile, slowest and pass or fail, the plans, the index sizes and build times, the writes, and the statement that this is a local proof for one caller at a time. Nothing private: no host names, accounts, costs or the first measurement's record. |
 | The time limit | Fixed from the slowest single newest-first call, cold calls included (§10.2). It stays 2,000 ms if that is at least twice the slowest call. Otherwise it is raised to twice that call, rounded up to the next 500 ms, by a change to the spec and to the named number, reviewed like a piece. Above 5,000 ms the value goes to Ivan. |
 | A miss | Any judged search over 500 ms at its 95th percentile, or with a wrong answer, goes to Ivan with its numbers before T11 closes, as a plain-language question with a recommended answer: a named limit or a rule (§13.6, rule 7). It is never settled by a silent cap, by dropping the search from the list, or by raising the time limit. If the answer changes the spec, that change is made first (General Plan rule 2). |
 | The writes | The numbers of §13.8 item 7 go to Ivan with the record. They have no pass mark. |
@@ -330,13 +330,13 @@ The **closing pull request** (`claude/t11-close`) holds the proof's record, the 
 
 | Item | How T11 meets it |
 |------|------------------|
-| 1. Merged, automated tests pass | The five pieces and the closing pull request are merged, and CI is green on `main` |
+| 1. Merged, automated tests pass | The five pieces and the closing pull request are merged, and CI is green on `main` *(corrected at T11's close: with the documents #99, the listing-read fix #101 and the proof script's fix #106, eight pull requests before the closing one)* |
 | 2. The spec's tests pass; each HLS item has one | T11-01 to T11-57. Spec §16 maps every rule of E2.1 and E2.3 to its tests. T11-47 and T11-48 are the proof's, in its record. |
-| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Ivan's five answers are recorded (architecture step, section 8.2). Any miss of the proof is answered by Ivan. Two named limits go to Ivan **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) search has no speed limit until T18 (architecture step, section 4.5), recommended: accept until T18, which is in the same stage; (2) the one ranking route left open (spec §6.2, T11-19): a word PostgreSQL cuts in two, such as "12e45abc", repeated in the properties, can outrank a match in a name under best match, recommended: accept and look at it again with order by score (T51). A line in the release note is not enough. |
+| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Ivan's five answers are recorded (architecture step, section 8.2). Any miss of the proof is answered by Ivan. Two named limits go to Ivan **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) search has no speed limit until T18 (architecture step, section 4.5), recommended: accept until T18, which is in the same stage; (2) the one ranking route left open (spec §6.2, T11-19): a word PostgreSQL cuts in two, such as "12e45abc", repeated in the properties, can outrank a match in a name under best match, recommended: accept and look at it again with order by score (T51). A line in the release note is not enough. *(Corrected at T11's close: three limits went to Ivan, the T11b review adding one: two or three listings at the largest allowed size on one page can make a search answer 422, until T18. He accepted all three, as recommended, on 29 November 2026 at 18:08 ET; spec §5.10, items 7 to 9.)* |
 | 4. Existing data survives; the previous release still runs | T11-40, T11-43, T11-44, T11-54 and T11-57; the upgrade rehearsal from release-8 |
 | 5. Contract tests, where the task touches the Platform contract | Not touched by T11. The answer keeps every field and gains `nextCursor` (T11-01). |
 | 6. Alerts and an operator's note | No alert is added (spec §10.4). The operator's note is in section 12. The alarm proposal goes to Ivan with it. |
-| 7. The General Plan's private tracker names the proof | The six pull requests, the five piece records and the proof's record |
+| 7. The General Plan's private tracker names the proof | The six pull requests, the five piece records and the proof's record *(corrected at T11's close: pull requests #99 to #106 and the closing one; the five piece records, the listing-read fix's record, and the closing record, which holds the proof)* |
 
 Releasing to production is not part of closing. It is the next step.
 
@@ -344,7 +344,7 @@ Releasing to production is not part of closing. It is the next step.
 
 Nothing is released until Ivan has recorded his OK for this release.
 
-**What is released.** `main` at the commit where the closing pull request merged. One release for all of T11.
+**What is released.** `main` at the commit where the closing pull request merged. One release for all of T11. *(Corrected at T11's close: the same release also puts live the listing-read fix of pull request #101, `docs/verification/2026-11-29__qa__verification__listing-split-reads.md`.)*
 
 **What changes for people and bots using the engine.**
 
@@ -360,7 +360,7 @@ Nothing is released until Ivan has recorded his OK for this release.
 **Checks after the release.**
 
 1. The health check answers with the new version.
-2. The migrate step's log holds `Search text refilled: Listings=<n>, StaleLeft=0, StaleNew=<k>`. `n` is the number of listings in the database, removed ones included. Any other `StaleLeft` means the step failed and the release stopped there. A `StaleNew` above 0 is normal: the old version, still serving, wrote those listings during the pass, and the engine's own pass takes them within 5 minutes of the new version's start.
+2. The migrate step's log holds `Search text refilled: Listings=<n>, StaleLeft=0, StaleNew=<k>`. `n` is the number of listings in the database, removed ones included. Any other `StaleLeft` means the step failed and the release stopped there. *(Corrected at T11's close: so does a line `Search text refill failed: <type>` in place of it.)* A `StaleNew` above 0 is normal: the old version, still serving, wrote those listings during the pass, and the engine's own pass takes them within 5 minutes of the new version's start.
 3. The engine's log has no line at Error from the refill in its first 10 minutes.
 4. A search as one participant finds another participant's existing listing by a word of its name. This needs a live listing. If records marked as test records must be written for it, that waits for Ivan's separate OK, as in T59.
 
