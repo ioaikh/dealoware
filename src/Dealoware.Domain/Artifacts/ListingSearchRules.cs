@@ -206,6 +206,37 @@ public static class ListingSearchRules
     public static readonly IReadOnlyList<string> PostgresStatements =
         [AddWordListColumnSql, CreateWordsIndexSql, CreateCityIndexSql, CreateIntentIndexSql, CreateStaleIndexSql];
 
+    // ---- The word list's statistics (T11f, spec §10.2 and §12.1) ----------------------------
+
+    /// <summary>
+    /// How many of the word list's most common words PostgreSQL's statistics keep, as the
+    /// column's statistics target: it keeps ten times this many words, from a sample of 300
+    /// times this many listings. Below the rarest word kept, PostgreSQL guesses a word's
+    /// matches as half that word's share. At the default target (100) that guess was about
+    /// 15,900 of 10 million listings for every rare word, far above the truth, and plans were
+    /// made on it. Measured and chosen in T11f (spec §10.2): see the specification for the
+    /// measurement, the memory one analysis of the table takes at this target, and why not more.
+    /// </summary>
+    public const int WordListStatisticsTarget = 1000;
+
+    /// <summary>
+    /// Sets <see cref="WordListStatisticsTarget"/> on the word list. It changes no row and no
+    /// plan by itself: the next analysis of the table (the routine one, or a manual
+    /// <c>ANALYZE "Artifacts"</c>) reads it. It waits for no read or write. Safe to run twice.
+    /// </summary>
+    public static readonly string SetWordListStatisticsSql =
+        $"ALTER TABLE \"{Table}\" ALTER COLUMN \"{WordListColumn}\" SET STATISTICS {WordListStatisticsTarget}";
+
+    /// <summary>The undoing of <see cref="SetWordListStatisticsSql"/>: back to the database's default target.</summary>
+    public static readonly string ResetWordListStatisticsSql =
+        $"ALTER TABLE \"{Table}\" ALTER COLUMN \"{WordListColumn}\" SET STATISTICS -1";
+
+    /// <summary>
+    /// What T11f's migration runs on PostgreSQL, and the start-up schema after
+    /// <see cref="PostgresStatements"/>: the word list's statistics target.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PostgresStatisticsStatements = [SetWordListStatisticsSql];
+
     /// <summary>
     /// The undoing of part 2, for the migration's <c>Down</c>: the four indexes, then the
     /// word list. The word list goes before the model's columns, because a stored

@@ -330,8 +330,11 @@ public class ListingSearchSchemaTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^1]);
-        Assert.Equal(PreviousMigrationId, ordered[^2]);
+        // T11's migration follows the last one before it; only T11f's, which sets a statistics
+        // target and nothing else, comes after it.
+        var at = ordered.IndexOf(ListingSearchWordList.MigrationId);
+        Assert.Equal(PreviousMigrationId, ordered[at - 1]);
+        Assert.Equal([ListingSearchWordStatistics.MigrationId], ordered.Skip(at + 1));
 
         var released = ordered.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
