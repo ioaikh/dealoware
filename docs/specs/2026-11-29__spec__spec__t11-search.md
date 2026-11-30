@@ -696,6 +696,42 @@ LIMIT $limitPlusOne;
 - Of `$min`, `$max`, `$from` and `$to`, only the bounds that were given have their comparison.
 - The two conditions of the first line are fixed text, never parameters. Otherwise PostgreSQL cannot tell that the statement fits an index that covers only Active listings (section 9.6).
 
+**Corrected after the speed proof: newest first is sent in two steps.** The statement above defines the answer, but on PostgreSQL it is not sent as written. Sent alone, it leaves PostgreSQL to choose between the word index (index 1) and a walk of index 2 on its guess of how many listings match, and on 10 million listings it walked index 2 and checked millions of rows whenever the matches were few, none, all old, or ruled out by the filters: a rare word 45 s, a word in no listing 96 s, a word held only by year-old listings 41 s, a one-month time window 2.3 s. So the search sends one statement in two steps, and no guess chooses between them:
+
+1. **The newest K.** At most K Active listings, the newest after the cursor's place, read by index 2 under a row bound; the lines above applied to those; the first `$limitPlusOne` in newest order.
+2. **By the words.** Run only when step 1 did not fill its `$limitPlusOne` rows: every match of the lines above, after the place, in a common table expression kept apart (`MATERIALIZED`) with no order and no row bound inside, so that PostgreSQL finds the matches through the word index or a filter's index and never walks index 2; then ordered and bounded outside.
+
+```sql
+WITH "Recent" AS MATERIALIZED (
+  SELECT a."Id", a."CreatedAt"
+  FROM (SELECT "Id", "CreatedAt", "DeletedAt", "Status", "OwnerParticipantId", "SearchWords",
+               "Intent", "Category", "LocationState", "LocationCity", "LocationZip"
+        FROM "Artifacts"
+        WHERE "DeletedAt" IS NULL AND "Status" = 0
+          AND ("CreatedAt", "Id") < ($cursorTime, $cursorId)     -- later pages only
+        ORDER BY "CreatedAt" DESC, "Id" DESC
+        LIMIT $recent) AS a                                       -- K
+  WHERE ...                                                       -- every line above but the cursor line
+  ORDER BY a."CreatedAt" DESC, a."Id" DESC
+  LIMIT $limitPlusOne),
+"Matched" AS MATERIALIZED (
+  SELECT a."Id", a."CreatedAt" FROM "Artifacts" AS a
+  WHERE ...)                                                      -- every line above, the cursor line too
+SELECT s."Id", s."CreatedAt" FROM (
+  SELECT r."Id", r."CreatedAt" FROM "Recent" AS r WHERE (SELECT count(*) FROM "Recent") = $limitPlusOne
+  UNION ALL
+  SELECT m."Id", m."CreatedAt" FROM "Matched" AS m WHERE (SELECT count(*) FROM "Recent") < $limitPlusOne
+) AS s
+ORDER BY s."CreatedAt" DESC, s."Id" DESC
+LIMIT $limitPlusOne;
+```
+
+- **The answer is always that of the statement above.** When step 1 fills its rows, no listing outside the K newest after the place comes before any of them in newest order, and the order (time, then ID) has no ties: they are the first rows of the statement above. Otherwise step 2's rows are, by construction. PostgreSQL runs step 2 only when step 1 did not fill; its plan then shows step 2 as never run. T11-59 compares every page and cursor of whole walks, with ties, against the statement above.
+- **K is 50,000**, a named number in the code (`ListingSearchStore.RecentListings`), sent as a parameter. Measured on 500,000 listings (section 10.2): a step 1 that fills nothing reads about 6,000 pages, 27 to 36 ms with them in memory; at 20,000 it reads 2,400 pages (11 to 19 ms) and at 100,000 12,000 pages (51 to 69 ms). A search whose matches are at least about 0.1% of the newest Active listings fills its page in step 1. Below that, step 2 reads about one page a match, and at 10 million listings that costs fewer pages than walking on from about 0.09%: K is set near that point. At 20,000, searches of 0.1% to 0.25% would go to step 2 and, at 10 million, read 8,000 to 20,000 pages where walking on reads 6,000 to 2,500.
+- It stays **one statement**: the count of section 10.2, rule 1, the time limit and the rules of section 11 are unchanged. Every value, K too, is a parameter.
+- **A small table.** When the Active listings after the place are not many more than K, PostgreSQL may read them whole and sort them in place of the walk: at most about K rows either way. Measured: on 1,200 listings it sorts; on 15,000 and 60,000 it walks.
+- **Best match keeps its single statement**, below: it scores every match anyway. **SQLite keeps the single statement**: it has no word index to choose.
+
 **Statement 2, best match.** The same conditions, with the rank of section 6.2, in which the last word is a whole word:
 
 ```sql
@@ -718,7 +754,7 @@ LIMIT $limitPlusOne;
 - **Why one statement for each table.** Today one joined statement loads everything (`src/Dealoware.Infrastructure/Persistence/ArtifactRepository.cs:220-226`). A join of properties, values and time periods returns one row for every combination: 2,500 times 20 times 50 rows for one listing of the largest size. Loaded table by table, the same listing is 2,621 rows.
 - **The text columns are not loaded.** No statement but the refill pass reads `SearchNames`, `SearchDescriptions` or `SearchProperties`: not the search, not the owner's read or list, not the admin console. They can hold 45,000 characters a listing, and no answer shows them.
 
-Statements 1 and 2 have the shape the first measurement timed. Checked on PostgreSQL 16: both forms of statement 2 are accepted, and where the planner takes the words first its plan reads `Bitmap Index Scan on "IX_Artifacts_Search_Words"` with `Index Cond: ("SearchWords" @@ ...)`. For a common word newest first it reads `Index Scan using "IX_Artifacts_Search_Newest"` and checks the words on each row. That plan is fast while matches are found soon, and slow when they are not (section 10.2).
+Statements 1 and 2 have the shape the first measurement timed. Checked on PostgreSQL 16: both forms of statement 2 are accepted, and where the planner takes the words first its plan reads `Bitmap Index Scan on "IX_Artifacts_Search_Words"` with `Index Cond: ("SearchWords" @@ ...)`. For a common word newest first it reads `Index Scan using "IX_Artifacts_Search_Newest"` and checks the words on each row. That plan is fast while matches are found soon, and slow when they are not (section 10.2). *Corrected after the speed proof:* newest first is now sent in the two steps above, whose first step is that walk under a row bound and whose second reads `Bitmap Index Scan on "IX_Artifacts_Search_Words"` or a filter's index, never the walk.
 
 **On SQLite** statement 1 is not sent. Statements 2 and 3 are the same, with each word line replaced by the match of section 5.7 over the three text columns and `Intent`, with `"Rank"` as 0, and with SQLite's own `lower` and `trim`.
 
@@ -774,6 +810,34 @@ The bounds are: the page of at most 100 listings and the search text of at most 
 
 **Newest first can be slow too.** It is fast when a word's matches are spread over time and over the filters, as they were in the first measurement. When a word's matches are all old, or a filter leaves few of them or none, PostgreSQL may walk much of the newest-order index before it has a page, and so read much of the table. The review of this specification measured 264 to 392 ms for such a search on one million listings, and the cost grows with the table. T11 keeps the design: PostgreSQL has no built-in index that gives both the words and the newest order. The final proof measures these searches (section 13.5, N17 to N19), and such a search can reach the time limit.
 
+**Corrected after the speed proof: what newest first costs now.** The proof on 10 million listings, in 2 cores and 4 GB, found the walk of the paragraph above at 41 to 96 s for a rare word, a word in no listing and a word held only by year-old listings, and over the limit for a common word under filters with no match, a one-month time window and the two many-filter mixes. Newest first is now sent in the two steps of section 9.5, and its cost is bounded by K or by the matches, not by how far a walk must go. Measured in T11f on 500,000 listings of the proof's data, PostgreSQL 16 in 2 cores and 4 GB, with the data in memory:
+
+- **A search whose matches are among the newest K** is answered by step 1 alone: 0.2 to 10 ms for words of 0.4% and more, with or without a filter.
+- **Any other search** costs step 1's full K (about 6,000 pages, 27 to 36 ms) and then step 2, which reads the matches through the word index or a filter's index, about one page a match: a rare word, a word in no listing, a ZIP with no match, and a common word under a state and a category with no match, 26 to 46 ms; the proof's two mixes of four filters, 35 to 68 ms; a word held only by old listings, 37 to 53 ms, where the single statement took 75 to 232 ms.
+- After a restart, with PostgreSQL's cache empty, a step 1 that fills nothing took 0.9 s. The newest listings are the ones every newest-first search reads first, so in use they are mostly in memory.
+
+**What the two steps do not fix: searches bound by memory.** Step 2 reads every match. When there are many and they are not in memory, on a server whose memory does not hold the listing table, it waits on the disk:
+
+1. **A word held only by old listings.** At 1% to 5% of 10 million listings, step 2 reads 100,000 to 500,000 matches: 9.3 s from a cold start on the proof's 4 GB server, and so refused at the limit. In memory it is a fraction of a second.
+2. **A common word with a value range or a time window and no match among the newest K.** No index narrows a value or a period (section 9.6), so step 2 reads every match of the word and every value or period in range. On 500,000 listings a 10% word in a one-month window took 104 to 187 ms and read 50,000 pages, against 53 to 151 ms and 42,000 pages for the old walk; at 10 million it reads about as many pages as that walk did when it took 2.3 s, and more when the window holds no match.
+3. **Best match on a word of middling frequency**, cold. Its single statement scores every match (the paragraph below); the proof measured 0.9 s at the median from 0.1% of listings, and over the limit from 0.4%.
+
+Each is refused at the time limit (422) with its line (section 10.3), not an error. Making them fast needs the listing table in memory or a smaller table to search: that is for the owner to decide with the growth steps (architecture step, section 6), not for T11.
+
+**Corrected after the speed proof: the word list's statistics.** PostgreSQL guesses how many listings hold a word from the most common words it keeps for the column; a word below them is guessed at half the share of the rarest one kept. At the default (the column's statistics target 100, so 1,000 words kept) every rare word was guessed at about 0.2% of the listings, about 15,900 of 10 million, and plans built on that guess, such as best match's and step 2's joins to values and periods, were made for a hundred times the true count. T11f's migration (section 12.1) sets the target of `SearchWords` to **1,000** (10,000 words kept), from the one class (`ListingSearchRules.SetWordListStatisticsSql`), on PostgreSQL only; the start-up schema sets it too. Measured on 500,000 listings of the proof's data:
+
+| Target | A rare word is guessed at | Peak memory of one `ANALYZE "Artifacts"` | Time |
+|--------|---------------------------|------------------------------------------|------|
+| 100 (default) | 0.198% | 37 MB | 1.3 s |
+| 250 | 0.068% | 88 MB | 2.4 s |
+| 500 | 0.027% | 172 MB | 4.2 s |
+| 1,000 | 0.011% | 339 MB | 8.9 s |
+
+- Words of 0.1% and more are guessed within a few percent of the truth from 500 up.
+- **Why 1,000.** From the proof's plan costs, on 10 million listings PostgreSQL prefers walking index 2 to the word index above about 9,500 guessed matches (0.095%). At 1,000 a rare word is guessed at about 1,100 of 10 million, nine times under that point; at 500, 3.5 times under; at 250, barely under. 10,000 was tried on the proof's server: a rare word was guessed at 52, but one analysis needed more than 4 GB and the server was killed.
+- **The memory.** An analysis keeps a sample of 300 listings for each unit of the target, whole: 300,000 at 1,000, whatever the size of the table. Measured, that took 1.13 KB a sampled listing, about 1.6 times its stored size: 339 MB on the proof's data, and up to about 1 GB if every listing were near the 2 KB that PostgreSQL keeps in the row itself. At 10,000 it is 3,000,000 listings, over 3 GB.
+- The migration sets the target and **does not analyze the table**: on a large table that is heavy. The routine analysis, or an operator's `ANALYZE "Artifacts"`, applies it. Setting it waits for no read or write. The operator's note says so (section 10.4, point 10).
+
 **Best match and the limit (question 5).** Best match scores every match and has no bound, so on a word that very many listings hold it runs past the limit and gets this refusal. That is the design, not a fault. By the first measurement it is under 250 ms up to about 30,000 matches, 0.4 to 0.6 seconds near 80,000, and about 5 seconds at 3% to 5% of listings. The message tells the caller what helps: another word, or a filter.
 
 The value is one named number in the code. Raising it is a code change through this specification. Tests replace it with a short one.
@@ -803,6 +867,7 @@ The **operator's note** is part of T11's release note, in the implementation pla
 7. **The access log in front of the engine.** The search text travels in the URL. Any access log in front of the engine must be checked not to keep query strings (architecture step, section 4.5).
 8. **The tracing setting that must never be set.** The setting named in section 11.3 switches off the hiding of query strings in traces. With tracing on, it would send every sampled search text to the tracing service. The note names it and says it must stay unset.
 9. **The refill.** What the line `Search text refilled: Listings=<n>, StaleLeft=<m>, StaleNew=<k>` means (section 9.4), that the checks after a release read it from the log of the migrate step, and that after a rollback and a roll forward the listings an older release wrote are found again only once the refill has run.
+10. **The word list's statistics** (corrected after the speed proof, section 10.2). The release sets the statistics target of `SearchWords` to 1,000 and does not analyze the table. The target takes effect at the next analysis of `Artifacts`: the routine one, or `ANALYZE "Artifacts"` run by the operator at a quiet time. One analysis holds 300,000 listings in memory: about 340 MB on the proof's data, up to about 1 GB if listings are large, on top of what the database already uses; the operator checks that the server has it. The target is not raised to 10,000: that needed more than 4 GB on 10 million listings.
 
 **A proposal for an alarm** on a run of these lines goes to Ivan with the release note. Its threshold is set there, not here. It is a proposal, not a part of T11: it is built only on Ivan's OK, as a deployment change.
 
@@ -861,6 +926,8 @@ One migration, named in the engine's pattern as `<14-digit time>_ListingSearchWo
 | 2 | `SearchWords`, by the statement of section 9.2; indexes 1, 5, 6 and 7, each as `CREATE INDEX IF NOT EXISTS` | Raw SQL. Runs on PostgreSQL only and does nothing on SQLite, in the pattern of `src/Dealoware.Infrastructure/Persistence/Migrations/20261006000380_AdminAuditLogAppendOnly.cs:21-22`, `:62-66`. |
 
 **The migration fills no row.** The listings that exist are filled by the refill pass, which the migrate step runs right after the migrations, one listing at a time, **before the new version starts** (section 9.4). Until the pass has run, a listing that exists is found only by the words of its intent, not by its name, its description or its properties. The text is built by one piece of engine code; a second copy of that rule, written in SQL for the migration, could drift from it.
+
+**Corrected after the speed proof: a second migration.** `20261130000100_ListingSearchWordStatistics` runs `ListingSearchRules.PostgresStatisticsStatements`, one `ALTER TABLE "Artifacts" ALTER COLUMN "SearchWords" SET STATISTICS 1000`, on PostgreSQL only, and nothing else; its `Down` puts back the default. It changes no column, index or row, passes the release migration check (no `TYPE`, `DROP` or other refused word), is safe to run twice, waits for no read or write, and does not analyze the table (section 10.2). The start-up path of rule 7 runs the same statement after part 2. T11-58 tests it.
 
 ### 12.2 Rules
 
@@ -1026,7 +1093,7 @@ The data maker and the list of searches stay in the repository, so that each loa
 
 Each HLS item has at least one test (GP, "When a task is closed", item 2). **Both** means the test runs on SQLite in the main CI job and on PostgreSQL in CI's PostgreSQL job. **PG** means the PostgreSQL job only; such a test is skipped on SQLite with its reason, as the existing ones are (`tests/Dealoware.Api.Tests/PostgresOnlyFactAttribute.cs:3-10`). **SQLite** means the main job only. **Rehearsal** is CI's upgrade rehearsal from the last release. **Proof** is the run of section 13, outside CI.
 
-No test of the first version is withdrawn. T11-17, T11-19, T11-38, T11-39, T11-41 to T11-45, T11-47 and T11-48 are reworded for the word list on the listing row, and T11-53 to T11-57 are new.
+No test of the first version is withdrawn. T11-17, T11-19, T11-38, T11-39, T11-41 to T11-45, T11-47 and T11-48 are reworded for the word list on the listing row, and T11-53 to T11-57 are new. T11-58 and T11-59 were added after the speed proof (T11f).
 
 ### Each rule and its tests
 
@@ -1059,7 +1126,8 @@ No test of the first version is withdrawn. T11-17, T11-19, T11-38, T11-39, T11-4
 | E2.3 | The filter indexes | T11-39, T11-41, T11-42 |
 | E2.3 | The PostgreSQL-only rules are in fact run on PostgreSQL | T11-39, T11-46 |
 | E2.3 | The speed target for newest-first searches; best match recorded | T11-47, T11-48. The peak with many callers is the load test's (HLS X6). |
-| E2.3 | The database change keeps existing data, the previous release and the restore test's check | T11-40, T11-43, T11-44, T11-57 |
+| E2.3 | The database change keeps existing data, the previous release and the restore test's check | T11-40, T11-43, T11-44, T11-57, T11-58 |
+| E2.3 | Newest first in two steps, with the same answer as the single statement (corrected after the speed proof) | T11-59 |
 
 ### The call
 
@@ -1142,6 +1210,8 @@ No test of the first version is withdrawn. T11-17, T11-19, T11-38, T11-39, T11-4
 55. **T11-55** (Both; the size on PG) The caps (section 9.1). The largest listing the engine accepts (50 entities, each with a name and a description of 4,096 characters, 50 properties with names and values of 1,024 characters and as many facts as are allowed; 20 values; 50 time periods; every word different) is created with 201 and edited with 200. The request must fit the web server's limit on the size of a body; the implementation plan checks that it does, and sets the length of the facts by it. A second participant finds it, and the page that holds it comes back whole within the time limit. Each text column is at its cap and no longer, and a cut never splits a character of two units. A word from before a cap finds the listing; a word from beyond it does not. No log line is written for it. (PG) The stored word list is under 1,048,575 bytes.
 56. **T11-56** (PG) The word list is PostgreSQL's. It follows a change to a text column in the same statement. A direct write to it is refused. An insert that names none of the new columns, as the previous release's do, is accepted and gives a word list that holds the words of the intent and nothing else.
 57. **T11-57** (PG) The database check and the refill (section 12.4). Two databases hold the same data at the cutoff. On one, the refill pass then fills the listings. The known records of `Artifacts` have the same hashes on both, a listing whose name is changed after the cutoff drops out as before, and the check's output keeps its shape.
+58. **T11-58** (Both; the catalog on PG) The word list's statistics target, *added after the speed proof* (sections 10.2 and 12.1). The statement is pinned. T11f's migration runs exactly it on PostgreSQL and nothing on SQLite, is the last migration, and passes the release migration check; neither it nor the start-up path spells the statement. On PostgreSQL the target is 1,000 after the migrations, the default after `Down`, 1,000 again after `Up`, and 1,000 after the start-up path, twice; the word list and the seven indexes are the same both ways. `ListingSearchWordStatisticsTests`.
+59. **T11-59** (PG; the choice of statement on both) The two steps of newest first, *added after the speed proof* (section 9.5). A word the newest listings hold is answered by step 1 alone: PostgreSQL never runs step 2. A rare word, a word in no listing, a word held only by the oldest listings, and a common word under filters with no match are answered by step 2. Over whole walks of 14 searches (each kind of word search, and a common word under each filter), at two page sizes and five values of K from the page's own size up, every page and every cursor is that of the single statement, with three listings at each creation time so that pages and step 1 end inside ties; the store's own walk too. The plans: step 1 walks index 2 under its row bound, from the cursor's place, and run with a small K returns K rows; step 2 reads index 1 or a filter's index with its condition, never walks index 2 and has no row bound; the T11-42 checks hold for every kind of word search and filtered search under the two steps, but a value range or a time window alone with a word every listing holds, which no index narrows (section 10.2). Best match and SQLite send the single statement; no typed value stands in the two steps' text. `ListingSearchStepsTests`, and the T11f methods of `ListingSearchPlanTests`.
 
 ### The speed proof (E2.3)
 
