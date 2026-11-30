@@ -39,7 +39,8 @@ public class DatabaseMigrationBaselineTests
         ListingStatusKindCategoryLocation.MigrationId,
         ListingContentVersion.MigrationId,
         EngineSettingsAndListingLimit.MigrationId,
-        ListingSearchWordList.MigrationId
+        ListingSearchWordList.MigrationId,
+        ListingSearchWordStatistics.MigrationId
     ];
 
     [Fact]
@@ -739,7 +740,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(ListingContentVersion.MigrationId, migrations[12]);
         Assert.Equal(EngineSettingsAndListingLimit.MigrationId, migrations[13]);
         Assert.Equal(ListingSearchWordList.MigrationId, migrations[14]);
-        Assert.Equal(15, migrations.Count);
+        Assert.Equal(ListingSearchWordStatistics.MigrationId, migrations[15]);
+        Assert.Equal(16, migrations.Count);
     }
 
     [Fact]

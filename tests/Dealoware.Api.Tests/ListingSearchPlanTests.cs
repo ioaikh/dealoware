@@ -405,9 +405,9 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
     /// The searches use a word every listing holds, so that the filter, not the word, has to
     /// narrow them.
     /// </summary>
-    private static async Task<IReadOnlyList<string>> PlanFilteredAsync(ListingSearchPageQuery query)
+    private static async Task<IReadOnlyList<string>> PlanFilteredAsync(ListingSearchPageQuery query, bool twoSteps = false)
     {
-        var statement = ListingSearchStore.BuildFind(query, postgres: true);
+        var statement = twoSteps ? ListingSearchStore.BuildNewestFind(query, TwoStepsK) : ListingSearchStore.BuildFind(query, postgres: true);
         await using var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(ListingSearchPlanDatabase.Name));
         await connection.OpenAsync();
         foreach (var setting in new[] { "SET enable_seqscan = off", "SET enable_hashjoin = off", "SET enable_mergejoin = off" })
@@ -455,6 +455,96 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
                 }
             }
         }
+    }
+
+    // ---- T11f: the two steps newest first, under the same checks ---------------------------------
+
+    /// <summary>
+    /// K for the harness: a twentieth of its listings. The store's K (50,000) is more than the
+    /// harness holds, and on so small a table PostgreSQL reads the Active listings whole and
+    /// sorts them in place of the walk (at most K rows either way; on 15,000 listings and more
+    /// it walks, T11f). At scale K is a small share of the listings, as here.
+    /// </summary>
+    private const int TwoStepsK = ListingSearchPlanDatabase.Listings / 20;
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11f_T11_42_TheTwoStepsNewestFirst_EachKindOfWordSearch_OnAFirstAndALaterPage_ReadNoTableInFull()
+    {
+        foreach (var (kind, words, lastWord) in WordSearches)
+        {
+            foreach (var after in new[] { null, LaterPlace })
+            {
+                var query = new ListingSearchPageQuery(ListingSearchPlanDatabase.Caller, words, ListingSearchOrder.Newest, after, Take: 51, lastWord);
+                var statement = ListingSearchStore.BuildNewestFind(query, TwoStepsK);
+                var plan = await _plans.PlanAsync(statement.Sql, statement.Parameters);
+                var where = $"{kind}, {(after is null ? "first" : "later")} page:\n{string.Join('\n', plan)}";
+
+                ListingSearchPlanDatabase.AssertNoFullRead(plan);
+                // The first step walks index 2 under its row bound, once; the second finds the
+                // matches through index 1 or, on a later page, a bitmap of index 2 after the
+                // place, and walks nothing; both check the words.
+                Assert.Equal(1, plan.Count(l => l.Contains($"Index Scan using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)
+                                                || l.Contains($"Index Scan Backward using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)));
+                Assert.True(
+                    plan.Any(l => l.Contains($"Bitmap Index Scan on \"{ListingSearchRules.WordsIndex}\"", StringComparison.Ordinal))
+                    || (after is not null && plan.Any(l => l.Contains($"Bitmap Index Scan on \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal))),
+                    where);
+                Assert.Equal(2, plan.Count(l => l.TrimStart().StartsWith("->  Limit", StringComparison.Ordinal)));
+                Assert.True(plan.Count(l => l.Contains($"\"{ListingSearchRules.WordListColumn}\" @@", StringComparison.Ordinal)) >= 2, where);
+            }
+        }
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11f_T11_42_NewestFirstAsSent_EachFilteredSearch_FirstAndLaterPage_UsesTheIndexes_AndReadsNoTableInFull()
+    {
+        var later = new ListingSearchPlace(0, new DateTimeOffset(2025, 3, 15, 0, 0, 0, TimeSpan.Zero), Guid.Parse("80000000-0000-4000-8000-000000000000"));
+        foreach (var (name, filters, index) in FilteredSearches)
+        {
+            // A value range or a time window alone is narrowed by no index (§9.6): the store sends
+            // the single statement for it, which walks index 2 under its row limit. Every other
+            // filter set is sent in the two steps.
+            var twoSteps = !ListingSearchStore.NoIndexNarrowsTheFilters(filters);
+            foreach (var (page, after) in new[] { ("first page", (ListingSearchPlace?)null), ("later page", later) })
+            {
+                foreach (var word in new[] { EveryListingsWord, "word7" })
+                {
+                    var plan = await PlanFilteredAsync(new ListingSearchPageQuery(
+                        ListingSearchPlanDatabase.Caller, [word], ListingSearchOrder.Newest, after, Take: 51, Filters: filters), twoSteps);
+                    var where = $"{name}, {page}, {word}, {(twoSteps ? "two steps" : "the single statement")}";
+
+                    // No table read in full, every index read with its condition, for every filter
+                    // set: §13.7 rule 2 with no exception.
+                    AssertFilteredPlan(where, plan);
+
+                    var head = plan.ToList().FindIndex(l => l.Trim() == "CTE Matched");
+                    if (!twoSteps)
+                    {
+                        Assert.True(head < 0, $"{where}: sent in two steps:\n" + string.Join('\n', plan));
+                        continue;
+                    }
+
+                    Assert.True(head >= 0, $"{where}: no second step:\n" + string.Join('\n', plan));
+                    var depth = plan[head].Length - plan[head].TrimStart().Length;
+                    var second = plan.Skip(head + 1).TakeWhile(l => l.Length - l.TrimStart().Length > depth).ToList();
+
+                    // The second step never walks index 2 in its order and has no row bound. It
+                    // reaches the listings through an index made for search, with its condition on
+                    // the index's first column (checked above): the words' (index 1), one made for
+                    // a filter (3 to 6), or, on a later page, index 2 read as a bitmap of the
+                    // listings after the place.
+                    Assert.DoesNotContain(second, l => l.Contains(ListingSearchRules.NewestIndex, StringComparison.Ordinal) && !l.Contains("Bitmap Index Scan", StringComparison.Ordinal));
+                    Assert.DoesNotContain(second, l => l.TrimStart().StartsWith("->  Limit", StringComparison.Ordinal));
+                    var allowed = ListingSearchRules.Indexes.Where(i => i.Number <= 6 && (i.Number != 2 || after is not null)).Select(i => i.Name).ToList();
+                    Assert.True(second.Any(l => l.Contains("Scan", StringComparison.Ordinal) && allowed.Any(i => l.Contains($"\"{i}\"", StringComparison.Ordinal))),
+                        $"{where}: the second step reads none of {string.Join(", ", allowed)}:\n" + string.Join('\n', plan));
+                }
+            }
+        }
+
+        // The filter sets of the harness include both kinds.
+        Assert.Contains(FilteredSearches, f => ListingSearchStore.NoIndexNarrowsTheFilters(f.Filters));
+        Assert.Contains(FilteredSearches, f => !ListingSearchStore.NoIndexNarrowsTheFilters(f.Filters));
     }
 
     [PostgresOnlyFact(PostgresOnly)]

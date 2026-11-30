@@ -43,7 +43,8 @@ public static class DatabaseSchemaBootstrap
     /// T11 (spec §12.2, rule 7): on PostgreSQL, the part of the schema that is raw SQL and
     /// not in the model: the word list and indexes 1, 5, 6 and 7, from the one class, the
     /// same statements the migration runs. Each is safe to run twice, so this runs on every
-    /// start, whether or not EnsureCreated made the tables. Nothing on SQLite.
+    /// start, whether or not EnsureCreated made the tables. Then, as T11f's migration does, the
+    /// word list's statistics target. Nothing on SQLite.
     /// </summary>
     public static async Task ApplyRawSchemaAsync(DealowareDbContext db, CancellationToken cancellationToken = default)
     {
@@ -51,7 +52,7 @@ public static class DatabaseSchemaBootstrap
         if (!db.Database.IsNpgsql())
             return;
 
-        foreach (var sql in ListingSearchRules.PostgresStatements)
+        foreach (var sql in ListingSearchRules.PostgresStatements.Concat(ListingSearchRules.PostgresStatisticsStatements))
             await db.Database.ExecuteSqlRawAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 
