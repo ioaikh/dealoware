@@ -107,6 +107,9 @@ public sealed class SearchRunner : IDisposable
         return (ids, next.ValueKind == JsonValueKind.String ? next.GetString() : null);
     }
 
+    /// <summary>How many times a cursor page refused by the time limit is asked for again.</summary>
+    private const int MostCursorRetries = 20;
+
     /// <summary>
     /// <c>cursors</c>: for N14 each 10% word walked to its 99th page newest first, for B3 each 0.4%
     /// word to its 19th page under best match; the cursor that page hands back asks for the page
@@ -114,9 +117,6 @@ public sealed class SearchRunner : IDisposable
     /// walk can end sooner; the cursor of the last page it reached is then used (none for a word
     /// with a single page), and the record names that page.
     /// </summary>
-    /// <summary>How many times a cursor page refused by the time limit is asked for again.</summary>
-    private const int MostCursorRetries = 20;
-
     public async Task<CursorsResult> ReadCursorsAsync(ProofSearches searches, TextWriter log, CancellationToken cancellationToken)
     {
         var cursors = new List<ProofCursor>();
@@ -124,6 +124,7 @@ public sealed class SearchRunner : IDisposable
         {
             string? cursor = null;
             var pagesRead = 0;
+            var retries = 0;
             for (var p = 1; p < page; p++)
             {
                 var query = $"/search/artifacts?q={Uri.EscapeDataString(word)}" + (sort == "best" ? "&sort=best" : "")
@@ -134,6 +135,7 @@ public sealed class SearchRunner : IDisposable
                 var (status, _, body, error) = await CallAsync(query, cancellationToken);
                 for (var retry = 1; status == 422 && retry <= MostCursorRetries; retry++)
                 {
+                    retries++;
                     await log.WriteLineAsync($"{search}: page {p} refused by the time limit; asked again ({retry}).");
                     (status, _, body, error) = await CallAsync(query, cancellationToken);
                 }
@@ -147,7 +149,7 @@ public sealed class SearchRunner : IDisposable
             }
 
             // A word with a single page (only on a small data set): its first page is timed, with no cursor.
-            cursors.Add(new ProofCursor(search, word, cursor ?? string.Empty, pagesRead + 1, pagesRead * ProofSearches.DefaultLimit));
+            cursors.Add(new ProofCursor(search, word, cursor ?? string.Empty, pagesRead + 1, pagesRead * ProofSearches.DefaultLimit, retries));
             await log.WriteLineAsync($"{search}: cursor of page {pagesRead + 1} read.");
         }
 
