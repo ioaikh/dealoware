@@ -182,11 +182,13 @@ for s in $STEPS; do
   start)
     step "start: PostgreSQL 16, 2 cores, 4 GB, --shm-size=1g, shared_buffers=1GB, data on volume $VOLUME"
     mkdir -p "$TLS"
-    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=speed-proof-ca" -keyout "$TLS/ca.key" -out "$TLS/ca.pem" 2>/dev/null
-    openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$TLS/server.key" -out "$TLS/server.csr" 2>/dev/null
+    # openssl is a Windows program on Windows, and path rewriting is off (above): give it Windows paths.
+    local_tls="$(native_path "$TLS")"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=speed-proof-ca" -keyout "$local_tls/ca.key" -out "$local_tls/ca.pem" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$local_tls/server.key" -out "$local_tls/server.csr" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
     printf 'subjectAltName=DNS:localhost\n' >"$TLS/san.ext"
-    openssl x509 -req -in "$TLS/server.csr" -CA "$TLS/ca.pem" -CAkey "$TLS/ca.key" -CAcreateserial -days 30 \
-      -extfile "$TLS/san.ext" -out "$TLS/server.crt" 2>/dev/null
+    openssl x509 -req -in "$local_tls/server.csr" -CA "$local_tls/ca.pem" -CAkey "$local_tls/ca.key" -CAcreateserial -days 30 \
+      -extfile "$local_tls/san.ext" -out "$local_tls/server.crt" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
     rm -f "$TLS/ca.key" "$TLS/server.csr"
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
     docker volume rm "$VOLUME" >/dev/null 2>&1 || true
