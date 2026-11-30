@@ -325,9 +325,9 @@ What the owner accepted, piece by piece:
 - Unsaved-form warnings waiting for the edit pages: built with editing.
 - The page asked for not kept across sign-in: the console now returns to it.
 
-## 13. To do once before the console goes live
+## 13. Done once before the console went live
 
-The console is built, not live. Turning it on is a deployment and waits for the owner's OK. It is done once, in the steps of T59, "The admin console's first use", in this order:
+The console is live since 28 November 2026 (release 7). Turning it on was a deployment, made with the owner's OK, and it was done once, in the steps of T59, "The admin console's first use", in this order:
 
 1. Run the database migrations before starting the new version.
 2. Put the owner address into its secret, in the AWS console. The engine reads it from there; it is not in the code or the repository. Without it, nobody can sign in and `bootstrap-link` issues nothing.
