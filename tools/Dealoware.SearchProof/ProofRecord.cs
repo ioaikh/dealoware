@@ -183,6 +183,10 @@ public static class ProofRecord
             Line();
             Line("Pages timed with a cursor read before the run: "
                  + string.Join(", ", cursors.Cursors.GroupBy(c => c.Search).Select(g => $"{g.Key} page {string.Join("/", g.Select(c => c.Page).Distinct())}")) + ".");
+            var refused = cursors.Cursors.Sum(c => c.Retries);
+            if (refused > 0)
+                Line($"Reading those cursors (not timed), {refused} page(s) were refused by the time limit and asked for again: "
+                     + string.Join(", ", cursors.Cursors.Where(c => c.Retries > 0).GroupBy(c => c.Search).Select(g => $"{g.Key} {g.Sum(c => c.Retries)}")) + ". The cold step came after.");
         }
 
         Line();

@@ -245,6 +245,8 @@ SQL
 
   run)
     step "run: $ROUNDS rounds"
+    # The cold step must come after the cursors were read, so that the run starts cold.
+    if [ -f "$OUT/cursors.json" ]; then [ "$OUT/disk-read.txt" -nt "$OUT/cursors.json" ] || fail "run needs the cold step after cursors"; fi
     start_engine run
     quiet="$(wait_engine_quiet)"
     echo "$quiet"
