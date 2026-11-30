@@ -221,8 +221,10 @@ public static class ListingSearchRules
 
     /// <summary>
     /// Sets <see cref="WordListStatisticsTarget"/> on the word list. It changes no row and no
-    /// plan by itself: the next analysis of the table (the routine one, or a manual
-    /// <c>ANALYZE "Artifacts"</c>) reads it. It waits for no read or write. Safe to run twice.
+    /// plan by itself: the next analysis of the table (the routine one, at any time, or a manual
+    /// <c>ANALYZE "Artifacts"</c>) reads it. It takes a ShareUpdateExclusiveLock: it blocks no
+    /// read or write, but can wait behind a running manual analysis or an anti-wraparound
+    /// vacuum. Safe to run twice.
     /// </summary>
     public static readonly string SetWordListStatisticsSql =
         $"ALTER TABLE \"{Table}\" ALTER COLUMN \"{WordListColumn}\" SET STATISTICS {WordListStatisticsTarget}";

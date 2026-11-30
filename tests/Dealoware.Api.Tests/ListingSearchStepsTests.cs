@@ -181,6 +181,15 @@ public class ListingSearchStepsTests : IClassFixture<ListingSearchStepsDatabase>
 
     private static readonly ListingSearchFilters NoMatch = new(State: "TX", Category: "vehicles");
 
+    /// <summary>
+    /// A time window whose matches lie just older than the newest <see cref="ListingSearchStepsDatabase.SmallK"/>
+    /// listings: periods start at their listing's creation and last 30 days, so the window, which
+    /// ends at the creation time of listing 990, meets every period of a listing created up to
+    /// then, and none of the newest 210, which hold the newest 150 Active ones.
+    /// </summary>
+    private static readonly ListingSearchFilters JustOlderWindow =
+        new(TimeFrom: new DateTimeOffset(2025, 1, 14, 0, 0, 0, TimeSpan.Zero), TimeTo: new DateTimeOffset(2025, 1, 14, 18, 0, 0, TimeSpan.Zero));
+
     private readonly ListingSearchStepsDatabase _steps;
 
     public ListingSearchStepsTests(ListingSearchStepsDatabase steps)
@@ -204,6 +213,9 @@ public class ListingSearchStepsTests : IClassFixture<ListingSearchStepsDatabase>
         ("a common word, a state and a city", ["everyone"], ListingSearchLastWord.Start, new ListingSearchFilters(State: "CA", City: "city 5")),
         ("a common word, a ZIP", ["everyone"], ListingSearchLastWord.Start, new ListingSearchFilters(Zip: "10007")),
         ("a common word, a value range", ["everyone"], ListingSearchLastWord.Start, new ListingSearchFilters(ValueUnit: "USD", ValueMin: 10m, ValueMax: 500m)),
+        ("a common word, a time window just older than the newest K", ["everyone"], ListingSearchLastWord.Start, JustOlderWindow),
+        ("a rare word, a time window", ["seldom"], ListingSearchLastWord.Whole, JustOlderWindow),
+        ("a common word, a value range and a time window", ["everyone"], ListingSearchLastWord.Start, JustOlderWindow with { ValueUnit = "USD", ValueMin = 10m }),
         ("a common word, a time window", ["everyone"], ListingSearchLastWord.Start,
             new ListingSearchFilters(TimeFrom: new DateTimeOffset(2025, 1, 20, 0, 0, 0, TimeSpan.Zero), TimeTo: new DateTimeOffset(2025, 1, 25, 0, 0, 0, TimeSpan.Zero))),
     ];
@@ -407,6 +419,57 @@ public class ListingSearchStepsTests : IClassFixture<ListingSearchStepsDatabase>
                 Assert.True(second.Count > 0, text);
             }
         }
+    }
+
+    // ---- A filter set that no index narrows: the single statement ---------------------------------
+
+    [Fact]
+    public void T11f_AValueRangeOrATimeWindowAlone_IsSentAsTheSingleStatement_AnyIndexedFilterAsTheTwoSteps()
+    {
+        var value = new ListingSearchFilters(ValueUnit: "USD", ValueMin: 10m, ValueMax: 500m);
+        foreach (var filters in new[] { value, JustOlderWindow, new ListingSearchFilters(TimeTo: JustOlderWindow.TimeTo), JustOlderWindow with { ValueUnit = "USD" } })
+        {
+            Assert.True(ListingSearchStore.NoIndexNarrowsTheFilters(filters));
+            var query = Query(["everyone"], ListingSearchLastWord.Start, filters);
+            Assert.Equal(ListingSearchStore.BuildFind(query, postgres: true), ListingSearchStore.BuildFindToSend(query, postgres: true), StatementComparer.Instance);
+        }
+
+        // No filter, or any filter that an index of §9.6 narrows, with or without a value or a time: two steps.
+        foreach (var filters in new ListingSearchFilters?[]
+                 {
+                     null, new(), new(Intent: "sell"), new(Category: "goods"), new(State: "TX"), new(State: "TX", City: "x"), new(Zip: "10007"),
+                     value with { Intent = "sell" }, JustOlderWindow with { Category = "goods" }, JustOlderWindow with { Zip = "10007" },
+                 })
+        {
+            Assert.False(ListingSearchStore.NoIndexNarrowsTheFilters(filters));
+            var query = Query(["everyone"], ListingSearchLastWord.Start, filters);
+            Assert.Equal(ListingSearchStore.BuildNewestFind(query), ListingSearchStore.BuildFindToSend(query, postgres: true), StatementComparer.Instance);
+        }
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11f_ACommonWordWithAWindowJustOlderThanTheNewestK_IsSentAsTheSingleStatement_AndNoTableIsReadInFull()
+    {
+        var query = Query(["everyone"], ListingSearchLastWord.Start, JustOlderWindow);
+        var sent = ListingSearchStore.BuildFindToSend(query, postgres: true);
+        Assert.Equal(ListingSearchStore.BuildFind(query, postgres: true), sent, StatementComparer.Instance);
+        var plan = await ListingSearchStepsDatabase.PlanAsync(sent, analyze: true);
+        var text = string.Join('\n', plan);
+
+        // No steps; the listings reached through index 2 or index 1 with its condition, never
+        // read in full; each period found by its listing, never the periods read in full. On so
+        // small a table PostgreSQL takes the word's matches and sorts them; at scale it walks
+        // index 2 under the page's row limit (the proof's plan of F9; the review's 2 million).
+        Assert.DoesNotContain(plan, n => n.Within.Any(w => w.StartsWith("CTE", StringComparison.Ordinal)));
+        Assert.Contains(plan, n => n.Index == ListingSearchRules.NewestIndex || (n.Index == ListingSearchRules.WordsIndex && n.IndexCondition is not null));
+        Assert.DoesNotContain(plan, n => n.Type == "Seq Scan" || n.Type == "Hash Join" || n.Type == "Hash Semi Join" || n.Type == "Hash Right Semi Join");
+        Assert.Contains(plan, n => n.Index == "IX_TimePeriods_ArtifactId" && n.IndexCondition!.Contains("ArtifactId", StringComparison.Ordinal));
+        Assert.True(plan[0].Rows == 51, text);
+
+        // The matches lie just past the newest K: two steps would miss in step 1 and read all in step 2.
+        var stepped = await ListingSearchStepsDatabase.PlanAsync(ListingSearchStore.BuildNewestFind(query, ListingSearchStepsDatabase.SmallK), analyze: true);
+        Assert.Equal((long?)0, stepped.First(n => n.IsIn(Recent)).Rows);
+        Assert.Equal(await ListingSearchStepsDatabase.RunAsync(sent), await ListingSearchStepsDatabase.RunAsync(ListingSearchStore.BuildNewestFind(query, ListingSearchStepsDatabase.SmallK)));
     }
 
     // ---- SQLite and best match: the single statement, as before --------------------------------------

@@ -163,6 +163,8 @@ public sealed class ListingSearchStore
     /// The columns the first step carries from the newest-order walk to its conditions: those
     /// that who is shown, the words and the filters read (a filter on values or periods reads
     /// <c>"Id"</c>), and nothing else, so that no text column but the word list is carried.
+    /// It is a fixed list: a new filter on another column must be added here (the T11-59 walks
+    /// catch a miss once the filter is added to their searches).
     /// </summary>
     private const string RecentColumns =
         "\"Id\", \"CreatedAt\", \"DeletedAt\", \"Status\", \"OwnerParticipantId\", \"" + ListingSearchRules.WordListColumn + "\", "
@@ -229,12 +231,30 @@ public sealed class ListingSearchStore
 
     /// <summary>
     /// The statement 2 the store sends: newest first on PostgreSQL, the two steps of
-    /// <see cref="BuildNewestFind"/>; best match on PostgreSQL, and both orders on SQLite, the
-    /// single statement of <see cref="BuildFind"/>. Best match scores every match anyway, so a
-    /// first step would only add to it; SQLite has no word index to choose.
+    /// <see cref="BuildNewestFind"/>, but when <see cref="NoIndexNarrowsTheFilters"/>; then,
+    /// best match on PostgreSQL, and both orders on SQLite, the single statement of
+    /// <see cref="BuildFind"/>. Best match scores every match anyway, so a first step would only
+    /// add to it; SQLite has no word index to choose.
     /// </summary>
     internal static Statement BuildFindToSend(ListingSearchPageQuery query, bool postgres)
-        => postgres && query.Order == ListingSearchOrder.Newest ? BuildNewestFind(query) : BuildFind(query, postgres);
+        => postgres && query.Order == ListingSearchOrder.Newest && !NoIndexNarrowsTheFilters(query.Filters)
+            ? BuildNewestFind(query)
+            : BuildFind(query, postgres);
+
+    /// <summary>
+    /// Filters set, and none of them one that an index of spec §9.6 narrows: a value range or a
+    /// time window, or both, with no intent, category, state, city or ZIP. For such a search
+    /// the second step would read every match of the words and every value or period in range,
+    /// in full, however close to the newest K its matches lie (measured in review on 2 million
+    /// listings: 398 to 419 ms, against 44 to 56 ms for the single statement, and growing with
+    /// the table). So newest first sends the single statement for it, which walks index 2 under
+    /// its page's row limit, or takes the word index for a rare word. Step 1 is not sent first:
+    /// it is a bounded prefix of that same walk, so it saves nothing when it fills the page and
+    /// costs up to K rows when it does not (spec §9.5).
+    /// </summary>
+    internal static bool NoIndexNarrowsTheFilters(ListingSearchFilters? filters)
+        => filters is { Intent: null, Category: null, State: null, City: null, Zip: null }
+           && (filters.ValueUnit is not null || filters.TimeFrom is not null || filters.TimeTo is not null);
 
     /// <summary>The columns a word is looked for in (spec §5.3, rule 3; §5.7, rule 2).</summary>
     private static readonly string[] WordColumns =
