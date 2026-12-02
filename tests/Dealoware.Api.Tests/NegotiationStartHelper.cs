@@ -39,4 +39,34 @@ internal static class NegotiationStartHelper
         Assert.True(response.StatusCode == HttpStatusCode.Created, $"start: {(int)response.StatusCode} {text}");
         return JsonDocument.Parse(text).RootElement.GetProperty("id").GetGuid();
     }
+
+    /// <summary>
+    /// A 400 validation answer whose <c>errors</c> map holds exactly the given keys, each with
+    /// exactly its messages, in order. The answer's text.
+    /// </summary>
+    public static async Task<string> AssertValidationAsync(
+        HttpResponseMessage response,
+        params (string Key, string[] Messages)[] expected)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {text}");
+        var errors = JsonDocument.Parse(text).RootElement.GetProperty("errors");
+        Assert.Equal(
+            expected.Select(e => e.Key).Order(StringComparer.Ordinal),
+            errors.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        foreach (var (key, messages) in expected)
+            Assert.Equal(messages, errors.GetProperty(key).EnumerateArray().Select(m => m.GetString()!));
+        return text;
+    }
+
+    /// <summary>An answer with the given status and the body <c>{ "error": message }</c> and nothing else. The answer's text.</summary>
+    public static async Task<string> AssertErrorAsync(HttpResponseMessage response, HttpStatusCode status, string message)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {text}");
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(message, body.GetProperty("error").GetString());
+        Assert.Single(body.EnumerateObject());
+        return text;
+    }
 }
