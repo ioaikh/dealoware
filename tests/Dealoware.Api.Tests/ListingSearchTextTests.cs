@@ -302,7 +302,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var id = await CreateIdAsync(owner.Client, TwoEntities);
         var before = await RowAsync(id);
 
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 100m));
         await CreatedIdAsync(CounterAsync(buyer.Client, offer, 90m));
 

@@ -50,7 +50,7 @@ public class ListingRaceStartTests
         });
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         Assert.Equal(1, landed);
         await AssertNotTakingNegotiationsAsync(response);
@@ -65,7 +65,7 @@ public class ListingRaceStartTests
         await using var host = WithUnitOfWork(beforeTransaction: () => SetRemovedAsync(_factory, id));
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -79,7 +79,7 @@ public class ListingRaceStartTests
         await using var host = WithUnitOfWork(afterWrite: () => throw new InvalidOperationException("fault after the claim"));
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -102,7 +102,7 @@ public class ListingRaceStartTests
         await using (var pause = await db.Database.BeginTransactionAsync())
         {
             Assert.Equal(1, await PauseAsync(db, id));
-            var starting = StartAsync(buyer.Client, id, owner.Sub);
+            var starting = StartAsync(buyer.Client, id);
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(starting.IsCompleted);
             await pause.CommitAsync();
@@ -132,7 +132,7 @@ public class ListingRaceStartTests
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(a => a.DeletedAt, DateTimeOffset.UtcNow)
                     .SetProperty(a => a.Version, a => a.Version + 1)));
-            var starting = StartAsync(buyer.Client, id, owner.Sub);
+            var starting = StartAsync(buyer.Client, id);
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(starting.IsCompleted);
             await removal.CommitAsync();
@@ -160,7 +160,7 @@ public class ListingRaceStartTests
         });
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.NotNull(pausing);
@@ -180,7 +180,7 @@ public class ListingRaceStartTests
         for (var round = 0; round < 10; round++)
         {
             var (owner, buyer, id) = await ListingWithBuyerAsync();
-            var starting = StartAsync(buyer.Client, id, owner.Sub);
+            var starting = StartAsync(buyer.Client, id);
             var pausing = PauseInTheDatabaseAsync(id);
 
             using var response = await starting;
