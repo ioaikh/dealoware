@@ -57,18 +57,11 @@ public class InboundConnectorEndpointTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negotiationRequest = new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        };
+        // T12 (spec §12, rules 2 and 3): the buyer starts from the seller's listing, so the
+        // buyer is party A (the starter) and the seller party B (the counterparty).
+        var negotiationId = await NegotiationStartHelper.StartIdAsync(clientB, artifact!.Id, "buy");
 
-        var response = await clientA.PostAsJsonAsync("/negotiations", negotiationRequest);
-        var negotiation = await response.Content.ReadFromJsonAsync<NegotiationResponse>();
-
-        return (negotiation!.Id, subA, subB, clientA, clientB);
+        return (negotiationId, subB, subA, clientB, clientA);
     }
 
     #region Grok Connector Tests
@@ -346,80 +339,59 @@ public class InboundConnectorEndpointTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negotiationRequest = new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        };
-
-        var createResponse = await clientA.PostAsJsonAsync("/negotiations", negotiationRequest);
+        // T12 (spec §12, rules 2 and 3): the buyer starts; the seller, the listing's owner, is
+        // the counterparty (party B) and gets it.
+        var createResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
 
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var negotiation = await createResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
         Assert.NotNull(negotiation);
         Assert.NotEqual(Guid.Empty, negotiation.Id);
 
-        var getResponse = await clientB.GetAsync($"/negotiations/{negotiation.Id}");
+        var getResponse = await clientA.GetAsync($"/negotiations/{negotiation.Id}");
 
         Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
         var fetched = await getResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
         Assert.NotNull(fetched);
         Assert.Equal(negotiation.Id, fetched.Id);
-        Assert.Equal(subA, fetched.PartyAParticipantId);
-        Assert.Equal(subB, fetched.PartyBParticipantId);
+        Assert.Equal(subA, fetched.PartyBParticipantId);
+        Assert.Equal(subB, fetched.PartyAParticipantId);
     }
 
     [Fact]
     public async Task CreateNegotiation_CounterpartyGetsCorrectIntents()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"intent-a-{Guid.NewGuid()}");
-        var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"intent-b-{Guid.NewGuid()}");
+        var (clientB, _, _) = await CreateAuthenticatedClientAsync($"intent-b-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("provide"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negotiationRequest = new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "provide",
-            CounterpartyIntent = "consume"
-        };
+        // T12 (spec §12, rule 6): the two intents kept; the consumer starts on the provider's
+        // listing, so the letters swap (rule 3), and the counterparty is the provider.
+        var negotiationId = await NegotiationStartHelper.StartIdAsync(clientB, artifact!.Id, "consume");
 
-        var createResponse = await clientA.PostAsJsonAsync("/negotiations", negotiationRequest);
-        var negotiation = await createResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
-
-        var getResponse = await clientB.GetAsync($"/negotiations/{negotiation!.Id}");
+        var getResponse = await clientA.GetAsync($"/negotiations/{negotiationId}");
         var fetched = await getResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
-        Assert.Equal("provide", fetched!.PartyAIntent);
-        Assert.Equal("consume", fetched.PartyBIntent);
+        Assert.Equal("provide", fetched!.PartyBIntent);
+        Assert.Equal("consume", fetched.PartyAIntent);
     }
 
     [Fact]
     public async Task CreateNegotiation_NonParty_CannotGet()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"noget-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"noget-b-{Guid.NewGuid()}");
+        var (clientB, _, _) = await CreateAuthenticatedClientAsync($"noget-b-{Guid.NewGuid()}");
         var (clientC, _, _) = await CreateAuthenticatedClientAsync($"noget-c-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negotiationRequest = new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        };
+        // T12: the buyer starts from the seller's listing.
+        var negotiationId = await NegotiationStartHelper.StartIdAsync(clientB, artifact!.Id, "buy");
 
-        var createResponse = await clientA.PostAsJsonAsync("/negotiations", negotiationRequest);
-        var negotiation = await createResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
-
-        var getResponse = await clientC.GetAsync($"/negotiations/{negotiation!.Id}");
+        var getResponse = await clientC.GetAsync($"/negotiations/{negotiationId}");
 
         Assert.Equal(HttpStatusCode.NotFound, getResponse.StatusCode);
     }

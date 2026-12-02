@@ -6,6 +6,9 @@ using Dealoware.Application.Auth.Dtos;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Profile.Dtos;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Dealoware.Api.Tests;
 
@@ -62,22 +65,28 @@ public partial class AdminDeleteApiTests
         Assert.Equal(HttpStatusCode.OK, other.StatusCode);
     }
 
-    // A deleted participant cannot be named as a counterparty: the answer an unknown one gets.
+    // A deleted participant cannot be a counterparty: the answer an unknown one gets. T12: the
+    // counterparty is no longer named; it is the listing's owner (spec §6). So the deleted
+    // participant owns a listing, and an unknown participant ID owns another; a start on either
+    // gets the same answer (spec §3.5, row 10).
     [Fact]
     public async Task Engine_DeletedParticipant_CannotBeACounterparty_SameAnswerAsUnknown()
     {
         var deal = await PartyDealAsync();
         var (third, thirdSub, _) = await PartyAsync("third");
+        var deletedOwnersListing = await NewArtifactAsync(third);
+        var unknownOwnersListing = await NewArtifactAsync(third);
+        await SetOwnerAsync(unknownOwnersListing, $"participant:{Guid.NewGuid()}");
         var session = await NewSessionAsync();
         await DeleteThroughIntentAsync("participants", ParticipantIdOf(thirdSub), session);
         var artifactId = await NewArtifactAsync(deal.Maker);
 
-        using var withDeleted = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(artifactId, thirdSub));
-        using var withUnknown = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(artifactId, $"participant:{Guid.NewGuid()}"));
+        using var withDeleted = await NegotiationStartHelper.StartAsync(deal.Maker, deletedOwnersListing, "buy");
+        using var withUnknown = await NegotiationStartHelper.StartAsync(deal.Maker, unknownOwnersListing, "buy");
 
         await AssertSameAnswerAsync(withUnknown, withDeleted);
         Assert.NotEqual(HttpStatusCode.Created, withDeleted.StatusCode);
-        using var live = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(artifactId, deal.RecipientSub));
+        using var live = await NegotiationStartHelper.StartAsync(deal.Recipient, artifactId, "buy");
         Assert.Equal(HttpStatusCode.Created, live.StatusCode);
         third.Dispose();
     }
@@ -214,8 +223,9 @@ public partial class AdminDeleteApiTests
         var liveArtifactId = await NewArtifactAsync(deal.Maker, word);
         await DeleteThroughIntentAsync("artifacts", artifactId, session);
 
-        using var onDeleted = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(artifactId, deal.RecipientSub));
-        using var onUnknown = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(Guid.NewGuid(), deal.RecipientSub));
+        // T12 (spec §12, rule 2): the recipient starts from the maker's listings.
+        using var onDeleted = await NegotiationStartHelper.StartAsync(deal.Recipient, artifactId, "buy");
+        using var onUnknown = await NegotiationStartHelper.StartAsync(deal.Recipient, Guid.NewGuid(), "buy");
         Assert.Equal(HttpStatusCode.NotFound, onDeleted.StatusCode);
         await AssertSameAnswerAsync(onUnknown, onDeleted);
         await AssertLikeUnknownAsync(deal.Maker, HttpMethod.Get, $"/artifacts/{artifactId}", $"/artifacts/{Guid.NewGuid()}");
@@ -231,7 +241,7 @@ public partial class AdminDeleteApiTests
         Assert.DoesNotContain(artifactId.ToString(), searchText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(liveArtifactId.ToString(), searchText, StringComparison.OrdinalIgnoreCase);
 
-        using var onLive = await deal.Maker.PostAsJsonAsync("/negotiations", NegotiationWith(liveArtifactId, deal.RecipientSub));
+        using var onLive = await NegotiationStartHelper.StartAsync(deal.Recipient, liveArtifactId, "buy");
         Assert.Equal(HttpStatusCode.Created, onLive.StatusCode);
     }
 
@@ -264,13 +274,15 @@ public partial class AdminDeleteApiTests
         return (await response.Content.ReadFromJsonAsync<ArtifactResponse>())!.Id;
     }
 
-    private static CreateNegotiationRequest NegotiationWith(Guid artifactId, string counterpartySub) => new()
+    /// <summary>Gives a listing another owner in the database, as no engine call can.</summary>
+    private async Task SetOwnerAsync(Guid artifactId, string ownerParticipantId)
     {
-        ArtifactId = artifactId,
-        CounterpartyParticipantId = counterpartySub,
-        CallerIntent = "sell",
-        CounterpartyIntent = "buy"
-    };
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+        Assert.Equal(1, await db.Artifacts
+            .Where(a => a.Id == artifactId)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerParticipantId, ownerParticipantId)));
+    }
 
     /// <summary>The request on the deleted row gets exactly what the same request on an unknown id gets.</summary>
     private static async Task AssertLikeUnknownAsync(

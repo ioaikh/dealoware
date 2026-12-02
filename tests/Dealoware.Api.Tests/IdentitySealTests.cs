@@ -99,20 +99,13 @@ public class IdentitySealTests
     public async Task CreateNegotiation_Response_NoContactPii_IdentitySealed()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-create-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"seal-create-b-{Guid.NewGuid()}");
+        var (clientB, _, _) = await CreateAuthenticatedClientAsync($"seal-create-b-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negotiationRequest = new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        };
-
-        var response = await clientA.PostAsJsonAsync("/negotiations", negotiationRequest);
+        // T12: the buyer starts from the seller's listing.
+        var response = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
 
         var json = await response.Content.ReadAsStringAsync();
@@ -139,13 +132,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var createResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var createResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var created = await createResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var responseA = await clientA.GetAsync($"/negotiations/{created!.Id}");
@@ -167,18 +155,13 @@ public class IdentitySealTests
     public async Task PlaceOffer_Response_NoContactPii_IdentitySealed()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-offer-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"seal-offer-b-{Guid.NewGuid()}");
+        var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"seal-offer-b-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -203,13 +186,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -246,13 +224,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -290,13 +263,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -329,13 +297,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -368,13 +331,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -408,13 +366,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -456,13 +409,8 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var json1 = await negResponse.Content.ReadAsStringAsync();
         AssertNoContactPiiInJson(json1, "Step 1: Create negotiation");
         AssertIdentitySealedFlag(json1, "Step 1: Create negotiation");
@@ -521,18 +469,13 @@ public class IdentitySealTests
     public async Task OfferTerms_NoContactInfoSmuggled()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-terms-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"seal-terms-b-{Guid.NewGuid()}");
+        var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"seal-terms-b-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -569,17 +512,13 @@ public class IdentitySealTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
-        Assert.Equal(subA, negotiation!.PartyAParticipantId);
-        Assert.Equal(subB, negotiation.PartyBParticipantId);
+        // T12 (spec §12, rule 3): the seller, the owner, is party B.
+        Assert.Equal(subA, negotiation!.PartyBParticipantId);
+        Assert.Equal(subB, negotiation.PartyAParticipantId);
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation.Id}/offers",
             new CreateOfferRequest { Amount = 1000m, Currency = "USD" });

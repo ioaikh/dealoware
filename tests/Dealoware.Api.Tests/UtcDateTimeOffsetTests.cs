@@ -142,7 +142,7 @@ public class UtcDateTimeOffsetEndpointTests
     public async Task Negotiation_WithPlusTwoOffsets_IsStoredAndReturnedAsUtc()
     {
         var (clientA, _) = await CreateAuthenticatedClientAsync($"utc-neg-a-{Guid.NewGuid()}");
-        var (_, subB) = await CreateAuthenticatedClientAsync($"utc-neg-b-{Guid.NewGuid()}");
+        var (clientB, _) = await CreateAuthenticatedClientAsync($"utc-neg-b-{Guid.NewGuid()}");
 
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", new CreateArtifactRequest
         {
@@ -155,15 +155,8 @@ public class UtcDateTimeOffsetEndpointTests
         var startsAt = new DateTimeOffset(2099, 3, 15, 9, 0, 0, TimeSpan.FromHours(2));
         var endsAt = new DateTimeOffset(2099, 3, 20, 18, 45, 0, TimeSpan.FromHours(2));
 
-        var createResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy",
-            StartsAt = startsAt,
-            EndsAt = endsAt
-        });
+        // T12: the buyer starts from the seller's listing.
+        var createResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy", startsAt, endsAt);
 
         Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
         var created = await createResponse.Content.ReadFromJsonAsync<NegotiationResponse>();

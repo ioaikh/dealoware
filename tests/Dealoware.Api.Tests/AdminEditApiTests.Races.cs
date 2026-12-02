@@ -707,13 +707,8 @@ public partial class AdminEditApiTests
         Assert.Equal(HttpStatusCode.Created, artifactResponse.StatusCode);
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        using var negotiationResponse = await maker.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = recipientSub,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        // T12 (spec §12, rule 2): the recipient starts from the maker's listing.
+        using var negotiationResponse = await NegotiationStartHelper.StartAsync(recipient, artifact!.Id, "buy");
         Assert.Equal(HttpStatusCode.Created, negotiationResponse.StatusCode);
         var negotiation = await negotiationResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
