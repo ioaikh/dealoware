@@ -38,6 +38,16 @@ public interface INegotiationRepository
     Task<int> EndOpenNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T12 (spec §7.1, §7.2): the live negotiation of <paramref name="participantId"/> on the
+    /// listing, for the start's live check, inside its transaction. Live: on the listing, not
+    /// removed (<c>DeletedAt</c> null), Open, with no end time or one later than
+    /// <paramref name="now"/>, and the participant party A or party B, whichever side started
+    /// it. <c>StartsAt</c> plays no part. One query; when several are live, the one created
+    /// first (by <c>CreatedAt</c>, then by ID). Null when none is live.
+    /// </summary>
+    Task<Guid?> FindLiveNegotiationAsync(Guid artifactId, string participantId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds a new negotiation.
     /// </summary>
     Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default);
