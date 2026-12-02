@@ -1,40 +1,52 @@
+using System.Text.Json;
+
 namespace Dealoware.Application.Negotiations.Dtos;
 
 /// <summary>
-/// Request to create a new 1:1 negotiation.
-/// Caller becomes PartyA (from principal sub claim).
+/// The start of a negotiation from a listing (T12 spec §3.2): the listing and the caller's
+/// own intent. The caller becomes party A (from the sign-in); the listing's owner becomes
+/// party B, with the listing's intent, both read by the engine from the listing. Nobody names
+/// the other side.
 /// </summary>
 public class CreateNegotiationRequest
 {
     /// <summary>
-    /// The artifact being negotiated. Must exist.
+    /// The listing. Left out, it is the empty GUID, which is no listing: 404.
     /// </summary>
     public Guid ArtifactId { get; set; }
 
     /// <summary>
-    /// The counterparty's participant ID. Must be distinct from caller.
+    /// <b>Retired</b> (T12 spec §3.2, PRD decision 79). Kept only so that a request carrying it
+    /// can be seen and refused: any value but JSON <c>null</c> is refused with 400 (row 2 of
+    /// spec §3.5). Typed <see cref="JsonElement"/> so that any JSON value (a string, a number,
+    /// <c>true</c>, an object, an array) reaches that refusal; as a string, a number or an
+    /// object would be refused by the web framework with a bare 400 before sign-in. The engine
+    /// never reads its value for anything else.
     /// </summary>
-    public string CounterpartyParticipantId { get; set; } = string.Empty;
+    public JsonElement? CounterpartyParticipantId { get; set; }
 
     /// <summary>
-    /// Intent of the caller (party A). E.g., "buy", "sell", "provide", "consume", "rent".
-    /// Must be complementary to CounterpartyIntent.
+    /// The caller's own intent (party A), such as "buy". Required: 1 to 50 characters after
+    /// trimming, without the null character U+0000 (T12 spec §4.1). When the listing's intent
+    /// is in the engine's table, it must be one of its partners; when it is not, it is taken
+    /// as given. Stored trimmed and lower-cased.
     /// </summary>
-    public string CallerIntent { get; set; } = string.Empty;
+    public string? CallerIntent { get; set; }
 
     /// <summary>
-    /// Expected intent of the counterparty (party B).
-    /// Must be complementary to CallerIntent.
+    /// <b>Retired</b> (T12 spec §3.2, PRD decision 79): party B's intent is the listing's. Kept,
+    /// and typed, as <see cref="CounterpartyParticipantId"/> is, only to be refused.
     /// </summary>
-    public string CounterpartyIntent { get; set; } = string.Empty;
+    public JsonElement? CounterpartyIntent { get; set; }
 
     /// <summary>
-    /// Optional: When the negotiation becomes active.
+    /// Optional: When the negotiation becomes active. Stored in UTC.
     /// </summary>
     public DateTimeOffset? StartsAt { get; set; }
 
     /// <summary>
-    /// Optional: When the negotiation expires (D10).
+    /// Optional: When the negotiation expires (D10). Must be after <see cref="StartsAt"/> when
+    /// both are given. Stored in UTC.
     /// </summary>
     public DateTimeOffset? EndsAt { get; set; }
 }

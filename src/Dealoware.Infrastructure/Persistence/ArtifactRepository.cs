@@ -164,6 +164,13 @@ public class ArtifactRepository : IArtifactRepository
             .Select(a => (uint?)a.ContentVersion)
             .FirstOrDefaultAsync(cancellationToken);
 
+    public Task<ListingOwnerAndIntent?> GetOwnerAndIntentAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id && a.DeletedAt == null)
+            .Select(a => new ListingOwnerAndIntent(a.OwnerParticipantId, a.Intent))
+            .FirstOrDefaultAsync(cancellationToken);
+
     public Task<int> ClaimForOfferAsync(Guid id, uint contentVersion, CancellationToken cancellationToken = default)
         => _context.Artifacts
             .Where(a => a.Id == id && a.DeletedAt == null && a.ContentVersion == contentVersion)
