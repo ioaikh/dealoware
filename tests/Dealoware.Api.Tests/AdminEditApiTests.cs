@@ -276,7 +276,10 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
         var session = await NewSessionAsync();
         var read = await GetAsync("negotiations", seed.Open.Id, session);
         Assert.Equal(seed.Open.StartsAt, read.Body.GetProperty("startsAt").GetDateTimeOffset());
-        var newEnd = seed.Open.StartsAt!.Value.AddDays(30);
+        // A future end after the seeded start: a fixed date became a past one on 2 December 2026,
+        // which the edit refuses. Whole days, so the stored value compares equal on both databases.
+        var newEnd = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(30), TimeSpan.Zero);
+        Assert.True(newEnd > seed.Open.StartsAt!.Value);
 
         using var response = await PatchAsync(
             "negotiations", seed.Open.Id, new { endsAt = newEnd.ToString("O", CultureInfo.InvariantCulture) }, session, read.ETag);
