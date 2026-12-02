@@ -24,10 +24,10 @@ public class ListingSearchSettingsTests
 
     private const string Caller = "participant:settings-caller";
 
-    /// <summary>The server's own values of the two settings, and of read only, in PostgreSQL 16.</summary>
-    private static readonly (string ReadAhead, string WorkMem, string ReadOnly) ServerDefaults = ("1", "4MB", "off");
+    /// <summary>The server's own values of the settings, of read only, and of the parallel workers, in PostgreSQL 16.</summary>
+    private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string Parallel) ServerDefaults = ("1", "4MB", "off", "2");
 
-    private static readonly (string ReadAhead, string WorkMem, string ReadOnly) SearchSettings = ("64", "64MB", "on");
+    private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string Parallel) SearchSettings = ("64", "64MB", "on", "0");
 
     [Fact]
     public void T11g_TheSettingsAreTheNamedValues_SentAsFixedText()
@@ -35,8 +35,10 @@ public class ListingSearchSettingsTests
         Assert.Equal(64, ListingSearchStore.SearchReadAhead);
         Assert.Equal(64, ListingSearchStore.SearchWorkMemMegabytes);
         Assert.Equal(
-            "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '64MB'",
+            "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '64MB'; SET LOCAL max_parallel_workers_per_gather = 0",
             ListingSearchStore.SearchSettingsSql);
+        Assert.Equal(8, ListingSearchGate.MostAtOnce);
+        Assert.Equal(8, new ListingSearchGate().Places);
     }
 
     [PostgresOnlyFact(PostgresOnly)]
@@ -154,7 +156,168 @@ public class ListingSearchSettingsTests
         Assert.DoesNotContain(commands.Statements, s => s.Contains("SET ", StringComparison.Ordinal));
     }
 
+    // ---- The gate: at most 8 searches read PostgreSQL at once ---------------------------------
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_ANinthSearchAtOnce_WaitsForAPlace_ThenIsAnswered()
+    {
+        await using var database = await SeededAsync("dealoware_ci_listing_search_settings_gate");
+        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var hold = new HoldFinds(TimeSpan.FromMilliseconds(800));
+        var started = DateTime.UtcNow;
+        var results = await Task.WhenAll(Enumerable.Range(0, ListingSearchGate.MostAtOnce + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromSeconds(10))));
+
+        Assert.All(results, r => Assert.Equal(ListingSearchOutcome.Found, r.Result.Outcome));
+        Assert.Equal(ListingSearchGate.MostAtOnce, hold.MostAtOnce);
+        // The ninth waited for a place: it ended a hold after the others.
+        Assert.True(results.Max(r => r.Ended) - started >= TimeSpan.FromMilliseconds(1500), "No search waited for a place.");
+        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_ANinthSearchThatGetsNoPlaceInTime_IsRefusedAtTheLimit_AndThePlacesAreAllGivenBack()
+    {
+        await using var database = await SeededAsync("dealoware_ci_listing_search_settings_gate_limit");
+        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var hold = new HoldFinds(TimeSpan.FromMilliseconds(1200));
+        var results = await Task.WhenAll(Enumerable.Range(0, ListingSearchGate.MostAtOnce + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromMilliseconds(2000))));
+
+        Assert.Equal(ListingSearchGate.MostAtOnce, results.Count(r => r.Result.Outcome == ListingSearchOutcome.Found));
+        Assert.Equal(1, results.Count(r => r.Result.Outcome == ListingSearchOutcome.TimeLimitReached));
+        Assert.Equal(ListingSearchGate.MostAtOnce, hold.MostAtOnce);
+        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+    }
+
+    [Fact]
+    public async Task T11g_OnSqlite_NoSearchWaitsAtTheGate()
+    {
+        if (ListingSearchDatabase.OnPostgres)
+            return;
+
+        await using var database = await ListingSearchDatabase.CreateAsync("dealoware_ci_listing_search_settings_gate_sqlite");
+        var gate = new ListingSearchGate(1);
+        await gate.EnterAsync(CancellationToken.None);
+        await using var db = database.Context();
+        var search = new ListingSearch(new ArtifactRepository(db, new ListingSearchStore(db, gate)), new ListingSearchTimeLimit(TimeSpan.FromSeconds(2)), NullLoggerFactory.Instance);
+        Assert.Equal(ListingSearchOutcome.Found, (await search.SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None)).Outcome);
+        Assert.Equal(0, gate.Free);
+    }
+
+    // ---- The transaction ends with the search, and on a fault of its first command --------------
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_TheSearchEndsItsTransactionItself_BeforeItsContextIsDisposed_AndGivesItsPlaceBack()
+    {
+        await using var database = await SeededAsync("dealoware_ci_listing_search_settings_own_end");
+        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var watch = new SettingsWatch();
+        await using var db = database.Context(watch);
+        var search = new ListingSearch(new ArtifactRepository(db, new ListingSearchStore(db, gate)), ListingSearchTimeLimit.Default, NullLoggerFactory.Instance);
+        var result = await search.SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None);
+
+        // The context is still alive: the search, not the context's disposal, ended the transaction.
+        Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
+        Assert.Contains(watch.Seen, s => s.Transaction is not null);
+        Assert.Null(db.Database.CurrentTransaction);
+        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+        var (_, settings, inTransaction) = await StateAsync(db);
+        Assert.Equal(ServerDefaults, settings);
+        Assert.False(inTransaction);
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_WhenTheSettingsCommandFailsOrIsCancelled_TheTransactionIsRolledBack_AndThePlaceGivenBack()
+    {
+        const string name = "dealoware_ci_listing_search_settings_fault";
+        await using var database = await SeededAsync(name);
+        foreach (var fault in new[] { SettingsFault.Throws, SettingsFault.IsCancelled })
+        {
+            var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+            var watch = new SettingsWatch();
+            await using (var db = PoolOfOne(name, new FailSettings(fault), watch))
+            {
+                var store = new ListingSearchStore(db, gate);
+                using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                var thrown = await Assert.ThrowsAnyAsync<Exception>(() => store.BeginReadsAsync(cancel.Token));
+                Assert.True(fault == SettingsFault.Throws ? thrown is InvalidOperationException : thrown is OperationCanceledException, $"{fault}: {thrown.GetType().Name}");
+
+                // Rolled back at once: no transaction on the context, the place given back.
+                Assert.Null(db.Database.CurrentTransaction);
+                Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+            }
+
+            // The same server process, next: no transaction and the server's own values.
+            await using var next = PoolOfOne(name);
+            var (_, settings, inTransaction) = await StateAsync(next);
+            Assert.Equal(ServerDefaults, settings);
+            Assert.False(inTransaction);
+        }
+    }
+
     // ---- Helpers ------------------------------------------------------------------------------
+
+    private static async Task<(ListingSearchResult Result, DateTime Ended)> GatedSearchAsync(
+        ListingSearchDatabase database, ListingSearchGate gate, HoldFinds hold, TimeSpan limit)
+    {
+        await using var db = database.Context(hold);
+        var search = new ListingSearch(new ArtifactRepository(db, new ListingSearchStore(db, gate)), new ListingSearchTimeLimit(limit), NullLoggerFactory.Instance);
+        var result = await search.SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None);
+        return (result, DateTime.UtcNow);
+    }
+
+    /// <summary>Holds each find for a while, honouring its cancellation, and counts how many are held at once.</summary>
+    private sealed class HoldFinds(TimeSpan hold) : DbCommandInterceptor
+    {
+        private int _now;
+        private int _most;
+
+        public int MostAtOnce => Volatile.Read(ref _most);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (!SlowSearchStatements.IsFind(command.CommandText))
+                return result;
+
+            var now = Interlocked.Increment(ref _now);
+            int most;
+            while (now > (most = Volatile.Read(ref _most)) && Interlocked.CompareExchange(ref _most, now, most) != most)
+            {
+            }
+
+            try
+            {
+                await Task.Delay(hold, cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _now);
+            }
+
+            return result;
+        }
+    }
+
+    private enum SettingsFault
+    {
+        Throws,
+        IsCancelled,
+    }
+
+    /// <summary>Makes the search's settings command fail, or wait until it is cancelled.</summary>
+    private sealed class FailSettings(SettingsFault fault) : DbCommandInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText != ListingSearchStore.SearchSettingsSql)
+                return result;
+            if (fault == SettingsFault.Throws)
+                throw new InvalidOperationException("The settings command failed (test).");
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken);
+            return result;
+        }
+    }
 
     /// <summary>
     /// A context whose connections come from a pool of one, which does not reset a connection
@@ -199,16 +362,16 @@ public class ListingSearchSettingsTests
         return database;
     }
 
-    private static async Task<(int Backend, (string, string, string) Settings, bool InTransaction)> StateAsync(DealowareDbContext db)
+    private static async Task<(int Backend, (string, string, string, string) Settings, bool InTransaction)> StateAsync(DealowareDbContext db)
     {
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
             "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only'), "
-            + "now() <> statement_timestamp() OR now() <> clock_timestamp()", connection);
+            + "current_setting('max_parallel_workers_per_gather')", connection);
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        var state = (reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3)), false);
+        var state = (reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4)), false);
         await reader.CloseAsync();
 
         // A statement outside a transaction is its own: two in a row see two start times.
@@ -236,9 +399,9 @@ public class ListingSearchSettingsTests
     /// </summary>
     private sealed class SettingsWatch : DbCommandInterceptor
     {
-        private readonly ConcurrentQueue<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string) Settings)> _seen = new();
+        private readonly ConcurrentQueue<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string) Settings)> _seen = new();
 
-        public IReadOnlyList<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string) Settings)> Seen => _seen.ToArray();
+        public IReadOnlyList<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string) Settings)> Seen => _seen.ToArray();
 
         public void Clear() => _seen.Clear();
 
@@ -249,10 +412,10 @@ public class ListingSearchSettingsTests
             {
                 await using var read = command.Connection!.CreateCommand();
                 read.Transaction = command.Transaction;
-                read.CommandText = "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only')";
+                read.CommandText = "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only'), current_setting('max_parallel_workers_per_gather')";
                 await using var reader = await read.ExecuteReaderAsync(CancellationToken.None);
                 await reader.ReadAsync(CancellationToken.None);
-                _seen.Enqueue((command.CommandText, command.Transaction, reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3))));
+                _seen.Enqueue((command.CommandText, command.Transaction, reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4))));
             }
 
             return result;

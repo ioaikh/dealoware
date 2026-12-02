@@ -78,6 +78,8 @@ public static class DependencyInjection
         services.AddScoped<IArtifactRepository, ArtifactRepository>();
         // T11 (spec §9.5): the search's statements, which the listing repository runs.
         services.AddScoped<ListingSearchStore>();
+        // T11g (spec §10.2): one gate of searches at once for the engine.
+        services.AddSingleton<ListingSearchGate>();
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();

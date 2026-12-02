@@ -37,10 +37,14 @@ namespace Dealoware.Infrastructure.Persistence;
 public sealed class ListingSearchStore
 {
     private readonly DealowareDbContext _db;
+    private readonly ListingSearchGate _gate;
 
-    public ListingSearchStore(DealowareDbContext db)
+    /// <param name="db">The engine's database.</param>
+    /// <param name="gate">The engine's one gate of searches at once (T11g); <see cref="ListingSearchGate.Default"/> when none is given.</param>
+    public ListingSearchStore(DealowareDbContext db, ListingSearchGate? gate = null)
     {
         _db = db;
+        _gate = gate ?? ListingSearchGate.Default;
     }
 
     // ---- Who is shown (spec §4): the four rules, in every statement ---------------------------
@@ -546,40 +550,77 @@ public sealed class ListingSearchStore
     public const int SearchWorkMemMegabytes = 64;
 
     /// <summary>
-    /// The first command of the search's transaction on PostgreSQL: read only, and the two
-    /// settings, which <c>SET LOCAL</c> keeps to this transaction. Fixed text, no value typed
-    /// by a caller (spec §11.1).
+    /// The first command of the search's transaction on PostgreSQL: read only, the two
+    /// settings, and no parallel workers, so that a search holds the memory of one process and
+    /// <see cref="ListingSearchGate.MostAtOnce"/> bounds the whole (each parallel worker would
+    /// take its own <c>work_mem</c>). <c>SET LOCAL</c> keeps all three to this transaction.
+    /// Fixed text, no value typed by a caller (spec §11.1).
     /// </summary>
     internal static readonly string SearchSettingsSql =
         "SET TRANSACTION READ ONLY; "
         + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
-        + "SET LOCAL work_mem = '" + SearchWorkMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'";
+        + "SET LOCAL work_mem = '" + SearchWorkMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
+        + "SET LOCAL max_parallel_workers_per_gather = 0";
 
     /// <summary>
-    /// Opens the reads of one search (T11g, spec §10.2): on PostgreSQL a read-only transaction,
-    /// at read committed as each statement had before, that begins with
-    /// <see cref="SearchSettingsSql"/> and holds only the search's reads; on SQLite, or inside a
-    /// transaction already open, nothing. Disposing it ends the transaction by a rollback (it
+    /// Opens the reads of one search (T11g, spec §10.2): on PostgreSQL it first waits for a
+    /// place at the engine's gate (<see cref="ListingSearchGate"/>), within
+    /// <paramref name="cancellationToken"/>, which carries the search's time limit; then a
+    /// read-only transaction, at read committed as each statement had before, that begins with
+    /// <see cref="SearchSettingsSql"/> and holds only the search's reads. On SQLite, or inside
+    /// a transaction already open, nothing. Disposing it ends the transaction by a rollback (it
     /// wrote nothing), also after a cancelled statement, so that the connection goes back to
-    /// the pool with no transaction and the server's own settings.
+    /// the pool with no transaction and the server's own settings; then it gives the place
+    /// back. If the settings command fails or is cancelled, the transaction is rolled back and
+    /// the place given back before the fault goes on.
     /// </summary>
     public async Task<IAsyncDisposable> BeginReadsAsync(CancellationToken cancellationToken)
     {
         if (!_db.Database.IsNpgsql() || _db.Database.CurrentTransaction is not null)
             return NoReads.Instance;
 
-        var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        await _gate.EnterAsync(cancellationToken);
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
         try
         {
+            transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
             await _db.Database.ExecuteSqlRawAsync(SearchSettingsSql, cancellationToken);
+            return new Reads(transaction, _gate);
         }
         catch
         {
-            await transaction.DisposeAsync();
+            try
+            {
+                if (transaction is not null)
+                    await transaction.DisposeAsync();
+            }
+            finally
+            {
+                _gate.Leave();
+            }
+
             throw;
         }
+    }
 
-        return transaction;
+    /// <summary>The search's transaction, and its place at the gate, given back after the transaction ends.</summary>
+    private sealed class Reads(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, ListingSearchGate gate) : IAsyncDisposable
+    {
+        private int _disposed;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            finally
+            {
+                gate.Leave();
+            }
+        }
     }
 
     private sealed class NoReads : IAsyncDisposable
