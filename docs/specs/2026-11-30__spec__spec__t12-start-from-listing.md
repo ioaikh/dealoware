@@ -26,7 +26,7 @@ Short names: **HLS** is the High Level Specification, version 11. **GA** is the 
 | E3.1 | Two starts at once, and the start against other writers of the listing | 8 |
 | E3.1 | The column for the owner's intent widened | 10 |
 
-HLS version 11 splits E3's finish line by task. T12's bullet: a participant starts a negotiation from a search result without either side learning the other's ID in advance, and a request that names the other participant is refused. Section 14 maps every rule to its tests.
+HLS version 11 splits E3's finish line by task. T12's bullet, in short: a start from a search result works with neither side needing the other's ID first, and the old request shape is refused. Section 14 maps every rule to its tests.
 
 ### 1.2 What T12 does not build
 
@@ -46,7 +46,7 @@ All seven groundwork questions were answered on 29 November 2026. The four highe
 | 6. The exact pairs | Keep and add: the built pairs stay, and rent in and lease in are added as further partners of rent out and lease out (about 21:36) | 84 | 5.2 |
 | 7. Does the invite beta wait for T60 | No (about 21:37) | 85 | none |
 
-**Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by Ivan on 2 December 2026 at 15:06 ET: any text for T12, with no character rule. The check for contact details comes later and wider: every field of a listing and of a negotiation is checked at creation and at every update, by a new General Plan step placed beside T23 (architecture step, section 8.2). Rules here that rest on it: 4.1 and 4.3.
+**Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by Ivan on 2 December 2026 at 15:06 ET: any text for T12, with no character rule. The check comes later and wider: every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) is checked when it is created and at every update. Contact details are the first rule, and meaning is the second (for example, an intent should be a feasible verb), by a new General Plan step placed beside T23 (architecture step, section 8.2). Rules here that rest on it: 4.1 and 4.3.
 
 ## 2. Words used here
 
@@ -61,7 +61,7 @@ All seven groundwork questions were answered on 29 November 2026. The four highe
 | White space | A character for which .NET's `char.IsWhiteSpace` is true, the set `string.Trim()` removes. |
 | Trimmed | With every white-space character removed from both ends, and none removed inside. |
 | Blank | Null, empty, or only white space. |
-| Control character | One of U+0000 to U+001F or U+007F to U+009F. |
+| Null character | U+0000. |
 | Normal form (of an intent) | The intent trimmed, then lower-cased by the invariant culture (`ToLowerInvariant`). This is the comparison the table makes today (`src/Dealoware.Domain/Negotiations/IntentComplement.cs:147-150`) and the form negotiations store (`src/Dealoware.Domain/Negotiations/Negotiation.cs:148-149`). |
 | The table | The engine's fixed list of intents that pair (`src/Dealoware.Domain/Negotiations/IntentComplement.cs`), section 5.2. |
 | Partner | Of a word in the table: a word it pairs with. |
@@ -85,10 +85,10 @@ JSON, read as today: property names without regard to case, unknown properties i
 | `callerIntent` | text | Required. Section 4. Kept, with new checks. | 400 |
 | `startsAt` | date and time | Optional, kept. Stored in UTC. | none |
 | `endsAt` | date and time | Optional, kept. Must be after `startsAt` when both are given. Stored in UTC. | none |
-| `counterpartyParticipantId` | any | **Retired** (decision 79). Any value but JSON `null` is refused (row 2 of 3.5). | accepted |
-| `counterpartyIntent` | any | **Retired** (decision 79). Any value but JSON `null` is refused (row 2). | accepted |
+| `counterpartyParticipantId` | any JSON value | **Retired** (decision 79). Any value but JSON `null` is refused (row 2 of 3.5). | accepted |
+| `counterpartyIntent` | any JSON value | **Retired** (decision 79). Any value but JSON `null` is refused (row 2). | accepted |
 
-- The two retired properties stay on `CreateNegotiationRequest` as nullable strings only so that a request carrying them can be seen and refused (`src/Dealoware.Application/Negotiations/Dtos/CreateNegotiationRequest.cs:17`, `:29`). Their comments say so. The engine never reads their values for anything else.
+- The two retired properties stay on `CreateNegotiationRequest` only so that a request carrying them can be seen and refused (`src/Dealoware.Application/Negotiations/Dtos/CreateNegotiationRequest.cs:17`, `:29`). They are typed `JsonElement?`, not `string`, so that any JSON value (a string, a number, `true`, an object, an array) reaches row 2. As strings, a number or an object would be refused by the web framework with a bare 400 before sign-in. Their comments say so. The engine never reads their values for anything else.
 - An empty string counts as present and is refused. A JSON `null` cannot be told from a property left out, and is accepted as left out.
 - A body the web framework cannot read (not JSON, a GUID that does not parse, a date that does not parse, a string where an object is expected) is refused by the framework with 400 before the engine's code runs, as today. That is the one check that comes before sign-in.
 
@@ -97,7 +97,7 @@ JSON, read as today: property names without regard to case, unknown properties i
 1. The checks run in the order of the table in section 3.5. The first that fails is the answer, with one exception: rows 3 to 6 are body checks, and every one of them that fails is reported in one 400 together, as the built start reports its factory's errors together (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs:147-152`).
 2. Rows 1 to 6 send nothing to the database beyond sign-in.
 3. Rows 8 to 12 run inside one transaction whose first statement is the claim on the listing row (section 8.1). A refusal there rolls the transaction back; nothing is stored.
-4. The refusals of rows 9 to 12 are one ordered list in one place in the code. T20 adds the verified-email refusal for both parties, and T24 adds suspension and blocking, each as one line of it (architecture step, section 4.4).
+4. Rows 9 to 12 are run by one method of the endpoint, in this order. The endpoint looks the owner up (row 10) before it calls the factory, which applies rows 9 and 11 (section 6.3); a caller who owns the listing is active, so row 10 can never hide row 9, and a caller always meets the table's order. The live check (row 12) comes last. T20 adds the verified-email refusal for both parties, and T24 adds suspension and blocking, each as one line of that method (architecture step, section 4.4).
 
 ### 3.4 The answer
 
@@ -128,7 +128,7 @@ Row 1 has no body. Rows 2 to 6 and 11 use the route's existing 400 shape, a vali
 | 1 | No sign-in, or one that is not valid | 401 | (no body) | |
 | 2 | The body carries `counterpartyParticipantId` or `counterpartyIntent` with a value other than `null` (decision 79) | 400 | One entry for each retired property present, under its own name: `counterpartyParticipantId`, `counterpartyIntent` | `This field is retired. A negotiation starts from a listing: send artifactId and callerIntent, and startsAt and endsAt if you want them. The listing's owner is the other party, with the listing's intent.` |
 | 3 | `callerIntent` blank | 400 | `callerIntent` | `callerIntent is required: your own intent, such as buy.` |
-| 4 | `callerIntent` holds a control character | 400 | `callerIntent` | `callerIntent must not contain control characters.` |
+| 4 | `callerIntent`, after trimming, holds the null character (U+0000) | 400 | `callerIntent` | `callerIntent must not contain the null character (U+0000).` |
 | 5 | `callerIntent` longer than 50 characters after trimming | 400 | `callerIntent` | `callerIntent must be at most 50 characters.` |
 | 6 | `startsAt` and `endsAt` both given, and `endsAt` not after `startsAt` | 400 | `errors` | `EndsAt must be after StartsAt` (kept, `src/Dealoware.Domain/Negotiations/Negotiation.cs:136-137`) |
 | 7 | No listing with that ID, or the listing is removed | 404 | `{ "error": ... }` | `Artifact not found` (kept) |
@@ -141,7 +141,7 @@ Row 1 has no body. Rows 2 to 6 and 11 use the route's existing 400 shape, a vali
 
 **Why these codes.** 400 is a request the caller can correct by changing what they send. 409 depends on the state of the listing, its owner or the caller's negotiations, which can change without the request changing. Row 11 is 400 because the caller fixes it by sending the intent the message names.
 
-**Why rows 8 and 10 share their words.** A caller must not learn that an owner is inactive. Rows 8 and 10 give the same status and the same body.
+**Why rows 8 and 10 share their words.** A caller must not learn that an owner is inactive. Rows 8 and 10 give the same status and the same body. One residue stays until T24: an inactive or removed owner's listings stay Active and in search, so a listing that search shows but that answers row 8's words points to such an owner. T24 ends it by leaving those listings out of search (architecture step, section 6).
 
 **What no refusal holds.** No refusal names the owner, the owner's ID or state, or any participant. Row 11 names the listing's intent, which search already shows. Row 12 names a negotiation the caller is a party to.
 
@@ -156,7 +156,7 @@ One row in `Negotiations`, as the built factory writes it: a new ID; the listing
 ### 4.1 Rules
 
 1. Required: not blank (row 3).
-2. No control character (row 4). PostgreSQL refuses U+0000 in text with an error; without this rule such a character would end as a server error. None of them has a place in an intent.
+2. No null character, U+0000, after trimming (row 4). PostgreSQL refuses U+0000 in text with an error; without this rule it would end as a server error. That is the only technical need, so it is the only character refused: every other character is allowed, so that "any text" (question 1) holds.
 3. At most 50 characters after trimming (row 5). A text of 50 characters with white space around it is accepted.
 4. Stored in normal form.
 5. When the listing's intent is in the table, rule 11 of section 3.5 applies after these. When it is not, these rules are all there is (decision 80).
@@ -165,11 +165,11 @@ One row in `Negotiations`, as the built factory writes it: a new ID; the listing
 
 It is the width the negotiation's column for party A's intent already has (`src/Dealoware.Infrastructure/Persistence/NegotiationEntityConfiguration.cs:26-28`), so party A's column does not change. The longest word of the table has 11 characters. A typed intent is a word or a few: trade, barter, take for free. HLS §6 leaves exact sizes to the task.
 
-### 4.3 Not checked for contact details in T12
+### 4.3 Not checked in T12
 
-The caller's own intent is not checked for contact details, or for any character beyond rules 2 and 3 (Ivan's answer to question 1, 2 December 2026, 15:06 ET). A buyer can type any text of 1 to 50 characters. The owner reads it in the negotiation before any accept.
+The caller's own intent is not checked for contact details or for meaning, or for any character beyond rules 2 and 3 (Ivan's answer to question 1, 2 December 2026, 15:06 ET). A buyer can type any text of 1 to 50 characters. The owner reads it in the negotiation before any accept.
 
-The check comes with a new General Plan step that Ivan placed beside T23, to be added to the General Plan (GP rule 3). It checks every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) for contact details, when the field is created and at every update: rules in the engine for obvious contact details first, then an outside decision model for meaning, after an accuracy test and his OK on the data terms. The caller's own intent is one of those fields. T12 builds no part of it, and keeps the start's body checks in one place (section 3.3, rule 1), where that step can add its check.
+The check comes with a new General Plan step that Ivan placed beside T23, to be added to the General Plan (GP rule 3). In it, every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) is checked when it is created and at every update. Contact details are the first rule, and meaning is the second (for example, an intent should be a feasible verb). Rules in the engine for obvious contact details come first, then an outside decision model for meaning, after an accuracy test and his OK on the data terms. Ivan also asked, on 2 December 2026 at about 16:00 ET, that the check be a chain of adapters (dynamic accept and deny term lists, a decision engine such as Jev, an LLM, always-allow and always-deny), designed in T61. The caller's own intent is one of those fields. T12 builds no part of it, and keeps the start's body checks in one place (section 3.3, rule 1), where that step can add its check.
 
 ## 5. The intent rule
 
@@ -244,7 +244,7 @@ The caller's intent is taken as given, under section 4 alone. The start is not r
 1. The owner is read from the listing row after the claim, in the start's transaction, with the listing's intent. Never from the request.
 2. The read loads the two columns and nothing of the listing's content (no entities, properties, values or time periods). A new repository method beside `GetContentVersionAsync` (`src/Dealoware.Infrastructure/Persistence/ArtifactRepository.cs:160-165`), filtered on the listing's ID and `DeletedAt` null.
 3. The caller's ID equals the owner's ID: row 9.
-4. The owner is looked up by ID among participants that are not removed (`src/Dealoware.Infrastructure/Persistence/ParticipantRepository.cs:26-30`). Not found, or not active: row 10.
+4. The owner is looked up by ID among participants that are not removed (`src/Dealoware.Infrastructure/Persistence/ParticipantRepository.cs:26-30`), by the endpoint, before it calls the factory. Not found, or not active: row 10.
 5. Party A is the caller, party B the owner, always.
 
 ### 6.2 What is not checked against the owner
@@ -381,36 +381,43 @@ The script of each commit runs against the *previous* release (`scripts/upgrade-
 4. **The seller's ID** is written to the state file by the seed step, so that the write step can name the seller in the fallback.
 5. **The rest is unchanged.** The seller places the offer in the seed; in the write step the seller places the offer and the buyer declines it; the reads are by the seller, who is a party. The before-and-after reads stay byte-identical, because both are made by the same script on the same records.
 6. **A failed call** reports its status and the body's text, so that the fallback's condition can be read in the log. No key or token is printed.
-7. **The fallback is removed** in the first pull request after T12's release tag, when the previous release has T12. The General Plan's private tracker carries it as an open item until then.
+7. **The script prints which body each start used**, one line each: `start: new body` or `start: old body (previous release without T12)`. T12b's verification record cites these lines from its CI run and from the manual run (T12-19).
+8. **The fallback is removed** in the first pull request after T12's release tag, when the previous release has T12. The General Plan's private tracker carries it as an open item until then.
 
 ### 11.5 The speed-proof tool
 
 The write timings start a negotiation on each of 200 sampled listings of the filled table, and on the listing at the caps, then time an offer in each (`tools/Dealoware.SearchProof/WriteTimer.cs:88-94`, `:122-123`). Today they name a participant who does not own those listings, and they drop a failed start without an error (`:216-226`).
 
-1. The sample query also returns each listing's intent (`:229-237`).
-2. The start sends the new body, with `callerIntent` the first partner of the listing's intent in normal form (section 5.2), or `buy` when the intent is not in the table. For the data's intents (`tools/Dealoware.SearchProof/ProofDataSpec.cs:97-101`): `sell` → `buy`, `buy` → `sell`, `rent` → `rent out`, `offer` → `seek`, `exchange` → `exchange`, `swap` → `swap`, `lease` → `lease out`; `trade`, `barter` and `gift` → `buy`. The choice is made by the engine's own `IntentComplement.PartnersOf`, so it cannot drift from the table.
-3. A start that is not 201 is an error that stops the step, naming the status: the timings never silently lose their negotiations.
-4. The tool's change does not touch a proof run already under way on its own copy.
+1. The sample query also returns each listing's intent and owner (`:229-237`).
+2. **The owners get participant rows.** The filled table's owners have none: the data maker writes listings with an owner ID only (`tools/Dealoware.SearchProof/DataMaker.cs:56-70`; `tools/Dealoware.SearchProof/ListingPlanner.cs:325-326`), and the sample leaves out the one owner who has a row, the calling participant (`tools/Dealoware.SearchProof/WriteTimer.cs:235`). After T12 every start would meet row 10. So before the starts, the tool writes one active participant row for each sampled listing's owner that has none, with the owner ID as its `Sub` and the ID inside it as its `Id`, straight to the database as it already writes participants (`tools/Dealoware.SearchProof/DataMaker.cs:174-186`). These rows are part of the write timings' setup and are not timed.
+3. The start sends the new body, with `callerIntent` the first partner of the listing's intent in normal form (section 5.2), or `buy` when the intent is not in the table. For the data's intents (`tools/Dealoware.SearchProof/ProofDataSpec.cs:97-101`): `sell` → `buy`, `buy` → `sell`, `rent` → `rent out`, `offer` → `seek`, `exchange` → `exchange`, `swap` → `swap`, `lease` → `lease out`; `trade`, `barter` and `gift` → `buy`. The choice is made by the engine's own `IntentComplement.PartnersOf`, so it cannot drift from the table.
+4. A start that is not 201 is an error that stops the step, naming the status: the timings never silently lose their negotiations.
+5. The tool's change does not touch a proof run already under way on its own copy.
 
 ## 12. Existing tests that change
 
-About 90 starts are written inline in 17 test files, and about 58 more go through T10's helpers in 11 files (`tests/Dealoware.Api.Tests/ListingTestHarness.cs:94-101`, `:188-194`; `tests/Dealoware.Api.Tests/ListingTestHarness.PauseRemove.cs:63-72`) and three private helpers (`tests/Dealoware.Api.Tests/AdminDeleteApiTests.Races.cs:502`; `tests/Dealoware.Api.Tests/AdminDeleteApiTests.Engine.cs:267-273`; `tests/Dealoware.Api.Tests/InboundConnectorEndpointTests.cs:52`). Every one changes. The rules:
+About 90 starts are written inline: 88 in 15 test files and one in each of T10's two helper files. About 58 more go through T10's helpers in 11 files (`tests/Dealoware.Api.Tests/ListingTestHarness.cs:94-101`, `:188-194`; `tests/Dealoware.Api.Tests/ListingTestHarness.PauseRemove.cs:63-72`) and three private helpers (`tests/Dealoware.Api.Tests/AdminDeleteApiTests.Races.cs:502`; `tests/Dealoware.Api.Tests/AdminDeleteApiTests.Engine.cs:267-273`; `tests/Dealoware.Api.Tests/InboundConnectorEndpointTests.cs:52`). Every one changes. The rules:
 
 1. **One shared helper** sends the start's new body and, in its form for setup, asserts 201 and returns the ID. The helpers' counterparty parameter is removed, so the compiler names every call that must be looked at. A start made as a test's setup that did not check its status now does.
 2. **A start sent by the owner** moves to the other participant, who sends the partner of the listing's intent. The test's other steps stay as they are.
 3. **Party letters swap with the roles.** What a test asserted of the seller as party A it now asserts of the seller as party B, and the same for the buyer. No assertion is dropped, loosened or made to accept more than before.
 4. **A start sent by a participant who is not the owner** keeps its caller. It drops the retired fields and sends the partner of the listing's intent where it did not (for example T10's helper, which sends `sell` on a `sell` listing, `tests/Dealoware.Api.Tests/ListingTestHarness.cs:99`).
-5. **A second live negotiation between the same two participants on one listing** is now refused. A test that makes one uses another participant for it, or ends the first before it, whichever keeps what the test proves. Each such change is listed in the piece's verification record. A test that already lets the first lapse before the second (for example `tests/Dealoware.Api.Tests/ListingPauseRemoveTests.cs:392-400`) needs no change.
+5. **A second live negotiation between the same two participants on one listing** is now refused. A test that makes one uses another participant for it, or ends the first before it, whichever keeps what the test proves. Each such change is listed in the piece's verification record. Known cases:
+   - `ListingPauseRemoveTests` (`tests/Dealoware.Api.Tests/ListingPauseRemoveTests.cs:377-400`): `open` (the buyer) and `withAccept` (the third) stay live, so `lapsed` (the buyer), `closed` (the third) and `expired` (the buyer) would each be refused. One fourth participant starts all three in turn: `lapsed` has lapsed before `closed` starts, and `closed` is closed before `expired` starts. The offers in them are placed by the fourth participant where the buyer or the third placed them.
+   - `ListingRaceRemoveTests` (`tests/Dealoware.Api.Tests/ListingRaceRemoveTests.cs:63-71`): `DealAsync` already holds a live negotiation between the owner and the buyer (`:1017-1022`), so `lapsed`, `closed` and `future` each get one other participant, in turn, as above.
+   The builder looks for any further case and lists it.
 6. **Tests whose subject is retired behaviour** move to the new rule, by an approved change (C16, item 5), and are listed: `NegotiationEndpointTests.CreateNegotiation_SamePartyAAndB_Returns400` becomes the own-listing refusal, 409 (T12-06); `CreateNegotiation_NonComplementaryIntents_Returns400` and `PocNegotiationScenarioTests.S9_*` keep their intent pairs, with the listing holding the second word and the other participant sending the first, and still assert 400 and the word "complementary"; `CreateNegotiation_AllComplementaryPairs_Succeed` and `PocNegotiationScenarioTests.S14_*` keep their pairs the same way; `InboundConnectorEndpointTests.CreateNegotiation_CounterpartyGetsCorrectIntents` keeps its two intents, with the parties' letters swapped by rule 3.
 7. **Pins forced by the migration** (section 10.3).
-8. Nothing else changes. Every other assertion of every existing class stays and passes.
+8. **Statement counts.** `ListingLargestReadTests` counts the statements that read a listing's tables (`IsListingRead`, `tests/Dealoware.Api.Tests/ListingLargestReadTests.cs:77-79`). The start now reads the listing twice: the existence check, outside any transaction, and the owner-and-intent read, inside the start's transaction (section 6.1). The new assertions: the start sends exactly 2 listing reads, for the largest and the small listing alike (`:148-149`); neither reads `EntityProperties` or any other content table, and the second reads only `Artifacts`; in the second test the reads after the reset are 2 for the start plus the search's (`:186`, `:189`), and every read has no transaction except the owner-and-intent read, which is in the start's own read-committed transaction (`:190`). The point of the test, that the start never loads the listing's content, is kept.
+9. **`ListingStartTests.T10_18_TheExistingChecks_StillComeFirst`** (`tests/Dealoware.Api.Tests/ListingStartTests.cs:122-133`): the owner starting on their own Paused listing is now 409, row 8, not the 400 it asserted. Its point, that a refused body is answered before the listing's status, is kept with a body fault: the buyer starts on the Paused listing with a blank `callerIntent`, and the test asserts 400 with row 3's message and no negotiation stored.
+10. Nothing else changes. Every other assertion of every existing class stays and passes.
 
 ## 13. Details the HLS leaves to this task (HLS §6)
 
 | Point | T12's answer |
 |-------|--------------|
 | Names of fields and calls | The route stays `POST /negotiations`. The body keeps `artifactId`, `callerIntent`, `startsAt`, `endsAt`. The answer keeps every field. |
-| Exact sizes | The caller's own intent: 1 to 50 characters after trimming (section 4.2), not checked for contact details (section 4.3). The owner's intent column, `Negotiations.PartyBIntent`: widened from 50 to 256, the listing's own limit (section 10); `PartyAIntent` stays 50. |
+| Exact sizes | The caller's own intent: 1 to 50 characters after trimming (section 4.2), not checked for contact details or meaning (section 4.3). The owner's intent column, `Negotiations.PartyBIntent`: widened from 50 to 256, the listing's own limit (section 10); `PartyAIntent` stays 50. |
 | The wording of every refusal | Section 3.5 |
 | How intents are compared | Section 5.1: the built rule, trim and lower-case, inner spaces kept |
 
@@ -424,6 +431,7 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 |------|----------------|-------|
 | E3.1 | The start takes the listing and the caller's own intent | T12-01, T12-16 |
 | E3.1 | The owner is set as the other party, with the listing's intent | T12-01, T12-10, T12-14 |
+| E3.1 | The listing must be there (404 kept) | T12-04 |
 | E3.1 | Refused: the listing is not Active | T12-05 |
 | E3.1 | Refused: the caller owns it | T12-06, T12-14 |
 | E3.1 | Refused: the intents are not complementary, when the listing's intent is in the table | T12-08, T12-09 |
@@ -433,17 +441,20 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 | E3.1 | The fixed table; the 20 built pairs stay; nothing that works today changes | T12-08, T12-09, T12-21 |
 | E3.1 | Rent in and lease in added as partners of rent out and lease out; exchange and swap pair with themselves | T12-08, T12-09 |
 | E3.1 | A listing intent not in the table: the caller's own intent is taken, not refused for the intents | T12-10 |
-| E3.1 | The caller's own intent: what it may be (any text, not checked for contact details in T12) | T12-03 |
+| E3.1 | The caller's own intent: what it may be (any text; not checked for contact details or meaning in T12) | T12-03 |
 | E3.1 | Two starts at once, and against the other writers of the listing | T12-12, T12-13, T12-14 |
-| E3.2 | The old call is retired at once; a request in the old form is refused with a message saying what to send | T12-02, T12-19, T12-20 |
+| E3.1 | The owner's whole intent is stored (the widened column); the previous release still runs | T12-10, T12-18, T12-19 |
+| E3.1 | Negotiations made by the old call are left as they are | T12-20 |
+| E3.2 | The old call is retired at once; a request in the old form is refused with a message saying what to send | T12-02 |
+| E3.2 | Every caller of the old body in the repository moves to the new one | T12-19, T12-21, T12-22 |
 | E3.2 | A negotiation can only start from a listing | T12-02, T12-17 |
 | E3, finish line (T12) | Started from a search result, without either side learning the other's ID in advance | T12-15, T12-16 |
 
 ### The call
 
 1. **T12-01** A participant who is not the owner starts on an Active listing whose intent is `sell`, with `callerIntent` `buy`: 201, `Location` `/negotiations/{id}`, and every field of section 3.4, with party A the caller and party B the owner. The stored row matches section 3.6. The listing row's version and time of last change are unchanged.
-2. **T12-02** The retired fields: `counterpartyParticipantId` set to the owner's ID, to a third participant's, to the caller's own and to `""`; `counterpartyIntent` alone; both together; the names written in other letter cases. Each: 400, row 2's message under each retired name present, and no negotiation stored. Each retired field set to JSON `null`: treated as left out, 201. Without sign-in: 401, not 400. With a missing listing: 400, not 404.
-3. **T12-03** The body: a blank, an all-space and a missing `callerIntent`; one holding U+0000, U+0007 and U+0085; one of 51 characters after trimming: each 400 with its message, under `callerIntent`. One of 50 characters with spaces around: accepted. On a listing whose intent is not in the table, `call 555 0100`, `me@example.test` and `trade-in` are each accepted, 201: T12 checks no characters beyond these rules (section 4.3). `endsAt` equal to and before `startsAt`: 400, row 6. A blank intent and a bad time together: one 400 with both. No database statement beyond sign-in is sent for rows 2 to 6, read through the test host's statement list. Nothing stored. Run on SQLite and on **PG** (the U+0000 case must not reach PostgreSQL).
+2. **T12-02** The retired fields: `counterpartyParticipantId` set to the owner's ID, to a third participant's, to the caller's own and to `""`; `counterpartyIntent` alone; both together; the names written in other letter cases; each retired field set to a number, `true`, an object and an array (each reaches row 2, never a bare framework 400). Each: 400, row 2's message under each retired name present, and no negotiation stored. Each retired field set to JSON `null`: treated as left out, 201. Without sign-in: 401, not 400. With a missing listing: 400, not 404.
+3. **T12-03** The body: a blank, an all-space and a missing `callerIntent`; one holding U+0000 inside, and one ending in U+0000 (not white space, so trimming keeps it); one of 51 characters after trimming: each 400 with its message, under `callerIntent`. One holding U+0007 or U+0085 inside: accepted, 201 (only U+0000 is refused). One of 50 characters with spaces around: accepted. On a listing whose intent is not in the table, `call 555 0100`, `me@example.test` and `trade-in` are each accepted, 201: T12 checks no characters beyond these rules (section 4.3). `endsAt` equal to and before `startsAt`: 400, row 6. A blank intent and a bad time together: one 400 with both. No database statement beyond sign-in is sent for rows 2 to 6, read through the test host's statement list. Nothing stored. Run on SQLite and on **PG** (the U+0000 case must not reach PostgreSQL).
 4. **T12-04** No listing with the ID, the empty GUID, and a removed listing: 404 `Artifact not found`.
 5. **T12-05** Paused, Held, Reserved and Completed listings (set in the database): 409, row 8, nothing stored. After a resume of the paused one: 201. (T10-18, with the buyer starting.)
 6. **T12-06** The owner starts on their own Active listing, with the partner of its intent and with any other intent: 409, row 9, nothing stored. On their own Paused listing: 409, row 8, because the claim comes first.
@@ -471,10 +482,10 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 ### Database, rehearsal and compatibility
 
 18. **T12-18** On **PG** after the migrations, `PartyBIntent` is `character varying(256)` and `PartyAIntent` `character varying(50)`. The migration migrates down and up again on an empty table. The SQLite model shows no pending change. `BaselineSchema` is unchanged. The release migration check passes for the migration (`tests/Dealoware.Api.Tests/ReleaseMigrationRulesTests.cs`).
-19. **T12-19** CI's upgrade rehearsal from the last release passes, through the fallback of section 11.4. One manual run of the rehearsal with `previous_ref` set to T12a's merge commit passes through the new body; its run is named in T12b's verification record.
+19. **T12-19** CI's upgrade rehearsal from the last release passes, through the fallback of section 11.4. One manual run of the rehearsal with `previous_ref` set to T12a's merge commit passes through the new body. T12b's verification record cites, from each run, the script's lines that say which body each start used (section 11.4, rule 7).
 20. **T12-20** A negotiation inserted with the previous release's columns, made the old way with the owner not a party, still reads, takes an offer, a counter, an accept and a close, for its parties, as before.
 21. **T12-21** Every existing test class passes. Existing tests change only by the rules of section 12, and none of their assertions is weakened. Each piece's verification record lists the changed tests by class, with the rule each follows. The Postman collections pass their hygiene test, and no request body in `postman/` names a retired field (a new check in `PostmanCollectionHygieneTests`).
-22. **T12-22** The speed-proof tool's intent choice gives the answers of section 11.5, rule 2, for every intent of the data, from the engine's table; and a start that is not 201 stops the write step with an error naming the status.
+22. **T12-22** The speed-proof tool's intent choice gives the answers of section 11.5, rule 3, for every intent of the data, from the engine's table; and a start that is not 201 stops the write step with an error naming the status. On a small made data set (the tool's existing **PG** test at 5,000 listings), the participant rows of section 11.5, rule 2, are written for the sampled owners, each active and with the owner's ID as its `Sub`.
 
 ## 15. Left to later tasks
 
