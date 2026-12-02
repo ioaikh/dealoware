@@ -7,7 +7,7 @@
 | Implements | High Level Specification, version 11, items **E3.1** (except the verified-email refusal, T20's, and the suspension refusal, T24's) and **E3.2**, and nothing else |
 | Follows | The [T12 architecture step](../architecture/2026-11-30__sa__architecture__t12-start-from-listing.md): fits the General architecture, version 11, whose section 3.8 lists the change to what is built as C16 |
 | Followed by | The [T12 implementation plan](../plans/2026-11-30__devplan__plan__t12-start-from-listing.md) |
-| Ivan's answers | Questions 1 to 7 of the groundwork were answered on 29 November 2026 and are recorded as PRD version 12, decisions 79 to 85 (section 1.3). Question 1 of the architecture step is awaited; section 4.3 holds its rule ready. |
+| Ivan's answers | Questions 1 to 7 of the groundwork were answered on 29 November 2026 and are recorded as PRD version 12, decisions 79 to 85 (section 1.3). Question 1 of the architecture step was answered on 2 December 2026 at 15:06 ET: any text, no character rule in T12 (section 1.3). |
 | Where it is kept | In the public engine repository, by General Plan rule 6. The private plan documents are cited by name, version and item or section number only. |
 
 Short names: **HLS** is the High Level Specification, version 11. **GA** is the General architecture, version 11. **GP** is the General Plan, version 10. **PRD** is the Product requirements, version 12. "Architecture step" means the T12 architecture step. Code is cited as `file:line`.
@@ -46,7 +46,7 @@ All seven groundwork questions were answered on 29 November 2026. The four highe
 | 6. The exact pairs | Keep and add: the built pairs stay, and rent in and lease in are added as further partners of rent out and lease out (about 21:36) | 84 | 5.2 |
 | 7. Does the invite beta wait for T60 | No (about 21:37) | 85 | none |
 
-**Question 1 of the architecture step** (what the buyer's own intent may contain) is awaited. This specification is written without a character rule, so that it neither widens nor narrows decision 80. Section 4.3 holds the rule for a yes; test T12-23 goes with it.
+**Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by Ivan on 2 December 2026 at 15:06 ET: any text for T12, with no character rule. The check for contact details comes later and wider: every field of a listing and of a negotiation is checked at creation and at every update, by a new General Plan step placed beside T23 (architecture step, section 8.2). Rules here that rest on it: 4.1 and 4.3.
 
 ## 2. Words used here
 
@@ -165,14 +165,11 @@ One row in `Negotiations`, as the built factory writes it: a new ID; the listing
 
 It is the width the negotiation's column for party A's intent already has (`src/Dealoware.Infrastructure/Persistence/NegotiationEntityConfiguration.cs:26-28`), so party A's column does not change. The longest word of the table has 11 characters. A typed intent is a word or a few: trade, barter, take for free. HLS §6 leaves exact sizes to the task.
 
-### 4.3 Held ready: the rule for a yes to question 1
+### 4.3 Not checked for contact details in T12
 
-**Not in force.** It is added, with test T12-23, only if Ivan answers question 1 of the architecture step with (a). If he does, the specification is changed before T12a is built (GP rule 2), and these lines move into section 4.1 and section 3.5:
+The caller's own intent is not checked for contact details, or for any character beyond rules 2 and 3 (Ivan's answer to question 1, 2 December 2026, 15:06 ET). A buyer can type any text of 1 to 50 characters. The owner reads it in the negotiation before any accept.
 
-- **Rule 6.** When the listing's intent is not in the table, the caller's intent may hold only letters (characters for which .NET's `char.IsLetter` is true), spaces (U+0020), hyphens (U+002D) and apostrophes (U+0027 and U+2019). It is checked after trimming, after rule 3, before the transaction's checks would accept it, and only on this path: an intent the table names is a word of letters and spaces already.
-- **A new row, between rows 11 and 12:** 400, key `callerIntent`, `Your intent may hold only letters, spaces, hyphens and apostrophes.` It is checked inside the transaction, because whether the listing's intent is in the table is known only from the claimed row.
-
-If he answers (b) or (c), nothing here changes; for (b), HLS E3.12 gains a sentence before T15 is built.
+The check comes with a new General Plan step that Ivan placed beside T23, to be added to the General Plan (GP rule 3). It checks every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) for contact details, when the field is created and at every update: rules in the engine for obvious contact details first, then an outside decision model for meaning, after an accuracy test and his OK on the data terms. The caller's own intent is one of those fields. T12 builds no part of it, and keeps the start's body checks in one place (section 3.3, rule 1), where that step can add its check.
 
 ## 5. The intent rule
 
@@ -413,7 +410,7 @@ About 90 starts are written inline in 17 test files, and about 58 more go throug
 | Point | T12's answer |
 |-------|--------------|
 | Names of fields and calls | The route stays `POST /negotiations`. The body keeps `artifactId`, `callerIntent`, `startsAt`, `endsAt`. The answer keeps every field. |
-| Exact sizes | The caller's own intent: 1 to 50 characters after trimming (section 4.2). The owner's intent column: 256, the listing's own limit. |
+| Exact sizes | The caller's own intent: 1 to 50 characters after trimming (section 4.2), not checked for contact details (section 4.3). The owner's intent column, `Negotiations.PartyBIntent`: widened from 50 to 256, the listing's own limit (section 10); `PartyAIntent` stays 50. |
 | The wording of every refusal | Section 3.5 |
 | How intents are compared | Section 5.1: the built rule, trim and lower-case, inner spaces kept |
 
@@ -436,7 +433,7 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 | E3.1 | The fixed table; the 20 built pairs stay; nothing that works today changes | T12-08, T12-09, T12-21 |
 | E3.1 | Rent in and lease in added as partners of rent out and lease out; exchange and swap pair with themselves | T12-08, T12-09 |
 | E3.1 | A listing intent not in the table: the caller's own intent is taken, not refused for the intents | T12-10 |
-| E3.1 | The caller's own intent: what it may be | T12-03; T12-23 only if question 1 is answered yes |
+| E3.1 | The caller's own intent: what it may be (any text, not checked for contact details in T12) | T12-03 |
 | E3.1 | Two starts at once, and against the other writers of the listing | T12-12, T12-13, T12-14 |
 | E3.2 | The old call is retired at once; a request in the old form is refused with a message saying what to send | T12-02, T12-19, T12-20 |
 | E3.2 | A negotiation can only start from a listing | T12-02, T12-17 |
@@ -446,7 +443,7 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 
 1. **T12-01** A participant who is not the owner starts on an Active listing whose intent is `sell`, with `callerIntent` `buy`: 201, `Location` `/negotiations/{id}`, and every field of section 3.4, with party A the caller and party B the owner. The stored row matches section 3.6. The listing row's version and time of last change are unchanged.
 2. **T12-02** The retired fields: `counterpartyParticipantId` set to the owner's ID, to a third participant's, to the caller's own and to `""`; `counterpartyIntent` alone; both together; the names written in other letter cases. Each: 400, row 2's message under each retired name present, and no negotiation stored. Each retired field set to JSON `null`: treated as left out, 201. Without sign-in: 401, not 400. With a missing listing: 400, not 404.
-3. **T12-03** The body: a blank, an all-space and a missing `callerIntent`; one holding U+0000, U+0007 and U+0085; one of 51 characters after trimming: each 400 with its message, under `callerIntent`. One of 50 characters with spaces around: accepted. `endsAt` equal to and before `startsAt`: 400, row 6. A blank intent and a bad time together: one 400 with both. No database statement beyond sign-in is sent for rows 2 to 6, read through the test host's statement list. Nothing stored. Run on SQLite and on **PG** (the U+0000 case must not reach PostgreSQL).
+3. **T12-03** The body: a blank, an all-space and a missing `callerIntent`; one holding U+0000, U+0007 and U+0085; one of 51 characters after trimming: each 400 with its message, under `callerIntent`. One of 50 characters with spaces around: accepted. On a listing whose intent is not in the table, `call 555 0100`, `me@example.test` and `trade-in` are each accepted, 201: T12 checks no characters beyond these rules (section 4.3). `endsAt` equal to and before `startsAt`: 400, row 6. A blank intent and a bad time together: one 400 with both. No database statement beyond sign-in is sent for rows 2 to 6, read through the test host's statement list. Nothing stored. Run on SQLite and on **PG** (the U+0000 case must not reach PostgreSQL).
 4. **T12-04** No listing with the ID, the empty GUID, and a removed listing: 404 `Artifact not found`.
 5. **T12-05** Paused, Held, Reserved and Completed listings (set in the database): 409, row 8, nothing stored. After a resume of the paused one: 201. (T10-18, with the buyer starting.)
 6. **T12-06** The owner starts on their own Active listing, with the partner of its intent and with any other intent: 409, row 9, nothing stored. On their own Paused listing: 409, row 8, because the claim comes first.
@@ -478,7 +475,6 @@ Each HLS item has at least one test (GP, "When a task is closed", item 2). New t
 20. **T12-20** A negotiation inserted with the previous release's columns, made the old way with the owner not a party, still reads, takes an offer, a counter, an accept and a close, for its parties, as before.
 21. **T12-21** Every existing test class passes. Existing tests change only by the rules of section 12, and none of their assertions is weakened. Each piece's verification record lists the changed tests by class, with the rule each follows. The Postman collections pass their hygiene test, and no request body in `postman/` names a retired field (a new check in `PostmanCollectionHygieneTests`).
 22. **T12-22** The speed-proof tool's intent choice gives the answers of section 11.5, rule 2, for every intent of the data, from the engine's table; and a start that is not 201 stops the write step with an error naming the status.
-23. **T12-23** *Only if question 1 is answered yes:* on a listing whose intent is not in the table, `callerIntent` with a digit, an `@`, a dot, a slash or an emoji: 400 with the message of section 4.3. `take for free`, `trade-in` and `buyer's offer`: 201. On a listing whose intent is in the table, rule 11 is unchanged.
 
 ## 15. Left to later tasks
 

@@ -15,7 +15,7 @@
 
 ## 1. How every piece runs
 
-0. **Before any piece.** PRD version 12, GA version 11, HLS version 11 and GP version 10 are accepted (21:47 ET, 29 November 2026). T11 is closed (GP rule 4). The three T12 documents merge together first, as T10's and T11's did. **Question 1 of the architecture step** (what the buyer's own intent may contain) is answered before T12a is built. A yes moves spec §4.3 into force, with T12-23, by a change to the specification first (GP rule 2); (b) or (c) changes nothing in this plan.
+0. **Before any piece.** PRD version 12, GA version 11, HLS version 11 and GP version 10 are accepted (21:47 ET, 29 November 2026). T11 is closed (GP rule 4). The three T12 documents merge together first, as T10's and T11's did. **Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by Ivan on 2 December 2026 at 15:06 ET: any text in T12, with no character rule. The typed intent is **not checked** for contact details in T12 (spec §4.3). The check comes with the new field-check step that Ivan placed beside T23, to be added to the General Plan: it checks every field of a listing and of a negotiation, at creation and at every update. No T12 piece builds any part of it.
 1. **A fresh branch from `main`** for each piece. T12b starts after T12a has merged.
 2. **Tests first.** The new tests listed for the piece are written before the code, and seen to fail on `main`.
 3. **One pull request per piece.** A builder writes the change. A second agent, which took no part in writing it, checks it against the spec sections the piece names and tries to break it. Findings are fixed with a test each, and reviewed again.
@@ -29,7 +29,7 @@
 
 | Piece | Starts after | Why it must wait |
 |-------|--------------|------------------|
-| T12a — the start, the table, the migration, and every engine test | The documents, and the answer to question 1 (step 0) | Every test that starts a negotiation changes in the same commit as the start, or `main` breaks |
+| T12a — the start, the table, the migration, and every engine test | The documents (step 0) | Every test that starts a negotiation changes in the same commit as the start, or `main` breaks |
 | T12b — the README, the Postman collections, the upgrade rehearsal script and the speed-proof tool | T12a | The tool uses T12a's `IntentComplement.PartnersOf`; the rehearsal's new path can be proved only against a commit that has T12a; the documents describe what T12a built |
 
 **Why not one piece.** T12a already changes about 150 test starts in 28 files. Keeping the documents, the script and the tool out of it keeps its review on the engine. **Why not three.** The engine change and the test flips cannot be split: every test that starts a negotiation would fail on the commit between them.
@@ -55,7 +55,7 @@
 | `src/Dealoware.Domain/Artifacts/IArtifactRepository.cs`, `src/Dealoware.Infrastructure/Persistence/ArtifactRepository.cs` | One read of the listing's owner and intent, beside `GetContentVersionAsync` (`:160-165`): two columns, no content, `DeletedAt` null (spec §6.1) |
 | `src/Dealoware.Domain/Negotiations/INegotiationRepository.cs`, `src/Dealoware.Infrastructure/Persistence/NegotiationRepository.cs` | The live check of spec §7.1 and §7.2: one query, returning the ID of the live negotiation created first, or none, with "now" passed in |
 | `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` | The start (`:102-180`) rewritten in the order of spec §3.5 and §8.1: sign-in; the retired fields; the body checks, collected; `ExistsAsync`; the transaction with the claim first, the read, rows 9 to 12 as one ordered list in one method, the insert. Every message of spec §3.5 a named constant beside `ListingNotTakingNegotiations` (`:35`). The class comment (`:13-28`) brought in line. The answers declared (`:46-52`) are unchanged. |
-| `src/Dealoware.Infrastructure/Persistence/NegotiationEntityConfiguration.cs` | `PartyBIntent` length 256 (`:30-32`) |
+| `src/Dealoware.Infrastructure/Persistence/NegotiationEntityConfiguration.cs` | `PartyBIntent` length 256 (`:30-32`), so that a listing's whole intent fits (architecture step, section 4.3). `PartyAIntent` stays 50, the limit of the caller's own intent. |
 | `src/Dealoware.Infrastructure/Persistence/Migrations/<n>_NegotiationOwnerIntentLength.cs`, its designer file and the model snapshot | The migration of spec §10.1 |
 | `docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md` | The buyer starts with the new body in every scenario (`:193-224`, `:375`, `:478`, `:502-528`). The catalog (`:33-108`) gains the four pairs, the partners of rent out and lease out, and the rule for an intent not in the table. A dated note at its head says what T12 changed. It changes with `PocNegotiationScenarioTests`, which follows it. |
 | `.github/workflows/ci.yml` | `FullyQualifiedName~NegotiationStart` in the filter (`:141`), and the step's name (`:137`) |
@@ -105,7 +105,7 @@ The reviewer tries to break it, at least by:
 - checking that the owner and intent are read after the claim, in the transaction, and that nothing else is read from the request;
 - running two starts by one caller, a start against an intent edit and a start against an owner move, on PostgreSQL;
 - checking that the table holds exactly the pairs of spec §5.2, that every built ordered pair still works, and that a listing intent not in the table is never refused for the intents;
-- checking that a 256-character listing intent is stored whole on PostgreSQL, and that the caller's intent is refused above 50;
+- checking that a 256-character listing intent is stored whole on PostgreSQL, and that the caller's intent is refused above 50 and is otherwise taken as typed, with no contact-details check (spec §4.3);
 - checking that the migration only lengthens, runs only on PostgreSQL, and passes the release check without loosening it;
 - checking each changed test against its old version, as above.
 
@@ -160,17 +160,17 @@ From this project's measured cycles: a build takes 35 to 110 minutes; review, fi
 | T12b | 45–70 min | 45–60 min | 14 min, plus one manual rehearsal run of about 10 min | 1.9–2.6 h |
 | Closing pull request | Record 30–45 min | 30–45 min | 7 min | 1.1–1.6 h |
 
-**In all, about 5.8 to 7.5 hours of working time**, one piece after another. T12a sits at the top of the measured build range: if it runs past 110 minutes, the slip is reported at once, with the reason. Waiting for Ivan's answer to question 1, and a specification change if he answers yes (about 20 minutes, with its review), are not counted.
+**In all, about 5.8 to 7.5 hours of working time**, one piece after another. T12a sits at the top of the measured build range: if it runs past 110 minutes, the slip is reported at once, with the reason. Question 1 is answered (2 December 2026), and needs no change to T12's pieces.
 
 ## 6. Closing T12
 
-The **closing pull request** (`claude/t12-close`) holds any wording fix found on the way, and marks question 1's answer in the architecture step (section 8.2) and the specification (section 1.3) as given, with its date and time. T12 is closed when every item of the General Plan's "When a task is closed" list holds:
+The **closing pull request** (`claude/t12-close`) holds any wording fix found on the way, and confirms that the new field-check step beside T23 has been added to the General Plan (Ivan's answer to question 1). T12 is closed when every item of the General Plan's "When a task is closed" list holds:
 
 | Item | How T12 meets it |
 |------|------------------|
 | 1. Merged, automated tests pass | T12a, T12b and the closing pull request are merged, and CI is green on `main` |
-| 2. The spec's tests pass; each HLS item has one | T12-01 to T12-22, and T12-23 if question 1 was answered yes. Spec §14 maps every rule of E3.1 and E3.2 to its tests. |
-| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Question 1 answered by Ivan. Two known limits go to Ivan **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) the start's answer gives the caller the owner's opaque ID, so starting and closing on many listings shows which listings share an owner (architecture step, section 7), recommended: accept as PRD CON-1 allows, bounded by T18's limits; (2) an operator's deactivation of an owner that lands in the instant after the start reads the owner lets one start through (spec §6.2), recommended: accept until T24's suspension. |
+| 2. The spec's tests pass; each HLS item has one | T12-01 to T12-22. Spec §14 maps every rule of E3.1 and E3.2 to its tests. |
+| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Question 1 answered by Ivan on 2 December 2026: the typed intent is not checked in T12, and the field-check step beside T23 covers it. Two known limits go to Ivan **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) the start's answer gives the caller the owner's opaque ID, so starting and closing on many listings shows which listings share an owner (architecture step, section 7), recommended: accept as PRD CON-1 allows, bounded by T18's limits; (2) an operator's deactivation of an owner that lands in the instant after the start reads the owner lets one start through (spec §6.2), recommended: accept until T24's suspension. |
 | 4. Existing data survives; the previous release still runs | T12-18, T12-19, T12-20; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched: the Platform is not built. The start's body is part of the API the Platform will call (T25 onward), and its new shape is what T25's contract tests will hold. |
 | 6. Alerts and an operator's note | No alert is added: the new refusals are 400 and 409, never a server error, and write no line at Error. The operator's note is in section 7. |
@@ -192,6 +192,7 @@ Nothing is released until Ivan has recorded his OK for this release. If T12 goes
 - One open negotiation per person per listing: a second start by the same person on the same listing, while the first is open, is refused and names the open one.
 - Rent in and lease in now pair with rent out and lease out, and exchange and swap each pair with themselves. Every pair that worked still works. A listing whose intent is not in the engine's table can be negotiated: the buyer types their own intent.
 - Refusal messages for a start have changed.
+- The buyer's own intent, typed when the listing's intent is not in the table, is not checked for contact details yet. A later step checks every field of listings and negotiations (Ivan's answer of 2 December 2026).
 
 **The database change.** One migration: the column that holds the owner's intent in a negotiation grows from 50 to 256 characters, on PostgreSQL. It writes no data, adds no index, and takes a brief lock on the negotiations table. The upgrade rehearsal has checked that the previous release keeps working on it.
 

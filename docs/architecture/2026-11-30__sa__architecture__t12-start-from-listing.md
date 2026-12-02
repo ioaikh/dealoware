@@ -5,7 +5,7 @@
 | Task | T12 of the General Plan, version 10 (Stage 1): starting a negotiation from a listing, and retiring the call that names the other participant |
 | Date | 2026-11-30 |
 | Checked against | General architecture, version 11: the labelling rule, §2, §3.8 (C16), §5 (who can act; Flow B), §6 (negotiation; strategies and the assistant doorway; keys, callers and limits; events), §9, §11, §12, §13 and §14 (O14, O15). High Level Specification, version 11: items E3.1 and E3.2, E3's finish line (T12's bullet), E5.3, E6.5, rules 1 to 4, and §6. Product requirements, version 12: NEG-1, NEG-2, NEG-9, CON-1, CON-5 and decisions 79 to 85. General Plan, version 10: the T12 row, rules 1 to 6, and "When a task is closed". |
-| Result | **Fits the General architecture, version 11.** GA §3.8 lists the change to what is built as C16, with Ivan's approval; this step labels its six parts Changed (section 4.2). Everything else T12 needs is Kept or Added. One Added item was not foreseen by the groundwork: the negotiation's column for the owner's intent holds 50 characters, and a listing's intent holds 256, so that column is widened (section 4.3). One question goes to Ivan (section 8.2). |
+| Result | **Fits the General architecture, version 11.** GA §3.8 lists the change to what is built as C16, with Ivan's approval; this step labels its six parts Changed (section 4.2). Everything else T12 needs is Kept or Added. One Added item was not foreseen by the groundwork: the negotiation's column for the owner's intent holds 50 characters, and a listing's intent holds 256, so that column, `PartyBIntent`, is widened to 256 characters (section 4.3). One question went to Ivan; he answered it on 2 December 2026 (section 8.2). |
 | Followed by | The [T12 specification](../specs/2026-11-30__spec__spec__t12-start-from-listing.md), then the [T12 implementation plan](../plans/2026-11-30__devplan__plan__t12-start-from-listing.md). The three documents are merged together, as T10's and T11's were. |
 | Where it is kept | In the public engine repository. General Plan rule 6 makes engine task documents public. The plan documents above them are private, so they are cited here by name, version and item or section number only. |
 
@@ -37,7 +37,7 @@ HLS version 11 splits E3's finish line by task. T12's part: a participant starts
 | §6, Keys, callers and limits | Speed limits; a daily limit on how many negotiations each participant starts, built with the speed limits (PRD decision 82). | T18 builds both. T12 builds no limit. |
 | §6, Events | Changes people need to hear of are written as events in the same step. | T17 adds "negotiation started" inside T12's transaction. |
 | §9, Data | Negotiations live in the engine database. | No new data is held. The owner's intent is a copy of the listing's own text. |
-| §11, Security, identity before accept | Enforced by the engine. What users write themselves (listings, photos, offer terms, public knowledge) is checked for contact details. | The caller's own intent, typed when the listing's intent is not in the table, is new text a user writes and the other side reads before accept. It is not in the GA's list. Question 1 (section 8.2). |
+| §11, Security, identity before accept | Enforced by the engine. What users write themselves (listings, photos, offer terms, public knowledge) is checked for contact details. | The caller's own intent, typed when the listing's intent is not in the table, is new text a user writes and the other side reads before accept. It is not in the GA's list. Ivan's answer to question 1 (section 8.2): any text in T12, unchecked; the new field-check step that Ivan placed beside T23 (to be added to the General Plan) checks it, with every other field. |
 | §12, Running it | A schema change leaves the previous release able to run. Production releases wait for Ivan's OK. Each change has a builder and a different reviewer. | The widened column only grows. The previous release runs on it (section 7). |
 | §13, who handles what | The engine handles negotiation. | Nothing in T12 is built outside the engine. |
 | §14, O14 | Open negotiations when the operator moves a listing to another owner: T13's architecture step, then Ivan (PRD decision 81). | T12 leaves it as built (section 6). |
@@ -143,7 +143,7 @@ Both intents are stored trimmed and lower-cased, as the built factory stores the
 | A second live negotiation, at the same moment | Race-safe through T10's claim, with no index. Two starts by the same caller on one listing both claim the listing row. On PostgreSQL the second waits until the first commits (`src/Dealoware.Infrastructure/Persistence/EngineUnitOfWork.cs:21-27`). Its live check is a new statement, run at read committed, so it sees the first negotiation, and it is refused. On SQLite the test store runs writes one at a time. A test runs two starts at once on PostgreSQL. |
 | Why no unique index | A partial unique index on live negotiations would need the end time in its condition, which an index cannot hold, and its condition would change in T13 when Paused arrives. Changing it means a drop, which the release check refuses between releases (`tests/Dealoware.Api.Tests/ReleaseMigrationRules.cs:11-36`). The claim already serializes every start on a listing. |
 | The inactive owner | Read after the claim, not claimed itself. An operator's deactivation that lands between that read and the commit lets one start through. Suspension with a reason comes with T24, which decides how it is made safe against this. Recorded in section 7. |
-| The caller's own intent | When the listing's intent is not in the table, the caller types it and the owner reads it before accept. It is new free text between the parties. Today offer terms are such text, with no check until T15 (HLS E3.12). GA §11 lists what users write that is checked for contact details, and this text is not in the list. Question 1 (section 8.2). Until it is answered the caller's intent is limited to 50 characters with no control character, as the specification says. |
+| The caller's own intent | When the listing's intent is not in the table, the caller types it and the owner reads it before accept. It is new free text between the parties. Today offer terms are such text, with no check until T15 (HLS E3.12). GA §11 lists what users write that is checked for contact details, and this text is not in the list. **Not checked in T12** (Ivan's answer to question 1, section 8.2): it is any text of 1 to 50 characters with no control character, as the specification says. The check comes with the new field-check step that Ivan placed beside T23 (to be added to the General Plan), which checks every field of a listing and of a negotiation, this one included. |
 | The listing's intent shown to the caller | It is the listing's own text, already public in search. T23's listing checks cover it (HLS E1.6). |
 | Old negotiations | Negotiations made by the old call are not touched. One in which the owner is not a party stays as it is. One in which the caller is a party counts as live for the caller. |
 | Rollback | A rollback to a release before T12 brings the old call back, with its hole. The release note says so. |
@@ -167,7 +167,7 @@ T12 builds only HLS items E3.1 and E3.2 (GP rule 3).
 | The *Negotiate* button on the website | P4 | T28 |
 | Strategies attached to a listing | E5.2 | T21 |
 | Suggested counter-intents by an AI model | P5.12 (PRD decisions 80 and 85) | T60 |
-| A check for contact details in what users write | E1.6, E3.12 | T23 for listings, T15 for offer terms. The caller's own intent: question 1. |
+| A check for contact details in what users write | E1.6, E3.12 | T23 for listings, T15 for offer terms. The caller's own intent, and every other field of a listing and of a negotiation: the new field-check step that Ivan placed beside T23 (to be added to the General Plan) (section 8.2). |
 
 ## 6. Points recorded for later tasks
 
@@ -192,7 +192,7 @@ T12 builds only HLS items E3.1 and E3.2 (GP rule 3).
 | The widened column | One more migration; the first that lengthens a column. | It only lengthens, it runs on PostgreSQL only, and EF's own operation passes the release check. The upgrade rehearsal runs it on PostgreSQL 16 in CI. The previous release reads and writes the longer column unchanged. |
 | The owner's opaque ID | The start's answer gives the caller the owner's opaque ID. Starting and closing on many listings lets someone learn which listings share an owner. | Allowed by PRD CON-1, as built. T18's speed limits and daily start limit bound it. Listed in the release note. |
 | The inactive owner, not claimed | A deactivation landing in the instant after the owner is read lets one start through. | Narrow, and the operator's deactivation is rare. T24 settles it with suspension. |
-| The caller's own intent | Free text from the caller reaches the owner before accept. | Question 1. Limited to 50 characters with no control character until it is answered. |
+| The caller's own intent | Free text from the caller reaches the owner before accept. | Accepted by Ivan for T12 (question 1): any text of 1 to 50 characters, no control character, not checked. The new field-check step that Ivan placed beside T23 (to be added to the General Plan) checks it. |
 | Legacy data | Negotiations made by the old call may not have the owner as a party. | Not touched. The release note asks for one read-only look at the admin console's negotiation total on the live engine before the release; the live engine was released on 29 November with no TEST data left (T59). |
 | A rollback | The old call comes back, with its hole. | No data is lost; the widened column stays and the old release runs on it. Rolling forward again closes the call. The release note says so. |
 | Callers see changes | The old body is refused; owners cannot start on their own listings; a second live negotiation is refused; refusal messages change. | The release note lists them. No caller outside the repository is known (GA C16). |
@@ -206,10 +206,10 @@ T12 builds only HLS items E3.1 and E3.2 (GP rule 3).
 - **The old call goes at once.** PRD decision 79; HLS E3.2.
 - **The owner move, the daily limit, the beta.** PRD decisions 81, 82 and 85: T13, T18 and T60 respectively. T12 builds none of them.
 - **The higher documents come first (GP rule 2).** PRD version 12, GA version 11, HLS version 11 and GP version 10 were independently reviewed and accepted by Ivan on 29 November 2026 at 21:47 ET. T12 builds once T11 closes (GP rule 4).
-- **The widened column.** A design choice inside the decisions: it is the only answer that keeps decision 80 exactly (section 4.3). It changes no decision and nothing a caller sees, so it needs no approval beyond the release's.
+- **The widened column.** A design choice inside the decisions: it is the only answer that keeps decision 80 exactly (section 4.3). It changes no decision and nothing a caller sees, so it needs no approval beyond the release's. As settled: `Negotiations.PartyBIntent` goes from 50 to 256 characters, on PostgreSQL only, by one migration that only lengthens it; `PartyAIntent` stays 50, the limit of the caller's own intent.
 - **Names and messages.** Left to the task by HLS §6. The route stays `POST /negotiations`; the body keeps `artifactId`, `callerIntent`, `startsAt` and `endsAt`.
 
-### 8.2 One question for Ivan
+### 8.2 One question asked of Ivan
 
 **Question 1. What may the buyer's own intent contain?**
 
@@ -221,5 +221,5 @@ T12 builds only HLS items E3.1 and E3.2 (GP rule 3).
   - (c) Any text up to 50 characters, with no check.
 - **Recommended answer.** (a). It closes the gap at once, keeps the decision's meaning (the start is still never refused for the intents not pairing), and fits the General architecture's rule on contact details.
 - **If you answer (b) or (c).** The specification stays as written. For (b), HLS E3.12 gains one sentence before T15 is built.
-- **Needed before:** T12a is built. The specification is written without the character rule, so that it neither widens nor narrows your decision; its section 4.3 holds the rule ready, and a yes adds it, with its test, before the build.
-- **Answer:** awaited.
+- **Needed before:** T12a is built.
+- **Answer:** **any text, as in (c), for T12; the check comes later and wider.** Given by Ivan on 2 December 2026 at 15:06 ET. T12 adds no character rule and no check: the buyer's own intent is any text of 1 to 50 characters with no control character (the specification's limits). The wider rule is his: every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) is to be checked for contact details when it is created and at every update. That check is a new General Plan step, placed beside T23: first rules in the engine for obvious contact details, then an outside decision model for meaning, the latter only after an accuracy test and his OK on the data terms. The step is to be added to the General Plan (GP rule 3). T12 builds no part of it, and GA §11's row on what users write is widened with that step.
