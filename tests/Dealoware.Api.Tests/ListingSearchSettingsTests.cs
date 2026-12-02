@@ -1,0 +1,261 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
+using Dealoware.Application.Search;
+using Dealoware.Domain.Artifacts;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T11-60 (spec §10.2, corrected after the speed proof, T11g): on PostgreSQL the search's find
+/// and loads run in one read-only transaction that sets, for it alone, the read-ahead and the
+/// memory of a sort or bitmap. Each statement runs under both; nothing is left on the pooled
+/// connection, after an answer or after a time-limit cancel; on SQLite nothing changes. The
+/// PostgreSQL CI job runs this class by its name.
+/// </summary>
+[Collection("WebAppTests")]
+public class ListingSearchSettingsTests
+{
+    private const string PostgresOnly = "Reads the settings of the search's statements on PostgreSQL; DB_HOST is not set.";
+
+    private const string Caller = "participant:settings-caller";
+
+    /// <summary>The server's own values of the two settings, and of read only, in PostgreSQL 16.</summary>
+    private static readonly (string ReadAhead, string WorkMem, string ReadOnly) ServerDefaults = ("1", "4MB", "off");
+
+    private static readonly (string ReadAhead, string WorkMem, string ReadOnly) SearchSettings = ("64", "64MB", "on");
+
+    [Fact]
+    public void T11g_TheSettingsAreTheNamedValues_SentAsFixedText()
+    {
+        Assert.Equal(64, ListingSearchStore.SearchReadAhead);
+        Assert.Equal(64, ListingSearchStore.SearchWorkMemMegabytes);
+        Assert.Equal(
+            "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '64MB'",
+            ListingSearchStore.SearchSettingsSql);
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_EachStatementOfTheFindAndTheLoads_RunsInOneReadOnlyTransaction_UnderBothSettings()
+    {
+        await using var database = await SeededAsync("dealoware_ci_listing_search_settings_each");
+        var watch = new SettingsWatch();
+        var requests = new[]
+        {
+            new ListingSearchRequest("lamp"),
+            new ListingSearchRequest("lamp", Sort: "best"),
+            new ListingSearchRequest("lamp red", Limit: 5),
+            new ListingSearchRequest("rare"),
+            new ListingSearchRequest("lamp", State: "TX", Category: "goods"),
+            new ListingSearchRequest("lamp", ValueUnit: "USD", ValueMin: "10", TimeFrom: "2025-01-01T00:00:00Z"),
+        };
+
+        foreach (var request in requests)
+        {
+            watch.Clear();
+            await using var db = database.Context(watch);
+            var result = await Search(db).SearchAsync(Caller, request, CancellationToken.None);
+            Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
+            Assert.NotEmpty(result.Listings);
+
+            var seen = watch.Seen;
+            var reads = seen.Where(s => !s.Sql.Contains("unnest(@words::text[])", StringComparison.Ordinal)).ToList();
+            // The find, and the loads of the page (these listings have no entities, so the loads
+            // of entities' properties may not be sent).
+            Assert.Single(reads, s => SlowSearchStatements.IsFind(s.Sql));
+            Assert.Contains(reads, s => SlowSearchStatements.IsLoad(s.Sql));
+            Assert.True(reads.Count >= 4, $"{request.Q}: {reads.Count} statements.");
+            Assert.All(reads, s => Assert.Equal(SearchSettings, s.Settings));
+            Assert.Single(reads.Select(s => s.Transaction).Distinct());
+            Assert.All(reads, s => Assert.NotNull(s.Transaction));
+
+            // Statement 1 reads no table and runs before the transaction, with the server's own values.
+            var ask = Assert.Single(seen, s => s.Sql.Contains("unnest(@words::text[])", StringComparison.Ordinal));
+            Assert.Null(ask.Transaction);
+            Assert.Equal(ServerDefaults, ask.Settings);
+        }
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_NothingIsLeftOnThePooledConnection_AfterASearch_ForTheNextCommand()
+    {
+        // One connection in the pool, and no reset when it goes back: what the search leaves,
+        // the next use of the connection sees.
+        const string name = "dealoware_ci_listing_search_settings_pool";
+        await using var database = await SeededAsync(name);
+        var watch = new SettingsWatch();
+        await using (var db = PoolOfOne(name, watch))
+        {
+            var result = await Search(db).SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None);
+            Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
+        }
+
+        var searchBackend = Assert.Single(watch.Seen.Select(s => s.Backend).Distinct());
+        await using var next = PoolOfOne(name);
+        var (backend, settings, inTransaction) = await StateAsync(next);
+        Assert.Equal(searchBackend, backend);
+        Assert.Equal(ServerDefaults, settings);
+        Assert.False(inTransaction);
+    }
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_ATimeLimitCancel_RollsTheTransactionBack_AndLeavesTheConnectionClean()
+    {
+        const string name = "dealoware_ci_listing_search_settings_cancel";
+        await using var database = await SeededAsync(name);
+        var slow = new SlowSearchStatements { Find = TimeSpan.FromSeconds(5) };
+        var watch = new SettingsWatch();
+        await using (var db = PoolOfOne(name, watch, slow))
+        {
+            var search = new ListingSearch(new ArtifactRepository(db), new ListingSearchTimeLimit(TimeSpan.FromMilliseconds(400)), NullLoggerFactory.Instance);
+            var started = DateTime.UtcNow;
+            var result = await search.SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None);
+            Assert.Equal(ListingSearchOutcome.TimeLimitReached, result.Outcome);
+            Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(4), "The answer waited for the slow statement.");
+        }
+
+        // The slow statement ran inside the search's transaction, under its settings.
+        Assert.Contains(watch.Seen, s => s.Transaction is not null && s.Settings == SearchSettings);
+        var searchBackend = Assert.Single(watch.Seen.Select(s => s.Backend).Distinct());
+
+        // The same connection, next: no transaction left (aborted or not), the server's values,
+        // and nothing of the search still running on the server.
+        await using var next = PoolOfOne(name);
+        var (backend, settings, inTransaction) = await StateAsync(next);
+        Assert.Equal(searchBackend, backend);
+        Assert.Equal(ServerDefaults, settings);
+        Assert.False(inTransaction);
+        Assert.Equal(1, await ScalarAsync<int>(next, "SELECT 1"));
+        await using var server = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString("postgres"));
+        await server.OpenAsync();
+        await using var running = new NpgsqlCommand(
+            $"SELECT count(*) FROM pg_stat_activity WHERE pid = {backend} AND state <> 'idle'", server);
+        Assert.Equal(0L, (long)(await running.ExecuteScalarAsync())!);
+    }
+
+    [Fact]
+    public async Task T11g_OnSqlite_NoTransactionIsOpened_AndNoSettingIsSent()
+    {
+        if (ListingSearchDatabase.OnPostgres)
+            return;
+
+        await using var database = await ListingSearchDatabase.CreateAsync("dealoware_ci_listing_search_settings_sqlite");
+        var counter = new ListingSearchTransactionCounter();
+        var commands = new CountingDbCommandInterceptor();
+        await using var db = database.Context(counter, commands);
+        var result = await Search(db).SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None);
+        Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
+        Assert.Contains(commands.Statements, SlowSearchStatements.IsFind);
+        Assert.Equal(0, counter.Count);
+        Assert.DoesNotContain(commands.Statements, s => s.Contains("SET ", StringComparison.Ordinal));
+    }
+
+    // ---- Helpers ------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A context whose connections come from a pool of one, which does not reset a connection
+    /// when it goes back: the next context gets the same server process, as the search left it.
+    /// </summary>
+    private static DealowareDbContext PoolOfOne(string database, params IInterceptor[] interceptors)
+        => new(new DbContextOptionsBuilder<DealowareDbContext>()
+            .UseNpgsql(ListingSearchDatabase.PostgresConnectionString(database) + ";Maximum Pool Size=1;No Reset On Close=true")
+            .AddInterceptors(interceptors)
+            .Options);
+
+    private static ListingSearch Search(DealowareDbContext db)
+        => new(new ArtifactRepository(db), ListingSearchTimeLimit.Default, NullLoggerFactory.Instance);
+
+    /// <summary>
+    /// A PostgreSQL database made by the migrations, with 60 listings that hold "lamp" (half also "red",
+    /// one "rare"), Active, of other owners, in Texas and in the category goods, each with a
+    /// value in USD and a time period.
+    /// </summary>
+    private static async Task<ListingSearchDatabase> SeededAsync(string name)
+    {
+        var database = await ListingSearchDatabase.CreateAsync(name);
+        await using var db = database.Context();
+        var sql = new[]
+        {
+            "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\", \"Status\", \"Category\", "
+            + "\"LocationState\", \"LocationCity\", \"LocationZip\", \"SearchNames\", \"SearchDescriptions\", \"SearchProperties\", \"SearchTextVersion\", \"Version\") "
+            + "SELECT ('6a110000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, 'participant:settings-owner', 'sell', "
+            + "timestamptz '2025-01-01 00:00:00+00' + i * interval '1 hour', '[]', 0, 'goods', 'TX', 'Austin', '78701', "
+            + "'Lamp ' || i || CASE WHEN i % 2 = 0 THEN ' red' ELSE '' END || CASE WHEN i = 7 THEN ' rare' ELSE '' END, 'A lamp', 'color red', 0, 0 "
+            + "FROM generate_series(1, 60) AS g(i)",
+            "INSERT INTO \"ArtifactValues\" (\"Id\", \"Amount\", \"Currency\", \"ArtifactId\") "
+            + "SELECT ('6a120000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, 50, 'USD', ('6a110000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid "
+            + "FROM generate_series(1, 60) AS g(i)",
+            "INSERT INTO \"TimePeriods\" (\"Id\", \"Start\", \"End\", \"ArtifactId\") "
+            + "SELECT ('6a130000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, timestamptz '2025-01-01 00:00:00+00', timestamptz '2026-01-01 00:00:00+00', "
+            + "('6a110000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid FROM generate_series(1, 60) AS g(i)",
+        };
+        foreach (var statement in sql)
+            await db.Database.ExecuteSqlRawAsync(statement);
+        await db.Database.ExecuteSqlRawAsync("ANALYZE \"Artifacts\"");
+        return database;
+    }
+
+    private static async Task<(int Backend, (string, string, string) Settings, bool InTransaction)> StateAsync(DealowareDbContext db)
+    {
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only'), "
+            + "now() <> statement_timestamp() OR now() <> clock_timestamp()", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        var state = (reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3)), false);
+        await reader.CloseAsync();
+
+        // A statement outside a transaction is its own: two in a row see two start times.
+        await using var first = new NpgsqlCommand("SELECT now()", connection);
+        var t1 = (DateTime)(await first.ExecuteScalarAsync())!;
+        await Task.Delay(20);
+        var t2 = (DateTime)(await first.ExecuteScalarAsync())!;
+        return (state.Item1, state.Item2, t1 == t2);
+    }
+
+    private static async Task<T> ScalarAsync<T>(DealowareDbContext db, string sql)
+    {
+        var connection = db.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+            await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return (T)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>
+    /// For each statement of a search, before it runs: its text, its transaction, the server
+    /// process, and the two settings and read only as they stand for it, read on the same
+    /// connection and in the same transaction.
+    /// </summary>
+    private sealed class SettingsWatch : DbCommandInterceptor
+    {
+        private readonly ConcurrentQueue<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string) Settings)> _seen = new();
+
+        public IReadOnlyList<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string) Settings)> Seen => _seen.ToArray();
+
+        public void Clear() => _seen.Clear();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command is NpgsqlCommand && !command.CommandText.StartsWith("SELECT pg_backend_pid()", StringComparison.Ordinal))
+            {
+                await using var read = command.Connection!.CreateCommand();
+                read.Transaction = command.Transaction;
+                read.CommandText = "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only')";
+                await using var reader = await read.ExecuteReaderAsync(CancellationToken.None);
+                await reader.ReadAsync(CancellationToken.None);
+                _seen.Enqueue((command.CommandText, command.Transaction, reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3))));
+            }
+
+            return result;
+        }
+    }
+}

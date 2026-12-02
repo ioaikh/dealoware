@@ -186,6 +186,13 @@ public sealed class ListingSearch
             if (WordsToSend(query.Words, ignored) is not { } sent)
                 return ListingSearchResult.Found([], null);
 
+            // T11g (spec §10.2): the find and the loads in one read-only transaction that sets,
+            // for it alone, the read-ahead and the memory of a sort or bitmap. It ends when this
+            // block is left, by any way: an answer, the time limit or the caller's cancel.
+            await using var reads = await _listings.BeginSearchReadsAsync(joined.Token);
+            if (limit.IsCancellationRequested)
+                return TimeLimitReached(query);
+
             var found = await _listings.FindSearchPageAsync(
                 new ListingSearchPageQuery(callerParticipantId, sent.Words, query.Order, query.After, query.Limit + 1, sent.LastWord, Filters: query.Filters),
                 joined.Token);

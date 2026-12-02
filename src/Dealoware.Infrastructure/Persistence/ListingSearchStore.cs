@@ -523,6 +523,72 @@ public sealed class ListingSearchStore
         public bool Ignored { get; set; }
     }
 
+    // ---- The search's reads and their two settings (T11g, spec §10.2) -----------------------
+
+    /// <summary>
+    /// How many pages PostgreSQL may ask the disk for at once in a bitmap heap scan
+    /// (<c>effective_io_concurrency</c>), for the search's statements only. The server's
+    /// default, 1, reads one page after another. Measured on the 10-million-listing proof
+    /// database in 4 GB, with <see cref="SearchWorkMemMegabytes"/>: cold best match on a 0.1%
+    /// word fell from a 95th percentile of 3,122 ms to 445 ms, as the pages of the matches are
+    /// read ahead, many at once, in page order (spec §10.2).
+    /// </summary>
+    public const int SearchReadAhead = 64;
+
+    /// <summary>
+    /// The memory, in MB, each sort or bitmap of a search statement may use (<c>work_mem</c>),
+    /// for the search's statements only. At the server's default, 4 MB, the bitmap of a large
+    /// set of candidates turns lossy: PostgreSQL reads whole pages and checks every row on
+    /// them (330,000 pages for one many-filter search in the measurement of spec §10.2). At
+    /// 64 MB it stays exact. It is per sort or bitmap, per connection, so it is never a
+    /// server or connection default, only a setting of the search's own transaction.
+    /// </summary>
+    public const int SearchWorkMemMegabytes = 64;
+
+    /// <summary>
+    /// The first command of the search's transaction on PostgreSQL: read only, and the two
+    /// settings, which <c>SET LOCAL</c> keeps to this transaction. Fixed text, no value typed
+    /// by a caller (spec §11.1).
+    /// </summary>
+    internal static readonly string SearchSettingsSql =
+        "SET TRANSACTION READ ONLY; "
+        + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
+        + "SET LOCAL work_mem = '" + SearchWorkMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'";
+
+    /// <summary>
+    /// Opens the reads of one search (T11g, spec §10.2): on PostgreSQL a read-only transaction,
+    /// at read committed as each statement had before, that begins with
+    /// <see cref="SearchSettingsSql"/> and holds only the search's reads; on SQLite, or inside a
+    /// transaction already open, nothing. Disposing it ends the transaction by a rollback (it
+    /// wrote nothing), also after a cancelled statement, so that the connection goes back to
+    /// the pool with no transaction and the server's own settings.
+    /// </summary>
+    public async Task<IAsyncDisposable> BeginReadsAsync(CancellationToken cancellationToken)
+    {
+        if (!_db.Database.IsNpgsql() || _db.Database.CurrentTransaction is not null)
+            return NoReads.Instance;
+
+        var transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        try
+        {
+            await _db.Database.ExecuteSqlRawAsync(SearchSettingsSql, cancellationToken);
+        }
+        catch
+        {
+            await transaction.DisposeAsync();
+            throw;
+        }
+
+        return transaction;
+    }
+
+    private sealed class NoReads : IAsyncDisposable
+    {
+        public static readonly NoReads Instance = new();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     /// <summary>Statement 2, run: the places of the page, in the order asked for.</summary>
     public async Task<IReadOnlyList<ListingSearchPlace>> FindPageAsync(ListingSearchPageQuery query, CancellationToken cancellationToken)
     {
