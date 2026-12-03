@@ -307,7 +307,7 @@ public class PocNegotiationScenarioTests
 
     /// <summary>
     /// S6.2: View final negotiation state after deal.
-    /// Expected: 200, negotiation contains accepted offer.
+    /// Expected: 200, negotiation Agreed (T13), contains accepted offer.
     /// </summary>
     [Fact]
     public async Task S6_2_ViewFinalNegotiationState_ContainsAcceptedOffer()
@@ -330,7 +330,8 @@ public class PocNegotiationScenarioTests
             new CounterOfferRequest { Amount = 18000m, Currency = "USD" });
         var counterOffer = await counterResponse.Content.ReadFromJsonAsync<OfferResponse>();
 
-        await sellerClient.PostAsync($"/offers/{counterOffer!.Id}/accept", null);
+        using (var accept = await sellerClient.PostAsync($"/offers/{counterOffer!.Id}/accept", null))
+            Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
 
         var response = await sellerClient.GetAsync($"/negotiations/{negotiation.Id}");
 
@@ -338,6 +339,8 @@ public class PocNegotiationScenarioTests
         var finalNeg = await response.Content.ReadFromJsonAsync<NegotiationResponse>();
         
         Assert.NotNull(finalNeg);
+        // T13: the deal is made; the guide's S6 says the negotiation is Agreed.
+        Assert.Equal("Agreed", finalNeg.Status);
         Assert.NotNull(finalNeg.Offers);
         Assert.Contains(finalNeg.Offers, o => o.Status == "Accepted");
     }
@@ -389,7 +392,9 @@ public class PocNegotiationScenarioTests
         var finalGetResponse = await sellerClient.GetAsync($"/negotiations/{negotiation.Id}");
         Assert.Equal(HttpStatusCode.OK, finalGetResponse.StatusCode);
         var finalNeg = await finalGetResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
-        Assert.Contains(finalNeg!.Offers!, o => o.Status == "Accepted" && o.Amount == 18000m);
+        // T13: the deal is made; the guide's S6 says the negotiation is Agreed.
+        Assert.Equal("Agreed", finalNeg!.Status);
+        Assert.Contains(finalNeg.Offers!, o => o.Status == "Accepted" && o.Amount == 18000m);
         Assert.Contains(finalNeg.Offers!, o => o.Status == "Superseded" && o.Amount == 22000m);
     }
 
