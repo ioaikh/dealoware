@@ -7,6 +7,7 @@ using System.Text.Json;
 using Dealoware.Api.Observability;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -122,8 +123,25 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
 
     // ---- T11-35 -------------------------------------------------------------------------------
 
+    /// <summary>
+    /// T11-35's transactions, corrected after the speed proof (T11g, spec §10.2): on PostgreSQL
+    /// each search that sends a find opens exactly one transaction, read only, whose one command
+    /// besides the search's reads is the fixed settings text, once; on SQLite none, and no
+    /// setting is sent. No other command of the search is anything but a read.
+    /// </summary>
+    private static void AssertSearchTransactions(int transactions, IReadOnlyList<string> statements)
+    {
+        var finds = statements.Count(SlowSearchStatements.IsFind);
+        Assert.True(finds > 0);
+        var expected = ListingSearchDatabase.OnPostgres ? finds : 0;
+        Assert.Equal(expected, transactions);
+        Assert.Equal(expected, statements.Count(s => s == ListingSearchStore.SearchSettingsSql(ListingSearchOptions.DefaultWorkMemMegabytes)));
+        Assert.All(SearchStatements(statements), s => Assert.DoesNotContain("SET ", s, StringComparison.Ordinal));
+    }
+
+
     [Fact]
-    public async Task T11_35_NoMarkerStandsInAnyStatement_EveryStatementOfTheSearchReads_AndNoneOpensATransaction()
+    public async Task T11_35_NoMarkerStandsInAnyStatement_EveryStatementOfTheSearchReads_InOneReadOnlyTransactionOnPostgres()
     {
         var (searcher, markers) = await ListingsAsync(_factory);
         _factory.CommandCounter.Reset();
@@ -143,7 +161,7 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         foreach (var statement in statements)
             AssertNoMarker(statement, markers, "A statement");
         Assert.All(search, s => Assert.StartsWith("SELECT", s.TrimStart(), StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(0, _factory.Transactions.Count);
+        AssertSearchTransactions(_factory.Transactions.Count, statements);
     }
 
     [PostgresOnlyFact("Reads the statement that asks PostgreSQL which words are ignored; DB_HOST is not set.")]
@@ -170,7 +188,7 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
             Assert.DoesNotContain("\"Artifacts\"", statement, StringComparison.Ordinal);
         }
 
-        Assert.Equal(0, _factory.Transactions.Count);
+        AssertSearchTransactions(_factory.Transactions.Count, statements);
     }
 
     // ---- T11-36 -------------------------------------------------------------------------------
@@ -434,7 +452,7 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         foreach (var statement in statements)
             AssertNoMarker(statement, markers.StatementForms(), "A statement");
         Assert.All(search, s => Assert.StartsWith("SELECT", s.TrimStart(), StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(0, _factory.Transactions.Count);
+        AssertSearchTransactions(_factory.Transactions.Count, statements);
     }
 
     [Fact]

@@ -27,6 +27,11 @@
 #   PROOF_API_PORT=18090                     the engine's port on 127.0.0.1
 #   PROOF_CONTAINER=dealoware-speed-proof-pg PROOF_VOLUME=dealoware-speed-proof-data
 #   PROOF_CLEANUP=0                          1: remove the container and the volume at the end
+#   PROOF_SEARCH_PLACES=3 PROOF_SEARCH_WORK_MEM_MB=32
+#                                            the engine's search settings (spec §10.2), for the
+#                                            4 GB proof server: 3 × 9 × 32 MB = 864 MB, at most
+#                                            a quarter of its memory (1,024 MB); production runs
+#                                            the engine's defaults, 1 and 16, on its 1 GB server
 #
 # Every password and key is a throwaway value made here with openssl, kept in
 # $PROOF_OUT/.secrets for the steps that follow, and never printed. Nothing private goes into
@@ -47,6 +52,8 @@ PORT="${PROOF_PORT:-55730}"
 API_PORT="${PROOF_API_PORT:-18090}"
 CONTAINER="${PROOF_CONTAINER:-dealoware-speed-proof-pg}"
 VOLUME="${PROOF_VOLUME:-dealoware-speed-proof-data}"
+SEARCH_PLACES="${PROOF_SEARCH_PLACES:-3}"
+SEARCH_WORK_MEM_MB="${PROOF_SEARCH_WORK_MEM_MB:-32}"
 STEPS="${PROOF_STEPS:-build start make count cursors cold run plans writes machine report}"
 DB_NAME="dealoware"
 MASTER="dealoware"
@@ -121,6 +128,7 @@ engine_env() {
       DEALOWARE_ADMIN_TOTP_KEY="$(openssl rand -base64 32)" \
       DEALOWARE_TURNSTILE_SECRET="$(openssl rand -hex 32)" \
       Admin__ForwardedHeaders__KnownNetworks="10.0.0.0/24" \
+      Search__Places="$SEARCH_PLACES" Search__WorkMemMegabytes="$SEARCH_WORK_MEM_MB" \
       "${@:3}"
 }
 
@@ -284,7 +292,8 @@ SQL
     fi
     tool machine --disk "$disk" --shm "$shm" --container "$(native_path "$OUT/container.json")" \
       --cache "docker stop; 'sync; echo 3 > /proc/sys/vm/drop_caches' in a privileged container on Docker's Linux machine; docker start" \
-      --disk-read "$(cat "$OUT/disk-read.txt" 2>/dev/null || echo '(cold step not run)')"       --tool-commit "$commit" --engine-commit "$engine_commit"
+      --disk-read "$(cat "$OUT/disk-read.txt" 2>/dev/null || echo '(cold step not run)')"       --tool-commit "$commit" --engine-commit "$engine_commit" \
+      --engine-search "$SEARCH_PLACES places, work_mem $SEARCH_WORK_MEM_MB MB (Search__Places=$SEARCH_PLACES, Search__WorkMemMegabytes=$SEARCH_WORK_MEM_MB)"
     ;;
 
   report)

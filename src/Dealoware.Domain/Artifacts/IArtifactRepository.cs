@@ -110,6 +110,15 @@ public interface IArtifactRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T11g (spec §10.2, corrected after the speed proof): opens the reads of one search, the
+    /// find and the loads of its page. On PostgreSQL a read-only transaction whose first command
+    /// sets, for it alone, how many pages may be read at once and the memory of a sort or a
+    /// bitmap; it holds nothing but the search's reads. On SQLite nothing is sent. Disposing it
+    /// ends the transaction, also after a cancelled statement, and leaves the connection as it was.
+    /// </summary>
+    Task<IAsyncDisposable> BeginSearchReadsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T11 (spec §9.5, statement 2): the places of the listings of one search page, in the
     /// query's order, at most <see cref="ListingSearchPageQuery.Take"/> of them. A
     /// DISCOVERY surface, separate from the owner's own list (<see cref="GetByOwnerAsync"/>).
