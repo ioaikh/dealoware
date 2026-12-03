@@ -14,6 +14,7 @@ using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Dealoware.Infrastructure;
 
@@ -78,6 +79,11 @@ public static class DependencyInjection
         services.AddScoped<IArtifactRepository, ArtifactRepository>();
         // T11 (spec §9.5): the search's statements, which the listing repository runs.
         services.AddScoped<ListingSearchStore>();
+        // T11g (spec §10.2): the search's settings (the engine registers the ones it read and
+        // checked at start-up before this; otherwise the defaults), and one gate of searches at
+        // once for the engine, of the settings' places.
+        services.TryAddSingleton(new ListingSearchOptions());
+        services.AddSingleton(provider => new ListingSearchGate(provider.GetRequiredService<ListingSearchOptions>().Places));
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();

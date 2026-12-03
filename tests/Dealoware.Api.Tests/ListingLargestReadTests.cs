@@ -191,7 +191,9 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
 
         // The start of a negotiation asks whether the listing is there, without a transaction,
         // and reads the listing's owner and intent in its own transaction, read committed on
-        // PostgreSQL (T12 spec §12, rule 8). Today's search reads without a transaction, on both.
+        // PostgreSQL (T12 spec §12, rule 8). The search reads, corrected after the speed proof
+        // (T11g, spec §10.2): on PostgreSQL in one read-only transaction of its own, at read
+        // committed; on SQLite without one.
         _factory.Recorder.Reset();
         var buyer = await RegisterAsync(_factory, "buyer");
         using (var start = await StartAsync(buyer.Client, id))
@@ -201,11 +203,21 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
             Assert.Equal(HttpStatusCode.OK, search.StatusCode);
         var all = _factory.Recorder.Reads;
         Assert.Equal(2 + 1 + StatementsPerRead, all.Count);
+        Assert.Null(all[0].Transaction);
         var ownerAndIntent = all[1];
         Assert.NotNull(ownerAndIntent.Transaction);
+        var searchReads = all.Skip(2).ToList();
         if (ListingSearchDatabase.OnPostgres)
+        {
             Assert.Equal(IsolationLevel.ReadCommitted, ownerAndIntent.Isolation);
-        Assert.All(all.Where((_, i) => i != 1), r => Assert.Null(r.Transaction));
+            Assert.All(searchReads, r => Assert.Equal(IsolationLevel.ReadCommitted, r.Isolation));
+            Assert.Single(searchReads.Select(r => r.Transaction).Distinct());
+            Assert.NotNull(searchReads[0].Transaction);
+        }
+        else
+        {
+            Assert.All(searchReads, r => Assert.Null(r.Transaction));
+        }
     }
 
     /// <summary>Sends the call; it must finish within the bound. Its answer and the statements it sent.</summary>

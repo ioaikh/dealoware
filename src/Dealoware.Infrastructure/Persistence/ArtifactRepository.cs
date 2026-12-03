@@ -263,6 +263,9 @@ public class ArtifactRepository : IArtifactRepository
         CancellationToken cancellationToken = default)
         => _search.FindIgnoredWordsAsync(words, cancellationToken);
 
+    public Task<IAsyncDisposable> BeginSearchReadsAsync(CancellationToken cancellationToken = default)
+        => _search.BeginReadsAsync(cancellationToken);
+
     public Task<IReadOnlyList<ListingSearchPlace>> FindSearchPageAsync(
         ListingSearchPageQuery query,
         CancellationToken cancellationToken = default)
