@@ -10,7 +10,7 @@ namespace Dealoware.SearchProof;
 /// <item><term>count</term><description>T11-47's counts.</description></item>
 /// <item><term>cursors</term><description>The cursors of N14 and B3, read once before the run. <c>--engine</c>.</description></item>
 /// <item><term>run</term><description>The interleaved rounds over HTTP, then every answer checked. <c>--engine</c>, <c>--rounds</c> (200).</description></item>
-/// <item><term>plans</term><description>Each search's statement 2 under <c>EXPLAIN (ANALYZE, BUFFERS)</c>.</description></item>
+/// <item><term>plans</term><description>Each search's statement 2 under <c>EXPLAIN (ANALYZE, BUFFERS)</c>, in a transaction under the engine's search settings. <c>--work-mem</c> (MB, default 32).</description></item>
 /// <item><term>writes</term><description>The write timings of spec §13.8, item 7. <c>--engine</c>.</description></item>
 /// <item><term>machine</term><description>The machine, the container and PostgreSQL's settings. <c>--disk</c>, <c>--cache</c>, <c>--shm</c>, <c>--container</c>, <c>--tool-commit</c>, <c>--engine-commit</c>, <c>--engine-search</c>.</description></item>
 /// <item><term>report</term><description>The record's tables, <c>record.md</c>, checked to hold nothing private.</description></item>
@@ -98,8 +98,11 @@ public static class ProofCommand
                 var counts = await files.ReadAsync<CountResult>(ProofFiles.Counts);
                 var cursors = await files.ReadAsync<CursorsResult>(ProofFiles.Cursors);
                 var made = await files.ReadAsync<MakeResult>(ProofFiles.Make);
+                var workMem = options.TryGetValue("work-mem", out var w) && !string.IsNullOrWhiteSpace(w)
+                    ? int.Parse(w, NumberStyles.None, CultureInfo.InvariantCulture)
+                    : PlanCapture.ProofWorkMemMegabytes;
                 await PlanCapture.CaptureAsync(ProofDatabase.FromEnvironment(), made,
-                    new ProofSearches(words, counts.MostMatchedStart, made.FewUnderFilter, cursors.Cursors), files, output, cancellationToken);
+                    new ProofSearches(words, counts.MostMatchedStart, made.FewUnderFilter, cursors.Cursors), files, output, cancellationToken, workMem);
                 break;
             }
 

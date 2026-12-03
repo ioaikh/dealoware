@@ -263,7 +263,7 @@ SQL
 
   plans)
     step "plans: statement 2 of each search"
-    tool plans
+    tool plans --work-mem "$SEARCH_WORK_MEM_MB"
     ;;
 
   writes)
