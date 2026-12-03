@@ -99,7 +99,12 @@ secrets() {
 CA() { native_path "$TLS/ca.pem"; }
 
 # The tool's connection: the server's superuser, over TLS verify-full against the throwaway CA.
-proof_db() { printf 'Host=localhost;Port=%s;Database=%s;Username=postgres;Password=%s;SSL Mode=VerifyFull;Root Certificate=%s' "$PORT" "$DB_NAME" "$SUPER_PW" "$(CA)"; }
+# 127.0.0.1, never localhost: the port is published on 127.0.0.1 only, and on Windows a name that
+# resolves to ::1 first waits about 2 s for the refused IPv6 connect before it tries IPv4. Npgsql
+# opens a new connection for every cancel request, so with localhost each search refused at the
+# time limit reached the client about 2 s late (T11's final proof, 2 December 2026). The server's
+# certificate names 127.0.0.1 so that verify-full holds.
+proof_db() { printf 'Host=127.0.0.1;Port=%s;Database=%s;Username=postgres;Password=%s;SSL Mode=VerifyFull;Root Certificate=%s' "$PORT" "$DB_NAME" "$SUPER_PW" "$(CA)"; }
 
 tool() { PROOF_DB="$(proof_db)" dotnet "$(native_path "$TOOL")" "$@" --out "$(native_path "$OUT")"; }
 
@@ -119,7 +124,7 @@ wait_db() {
 # last command of a subshell, so that the subshell's process becomes the engine's.
 engine_env() {
   exec env -u OTEL_TRACES_EXPORTER ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS="$ENGINE" \
-      DB_HOST=localhost DB_PORT="$PORT" DB_NAME="$DB_NAME" DB_USERNAME="$1" DB_PASSWORD="$2" \
+      DB_HOST=127.0.0.1 DB_PORT="$PORT" DB_NAME="$DB_NAME" DB_USERNAME="$1" DB_PASSWORD="$2" \
       DEALOWARE_RDS_CERT_PATH="$(CA)" \
       DEALOWARE_DB_APP_PASSWORD="$APP_PW" DEALOWARE_DB_MIGRATE_PASSWORD="$MIGRATE_PW" \
       DEALOWARE_JWT_SIGNING_KEY="$JWT_KEY" \
@@ -194,7 +199,7 @@ for s in $STEPS; do
     local_tls="$(native_path "$TLS")"
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=speed-proof-ca" -keyout "$local_tls/ca.key" -out "$local_tls/ca.pem" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
     openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$local_tls/server.key" -out "$local_tls/server.csr" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
-    printf 'subjectAltName=DNS:localhost\n' >"$TLS/san.ext"
+    printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' >"$TLS/san.ext"
     openssl x509 -req -in "$local_tls/server.csr" -CA "$local_tls/ca.pem" -CAkey "$local_tls/ca.key" -CAcreateserial -days 30 \
       -extfile "$local_tls/san.ext" -out "$local_tls/server.crt" 2>>"$OUT/openssl.log" || fail "openssl failed; see $OUT/openssl.log"
     rm -f "$TLS/ca.key" "$TLS/server.csr"
