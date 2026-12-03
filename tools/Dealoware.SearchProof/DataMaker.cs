@@ -10,7 +10,10 @@ namespace Dealoware.SearchProof;
 /// <summary>One timed step of the fill.</summary>
 public sealed record TimedStep(string Name, long Milliseconds);
 
-/// <summary>An index or a constraint of the five listing tables, as PostgreSQL's catalog holds it.</summary>
+/// <summary>
+/// An index or a constraint of the five listing tables, or a foreign key of another table into
+/// one of them, as PostgreSQL's catalog holds it.
+/// </summary>
 public sealed record CatalogItem(string Kind, string Table, string Name, string Definition);
 
 /// <summary>What <c>make</c> wrote: the seed, the sizes, the timed steps and the catalog check.</summary>
@@ -37,7 +40,8 @@ public sealed record MakeResult
 /// <list type="number">
 /// <item>The schema comes from the engine's own migrations.</item>
 /// <item>It records the catalog's definition of every index and constraint of the five listing
-/// tables and of the word list, then removes the word list, the indexes and the foreign keys,
+/// tables (with the foreign keys of other tables that point into them) and of the word list,
+/// then removes the word list, the foreign keys and the indexes,
 /// so that the rows load without them.</item>
 /// <item>It writes the calling participant and its key, then the listings in the order of
 /// their creation times, each with its three search texts built by the engine's own builder
@@ -319,8 +323,9 @@ public static class DataMaker
     }
 
     /// <summary>
-    /// Every index and constraint of the five listing tables, and the word list's expression,
-    /// as PostgreSQL's catalog holds them. Constraint-backed indexes are listed as their constraint.
+    /// Every index and constraint of the five listing tables, every foreign key of another table
+    /// that points into one of them, and the word list's expression, as PostgreSQL's catalog holds
+    /// them. Constraint-backed indexes are listed as their constraint.
     /// </summary>
     public static async Task<List<CatalogItem>> ReadCatalogAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
     {
@@ -328,8 +333,11 @@ public static class DataMaker
         var items = new List<CatalogItem>();
         foreach (var row in await ProofDatabase.RowsAsync(connection,
                      "SELECT c.conrelid::regclass::text, c.conname, c.contype::text, pg_get_constraintdef(c.oid) FROM pg_constraint c "
-                     + "WHERE c.conrelid IN (SELECT oid FROM pg_class WHERE relname = ANY(@t) AND relnamespace = 'public'::regnamespace) "
-                     + "AND c.contype IN ('p', 'f', 'u') ORDER BY 1, 2",
+                     + "WHERE c.contype IN ('p', 'f', 'u') AND (c.conrelid IN (SELECT oid FROM pg_class WHERE relname = ANY(@t) AND relnamespace = 'public'::regnamespace) "
+                     // A foreign key of another table that points into a listing table (for example the
+                     // reservations' key to Artifacts) holds that table's primary key: it goes and comes back with them.
+                     + "OR (c.contype = 'f' AND c.confrelid IN (SELECT oid FROM pg_class WHERE relname = ANY(@t) AND relnamespace = 'public'::regnamespace))) "
+                     + "ORDER BY 1, 2",
                      cancellationToken, ("t", tables)))
         {
             var kind = (string)row[2]! switch { "p" => "primary key", "f" => "foreign key", _ => "unique" };

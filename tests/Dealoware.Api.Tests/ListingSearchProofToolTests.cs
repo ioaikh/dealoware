@@ -781,6 +781,8 @@ public class ListingSearchProofToolTests
                 var files = new ProofFiles(Path.Combine(folder, pass.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 var made = await DataMaker.MakeAsync(database, Words, 11, 5_000, files, TextWriter.Null);
                 Assert.True(made.CatalogMatchesMigration);
+                // A foreign key of another table into a listing table is in the catalog: it goes and comes back.
+                Assert.Contains(made.Catalog, c => c is { Kind: "foreign key", Table: "ListingReservations", Name: "FK_ListingReservations_Artifacts_ArtifactId" });
                 Assert.Equal(5_000, made.RowsWritten["Artifacts"]);
                 var count = await DataCounter.CountAsync(database, Words, made, files, TextWriter.Null);
 
