@@ -21,7 +21,9 @@ public class CreateNegotiationRequest
     /// spec §3.5). Typed <see cref="JsonElement"/> so that any JSON value (a string, a number,
     /// <c>true</c>, an object, an array) reaches that refusal; as a string, a number or an
     /// object would be refused by the web framework with a bare 400 before sign-in. The engine
-    /// never reads its value for anything else.
+    /// never reads its value for anything else. A body that names the field twice is read with
+    /// the last value winning (System.Text.Json), so a trailing <c>null</c> passes row 2; that is
+    /// harmless, since the value is never used.
     /// </summary>
     public JsonElement? CounterpartyParticipantId { get; set; }
 

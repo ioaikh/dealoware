@@ -147,8 +147,8 @@ public sealed class Negotiation
             ArtifactId = artifactId,
             PartyAParticipantId = partyAParticipantId,
             PartyBParticipantId = partyBParticipantId,
-            PartyAIntent = partyAIntent.Trim().ToLowerInvariant(),
-            PartyBIntent = partyBIntent.Trim().ToLowerInvariant(),
+            PartyAIntent = IntentComplement.Normalize(partyAIntent),
+            PartyBIntent = IntentComplement.Normalize(partyBIntent),
             Status = NegotiationStatus.Open,
             // Persist as UTC: PostgreSQL timestamptz (Npgsql) only accepts offset zero.
             StartsAt = startsAt?.ToUniversalTime(),

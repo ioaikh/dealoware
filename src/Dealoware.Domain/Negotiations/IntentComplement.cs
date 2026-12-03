@@ -136,7 +136,7 @@ public static class IntentComplement
     }
 
     /// <summary>The 24 pairs of the table, in their order (spec §5.2).</summary>
-    public static IReadOnlyList<(string First, string Second)> GetPairs() => PairList;
+    public static IReadOnlyList<(string First, string Second)> GetPairs() => Array.AsReadOnly(PairList);
 
     /// <summary>The 44 words of the table, in the order each first appears in the pairs.</summary>
     public static IReadOnlyCollection<string> GetAllIntents() => Words;
