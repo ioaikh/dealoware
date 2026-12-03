@@ -66,11 +66,12 @@ public class NegotiationDealMigrationTests
         var released = migrations.Keys.Where(id => string.CompareOrdinal(id, MigrationId) < 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
             released.Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
-        Assert.DoesNotContain(Table, releasedTables);
+        Assert.DoesNotContain(releasedTables, t => t.EndsWith("." + Table, StringComparison.Ordinal));
         var migration = ReleaseMigrationRules.Read(MigrationId, source, migrations[MigrationId]);
 
         Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
-        Assert.Contains(Table, ReleaseMigrationRules.TablesCreatedBy([migration]));
+        // Table keys are "schema.name"; the migrations name no schema.
+        Assert.Equal(["." + Table], ReleaseMigrationRules.TablesCreatedBy([migration]).ToArray());
     }
 
     // The lists that follow the schema (spec §15.3), and the frozen baseline untouched.

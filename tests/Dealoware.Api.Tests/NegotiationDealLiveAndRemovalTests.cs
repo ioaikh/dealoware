@@ -92,7 +92,7 @@ public class NegotiationDealLiveAndRemovalTests
 
         await RemoveOkAsync(deal.Owner.Client, deal.Listing);
 
-        Assert.Equal(ListingStatus.Removed, (await ListingAsync(_factory, deal.Listing)).StoredStatus);
+        Assert.Equal(ListingStatus.Removed, (await ListingAsync(_factory, deal.Listing)).Status);
         var agreedAfter = await NegotiationAsync(_factory, deal.Negotiation);
         Assert.Equal(NegotiationRowOf(agreed), NegotiationRowOf(agreedAfter));
         Assert.Equal(OfferStatus.Accepted, (await OfferAsync(_factory, deal.Offer)).Status);

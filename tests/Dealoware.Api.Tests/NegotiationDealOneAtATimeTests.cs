@@ -141,7 +141,11 @@ public class NegotiationDealOneAtATimeTests
         Assert.True(pause > reservation, $"pause {pause}, reservation {reservation}");
         Assert.True(offerWrite > pause, $"offer write {offerWrite}, pause {pause}");
         Assert.True(grants > offerWrite, $"grants {grants}, offer write {offerWrite}");
-        Assert.DoesNotContain(statements.Skip(grants + 1), IsWrite);
+
+        // The two grants are the last writes: nothing but their inserts from the first on.
+        var writesFromTheGrants = statements.Skip(grants).Where(IsWrite).ToList();
+        Assert.Equal(2, writesFromTheGrants.Count);
+        Assert.All(writesFromTheGrants, s => Assert.Contains("INSERT INTO \"AcceptGrants\"", s, StringComparison.Ordinal));
     }
 
     // ---- T13-11: two accepts at once, on PostgreSQL ------------------------------------------
