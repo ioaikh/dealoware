@@ -283,7 +283,7 @@ public class NegotiationDealMigrationTests
         Assert.Equal(
             "Artifacts:r,Negotiations:r,Offers:r",
             await PgScalarAsync(connection,
-                "SELECT string_agg(f.relname || ':' || c.confdeltype, ',' ORDER BY f.relname) FROM pg_constraint c "
+                "SELECT string_agg(f.relname::text || ':' || c.confdeltype::text, ',' ORDER BY f.relname) FROM pg_constraint c "
                 + "JOIN pg_class t ON t.oid = c.conrelid JOIN pg_class f ON f.oid = c.confrelid "
                 + $"WHERE c.contype = 'f' AND t.relname = '{Table}'"));
 
