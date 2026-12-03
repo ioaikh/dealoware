@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -14,7 +13,6 @@ using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
@@ -87,7 +85,9 @@ public partial class AdminDeleteApiTests
         await AssertChangedAsync(delete);
         await AssertLiveAsync("negotiations", deal.NegotiationId);
         await AssertLiveAsync("offers", newOffer);
-        await AssertLiveAsync("offers", deal.OfferId);
+        // T13 (spec §6.1): a counter supersedes the original by a conditional write, which moves
+        // its version once.
+        await AssertLiveAsync("offers", deal.OfferId, how == "counter" ? 1u : 0u);
     }
 
     // TD-ADM-095 negative: the participant renames themselves after the intent.
@@ -208,7 +208,8 @@ public partial class AdminDeleteApiTests
     // ---- The other way round: the engine after a delete ---------------------------------
 
     // An engine request that had read its row before a delete marked it: 409 in the engine's
-    // own error shape, not 500, and nothing of the request is saved.
+    // own error shape, not 500, and nothing of the request is saved. T13 (spec §17.2, rule 5):
+    // the hook was BeforeSave<Offer>; it is now the accept's moment before its first write.
     [Fact]
     public async Task EngineAccept_WhoseOfferADeleteJustMarked_409NotA500_NothingOfItSaved()
     {
@@ -216,13 +217,13 @@ public partial class AdminDeleteApiTests
         var session = await NewSessionAsync();
         var intent = await IntentAsync("offers", deal.OfferId, session);
         var landed = 0;
-        await using var host = WithDbInterceptor(new BeforeSave<Offer>(async () =>
+        await using var host = ListingTestHarness.WithAcceptHooks(_factory, beforeFirstWrite: async () =>
         {
             landed++;
-            // The accept has read the offer as Open, changed it in memory, and is about to save.
+            // The accept has read the offer as Open and made its checks, and has written nothing.
             using var delete = await DeleteAsync("offers", deal.OfferId, session, intent.Token);
             await OkAsync(delete);
-        }));
+        });
         using var recipient = PartyClient(host, deal.RecipientApiKey);
 
         using var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -234,7 +235,10 @@ public partial class AdminDeleteApiTests
 
     // T05 review carry-over: an engine save that PostgreSQL stopped as a deadlock or a
     // serialization failure is the engine's 409 too, and nothing of it is saved. Any other
-    // database fault stays a 500.
+    // database fault stays a 500: the accept catches only its own index's unique violation
+    // (T13 spec §4.3). T13 (spec §17.2, rule 5): the hook was BeforeSave<Offer>, which no longer
+    // fires; the fault is now raised inside the accept's transaction, with its writes done and
+    // before its commit, so that the roll back is seen to leave nothing.
     [Theory]
     [InlineData(PostgresErrorCodes.DeadlockDetected, 409)]
     [InlineData(PostgresErrorCodes.SerializationFailure, 409)]
@@ -242,8 +246,8 @@ public partial class AdminDeleteApiTests
     public async Task EngineSave_StoppedAsATransactionCollision_409_OtherFaults500(string sqlState, int expected)
     {
         var deal = await PartyDealAsync();
-        await using var host = WithDbInterceptor(new BeforeSave<Offer>(() => throw new DbUpdateException(
-            "save failed", new PostgresException("the transaction was stopped", "ERROR", "ERROR", sqlState))));
+        await using var host = ListingTestHarness.WithAcceptHooks(_factory, beforeCommit: () => throw new DbUpdateException(
+            "save failed", new PostgresException("the transaction was stopped", "ERROR", "ERROR", sqlState)));
         using var recipient = PartyClient(host, deal.RecipientApiKey);
 
         using var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -394,12 +398,14 @@ public partial class AdminDeleteApiTests
         var session = await NewSessionAsync();
         var intent = await IntentAsync("offers", deal.OfferId, session);
 
+        // T13 (spec §17.2, rule 5): the hook was BeforeCommit<Offer>; it is now the accept's
+        // moment before its commit, with every one of its writes done.
         Task<HttpResponseMessage>? deleting = null;
-        await using (var host = WithDbInterceptor(new BeforeCommit<Offer>(async () =>
+        await using (var host = ListingTestHarness.WithAcceptHooks(_factory, beforeCommit: async () =>
                      {
                          deleting = DeleteAsync("offers", deal.OfferId, session, intent.Token);
                          await WaitUntilARequestWaitsOnARowLockAsync();
-                     })))
+                     }))
         {
             using var recipient = PartyClient(host, deal.RecipientApiKey);
             using var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -438,9 +444,11 @@ public partial class AdminDeleteApiTests
         await AssertDeleteStandsAsync(deal);
     }
 
-    // TD-ADM-093: the party's accept holds an offer of the negotiation. The delete has claimed
-    // the negotiation and waits on the offer; when the accept commits, the delete finds it
-    // changed: 409, and the negotiation is not deleted either.
+    // TD-ADM-093: the party's accept holds an offer of the negotiation. T13: the accept has also
+    // written the negotiation (Agreed), so the delete now waits at its claim of the negotiation;
+    // when the accept commits, the delete finds it changed: 409, and the negotiation is not
+    // deleted either. T13 (spec §17.2, rule 5): the hook was BeforeCommit<Offer>; it is now the
+    // accept's moment before its commit, with every one of its writes done.
     [PostgresOnlyFact]
     public async Task TdAdm093_PostgresLive_PartyAcceptHoldsAnOffer_NegotiationDeleteWaitsThen409_NothingDeleted()
     {
@@ -449,11 +457,11 @@ public partial class AdminDeleteApiTests
         var intent = await IntentAsync("negotiations", deal.NegotiationId, session);
 
         Task<HttpResponseMessage>? deleting = null;
-        await using (var host = WithDbInterceptor(new BeforeCommit<Offer>(async () =>
+        await using (var host = ListingTestHarness.WithAcceptHooks(_factory, beforeCommit: async () =>
                      {
                          deleting = DeleteAsync("negotiations", deal.NegotiationId, session, intent.Token);
                          await WaitUntilARequestWaitsOnARowLockAsync();
-                     })))
+                     }))
         {
             using var recipient = PartyClient(host, deal.RecipientApiKey);
             using var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -466,7 +474,10 @@ public partial class AdminDeleteApiTests
         await AssertAcceptStandsAsync(deal);
         var negotiation = await NegotiationAsync(deal.NegotiationId);
         Assert.Null(negotiation.DeletedAt);
-        Assert.Equal(0u, negotiation.Version);
+        // T13 (spec §4.3, step 3): the accept made it Agreed by a conditional write, which moved
+        // its version once; nothing of the delete is on it.
+        Assert.Equal(NegotiationStatus.Agreed, negotiation.Status);
+        Assert.Equal(1u, negotiation.Version);
         Assert.Empty(await AuditAsync(deal.NegotiationId));
     }
 
@@ -550,8 +561,10 @@ public partial class AdminDeleteApiTests
         var offer = await OfferAsync(deal.OfferId);
         Assert.Equal(OfferStatus.Accepted, offer.Status);
         Assert.Null(offer.DeletedAt);
-        Assert.Equal(0u, offer.Version);
-        Assert.Null(offer.UpdatedAt);
+        // T13 (spec §4.3, step 6): the accept is a conditional write, which moves the version and
+        // sets the time of last change.
+        Assert.Equal(1u, offer.Version);
+        Assert.NotNull(offer.UpdatedAt);
         Assert.Equal(1000m, offer.Amount);
         Assert.Equal("USD", offer.Currency);
         Assert.Equal(TermsAsSent, offer.Terms);
@@ -648,66 +661,6 @@ public partial class AdminDeleteApiTests
         }));
         host.Services.GetRequiredService<FakeAdminClock>().UtcNow = Clock().UtcNow;
         return host;
-    }
-
-    /// <summary>The same host and store, with one more interceptor on its database context.</summary>
-    private WebApplicationFactory<Program> WithDbInterceptor(IInterceptor interceptor)
-    {
-        var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(interceptor))));
-        host.Services.GetRequiredService<FakeAdminClock>().UtcNow = Clock().UtcNow;
-        return host;
-    }
-
-    /// <summary>Runs once, just before the first save that changes a row of <typeparamref name="T"/>.</summary>
-    private sealed class BeforeSave<T>(Func<Task> act) : SaveChangesInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
-    }
-
-    /// <summary>
-    /// Runs once, just before the commit of the first transaction that
-    /// changed a row of <typeparamref name="T"/>: the rows are written and
-    /// held, and the transaction is still live.
-    /// </summary>
-    private sealed class BeforeCommit<T>(Func<Task> act) : DbTransactionInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
     }
 
     /// <summary>An audit log that cannot be written to.</summary>

@@ -157,12 +157,14 @@ public class NegotiationStartMigrationTests
     // ---- T12-20: a negotiation of the previous release, the owner not a party ----
 
     [Fact]
-    public async Task T12_20_AnOldNegotiation_WithTheOwnerNotAParty_StillReads_TakesAnOfferACounterAnAccept_AndCloses()
+    public async Task T12_20_AnOldNegotiation_WithTheOwnerNotAParty_StillReads_TakesAnOfferACounterAnAccept_AndIsAgreed()
     {
         var owner = await RegisterAsync(_factory, "owner");
         var seller = await RegisterAsync(_factory, "old-a");
         var buyer = await RegisterAsync(_factory, "old-b");
-        var listing = await CreateIdAsync(owner.Client);
+        // T13 (spec §17.2, rule 3): repeatable, as on a single listing the accept of a negotiation
+        // whose owner is not a party is refused (row 6, T13-07).
+        var listing = await CreateIdAsync(owner.Client, Body(extra: "\"kind\": \"repeatable\""));
         var id = Guid.NewGuid();
         await InsertAsThePreviousReleaseAsync(id, listing, seller.Sub, buyer.Sub);
 
@@ -192,15 +194,17 @@ public class NegotiationStartMigrationTests
         var offer = await CreatedIdAsync(PlaceAsync(seller.Client, id, 500m));
         var counter = await CreatedIdAsync(CounterAsync(buyer.Client, offer, 450m));
         await OkAsync(AcceptAsync(seller.Client, counter));
-        await OkAsync(buyer.Client.PostAsync($"/negotiations/{id}/close", null));
+        // T13 (spec §17.2, rule 3): the accept makes it Agreed, and the close after it is refused.
+        using (var close = await buyer.Client.PostAsync($"/negotiations/{id}/close", null))
+            await NegotiationDealHelper.AssertRefusedAsync(close, NegotiationDealHelper.AgreedRefusal);
 
         var row = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == id));
-        Assert.Equal(NegotiationStatus.Closed, row.Status);
+        Assert.Equal(NegotiationStatus.Agreed, row.Status);
         Assert.Equal(seller.Sub, row.PartyAParticipantId);
         Assert.Equal(buyer.Sub, row.PartyBParticipantId);
 
-        // T12 never touched it. Once it is closed, one of its parties starts on the listing
-        // anew, with the owner as party B.
+        // T12 never touched it. Once it is Agreed, it no longer counts, and one of its parties
+        // starts on the listing anew, with the owner as party B.
         var fresh = await StartIdAsync(buyer.Client, listing, "buy");
         var started = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == fresh));
         Assert.Equal(owner.Sub, started.PartyBParticipantId);

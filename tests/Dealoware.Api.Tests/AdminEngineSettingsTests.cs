@@ -692,7 +692,9 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
             using (var patch = await SendAsync(HttpMethod.Patch, Path, """{"value":150}""", session, "\"0-0000000000000000\""))
                 Assert.Equal(HttpStatusCode.NotFound, patch.StatusCode);
             Assert.Equal(auditBefore, await AuditCountAsync());
-            Assert.False(await ReadAsync(db => db.EngineSettings.AnyAsync()));
+            // T13 (spec §9.1): the pause limit's row, seeded by its migration, stays; the listing
+            // limit's is the one missing.
+            Assert.False(await ReadAsync(db => db.EngineSettings.AnyAsync(s => s.Id == EngineSetting.ListingLimitId)));
         }
         finally
         {

@@ -489,7 +489,9 @@ public class ListingEditTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var third = await RegisterAsync(_factory, "third");
-        var id = await CreateIdAsync(owner.Client, Full);
+        // T13 (spec §17.2, rule 2): repeatable, so the accept below reserves nothing, the other
+        // negotiations go on and the owner's edit at version 0 still matches.
+        var id = await CreateIdAsync(owner.Client, Full.Replace("\"kind\": \"single\"", "\"kind\": \"repeatable\"", StringComparison.Ordinal));
 
         // Negotiation 1: Superseded, Declined, and two Open offers.
         var first = await StartIdAsync(buyer.Client, id);
@@ -499,12 +501,14 @@ public class ListingEditTests
         var openFromBuyer = await CreatedIdAsync(PlaceAsync(buyer.Client, first, 95m));
         var openFromOwner = await CreatedIdAsync(PlaceAsync(owner.Client, first, 98m));
 
-        // Negotiation 2: Accepted, Cancelled by that accept, and one Open offer after it.
+        // Negotiation 2: Accepted, and Cancelled by that accept. T13 (spec §17.2, rule 3): it is
+        // Agreed, so a place after the accept is refused with row 4 and no offer is open in it.
         var second = await StartIdAsync(third.Client, id);
         var accepted = await CreatedIdAsync(PlaceAsync(owner.Client, second, 200m));
         var cancelledEarlier = await CreatedIdAsync(PlaceAsync(third.Client, second, 150m));
         await OkAsync(AcceptAsync(third.Client, accepted));
-        var openFromThird = await CreatedIdAsync(PlaceAsync(third.Client, second, 160m));
+        using (var openFromThird = await PlaceAsync(third.Client, second, 160m))
+            await NegotiationDealHelper.AssertRefusedAsync(openFromThird, NegotiationDealHelper.AgreedRefusal);
 
         // Negotiation 3: an Open offer that is soft-deleted (as an admin delete marks it). No
         // write touches a deleted row, so the cancel leaves it exactly as it is.
@@ -521,10 +525,10 @@ public class ListingEditTests
         var otherBefore = RowOf(await OfferAsync(_factory, otherOpen));
         var otherListingBefore = await SnapshotAsync(otherListing);
 
-        var open = new[] { openFromBuyer, openFromOwner, openFromThird };
+        var open = new[] { openFromBuyer, openFromOwner };
         var untouched = new[] { superseded, declined, accepted, cancelledEarlier, deletedOpen };
         var before = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
-        Assert.Equal(8, before.Count);
+        Assert.Equal(7, before.Count);
         Assert.All(open, o => Assert.Equal(OfferStatus.Open, before[o].Status));
         Assert.Equal(OfferStatus.Open, before[deletedOpen].Status);
         Assert.Equal(OfferStatus.Open, otherBefore.Status);
@@ -562,19 +566,21 @@ public class ListingEditTests
         // The negotiations stay as they were.
         Assert.Equal(negotiationsBefore, await NegotiationRowsAsync(id));
 
-        // Both parties read the offers as Cancelled, in the negotiation and one by one.
-        foreach (var (party, negotiation, offers) in new[]
+        // Both parties read the offers as Cancelled, in the negotiation and one by one. T13
+        // (spec §17.2, rules 3 and 4): the second negotiation is Agreed, and its cancelled offer
+        // is the one its accept cancelled.
+        foreach (var (party, negotiation, status, offers) in new[]
                  {
-                     (owner, first, new[] { openFromBuyer, openFromOwner }),
-                     (buyer, first, new[] { openFromBuyer, openFromOwner }),
-                     (owner, second, new[] { openFromThird }),
-                     (third, second, new[] { openFromThird }),
+                     (owner, first, "Open", new[] { openFromBuyer, openFromOwner }),
+                     (buyer, first, "Open", new[] { openFromBuyer, openFromOwner }),
+                     (owner, second, "Agreed", new[] { cancelledEarlier }),
+                     (third, second, "Agreed", new[] { cancelledEarlier }),
                  })
         {
             using var read = await party.Client.GetAsync($"/negotiations/{negotiation}");
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
             var body = await JsonAsync(read);
-            Assert.Equal("Open", body.GetProperty("status").GetString());
+            Assert.Equal(status, body.GetProperty("status").GetString());
             var statuses = body.GetProperty("offers").EnumerateArray()
                 .ToDictionary(o => o.GetProperty("id").GetGuid(), o => o.GetProperty("status").GetString());
             foreach (var offer in offers)

@@ -177,6 +177,17 @@ public class AdminEditDomainTests
         Assert.False(closed.Expire());
         Assert.False(closed.Close());
         Assert.Equal(NegotiationStatus.Closed, closed.Status);
+
+        // T13 spec §3.2 and §17.2 rule 7: Close accepts a Paused negotiation; Expire stays Open only.
+        var pausedToClose = NewNegotiation();
+        Assert.True(pausedToClose.Pause(DateTimeOffset.UtcNow));
+        Assert.True(pausedToClose.Close());
+        Assert.Equal(NegotiationStatus.Closed, pausedToClose.Status);
+
+        var pausedToExpire = NewNegotiation(endsAt: DateTimeOffset.UtcNow.AddDays(7));
+        Assert.True(pausedToExpire.Pause(DateTimeOffset.UtcNow));
+        Assert.False(pausedToExpire.Expire());
+        Assert.Equal(NegotiationStatus.Paused, pausedToExpire.Status);
     }
 
     // E12

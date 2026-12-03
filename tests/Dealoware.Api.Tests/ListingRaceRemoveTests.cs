@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
@@ -269,7 +268,9 @@ public class ListingRaceRemoveTests
         await AssertCancelledByTheRemovalAsync(counter.Value);
         var original = await OfferAsync(_factory, deal.Offer);
         Assert.Equal(OfferStatus.Superseded, original.Status);
-        Assert.Equal(0u, original.Version);
+        // T13 (spec §6.1): the counter supersedes the original by a conditional write, which
+        // moves its version once.
+        Assert.Equal(1u, original.Version);
         await AssertRemovedWithNothingOpenAsync(deal);
     }
 
@@ -340,12 +341,13 @@ public class ListingRaceRemoveTests
 
     // ---- T10-32: the removal and accepting --------------------------------------------------
 
-    // An accept that committed before the removal stands. Its negotiation is still Open in T10
-    // (the Agreed state is T13's), so the removal closes it, and cancels the other open offers.
+    // An accept that committed before the removal stands. T13 (spec §17.2, rule 4): its
+    // negotiation is Agreed, which the removal leaves as it is; the removal cancels the other
+    // open offers. Rule 2: the listing is repeatable, so the accept reserves nothing.
     [Fact]
-    public async Task T10_32_AnAcceptAfterTheOwnersRead_Stands_TheRemovalClosesItsNegotiation()
+    public async Task T10_32_AnAcceptAfterTheOwnersRead_Stands_TheRemovalLeavesItAgreed()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         using (var read = await deal.Owner.Client.GetAsync($"/artifacts/{deal.Listing}"))
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
@@ -355,15 +357,17 @@ public class ListingRaceRemoveTests
 
         await AssertAcceptStandsAsync(deal.Offer);
         await AssertCancelledByTheRemovalAsync(other);
-        Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
-        await AssertRemovedWithNothingOpenAsync(deal);
+        Assert.Equal(NegotiationStatus.Agreed, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
+        await AssertRemovedWithNothingOpenAsync(deal, NegotiationStatus.Agreed);
     }
 
-    // The accept lands inside the removal, before its transaction: the cancel skips it.
+    // The accept lands inside the removal, before its transaction: the cancel skips it. T13 (spec
+    // §17.2, rules 2 and 4): the listing is repeatable, so the accept reserves nothing and the
+    // removal's read stays current; the negotiation is Agreed, and the removal leaves it so.
     [Fact]
     public async Task T10_32_AnAcceptInsideTheRemovalBeforeItsTransaction_Stands()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         await using var host = WithUnitOfWork(beforeTransaction: () => OkAsync(AcceptAsync(deal.Buyer.Client, deal.Offer)));
         using var owner = ClientOf(host, deal.Owner);
@@ -372,22 +376,23 @@ public class ListingRaceRemoveTests
 
         await AssertAcceptStandsAsync(deal.Offer);
         await AssertCancelledByTheRemovalAsync(other);
-        await AssertRemovedWithNothingOpenAsync(deal);
+        await AssertRemovedWithNothingOpenAsync(deal, NegotiationStatus.Agreed);
     }
 
-    // The removal lands inside the accept: the accept has read the offer as Open and changed it in
-    // memory. Its save then finds the offer's version moved (R4): 409, the offer stays Cancelled,
-    // and no contact grant is stored.
+    // The removal lands inside the accept: the accept has read the offer as Open, and has written
+    // nothing yet. Its claim of the listing then finds it removed: 409, the offer stays
+    // Cancelled, and no contact grant is stored. T13 (spec §17.2, rule 5): the hook was
+    // BeforeSave<Offer>; it is now the accept's moment before its first write.
     [Fact]
     public async Task T10_32_ARemovalInsideTheAcceptBeforeItsSave_TheAccept409_TheOfferCancelled_NoContactGrant()
     {
         var deal = await DealAsync();
         var landed = 0;
-        await using var host = WithDbInterceptor(new BeforeSave<Offer>(async () =>
+        await using var host = WithAcceptHooks(_factory, beforeFirstWrite: async () =>
         {
             landed++;
             await RemoveOkAsync(deal.Owner.Client, deal.Listing);
-        }));
+        });
         using var buyer = ClientOf(host, deal.Buyer);
 
         using var accept = await AcceptAsync(buyer, deal.Offer);
@@ -399,21 +404,24 @@ public class ListingRaceRemoveTests
         await AssertRemovedWithNothingOpenAsync(deal);
     }
 
-    // The accept holds the offer rows, written and not committed. The removal claims the listing,
-    // ends the negotiation, and its cancel waits on those rows; when the accept commits, the
-    // cancel skips them: Accepted stands.
+    // The accept holds the offer rows, written and not committed. T13: the accept claims the
+    // listing row first, so the removal now waits at its own claim of that row; when the accept
+    // commits, the removal leaves the Agreed negotiation and its accepted offer: Accepted stands.
+    // T13 (spec §17.2, rules 2, 4 and 5): the listing is repeatable, so the accept reserves
+    // nothing and the removal's read stays current; the hook was BeforeCommit<Offer>, now the
+    // accept's moment before its commit.
     [PostgresOnlyFact]
     public async Task T10_32_PostgresLive_TheAcceptHoldsTheOffer_TheRemovalWaitsThenSkipsIt_AcceptStands()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         Task<HttpResponseMessage>? removing = null;
-        await using var host = WithDbInterceptor(new BeforeCommit<Offer>(async () =>
+        await using var host = WithAcceptHooks(_factory, beforeCommit: async () =>
         {
             removing = RemoveAsync(deal.Owner.Client, deal.Listing);
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(removing.IsCompleted);
-        }));
+        });
         using var buyer = ClientOf(host, deal.Buyer);
 
         await OkAsync(AcceptAsync(buyer, deal.Offer));
@@ -423,7 +431,7 @@ public class ListingRaceRemoveTests
             Assert.Equal(HttpStatusCode.NoContent, removal.StatusCode);
         await AssertAcceptStandsAsync(deal.Offer);
         await AssertCancelledByTheRemovalAsync(other);
-        await AssertRemovedWithNothingOpenAsync(deal);
+        await AssertRemovedWithNothingOpenAsync(deal, NegotiationStatus.Agreed);
     }
 
     // The removal holds the offer row: it has cancelled it and not committed. The accept's save
@@ -453,12 +461,14 @@ public class ListingRaceRemoveTests
 
     // No order arranged: an accept and a removal sent together, several times over. An Accepted
     // offer is never Cancelled, a Cancelled one has no contact grant, and nothing is left open.
+    // T13 (spec §17.2, rules 2 and 4): the listing is repeatable, so an accept that goes first
+    // reserves nothing and the removal's read stays current; an accepted deal stays Agreed.
     [PostgresOnlyFact]
     public async Task T10_32_PostgresParallel_ARemovalAndAnAcceptSentTogether_AnAcceptedOfferIsNeverCancelled()
     {
         for (var round = 0; round < 10; round++)
         {
-            var deal = await DealAsync();
+            var deal = await DealAsync(repeatable: true);
             var removing = RemoveAsync(deal.Owner.Client, deal.Listing);
             var accepting = AcceptAsync(deal.Buyer.Client, deal.Offer);
 
@@ -466,7 +476,8 @@ public class ListingRaceRemoveTests
             using var accept = await accepting;
 
             Assert.Equal(HttpStatusCode.NoContent, removal.StatusCode);
-            if (accept.StatusCode == HttpStatusCode.OK)
+            var accepted = accept.StatusCode == HttpStatusCode.OK;
+            if (accepted)
             {
                 await AssertAcceptStandsAsync(deal.Offer);
             }
@@ -477,7 +488,7 @@ public class ListingRaceRemoveTests
                 Assert.Equal(0, await AcceptGrantCountAsync(_factory, deal.Offer));
             }
 
-            await AssertRemovedWithNothingOpenAsync(deal);
+            await AssertRemovedWithNothingOpenAsync(deal, accepted ? NegotiationStatus.Agreed : NegotiationStatus.Closed);
         }
     }
 
@@ -1018,11 +1029,11 @@ public class ListingRaceRemoveTests
     /// <summary>An owner's listing, a negotiation with a buyer, and the owner's open offer to the buyer.</summary>
     private sealed record Deal(ListingParty Owner, ListingParty Buyer, Guid Listing, Guid Negotiation, Guid Offer);
 
-    private async Task<Deal> DealAsync()
+    private async Task<Deal> DealAsync(bool repeatable = false)
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
-        var listing = await CreateIdAsync(owner.Client);
+        var listing = await CreateIdAsync(owner.Client, repeatable ? Body(extra: "\"kind\": \"repeatable\"") : Body());
         var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
         return new Deal(owner, buyer, listing, negotiation, offer);
@@ -1059,13 +1070,15 @@ public class ListingRaceRemoveTests
         await AssertMadeAgainstTheListingsContentAsync(offer);
     }
 
-    /// <summary>The accept is whole: Accepted, its version not moved, both contact grants stored.</summary>
+    /// <summary>The accept is whole: Accepted, its version moved once (T13), both contact grants stored.</summary>
     private async Task AssertAcceptStandsAsync(Guid offerId)
     {
         var offer = await OfferAsync(_factory, offerId);
         Assert.Equal(OfferStatus.Accepted, offer.Status);
-        Assert.Equal(0u, offer.Version);
-        Assert.Null(offer.UpdatedAt);
+        // T13 (spec §4.3, step 6): the accept is a conditional write, which moves the version and
+        // sets the time of last change.
+        Assert.Equal(1u, offer.Version);
+        Assert.NotNull(offer.UpdatedAt);
         Assert.Equal(2, await AcceptGrantCountAsync(_factory, offerId));
         await AssertMadeAgainstTheListingsContentAsync(offer);
     }
@@ -1081,12 +1094,14 @@ public class ListingRaceRemoveTests
     }
 
     /// <summary>The listing is removed and nothing on it is left open; T10-37 holds.</summary>
-    private async Task AssertRemovedWithNothingOpenAsync(Deal deal)
+    private async Task AssertRemovedWithNothingOpenAsync(Deal deal, NegotiationStatus negotiation = NegotiationStatus.Closed)
     {
         var listing = await ListingAsync(_factory, deal.Listing);
         Assert.NotNull(listing.DeletedAt);
         Assert.Equal(1u, listing.Version);
-        Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
+        // T13 (spec §17.2, rule 4): after an accept that stands, the negotiation is Agreed, which
+        // the removal leaves as it is; otherwise the removal closed it.
+        Assert.Equal(negotiation, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
         await AssertNothingOpenOnTheListingAsync(_factory, deal.Listing);
         await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
@@ -1237,34 +1252,6 @@ public class ListingRaceRemoveTests
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData,
             InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
-    }
-
-    /// <summary>
-    /// Runs once, just before the commit of the first transaction that
-    /// changed a row of <typeparamref name="T"/>: the rows are written and
-    /// held, and the transaction is still live.
-    /// </summary>
-    private sealed class BeforeCommit<T>(Func<Task> act) : DbTransactionInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
             CancellationToken cancellationToken = default)
         {
             if (_act is { } run

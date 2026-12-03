@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -55,10 +54,11 @@ public partial class AdminEditApiTests
         var read = await GetAsync("offers", deal.OfferId, session);
         Assert.Equal("Open", read.Body.GetProperty("status").GetString());
 
-        // The party's accept does not move Version: a token of Version alone would still match.
+        // T13 (spec §4.3, step 6): the party's accept now moves Version, so the admin's token is
+        // stale by its version as well as by its status.
         using (var accept = await deal.Recipient.PostAsync($"/offers/{deal.OfferId}/accept", null))
             Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
-        Assert.Equal(0u, (await OfferAsync(deal.OfferId)).Version);
+        Assert.Equal(1u, (await OfferAsync(deal.OfferId)).Version);
 
         using var cancel = await PatchAsync("offers", deal.OfferId, new { status = "Cancelled" }, session, read.ETag);
 
@@ -152,7 +152,8 @@ public partial class AdminEditApiTests
 
         await AssertConflictAsync(close);
         await AssertAcceptStandsAsync(deal);
-        Assert.Equal(NegotiationStatus.Open, (await NegotiationAsync(deal.NegotiationId)).Status);
+        // T13 (spec §17.2, rule 4): after the accept, the negotiation is Agreed.
+        Assert.Equal(NegotiationStatus.Agreed, (await NegotiationAsync(deal.NegotiationId)).Status);
     }
 
     // E7 and E8: closing or expiring must not cancel an offer a party accepted meanwhile.
@@ -175,15 +176,18 @@ public partial class AdminEditApiTests
 
         await AssertConflictAsync(close);
         await AssertAcceptStandsAsync(deal);
+        // T13 (spec §17.2, rule 4, and spec §4.3, step 3): after the accept, the negotiation is
+        // Agreed, its version moved once by the accept; nothing of the close is on it.
         var negotiation = await NegotiationAsync(deal.NegotiationId);
-        Assert.Equal(NegotiationStatus.Open, negotiation.Status);
-        Assert.Equal(0u, negotiation.Version);
+        Assert.Equal(NegotiationStatus.Agreed, negotiation.Status);
+        Assert.Equal(1u, negotiation.Version);
         Assert.Empty(await AuditAsync(deal.NegotiationId));
 
-        // Read again, the admin can still close it: the accepted offer stays accepted.
+        // Read again, the admin can no longer close or expire it (T13 spec §11: Agreed is
+        // refused with the generic refusal): the accepted offer stays accepted.
         var again = await GetAsync("negotiations", deal.NegotiationId, session);
         using var retry = await PatchAsync("negotiations", deal.NegotiationId, new { status }, session, again.ETag);
-        await OkAsync(retry);
+        await AssertGenericDenyAsync(retry);
         Assert.Equal(OfferStatus.Accepted, (await OfferAsync(deal.OfferId)).Status);
     }
 
@@ -231,10 +235,12 @@ public partial class AdminEditApiTests
         await AssertConflictAsync(adminClose);
         var negotiation = await NegotiationAsync(deal.NegotiationId);
         Assert.Equal(NegotiationStatus.Closed, negotiation.Status);
-        Assert.Equal(0u, negotiation.Version);
+        // T13 (spec §6.1): the party's close and its cancel of the open offers are conditional
+        // writes, each moving the version once.
+        Assert.Equal(1u, negotiation.Version);
         var offer = await OfferAsync(deal.OfferId);
         Assert.Equal(OfferStatus.Cancelled, offer.Status);
-        Assert.Equal(0u, offer.Version);
+        Assert.Equal(1u, offer.Version);
         Assert.Empty(await AuditAsync(deal.NegotiationId));
         Assert.Empty(await AuditAsync(deal.OfferId));
     }
@@ -320,7 +326,9 @@ public partial class AdminEditApiTests
     }
 
     // An engine request that had read its row before an admin write changed it: 409 in the
-    // engine's own error shape, not 500, and nothing of the request is saved.
+    // engine's own error shape, not 500, and nothing of the request is saved. T13 (spec §17.2,
+    // rule 5): the hook was BeforeSave<Offer>; it is now the accept's moment before its first
+    // write.
     [Fact]
     public async Task EngineAccept_WhoseOfferAnAdminWriteJustChanged_409NotA500_NothingOfItSaved()
     {
@@ -328,13 +336,13 @@ public partial class AdminEditApiTests
         var session = await NewSessionAsync();
         var read = await GetAsync("offers", deal.OfferId, session);
         var landed = 0;
-        await using var host = WithDbInterceptor(new BeforeSave<Offer>(async () =>
+        await using var host = ListingTestHarness.WithAcceptHooks(_factory, beforeFirstWrite: async () =>
         {
             landed++;
-            // The accept has read the offer as Open, changed it in memory, and is about to save.
+            // The accept has read the offer as Open and made its checks, and has written nothing.
             using var cancel = await PatchAsync("offers", deal.OfferId, new { status = "Cancelled" }, session, read.ETag);
             await OkAsync(cancel);
-        }));
+        });
         using var recipient = PartyClient(host, deal.RecipientApiKey);
 
         using var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -451,9 +459,9 @@ public partial class AdminEditApiTests
         await AssertCancelStandsAsync(deal);
     }
 
-    // E7: the party's accept holds the offer. The admin's close has claimed the negotiation
-    // and waits on the offer; when the accept commits, the close finds the offer accepted: 409,
-    // and the negotiation is not closed either.
+    // E7: the party's accept holds the offer. T13: the accept has also written the negotiation
+    // (Agreed), so the admin's close now waits at its claim of the negotiation; when the accept
+    // commits, the close finds it changed: 409, and the negotiation is not closed either.
     [PostgresOnlyFact]
     public async Task E7_PostgresLive_PartyAcceptHoldsTheOffer_AdminCloseWaitsThen409_NothingCancelled()
     {
@@ -472,9 +480,11 @@ public partial class AdminEditApiTests
         }
 
         await AssertAcceptStandsAsync(deal);
+        // T13 (spec §17.2, rule 4, and spec §4.3, step 3): after the accept, the negotiation is
+        // Agreed, its version moved once by the accept; nothing of the close is on it.
         var negotiation = await NegotiationAsync(deal.NegotiationId);
-        Assert.Equal(NegotiationStatus.Open, negotiation.Status);
-        Assert.Equal(0u, negotiation.Version);
+        Assert.Equal(NegotiationStatus.Agreed, negotiation.Status);
+        Assert.Equal(1u, negotiation.Version);
         Assert.Empty(await AuditAsync(deal.NegotiationId));
     }
 
@@ -528,7 +538,8 @@ public partial class AdminEditApiTests
                 // The party's accept is the outcome; the admin's write did not save over it.
                 await AssertConflictAsync(write);
                 await AssertAcceptStandsAsync(deal);
-                Assert.Equal(NegotiationStatus.Open, (await NegotiationAsync(deal.NegotiationId)).Status);
+                // T13 (spec §17.2, rule 4): after the accept, the negotiation is Agreed.
+                Assert.Equal(NegotiationStatus.Agreed, (await NegotiationAsync(deal.NegotiationId)).Status);
             }
             else
             {
@@ -748,8 +759,10 @@ public partial class AdminEditApiTests
     {
         var offer = await OfferAsync(deal.OfferId);
         Assert.Equal(OfferStatus.Accepted, offer.Status);
-        Assert.Equal(0u, offer.Version);
-        Assert.Null(offer.UpdatedAt);
+        // T13 (spec §4.3, step 6): the accept is a conditional write, which moves the version and
+        // sets the time of last change.
+        Assert.Equal(1u, offer.Version);
+        Assert.NotNull(offer.UpdatedAt);
         Assert.Equal(1000m, offer.Amount);
         Assert.Equal("USD", offer.Currency);
         Assert.Equal(TermsAsSent, offer.Terms);
@@ -802,18 +815,21 @@ public partial class AdminEditApiTests
     /// The party's accept goes first and is held just before its commit: the
     /// offer is written, its row is locked, the transaction is live. The
     /// admin's write is then sent and seen to wait on that row. Only then
-    /// does the accept commit.
+    /// does the accept commit. T13 (spec §17.2, rule 5): the hook was
+    /// BeforeCommit&lt;Offer&gt;; it is now the accept's moment before its
+    /// commit, with every one of its writes done (the listing, negotiation
+    /// and offer rows held).
     /// </summary>
     private async Task<(HttpResponseMessage Accept, HttpResponseMessage AdminWrite)> PartyAcceptFirstAsync(
         PartyDeal deal,
         Func<Task<HttpResponseMessage>> adminWrite)
     {
         Task<HttpResponseMessage>? writing = null;
-        await using var host = WithDbInterceptor(new BeforeCommit<Offer>(async () =>
+        await using var host = ListingTestHarness.WithAcceptHooks(_factory, beforeCommit: async () =>
         {
             writing = adminWrite();
             await WaitUntilARequestWaitsOnARowLockAsync();
-        }));
+        });
         using var recipient = PartyClient(host, deal.RecipientApiKey);
 
         var accept = await recipient.PostAsync($"/offers/{deal.OfferId}/accept", null);
@@ -917,34 +933,6 @@ public partial class AdminEditApiTests
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
             DbContextEventData eventData,
             InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
-    }
-
-    /// <summary>
-    /// Runs once, just before the commit of the first transaction that
-    /// changed a row of <typeparamref name="T"/>: the rows are written and
-    /// held, and the transaction is still live.
-    /// </summary>
-    private sealed class BeforeCommit<T>(Func<Task> act) : DbTransactionInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
             CancellationToken cancellationToken = default)
         {
             if (_act is { } run

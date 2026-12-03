@@ -396,7 +396,10 @@ public class ListingMigrationTests
     {
         using var db = new DealowareDbContext(new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite("Data Source=:memory:").Options);
         var model = db.GetService<Microsoft.EntityFrameworkCore.Metadata.IDesignTimeModel>().Model;
-        var seed = Assert.Single(model.FindEntityType(typeof(EngineSetting))!.GetSeedData());
+        // T13 (spec §9.1) seeds a second row, the pause limit; the listing limit's is as it was.
+        var seeds = model.FindEntityType(typeof(EngineSetting))!.GetSeedData().ToList();
+        Assert.Equal(2, seeds.Count);
+        var seed = Assert.Single(seeds, s => EngineSetting.ListingLimitId.Equals(s["Id"]));
         Assert.Equal(EngineSetting.ListingLimitId, seed["Id"]);
         Assert.Equal("listing-limit", seed["Key"]);
         Assert.Equal(EngineSetting.ListingLimitKey, seed["Key"]);
@@ -512,7 +515,10 @@ public class ListingMigrationTests
 
         await using (var db = new DealowareDbContext(options))
         {
-            var row = Assert.Single(await db.EngineSettings.AsNoTracking().ToListAsync());
+            // T13 (spec §9.1) seeds a second row, the pause limit; the listing limit's is as it was.
+            var rows = await db.EngineSettings.AsNoTracking().ToListAsync();
+            Assert.Equal(2, rows.Count);
+            var row = Assert.Single(rows, s => s.Id == EngineSetting.ListingLimitId);
             Assert.Equal(EngineSetting.ListingLimitId, row.Id);
             Assert.Equal(EngineSetting.ListingLimitKey, row.Key);
             Assert.Equal("100", row.Value);

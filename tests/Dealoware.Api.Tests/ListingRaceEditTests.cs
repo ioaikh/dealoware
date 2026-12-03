@@ -1,4 +1,3 @@
-using System.Data.Common;
 using System.Net;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Admin;
@@ -9,7 +8,6 @@ using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -217,7 +215,9 @@ public class ListingRaceEditTests
         await AssertCancelledAsync(counter.Value, recorded: 0u);
         var original = await OfferAsync(_factory, deal.Offer);
         Assert.Equal(OfferStatus.Superseded, original.Status);
-        Assert.Equal(0u, original.Version);
+        // T13 (spec §6.1): the counter supersedes the original by a conditional write, which
+        // moves its version once.
+        Assert.Equal(1u, original.Version);
         await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
@@ -307,11 +307,12 @@ public class ListingRaceEditTests
     // ---- T10-31: a material edit and accepting ----------------------------------------------
 
     // The buyer accepts after the owner read the listing: the accept stands, and the edit cancels
-    // only the offers still Open.
+    // only the offers still Open. T13 (spec §17.2, rule 2): the listing is repeatable, so the
+    // accept reserves nothing and the owner's read stays current.
     [Fact]
     public async Task T10_31_AnAcceptAfterTheOwnersRead_Stands_TheEditCancelsOnlyTheOpenOffers()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         await OkAsync(AcceptAsync(deal.Buyer.Client, deal.Offer));
 
@@ -322,11 +323,12 @@ public class ListingRaceEditTests
         await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
-    // The accept lands inside the edit, before its transaction: the cancel skips it.
+    // The accept lands inside the edit, before its transaction: the cancel skips it. T13 (spec
+    // §17.2, rule 2): the listing is repeatable, so the accept reserves nothing.
     [Fact]
     public async Task T10_31_AnAcceptInsideTheEditBeforeItsTransaction_Stands()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         await using var host = WithUnitOfWork(beforeTransaction: () => OkAsync(AcceptAsync(deal.Buyer.Client, deal.Offer)));
         using var owner = ClientOf(host, deal.Owner);
@@ -338,19 +340,20 @@ public class ListingRaceEditTests
         await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
-    // The edit lands inside the accept: the accept has read the offer as Open and changed it in
-    // memory. Its save then finds the offer's version moved (R4): 409, the offer stays Cancelled,
-    // and no contact grant is stored.
+    // The edit lands inside the accept: the accept has read the offer as Open, and has written
+    // nothing yet. Its write of the offer then finds it moved (R4): 409, the offer stays
+    // Cancelled, and no contact grant is stored. T13 (spec §17.2, rule 5): the hook was
+    // BeforeSave<Offer>; it is now the accept's moment before its first write.
     [Fact]
     public async Task T10_31_AnEditInsideTheAcceptBeforeItsSave_TheAccept409_TheOfferCancelled_NoContactGrant()
     {
         var deal = await DealAsync();
         var landed = 0;
-        await using var host = WithDbInterceptor(new BeforeSave<Offer>(async () =>
+        await using var host = WithAcceptHooks(_factory, beforeFirstWrite: async () =>
         {
             landed++;
             await EditOkAsync(deal.Owner.Client, deal.Listing, Material(), 0);
-        }));
+        });
         using var buyer = ClientOf(host, deal.Buyer);
 
         using var accept = await AcceptAsync(buyer, deal.Offer);
@@ -362,20 +365,23 @@ public class ListingRaceEditTests
         await AssertEveryOpenOfferHasTheContentVersionAsync(_factory, deal.Listing);
     }
 
-    // The accept holds the offer row, written and not committed. The edit claims the listing and
-    // its cancel waits on that row; when the accept commits, the cancel skips it: Accepted stands.
+    // The accept holds the offer row, written and not committed. T13: the accept claims the
+    // listing row first, so the edit now waits at that claim; when the accept commits, the
+    // edit's cancel skips the accepted offer: Accepted stands. T13 (spec §17.2, rules 2 and 5):
+    // the listing is repeatable, so the accept reserves nothing and the edit's version still
+    // matches; the hook was BeforeCommit<Offer>, now the accept's moment before its commit.
     [PostgresOnlyFact]
     public async Task T10_31_PostgresLive_TheAcceptHoldsTheOffer_TheEditWaitsThenSkipsIt_AcceptStands()
     {
-        var deal = await DealAsync();
+        var deal = await DealAsync(repeatable: true);
         var other = await SecondNegotiationWithAnOpenOfferAsync(deal);
         Task<HttpResponseMessage>? editing = null;
-        await using var host = WithDbInterceptor(new BeforeCommit<Offer>(async () =>
+        await using var host = WithAcceptHooks(_factory, beforeCommit: async () =>
         {
             editing = EditAsync(deal.Owner.Client, deal.Listing, Material(), Tag(0));
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(editing.IsCompleted);
-        }));
+        });
         using var buyer = ClientOf(host, deal.Buyer);
 
         await OkAsync(AcceptAsync(buyer, deal.Offer));
@@ -414,13 +420,15 @@ public class ListingRaceEditTests
     }
 
     // No order arranged: an accept and a material edit sent together, several times over. An
-    // Accepted offer is never Cancelled, and a Cancelled one has no contact grant.
+    // Accepted offer is never Cancelled, and a Cancelled one has no contact grant. T13 (spec
+    // §17.2, rule 2): the listing is repeatable, so an accept that goes first reserves nothing
+    // and the edit's version still matches.
     [PostgresOnlyFact]
     public async Task T10_31_PostgresParallel_AnEditAndAnAcceptSentTogether_AnAcceptedOfferIsNeverCancelled()
     {
         for (var round = 0; round < 10; round++)
         {
-            var deal = await DealAsync();
+            var deal = await DealAsync(repeatable: true);
             var editing = EditAsync(deal.Owner.Client, deal.Listing, Material(), Tag(0));
             var accepting = AcceptAsync(deal.Buyer.Client, deal.Offer);
 
@@ -609,11 +617,11 @@ public class ListingRaceEditTests
     /// <summary>An owner's listing, a negotiation with a buyer, and the owner's open offer to the buyer.</summary>
     private sealed record Deal(ListingParty Owner, ListingParty Buyer, Guid Listing, Guid Negotiation, Guid Offer);
 
-    private async Task<Deal> DealAsync()
+    private async Task<Deal> DealAsync(bool repeatable = false)
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
-        var listing = await CreateIdAsync(owner.Client);
+        var listing = await CreateIdAsync(owner.Client, repeatable ? Body(extra: "\"kind\": \"repeatable\"") : Body());
         var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
         return new Deal(owner, buyer, listing, negotiation, offer);
@@ -638,13 +646,15 @@ public class ListingRaceEditTests
         Assert.Equal(TermsAsSent, offer.Terms);
     }
 
-    /// <summary>The accept is whole: Accepted, its version not moved, both contact grants stored.</summary>
+    /// <summary>The accept is whole: Accepted, its version moved once (T13), both contact grants stored.</summary>
     private async Task AssertAcceptStandsAsync(Guid offerId)
     {
         var offer = await OfferAsync(_factory, offerId);
         Assert.Equal(OfferStatus.Accepted, offer.Status);
-        Assert.Equal(0u, offer.Version);
-        Assert.Null(offer.UpdatedAt);
+        // T13 (spec §4.3, step 6): the accept is a conditional write, which moves the version and
+        // sets the time of last change.
+        Assert.Equal(1u, offer.Version);
+        Assert.NotNull(offer.UpdatedAt);
         Assert.Equal(TermsAsSent, offer.Terms);
         Assert.Equal(2, await AcceptGrantCountAsync(_factory, offerId));
     }
@@ -680,11 +690,6 @@ public class ListingRaceEditTests
                 beforeTransaction,
                 afterWrite));
         }));
-
-    /// <summary>The same host and store, with one more interceptor on its database context.</summary>
-    private WebApplicationFactory<Program> WithDbInterceptor(IInterceptor interceptor)
-        => _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(interceptor))));
 
     /// <summary>
     /// The same host and store, with the admin write's unit of work wrapped:
@@ -750,60 +755,5 @@ public class ListingRaceEditTests
                 },
                 auditEntries,
                 cancellationToken);
-    }
-
-    /// <summary>
-    /// Runs once, just before the first save that changes a row of
-    /// <typeparamref name="T"/>: the request has read its rows and changed
-    /// them in memory, and has written nothing yet.
-    /// </summary>
-    private sealed class BeforeSave<T>(Func<Task> act) : SaveChangesInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
-            DbContextEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
-    }
-
-    /// <summary>
-    /// Runs once, just before the commit of the first transaction that
-    /// changed a row of <typeparamref name="T"/>: the rows are written and
-    /// held, and the transaction is still live.
-    /// </summary>
-    private sealed class BeforeCommit<T>(Func<Task> act) : DbTransactionInterceptor
-        where T : class
-    {
-        private Func<Task>? _act = act;
-
-        public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
-            DbTransaction transaction,
-            TransactionEventData eventData,
-            InterceptionResult result,
-            CancellationToken cancellationToken = default)
-        {
-            if (_act is { } run
-                && eventData.Context is { } db
-                && db.ChangeTracker.Entries<T>().Any(e => e.State == EntityState.Modified))
-            {
-                _act = null;
-                await run();
-            }
-
-            return result;
-        }
     }
 }
