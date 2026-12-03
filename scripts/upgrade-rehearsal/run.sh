@@ -5,7 +5,8 @@
 #   scripts/upgrade-rehearsal/run.sh <previous release tag, or any commit to treat as one>
 #
 # A commit that is not a release can stand in for one (CI's manual run, "previous_ref"), so the
-# rehearsal can be exercised before release-1. It must have /health/ready (T09a or later).
+# rehearsal can be exercised before release-1. It must have /health/ready (T09a or later) and
+# T12's start from a listing (T12a's merge, 00e2399, or later): records.mjs sends only that body.
 #
 # 1. Build the previous release (the tag) and this commit.
 # 2. Run the previous release's migrations.
