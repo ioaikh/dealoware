@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`.\n\nEndpoint blobs on that commit:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nPOST /auth/register and POST /auth/token are fixed-window rate limited per client IP (see RateLimiting in appsettings). A throttled call returns HTTP 429 with a Retry-After header (whole seconds until the fixed window resets) and JSON body message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\" Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nMaker withdraw is not mapped on main. Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline.\n",
+		"description": "Core API negotiations collection aligned to main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`.\n\nEndpoint blobs on that commit:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders close each negotiation before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nPOST /auth/register and POST /auth/token are fixed-window rate limited per client IP (see RateLimiting in appsettings). A throttled call returns HTTP 429 with a Retry-After header (whole seconds until the fixed window resets) and JSON body message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\" Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nMaker withdraw is not mapped on main. Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline.\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -76,6 +76,16 @@
 		},
 		{
 			"key": "artifactId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "provideListing",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "rentOutListing",
 			"value": "",
 			"type": "string"
 		},
@@ -479,7 +489,7 @@
 			"name": "03-Negotiation",
 			"item": [
 				{
-					"name": "Create Negotiation (Seller initiates)",
+					"name": "Create Negotiation (Buyer starts from the listing)",
 					"event": [
 						{
 							"listen": "test",
@@ -498,9 +508,15 @@
 									"    pm.expect(jsonData).to.have.property('partyAParticipantId');",
 									"    pm.expect(jsonData).to.have.property('partyBParticipantId');",
 									"    pm.expect(jsonData.status).to.eql('Open');",
-									"    pm.expect(jsonData.partyAIntent).to.eql('sell');",
-									"    pm.expect(jsonData.partyBIntent).to.eql('buy');",
+									"    pm.expect(jsonData.partyAIntent).to.eql('buy');",
+									"    pm.expect(jsonData.partyBIntent).to.eql('sell');",
 									"    pm.expect(jsonData.identitySealed).to.be.true;",
+									"});",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
 									"});",
 									"",
 									"var jsonData = pm.response.json();",
@@ -520,7 +536,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -532,10 +548,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — start a 1:1 negotiation (caller is party A). Auth: ApiKey {{sellerApiKey}}. Body CreateNegotiationRequest: artifactId, counterpartyParticipantId, callerIntent, counterpartyIntent. Response NegotiationResponse: id, artifactId, partyA/B participant ids and intents, status, identitySealed, createdAt (offers omitted). Captures negotiationId.",
+						"description": "POST /negotiations/ — the buyer starts a 1:1 negotiation from the seller's listing (the caller is party A). Auth: ApiKey {{buyerApiKey}}. Body CreateNegotiationRequest: artifactId, callerIntent (buy, the partner of the listing's sell). The listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse: id, artifactId, partyA/B participant ids and intents, status, identitySealed, createdAt (offers omitted). Captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -639,7 +655,7 @@
 					"response": []
 				}
 			],
-			"description": "Seller starts a 1:1 negotiation with the buyer, lists, and gets by id."
+			"description": "The buyer starts a 1:1 negotiation from the seller's listing, then the seller lists and gets it."
 		},
 		{
 			"name": "04-Offer",
@@ -999,7 +1015,52 @@
 					"response": []
 				},
 				{
-					"name": "Decline setup: Create Fresh Negotiation",
+					"name": "Decline setup: Close the Deal Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — closes the negotiation of the accepted counter, so that the buyer can start the next one on the same listing: a caller has at most one open negotiation on a listing (T12), and a second start is refused with 409. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed."
+					},
+					"response": []
+				},
+				{
+					"name": "Decline setup: Buyer Starts a Fresh Negotiation",
 					"event": [
 						{
 							"listen": "test",
@@ -1010,6 +1071,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);",
@@ -1028,7 +1095,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1040,10 +1107,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — new Open negotiation for the decline path. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse; captures negotiationId.",
+						"description": "POST /negotiations/ — new Open negotiation for the decline path, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse; captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -1147,13 +1214,58 @@
 					"response": []
 				}
 			],
-			"description": "Happy path: seller accepts the counter (contact-on-accept). Alternate: fresh negotiation, buyer declines."
+			"description": "Happy path: seller accepts the counter (contact-on-accept). Alternate: the deal's negotiation is closed, the buyer starts a fresh one, and declines the seller's offer."
 		},
 		{
 			"name": "07-Close",
 			"item": [
 				{
-					"name": "Close setup: Create Fresh Negotiation",
+					"name": "Close setup: Close the Decline Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — closes the negotiation of the declined offer, so that the buyer can start the next one on the same listing: a caller has at most one open negotiation on a listing (T12), and a second start is refused with 409. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed."
+					},
+					"response": []
+				},
+				{
+					"name": "Close setup: Buyer Starts a Fresh Negotiation",
 					"event": [
 						{
 							"listen": "test",
@@ -1164,6 +1276,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
@@ -1181,7 +1299,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1193,10 +1311,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — Open negotiation that will be closed. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse; captures negotiationId.",
+						"description": "POST /negotiations/ — Open negotiation that will be closed, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse; captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -1313,7 +1431,7 @@
 			"name": "08-Negative-Cases",
 			"item": [
 				{
-					"name": "Non-Complementary Intents → 400",
+					"name": "Non-Complementary Intents → 400 (Buyer)",
 					"event": [
 						{
 							"listen": "test",
@@ -1329,6 +1447,11 @@
 									"    var jsonData = pm.response.json();",
 									"    var errorText = JSON.stringify(jsonData);",
 									"    pm.expect(errorText.toLowerCase()).to.include('complementary');",
+									"});",
+									"",
+									"pm.test(\"The refusal names the listing's intent and the partner to send\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.errors.callerIntent).to.eql(['Intents are not complementary. This listing\\'s intent is \"sell\"; send callerIntent \"buy\".']);",
 									"});"
 								],
 								"type": "text/javascript"
@@ -1344,7 +1467,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1356,10 +1479,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ with sell/sell. Auth: ApiKey {{sellerApiKey}}. Expect 400 ValidationProblemDetails mentioning complementary intents.",
+						"description": "POST /negotiations/ — the buyer sends callerIntent sell on the seller's sell listing: the two intents do not pair. Auth: ApiKey {{buyerApiKey}}. Expect 400 ValidationProblemDetails under callerIntent, naming the listing's intent and the partner to send.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"sell\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"sell\"\n}"
 						}
 					},
 					"response": []
@@ -1419,7 +1542,7 @@
 					"response": []
 				},
 				{
-					"name": "Non-party setup: Create Negotiation",
+					"name": "Non-party setup: Buyer Starts a Negotiation",
 					"event": [
 						{
 							"listen": "test",
@@ -1430,6 +1553,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
@@ -1447,7 +1576,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1459,10 +1588,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — negotiation the observer is not a party to. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse; captures negotiationId.",
+						"description": "POST /negotiations/ — negotiation the observer is not a party to, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse; captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -1509,7 +1638,52 @@
 					"response": []
 				},
 				{
-					"name": "Duplicate-offer setup: Create Negotiation",
+					"name": "Duplicate-offer setup: Close the Non-party Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — closes the negotiation of the non-party case, so that the buyer can start the next one on the same listing: a caller has at most one open negotiation on a listing (T12), and a second start is refused with 409. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed."
+					},
+					"response": []
+				},
+				{
+					"name": "Duplicate-offer setup: Buyer Starts a Negotiation",
 					"event": [
 						{
 							"listen": "test",
@@ -1520,6 +1694,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
@@ -1537,7 +1717,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1549,10 +1729,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — Open negotiation for the duplicate-offer case. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse; captures negotiationId.",
+						"description": "POST /negotiations/ — Open negotiation for the duplicate-offer case, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse; captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -1663,7 +1843,52 @@
 					"response": []
 				},
 				{
-					"name": "After-close setup: Create Negotiation",
+					"name": "After-close setup: Close the Duplicate-offer Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — closes the negotiation of the duplicate-offer case, so that the buyer can start the next one on the same listing: a caller has at most one open negotiation on a listing (T12), and a second start is refused with 409. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed."
+					},
+					"response": []
+				},
+				{
+					"name": "After-close setup: Buyer Starts a Negotiation",
 					"event": [
 						{
 							"listen": "test",
@@ -1674,6 +1899,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
@@ -1691,7 +1922,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1703,10 +1934,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — negotiation that will be closed then mutated. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse; captures negotiationId.",
+						"description": "POST /negotiations/ — negotiation that will be closed then mutated, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse; captures negotiationId.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						}
 					},
 					"response": []
@@ -1858,7 +2089,7 @@
 			"name": "09-Expiration",
 			"item": [
 				{
-					"name": "Create Expired Negotiation",
+					"name": "Create Expired Negotiation (Buyer)",
 					"event": [
 						{
 							"listen": "test",
@@ -1869,6 +2100,12 @@
 									"});",
 									"",
 									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
 									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
@@ -1886,7 +2123,7 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"url": {
@@ -1898,10 +2135,10 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ with endsAt in the past. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse 201; captures negotiationId. Expiration is applied on the next mutating or GET party call.",
+						"description": "POST /negotiations/ with endsAt in the past, started by the buyer from the seller's listing. Auth: ApiKey {{buyerApiKey}}. Body: artifactId and callerIntent, the partner of the listing's intent (T12); the listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse 201; captures negotiationId. Expiration is applied on the next mutating or GET party call. A negotiation past its end time is not open, so it does not stop a later start.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\",\n  \"endsAt\": \"2020-01-01T00:00:00Z\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"endsAt\": \"2020-01-01T00:00:00Z\"\n}"
 						}
 					},
 					"response": []
@@ -2010,7 +2247,7 @@
 			"name": "10-Other-Intents",
 			"item": [
 				{
-					"name": "Provide ↔ Consume Negotiation",
+					"name": "Create Provide Listing (Seller)",
 					"event": [
 						{
 							"listen": "test",
@@ -2022,11 +2259,20 @@
 									"",
 									"if (pm.response.code !== 201) { return; }",
 									"",
-									"pm.test(\"Intents are provide/consume\", function () {",
+									"pm.test(\"ArtifactResponse has id and provide intent\", function () {",
 									"    var jsonData = pm.response.json();",
-									"    pm.expect(jsonData.partyAIntent).to.eql('provide');",
-									"    pm.expect(jsonData.partyBIntent).to.eql('consume');",
-									"});"
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData).to.have.property('ownerParticipantId');",
+									"    pm.expect(jsonData).to.have.property('entities');",
+									"    pm.expect(jsonData.intent).to.eql('provide');",
+									"    pm.expect(jsonData).to.have.property('values');",
+									"    pm.expect(jsonData).to.have.property('locations');",
+									"    pm.expect(jsonData).to.have.property('createdAt');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"provideListing\", jsonData.id);",
+									"console.log(\"provide listing created\");"
 								],
 								"type": "text/javascript"
 							}
@@ -2045,24 +2291,24 @@
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/negotiations",
+							"raw": "{{baseUrl}}/artifacts",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
-								"negotiations"
+								"artifacts"
 							]
 						},
-						"description": "POST /negotiations/ with provide/consume. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse partyAIntent provide, partyBIntent consume, status Open.",
+						"description": "POST /artifacts — the seller creates a provide listing. Auth: ApiKey {{sellerApiKey}}. Response ArtifactResponse. Captures provideListing.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"provide\",\n  \"counterpartyIntent\": \"consume\"\n}"
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Bookkeeping service\",\n      \"description\": \"Monthly bookkeeping for a small business\"\n    }\n  ],\n  \"intent\": \"provide\",\n  \"values\": [\n    {\n      \"amount\": 300,\n      \"currency\": \"USD\"\n    }\n  ],\n  \"locations\": [\n    \"Los Angeles, CA\"\n  ]\n}"
 						}
 					},
 					"response": []
 				},
 				{
-					"name": "Rent ↔ Rent Out Negotiation",
+					"name": "Consume ↔ Provide Negotiation (Buyer)",
 					"event": [
 						{
 							"listen": "test",
@@ -2074,11 +2320,78 @@
 									"",
 									"if (pm.response.code !== 201) { return; }",
 									"",
-									"pm.test(\"Intents are rent out/rent\", function () {",
+									"pm.test(\"Intents are consume/provide\", function () {",
 									"    var jsonData = pm.response.json();",
-									"    pm.expect(jsonData.partyAIntent).to.eql('rent out');",
-									"    pm.expect(jsonData.partyBIntent).to.eql('rent');",
+									"    pm.expect(jsonData.partyAIntent).to.eql('consume');",
+									"    pm.expect(jsonData.partyBIntent).to.eql('provide');",
+									"});",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
 									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations/ — the buyer starts from the seller's provide listing with callerIntent consume. Auth: ApiKey {{buyerApiKey}}. Response NegotiationResponse partyAIntent consume, partyBIntent provide, status Open.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{provideListing}}\",\n  \"callerIntent\": \"consume\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Create Rent Out Listing (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"ArtifactResponse has id and rent out intent\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData).to.have.property('ownerParticipantId');",
+									"    pm.expect(jsonData).to.have.property('entities');",
+									"    pm.expect(jsonData.intent).to.eql('rent out');",
+									"    pm.expect(jsonData).to.have.property('values');",
+									"    pm.expect(jsonData).to.have.property('locations');",
+									"    pm.expect(jsonData).to.have.property('createdAt');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"rentOutListing\", jsonData.id);",
+									"console.log(\"rent out listing created\");"
 								],
 								"type": "text/javascript"
 							}
@@ -2097,6 +2410,64 @@
 							}
 						],
 						"url": {
+							"raw": "{{baseUrl}}/artifacts",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts"
+							]
+						},
+						"description": "POST /artifacts — the seller creates a rent out listing. Auth: ApiKey {{sellerApiKey}}. Response ArtifactResponse. Captures rentOutListing.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Two-bedroom apartment\",\n      \"description\": \"Furnished, near the station\"\n    }\n  ],\n  \"intent\": \"rent out\",\n  \"values\": [\n    {\n      \"amount\": 2400,\n      \"currency\": \"USD\"\n    }\n  ],\n  \"locations\": [\n    \"Los Angeles, CA\"\n  ]\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Rent ↔ Rent Out Negotiation (Buyer)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Intents are rent/rent out\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAIntent).to.eql('rent');",
+									"    pm.expect(jsonData.partyBIntent).to.eql('rent out');",
+									"});",
+									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
 							"raw": "{{baseUrl}}/negotiations",
 							"host": [
 								"{{baseUrl}}"
@@ -2105,16 +2476,16 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ with rent out/rent. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse partyAIntent 'rent out', partyBIntent rent, status Open.",
+						"description": "POST /negotiations/ — the buyer starts from the seller's rent out listing with callerIntent rent (rent in would pair too). Auth: ApiKey {{buyerApiKey}}. Response NegotiationResponse partyAIntent rent, partyBIntent 'rent out', status Open.",
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"rent out\",\n  \"counterpartyIntent\": \"rent\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{rentOutListing}}\",\n  \"callerIntent\": \"rent\"\n}"
 						}
 					},
 					"response": []
 				}
 			],
-			"description": "Additional complementary intent pairs: provide/consume and rent out/rent."
+			"description": "Additional complementary intent pairs: the seller lists a provide listing and a rent out listing, and the buyer starts from each with its partner, consume and rent."
 		},
 		{
 			"name": "11-Optional-Rotate-and-Revoke",
