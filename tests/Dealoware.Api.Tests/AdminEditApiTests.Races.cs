@@ -66,6 +66,34 @@ public partial class AdminEditApiTests
         await AssertAcceptStandsAsync(deal);
     }
 
+    // E12, TD-ADM-081: the token covers the status, not only the version. Since T13 the accept
+    // moves the offer's version, so the test above no longer shows it; the engine's read of a
+    // lapsed negotiation still does: it saves Expired and cancels the open offer without moving
+    // the offer's version or time of last change. A token of those alone would still match.
+    [Fact]
+    public async Task E12_APartysReadCancelsTheOfferByExpiryAfterTheAdminReadIt_VersionUnmoved_AdminCancel409()
+    {
+        var deal = await PartyDealAsync();
+        var session = await NewSessionAsync();
+        var past = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await ReadAsync(db => db.Negotiations.Where(n => n.Id == deal.NegotiationId)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.EndsAt, past)));
+        var read = await GetAsync("offers", deal.OfferId, session);
+        Assert.Equal("Open", read.Body.GetProperty("status").GetString());
+
+        using (var get = await deal.Maker.GetAsync($"/negotiations/{deal.NegotiationId}"))
+            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        var offer = await OfferAsync(deal.OfferId);
+        Assert.Equal(OfferStatus.Cancelled, offer.Status);
+        Assert.Equal(0u, offer.Version);
+        Assert.Null(offer.UpdatedAt);
+
+        using var cancel = await PatchAsync("offers", deal.OfferId, new { status = "Cancelled" }, session, read.ETag);
+
+        await AssertConflictAsync(cancel);
+        Assert.Empty(await AuditAsync(deal.OfferId));
+    }
+
     // E12: the same, with the party's accept landing inside the admin's write request,
     // after the server read the row (still Open) and before its transaction.
     [Fact]
