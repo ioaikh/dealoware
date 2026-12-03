@@ -13,10 +13,10 @@ namespace Dealoware.Infrastructure.Persistence;
 public sealed class ListingSearchGate
 {
     // How many places: ListingSearchOptions.Places, an engine setting checked at start-up
-    // (1 to 16, default 2). Each search may take up to ListingSearchOptions.MostStepsOfASearch
+    // (1 to 16, default 1). Each search may take up to ListingSearchOptions.MostStepsOfASearch
     // (9) allowances of the search's work_mem, hash steps included (hash_mem_multiplier 1),
     // and runs no parallel workers, so the searches of one engine task take at most
-    // places × 9 × work_mem: 288 MB at the defaults, 1,152 MB at the proof's 4 places and
+    // places × 9 × work_mem: 144 MB at the defaults, 864 MB at the proof's 3 places and
     // 32 MB. The cap is the engine task's: with several tasks the database sees the places
     // of each. The rule (spec §10.2): engine tasks x places × 9 × work_mem at most a quarter
     // of the database server's memory. The pool allows 100 connections and search has no

@@ -8,15 +8,16 @@ namespace Dealoware.Infrastructure.Persistence;
 /// <see cref="ListingSearchOptionsValidator"/>; a value out of range refuses the start.
 /// <list type="bullet">
 /// <item><c>Search:Places</c> (environment variable <c>Search__Places</c>): how many searches
-/// read PostgreSQL at once, 1 to 16; default 2.</item>
+/// read PostgreSQL at once, 1 to 16; default 1.</item>
 /// <item><c>Search:WorkMemMegabytes</c> (<c>Search__WorkMemMegabytes</c>): the memory, in MB,
 /// of each step of a search statement that holds rows (<c>work_mem</c>), 16 to 64; default 16.</item>
 /// </list>
 /// <para>
 /// The rule (spec §10.2): engine tasks × places × <see cref="MostStepsOfASearch"/> ×
 /// work_mem stays at most a quarter of the database server's memory. The defaults are for
-/// production's 1 GB server: 2 × 9 × 16 MB = 288 MB. The 4 GB proof server runs 4 places at
-/// 32 MB: 1,152 MB. work_mem stays at least 16 MB; for a smaller server, lower the places.
+/// production's 1 GB server: 1 × 9 × 16 MB = 144 MB of its 256 MB quarter. The 4 GB proof
+/// server runs 3 places at 32 MB: 864 MB of its 1,024 MB quarter. work_mem stays at least
+/// 16 MB; for a smaller server, lower the places.
 /// </para>
 /// </summary>
 public sealed class ListingSearchOptions
@@ -27,7 +28,7 @@ public sealed class ListingSearchOptions
 
     public const string WorkMemMegabytesKey = SectionName + ":WorkMemMegabytes";
 
-    public const int DefaultPlaces = 2;
+    public const int DefaultPlaces = 1;
 
     public const int LeastPlaces = 1;
 

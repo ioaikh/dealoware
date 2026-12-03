@@ -8,7 +8,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T11-60 (spec §10.2, T11g): the search's two engine settings, the places and work_mem. Their
-/// defaults are production's (2 places, 16 MB); each is read at start-up, and a value out of
+/// defaults are production's (1 place, 16 MB); each is read at start-up, and a value out of
 /// range, or not a whole number, refuses the start. The gate and the store take theirs from
 /// the settings the engine read.
 /// </summary>
@@ -18,24 +18,28 @@ public class ListingSearchOptionsTests
     public void T11g_TheDefaults_AreProductions_AndTheRangesAreTheNamedOnes()
     {
         var options = new ListingSearchOptions();
-        Assert.Equal(2, options.Places);
+        Assert.Equal(1, options.Places);
         Assert.Equal(16, options.WorkMemMegabytes);
         Assert.Equal(9, ListingSearchOptions.MostStepsOfASearch);
-        Assert.Equal(288, options.MostMegabytesPerEngineTask);
+        Assert.Equal(144, options.MostMegabytesPerEngineTask);
         Assert.Equal((1, 16), (ListingSearchOptions.LeastPlaces, ListingSearchOptions.MostPlaces));
         Assert.Equal((16, 64), (ListingSearchOptions.LeastWorkMemMegabytes, ListingSearchOptions.MostWorkMemMegabytes));
-        Assert.Equal(1_152, new ListingSearchOptions { Places = 4, WorkMemMegabytes = 32 }.MostMegabytesPerEngineTask);
-        Assert.Equal(2, new ListingSearchGate().Places);
-        Assert.Equal(2, ListingSearchGate.Default.Places);
+        Assert.Equal(864, new ListingSearchOptions { Places = 3, WorkMemMegabytes = 32 }.MostMegabytesPerEngineTask);
+        Assert.Equal(1, new ListingSearchGate().Places);
+        Assert.Equal(1, ListingSearchGate.Default.Places);
+
+        // The rule (spec §10.2): both cases at most a quarter of their server's memory.
+        Assert.True(new ListingSearchOptions().MostMegabytesPerEngineTask <= 1024 / 4);
+        Assert.True(new ListingSearchOptions { Places = 3, WorkMemMegabytes = 32 }.MostMegabytesPerEngineTask <= 4096 / 4);
     }
 
     [Fact]
     public void T11g_Read_TakesTheDefaults_WhenNothingIsSet()
     {
         var options = ListingSearchOptionsValidator.Read(_ => null);
-        Assert.Equal((2, 16), (options.Places, options.WorkMemMegabytes));
+        Assert.Equal((1, 16), (options.Places, options.WorkMemMegabytes));
         options = ListingSearchOptionsValidator.Read(_ => " ");
-        Assert.Equal((2, 16), (options.Places, options.WorkMemMegabytes));
+        Assert.Equal((1, 16), (options.Places, options.WorkMemMegabytes));
     }
 
     [Theory]
@@ -93,7 +97,7 @@ public class ListingSearchOptionsTests
     {
         using (var provider = Services(null))
         {
-            Assert.Equal(2, provider.GetRequiredService<ListingSearchGate>().Places);
+            Assert.Equal(1, provider.GetRequiredService<ListingSearchGate>().Places);
             using var scope = provider.CreateScope();
             Assert.Equal(ListingSearchStore.SearchSettingsSql(16), scope.ServiceProvider.GetRequiredService<ListingSearchStore>().SettingsSql);
         }
@@ -132,9 +136,10 @@ public class ListingSearchOptionsTests
         using var factory = new SearchSettingsWebApplicationFactory();
         using var client = factory.CreateClient();
 
-        Assert.Equal(2, factory.Services.GetRequiredService<ListingSearchGate>().Places);
+        Assert.Equal(1, factory.Services.GetRequiredService<ListingSearchGate>().Places);
         using var scope = factory.Services.CreateScope();
         Assert.Equal(ListingSearchStore.SearchSettingsSql(16), scope.ServiceProvider.GetRequiredService<ListingSearchStore>().SettingsSql);
+        Assert.Contains(factory.LogCollector.Lines, m => m.Contains("[Search] Places: 1, WorkMemMegabytes: 16, at most 144 MB per engine task", StringComparison.Ordinal));
     }
 
     [Theory]

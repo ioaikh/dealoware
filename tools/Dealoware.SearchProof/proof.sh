@@ -27,11 +27,11 @@
 #   PROOF_API_PORT=18090                     the engine's port on 127.0.0.1
 #   PROOF_CONTAINER=dealoware-speed-proof-pg PROOF_VOLUME=dealoware-speed-proof-data
 #   PROOF_CLEANUP=0                          1: remove the container and the volume at the end
-#   PROOF_SEARCH_PLACES=4 PROOF_SEARCH_WORK_MEM_MB=32
+#   PROOF_SEARCH_PLACES=3 PROOF_SEARCH_WORK_MEM_MB=32
 #                                            the engine's search settings (spec §10.2), for the
-#                                            4 GB proof server: 4 × 9 × 32 MB = 1,152 MB, at
-#                                            most a quarter of its memory; production runs the
-#                                            engine's defaults, 2 and 16, on its 1 GB server
+#                                            4 GB proof server: 3 × 9 × 32 MB = 864 MB, at most
+#                                            a quarter of its memory (1,024 MB); production runs
+#                                            the engine's defaults, 1 and 16, on its 1 GB server
 #
 # Every password and key is a throwaway value made here with openssl, kept in
 # $PROOF_OUT/.secrets for the steps that follow, and never printed. Nothing private goes into
@@ -52,7 +52,7 @@ PORT="${PROOF_PORT:-55730}"
 API_PORT="${PROOF_API_PORT:-18090}"
 CONTAINER="${PROOF_CONTAINER:-dealoware-speed-proof-pg}"
 VOLUME="${PROOF_VOLUME:-dealoware-speed-proof-data}"
-SEARCH_PLACES="${PROOF_SEARCH_PLACES:-4}"
+SEARCH_PLACES="${PROOF_SEARCH_PLACES:-3}"
 SEARCH_WORK_MEM_MB="${PROOF_SEARCH_WORK_MEM_MB:-32}"
 STEPS="${PROOF_STEPS:-build start make count cursors cold run plans writes machine report}"
 DB_NAME="dealoware"
