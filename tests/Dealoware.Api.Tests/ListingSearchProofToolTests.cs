@@ -686,6 +686,84 @@ public class ListingSearchProofToolTests
         Assert.False(DataMaker.CatalogEquals(before, [before[0] with { Definition = "CREATE INDEX IX_A ON t (b)" }, before[1]], out _));
     }
 
+    // ---- T12-22: the write timings start from the listing (T12 spec §11.5) -----------------------
+
+    [Fact]
+    public void T12_22_TheWriteTimings_StartWithTheFirstPartnerOfEachIntentOfTheData_OrBuy()
+    {
+        // T12 spec §11.5, rule 3, for every intent of the data (spec §13.3).
+        var expected = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sell"] = "buy", ["buy"] = "sell", ["rent"] = "rent out", ["offer"] = "seek", ["exchange"] = "exchange",
+            ["swap"] = "swap", ["lease"] = "lease out", ["trade"] = "buy", ["barter"] = "buy", ["gift"] = "buy"
+        };
+        Assert.Equal(expected.Keys.Order(StringComparer.Ordinal), ProofDataSpec.Intents.Select(i => i.Intent).Order(StringComparer.Ordinal));
+        foreach (var (intent, _) in ProofDataSpec.Intents)
+        {
+            var chosen = WriteTimer.CallerIntentFor(intent);
+            Assert.Equal(expected[intent], chosen);
+            // From the engine's own table: its first partner, or "buy" for a word not in it.
+            var partners = Dealoware.Domain.Negotiations.IntentComplement.PartnersOf(intent);
+            Assert.Equal(partners.Count > 0 ? partners[0] : "buy", chosen);
+        }
+
+        // The intent is read in normal form, and the first partner is taken when there are two.
+        Assert.Equal("buy", WriteTimer.CallerIntentFor(" Sell "));
+        Assert.Equal("rent", WriteTimer.CallerIntentFor("rent out"));
+        Assert.Equal("buy", WriteTimer.CallerIntentFor("rent  out"));
+    }
+
+    [Fact]
+    public async Task T12_22_TheStart_SendsTheListingAndThePartnerIntentOnly_AndReturnsTheNewId()
+    {
+        var listing = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var handler = new StartStub(System.Net.HttpStatusCode.Created, $"{{\"id\":\"{id}\"}}");
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://engine.test") };
+
+        Assert.Equal(id, await WriteTimer.StartNegotiationAsync(client, listing, "rent", CancellationToken.None));
+
+        Assert.Equal(HttpMethod.Post, handler.Method);
+        Assert.Equal("/negotiations", handler.Path);
+        using var sent = JsonDocument.Parse(handler.Body!);
+        Assert.Equal(["artifactId", "callerIntent"], sent.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(listing, sent.RootElement.GetProperty("artifactId").GetGuid());
+        Assert.Equal("rent out", sent.RootElement.GetProperty("callerIntent").GetString());
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(400)]
+    [InlineData(404)]
+    [InlineData(409)]
+    [InlineData(500)]
+    public async Task T12_22_AStartThatIsNot201_StopsTheWriteStep_NamingTheStatus(int status)
+    {
+        var listing = Guid.NewGuid();
+        var handler = new StartStub((System.Net.HttpStatusCode)status, $"{{\"id\":\"{Guid.NewGuid()}\"}}");
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("http://engine.test") };
+
+        var error = await Assert.ThrowsAsync<ProofException>(() => WriteTimer.StartNegotiationAsync(client, listing, "sell", CancellationToken.None));
+        Assert.Contains($"HTTP {status}", error.Message, StringComparison.Ordinal);
+        Assert.Contains(listing.ToString(), error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The engine's answer to one start, and what the start sent.</summary>
+    private sealed class StartStub(System.Net.HttpStatusCode status, string answer) : HttpMessageHandler
+    {
+        public HttpMethod? Method { get; private set; }
+        public string? Path { get; private set; }
+        public string? Body { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Method = request.Method;
+            Path = request.RequestUri!.AbsolutePath;
+            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(status) { Content = new StringContent(answer, System.Text.Encoding.UTF8, "application/json") };
+        }
+    }
+
     // ---- The one PostgreSQL test (plan §7) ------------------------------------------------------
 
     [PostgresOnlyFact("Makes the speed proof's data in PostgreSQL; DB_HOST is not set.")]
@@ -718,7 +796,11 @@ public class ListingSearchProofToolTests
                     Assert.True(f.OlderThanAYear > 0 && f.Newer > 0, "spread over time");
                 });
                 if (pass == 0)
+                {
                     await CheckReferencePagesAsync(database, made);
+                    await CheckOwnerRowsAsync(database, made);
+                }
+
                 Assert.Equal(5_000, count.Shapes["listings in step (mark equals version)"]);
                 Assert.Equal(0, count.Words.Single(w => w.Group == ProofWords.InNoListing).ActiveMatches);
                 Assert.InRange(count.Words.Single(w => w.Word == ProofWords.Share50Word).ShareOfActive, 0.45, 0.6);
@@ -785,6 +867,52 @@ public class ListingSearchProofToolTests
         Assert.Null(AnswerChecker.Compare(searches.CallFor("B6", 0), best, best.Ids));
         if (ranks.Distinct().Count() > 1)
             Assert.NotNull(AnswerChecker.Compare(searches.CallFor("B6", 0), best, best.Ids.Reverse().ToList()));
+    }
+
+    /// <summary>
+    /// T12-22 (T12 spec §11.5, rules 1 and 2), on the made data: the write timings' sample gives
+    /// each listing's intent and owner, and before the starts one active participant row is
+    /// written for each sampled owner that has none, with the owner's ID as its <c>Sub</c> and the
+    /// ID inside it as its <c>Id</c>. An owner who already has a row is left as it is.
+    /// </summary>
+    private static async Task CheckOwnerRowsAsync(ProofDatabase database, MakeResult made)
+    {
+        var sample = await WriteTimer.SampleListingsAsync(database, made, WriteTimer.Count, CancellationToken.None);
+        Assert.InRange(sample.Count, 1, WriteTimer.Count);
+        Assert.Equal(sample.Count, sample.Select(s => s.Id).Distinct().Count());
+        Assert.All(sample, s => Assert.Contains(s.Intent, ProofDataSpec.Intents.Select(i => i.Intent)));
+        var owners = sample.Select(s => s.Owner).Distinct(StringComparer.Ordinal).ToList();
+        Assert.DoesNotContain(made.CallerSub, owners);
+        Assert.True(owners.Count > 3, "the sample spans several owners");
+
+        await using var connection = await database.OpenAsync();
+        var stored = await ProofDatabase.RowsAsync(connection,
+            "SELECT \"Id\", \"OwnerParticipantId\", \"Intent\" FROM \"Artifacts\" WHERE \"Id\" = ANY(@ids)",
+            CancellationToken.None, ("ids", sample.Select(s => s.Id).ToArray()));
+        var byId = stored.ToDictionary(r => (Guid)r[0]!);
+        Assert.All(sample, s =>
+        {
+            Assert.Equal((string)byId[s.Id][1]!, s.Owner);
+            Assert.Equal((string)byId[s.Id][2]!, s.Intent);
+        });
+
+        // The filled table's owners have no rows; three are written first, then the whole sample.
+        Assert.Equal(0L, await ProofDatabase.ScalarAsync<long>(connection,
+            "SELECT count(*) FROM \"Participants\" WHERE \"Sub\" = ANY(@subs)", CancellationToken.None, ("subs", owners.ToArray())));
+        Assert.Equal(3, await WriteTimer.AddOwnerRowsAsync(database, owners.Take(3), CancellationToken.None));
+        Assert.Equal(owners.Count - 3, await WriteTimer.AddOwnerRowsAsync(database, sample.Select(s => s.Owner), CancellationToken.None));
+        Assert.Equal(0, await WriteTimer.AddOwnerRowsAsync(database, sample.Select(s => s.Owner), CancellationToken.None));
+
+        var rows = await ProofDatabase.RowsAsync(connection,
+            "SELECT \"Id\", \"Sub\", \"IsActive\", \"DeletedAt\" FROM \"Participants\" WHERE \"Sub\" = ANY(@subs)",
+            CancellationToken.None, ("subs", owners.ToArray()));
+        Assert.Equal(owners.Order(StringComparer.Ordinal), rows.Select(r => (string)r[1]!).Order(StringComparer.Ordinal));
+        Assert.All(rows, r =>
+        {
+            Assert.Equal("participant:" + ((Guid)r[0]!).ToString("D"), (string)r[1]!);
+            Assert.True((bool)r[2]!);
+            Assert.Null(r[3]);
+        });
     }
 
     private static void NpgsqlClear(ProofDatabase database)
