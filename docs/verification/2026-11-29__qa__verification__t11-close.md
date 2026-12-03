@@ -4,11 +4,12 @@
 |-------|-------|
 | Scope | Closing T11 of the General Plan (Stage 1): search with a text index, filters and pages. HLS items E2.1 and E2.3. The implementation plan's section 11 ("Closing T11"), item by item against the General Plan's "When a task is closed" list; and the speed proof of spec §13 (plan section 8) |
 | Documents | [Architecture step](../architecture/2026-11-29__sa__architecture__t11-search.md), [specification](../specs/2026-11-29__spec__spec__t11-search.md), [implementation plan](../plans/2026-11-29__devplan__plan__t11-search.md), each corrected at the close where the build departed from it, or where Ivan decided after the proof (section 4) |
-| Branch | `claude/t11-close`: drafts of 29 November 2026 (`d471a53`, `b34cb21`), brought up to `main` at `a231c51` (pull request #115 merged), with the proof script's fix `b83210f`; this pull request |
+| Branch | `claude/t11-close`: drafts of 29 November 2026 (`d471a53`, `b34cb21`), brought up to `main` at `a231c51` (pull request #115 merged), with the proof script's fix `2ec4774`; this pull request |
 | Date | 2026-12-03 (drafts 2026-11-29; the proof's clean run 3 December 2026, 09:34 to 10:49 UTC) |
 | Ivan's decisions | PRD decision 87 (2 December 2026, 15:08 ET) and PRD decision 90 (3 December 2026, 04:29 ET and, after a correction, before 06:36 ET): the proof's misses are known limits at 10 million listings, or searches near the target, decided at the growth step; T11 closes; the time limit stays 2,000 ms (section 5.5). At the close, Ivan's answer on how the time limit's rule reads: at least about 1.5 times the slowest call of the searches expected to answer (section 5.7) |
 | Time zones | The Started column of section 5.1 and every date and time of the proof's run (sections 5.1 to 5.10) are UTC, as the tool writes them. The times of Ivan's decisions and answers (the Ivan's decisions row; sections 1, 2, 3.1, 4 and 5.5) are ET |
 | Evidence | The tool's full output of each run (every class word, every plan in full) is kept privately by the project, by PRD decision 90; this record keeps its summary tables |
+| Review | One independent, adversarial reviewer, who did not write this record. It compared every figure by script against the four runs' own files (read only), reparsed run 4's 36 plans, checked each miss against its decision, the time limit's arithmetic, the closing list's twelve pull requests with `gh`, the release note, the specification against the code, `proof.sh`, and privacy. Verdict: fix first; two should-fix findings and six nits, all fixed with this record (section 7) |
 | Result | **T11 closes** when this pull request merges with CI green on `main`, by PRD decision 90 |
 
 ## 1. What was merged
@@ -27,7 +28,7 @@
 | #108 | **T11f**, added after the first speed proof: newest first in two steps inside one statement; the word list's statistics target, a second migration | `29cb6b2` | [t11f-adaptive-search](2026-11-30__qa__verification__t11f-adaptive-search.md) |
 | #110 | **T11g**, under PRD decision 87: each search in its own read-only transaction with its own settings; at most `Search:Places` searches at once per engine task; the memory rule | `c603b34` | [t11g-search-settings](2026-12-02__qa__verification__t11g-search-settings.md) |
 | #114 | **T11h**, after the proof's run on `c603b34`: JIT off for the search; the proof's plans taken under the engine's settings | `5f6f11d` | [t11h-search-jit](2026-12-02__qa__verification__t11h-search-jit.md) |
-| This pull request | This record; the proof script's fix (`b83210f`: it connects by `127.0.0.1`, and its certificate names `127.0.0.1`); the specification, architecture step and plan as corrected at the close (section 4) | when it merges | This record |
+| This pull request | This record; the proof script's fix (`2ec4774`: it connects by `127.0.0.1`, and its certificate names `127.0.0.1`); the specification, architecture step and plan as corrected at the close (section 4) | when it merges | This record |
 
 Every piece had a builder and a separate adversarial reviewer, who did not write it, tried to break it, and re-reviewed each fix. Each piece's record lists its findings and what was done.
 
@@ -117,12 +118,12 @@ The 10-million-listing database was made once (29 November 2026) and timed four 
 
 | Run | Output folder | Engine and tool | Started | Timed run | Judged searches passed | What it shows |
 |-----|---------------|-----------------|---------|----------:|-----------------------:|---------------|
-| 1 | `baseline-4gb` | `71ab025` (T11e, with changes not committed) | 2026-11-30 02:56 | 190.7 min | 21 of 33 | Before T11f: newest first as one statement, which walked the newest-order index for rare, absent and old-only words, 41 to 96 s; the server's own settings. It led to T11f and T11g |
-| 2 | `run2-final-jit-2dec` | `c603b34` (T11f and T11g) | 2026-12-03 01:12 | 121.7 min | 12 of 33 | JIT in 24 of the 36 captured plans; common words newest first went from tens of ms to hundreds. It led to T11h |
-| 3 | `run3-final-2dec` | `5f6f11d` (T11h) | 2026-12-03 04:16 | 107.0 min | **24 of 33** | No JIT and no parallel workers. A fault in the test setup: every refusal reached the client after about 4.1 s, not 2 s (below) |
-| 4 | `run4-final-ipv4-3dec` | `b83210f` (`main` at `a231c51` and the script's fix) | 2026-12-03 09:34 | 74.5 min | **19 of 33** | **The proof.** No JIT and no parallel workers; a refusal reaches the client at about 2.05 to 2.15 s |
+| 1 | `baseline-4gb` | `71ab025` (T11e, with changes not committed) | 2026-11-30 02:56 | 190.7 min | 21 of 33 | Before T11f: newest first as one statement, which walked the newest-order index for rare, absent and old-only words, 41 to 96 s; the server's own settings. It led to T11f and T11g. Its refusals had the fault described below |
+| 2 | `run2-final-jit-2dec` | `c603b34` (T11f and T11g) | 2026-12-03 01:12 | 121.7 min | 12 of 33 | JIT in 24 of the 36 captured plans; common words newest first went from tens of ms to hundreds. It led to T11h. Its refusals had the fault described below |
+| 3 | `run3-final-2dec` | `5f6f11d` (T11h) | 2026-12-03 04:16 | 107.0 min | **24 of 33** | No JIT and no parallel workers. The fault in the test setup, as in runs 1 and 2: every refusal reached the client after about 4.1 s, not 2 s (below) |
+| 4 | `run4-final-ipv4-3dec` | `b83210f`, a local commit that was not pushed: `main` at `a231c51` and the script's fix, which this pull request carries as `2ec4774`; its `src/` and `tools/` are otherwise `a231c51`'s | 2026-12-03 09:34 | 74.5 min | **19 of 33** | **The proof.** No JIT and no parallel workers; a refusal reaches the client at about 2.05 to 2.15 s |
 
-**The fault of run 3, and its fix.** The script connected the tool and the engine to the database by the name `localhost`. On Windows that name resolves to the IPv6 address first; the database's port was published on `127.0.0.1` only, and Windows waits about 2 s on a refused connect before it tries the next address. The database driver (Npgsql) opens a new connection for each cancel request, and the answer waits for that request to be sent. So when a search reached its limit, the cancel reached PostgreSQL about 2 s late, the statement kept reading for those 2 s, and the 422 reached the client after about 4.1 s (1,039 refusals: 4,056.3 to 4,410.7 ms, median 4,107.8 ms, 95th percentile 4,162.4 ms). PostgreSQL acted on each cancel within milliseconds once it arrived, and no connection was broken. One M2 call of run 3 (round 109) was answered 200 after 4,082 ms: its search took 1.98 s inside the engine, and the other 2.1 s was a new connection opened for the sign-in, through the same wait, which the time limit does not cover (spec §10.2 rule 1). The fault was in the test setup only: production runs on Linux, where a refused connect fails at once, and connects to the database by its own address; that was reasoned, not measured there. The fix (`b83210f`) connects by `127.0.0.1` and makes the throwaway certificate name `127.0.0.1` (spec §13.8). In run 4: 1,064 refusals: 2,026.2 to 3,399.5 ms, median 2,071.5 ms, 95th percentile 2,151.0 ms. The refusals above 2.2 s are rare; they are timed at the client, sign-in included, and are lower bounds of what the search would have taken.
+**The fault of runs 1 to 3, and its fix.** The script connected the tool and the engine to the database by the name `localhost`. On Windows that name resolves to the IPv6 address first; the database's port was published on `127.0.0.1` only, and Windows waits about 2 s on a refused connect before it tries the next address. The database driver (Npgsql) opens a new connection for each cancel request, and the answer waits for that request to be sent. So when a search reached its limit, the cancel reached PostgreSQL about 2 s late, the statement kept reading for those 2 s, and the 422 reached the client after about 4.1 s. Runs 1 to 3 all connected by `localhost` and paid the same 2 s on each refusal: run 1, 2,601 refusals, median 4,096.4 ms; run 2, 1,133 refusals, median 4,108.4 ms; run 3, 1,039 refusals, 4,056.3 to 4,410.7 ms, median 4,107.8 ms, 95th percentile 4,162.4 ms. PostgreSQL acted on each cancel within milliseconds once it arrived, and no connection was broken. One M2 call of run 3 (round 110) was answered 200 after 4,082 ms: its search took 1.98 s inside the engine, and the other 2.1 s was a new connection opened for the sign-in, through the same wait, which the time limit does not cover (spec §10.2 rule 1). The fault was in the test setup only: production runs on Linux, where a refused connect fails at once, and connects to the database by its own address; that was reasoned, not measured there. The fix (`2ec4774` here; run 4 ran it as `b83210f`) connects by `127.0.0.1` and makes the throwaway certificate name `127.0.0.1` (spec §13.8). In run 4: 1,064 refusals: 2,026.2 to 3,399.5 ms, median 2,071.4 ms, 95th percentile 2,151.0 ms. The refusals above 2.2 s are rare; they are timed at the client, sign-in included, and are lower bounds of what the search would have taken.
 
 The refused statements of run 3 read 2 s longer each, and so left more of the table in memory for the searches after them. That is why five searches that passed in run 3 missed narrowly in run 4 (section 5.5): which pages are in memory decides them, because a 4 GB server cannot hold the 10-million-listing table.
 
@@ -138,18 +139,18 @@ The refused statements of run 3 read 2 s longer each, and so left more of the ta
 
 **Departures from the plan, in this run.**
 
-- **The certificates.** The proof's throwaway certificates were made again by hand, with the start step's own commands, to add `127.0.0.1` to the server's names; the database and its data were not made again. The script's own start step now makes them that way (`b83210f`).
+- **The certificates.** The proof's throwaway certificates were made again by hand, with the start step's own commands, to add `127.0.0.1` to the server's names; the database and its data were not made again. The script's own start step now makes them that way (`2ec4774`).
 - **The writes.** Run 3's write step failed: the tool on `5f6f11d` still sent the old body for starting a negotiation, which T12 had replaced, and T12b fixed the tool. Run 3's write timings are therefore run 2's (same data and server). Run 4 has its own (section 5.9).
 - **Rows left by the runs.** After each run the listings and negotiations its write step added were deleted. After run 4, 206 participant rows were left, written by the tool's owner rows for the sampled listings (T12b). Search reads no participant row, so they change nothing it measures.
 - **The upgrade rehearsal's script** (`scripts/upgrade-rehearsal/run.sh`) also connects by `localhost`. It runs in CI on Linux, where the name does no harm, and is left as it is; on Windows it would pay the same 2 s for each cancel or new connection.
 
 ### 5.2 The data (spec §13.3, T11-47)
 
-As counted by the tool before run 1; the same data in every run.
+As counted by the tool (at `71ab025`) before run 1; the same data in every run. The tool commit below is that of the tool that wrote run 4's record.
 
 | What | Value |
 |------|-------|
-| Tool commit | b83210f9721ee35bfce124094258c7e5ab9a573b |
+| Tool commit (run 4's record) | b83210f9721ee35bfce124094258c7e5ab9a573b |
 | Seed | 20261129 |
 | Word lists (SHA-256) | 9c613c8a68d5bf8f5a9ea112d981d0cb6a52d52bdcb83451e819ee72faedca47 |
 | Listings asked for | 10,000,000 |
@@ -224,7 +225,7 @@ As counted by the tool before run 1; the same data in every run.
 | N19: `latitude`, share of all listings / held older and newer than a year / shown under category goods, state TX, city Town 16765 (placed; 1 to 50) | 3.004% / 150,083 and 150,299 / 30 (30) |
 | N19: `crooked`, share of all listings / held older and newer than a year / shown under category goods, state OH, city Town 13884 (placed; 1 to 50) | 5.009% / 250,847 and 250,096 / 30 (30) |
 
-**Every class word**, with the Active listings it matches typed as the last word: the full table of 277 words is in the tool's full output, kept privately by the project. By class, against spec §13.3:
+**Every class word**, with the Active listings it matches typed as the last word: the full table of 278 words is in the tool's full output, kept privately by the project. By class, against spec §13.3:
 
 | Class | Share asked | Words | Share of Active listings, lowest to highest |
 |-------|-------------|------:|---------------------------------------------|
@@ -303,7 +304,7 @@ Every class's words sit at their share. **Made again from the same seed**, the d
 
 The 95th percentile is the 190th of 200 calls in order; the pass mark is **500 ms** for each judged search on its own, the cold first call among its calls, and every call right (a 422 counts as a failed call).
 
-**Every answer was right.** The tool counts 1,064 failed calls; every one is a refusal at the time limit (422), and every 200 held the right listings in the right order. Among the 200s, these were timed above 2,000 ms at the client: B2 round 43 (2,056.5 ms), M2 round 89 (2,017.0 ms), M2 round 90 (2,025.0 ms), M2 round 91 (2,001.1 ms), M2 round 105 (2,031.1 ms), M2 round 150 (2,014.8 ms); the search inside the engine is within the limit, and the rest is the sign-in and the HTTP call.
+**Every answer was right.** The tool counts 1,064 failed calls; every one is a refusal at the time limit (422), and every 200 held the right listings in the right order. Among the 200s, these were timed above 2,000 ms at the client: B2 round 44 (2,056.5 ms), M2 round 90 (2,017.0 ms), M2 round 91 (2,025.0 ms), M2 round 92 (2,001.1 ms), M2 round 106 (2,031.1 ms), M2 round 151 (2,014.8 ms); the search inside the engine is within the limit, and the rest is the sign-in and the HTTP call.
 
 | # | Search | Parameters (first call) | Judged | Cold first call ms | Median ms | 95th percentile ms | Slowest ms | Failed calls / refused at the limit | Result |
 |---|--------|-------------------------|--------|-------------------:|----------:|-------------------:|-----------:|-------------------------------------|--------|
@@ -346,7 +347,7 @@ The 95th percentile is the 190th of 200 calls in order; the pass mark is **500 m
 
 **Judged searches passed: 19 of 33.** B4 to B6 are recorded and not judged (question 5). N14's cursor is of page 100 and B3's of page 20, read before the run.
 
-**Run 4 beside the others.** For each search: the 95th percentile in ms; the calls refused at the limit, of 200; and pass, miss or not judged. Run 3's refusals were timed about 2 s later than run 4's, by the fault above.
+**Run 4 beside the others.** For each search: the 95th percentile in ms; the calls refused at the limit, of 200; and pass, miss or not judged. The refusals of runs 1 to 3 were timed about 2 s later than run 4's, by the fault above.
 
 | # | Run 4 (`b83210f`) | Run 3 (`5f6f11d`) | Run 2 (`c603b34`) | Run 1 (`71ab025`) |
 |---|---|---|---|---|
@@ -364,19 +365,19 @@ The 95th percentile is the 190th of 200 calls in order; the pass mark is **500 m
 | N12 | 200; 0; pass | 113; 0; pass | 674; 0; miss | 94; 0; pass |
 | N13 | 2,056; 14; miss | 4,139; 36; miss | 4,130; 19; miss | 4,118; 200; miss |
 | N14 | 379; 0; pass | 155; 0; pass | 721; 2; miss | 119; 0; pass |
-| N15 | 156; 0; pass | 75; 0; pass | 118; 0; pass | 4,119; 200; miss |
+| N15 | 156; 0; pass | 75; 0; pass | 118; 0; pass | 4,120; 200; miss |
 | N16 | 305; 0; pass | 186; 0; pass | 215; 0; pass | 112; 0; pass |
 | N17 | 2,130; 134; miss | 4,154; 124; miss | 4,169; 137; miss | 4,118; 200; miss |
 | N18 | 2,104; 19; miss | 4,102; 15; miss | 4,131; 29; miss | 4,119; 200; miss |
 | N19 | 371; 0; pass | 242; 0; pass | 294; 0; pass | 155; 0; pass |
-| F1 | 290; 0; pass | 152; 0; pass | 212; 0; pass | 104; 0; pass |
+| F1 | 290; 0; pass | 152; 0; pass | 213; 0; pass | 104; 0; pass |
 | F2 | 190; 0; pass | 211; 0; pass | 788; 2; miss | 89; 0; pass |
-| F3 | 379; 0; pass | 218; 0; pass | 740; 2; miss | 159; 0; pass |
+| F3 | 379; 0; pass | 218; 0; pass | 740; 2; miss | 160; 0; pass |
 | F4 | 328; 0; pass | 179; 0; pass | 669; 1; miss | 127; 0; pass |
 | F5 | 1,860; 8; miss | 4,123; 26; miss | 4,140; 49; miss | 1,541; 4; miss |
 | F6 | 426; 0; pass | 289; 0; pass | 308; 0; pass | 163; 0; pass |
 | F7 | 379; 0; pass | 180; 0; pass | 260; 0; pass | 92; 0; pass |
-| F8 | 475; 0; pass | 307; 0; pass | 328; 0; pass | 149; 0; pass |
+| F8 | 475; 0; pass | 308; 0; pass | 328; 0; pass | 149; 0; pass |
 | F9 | 2,148; 200; miss | 4,135; 200; miss | 4,142; 200; miss | 4,119; 200; miss |
 | M1 | 2,115; 200; miss | 4,131; 200; miss | 4,159; 200; miss | 4,119; 192; miss |
 | M2 | 2,125; 65; miss | 4,111; 22; miss | 4,131; 57; miss | 4,128; 200; miss |
@@ -464,10 +465,10 @@ The specification's first rule raised the limit to twice the slowest newest-firs
 
 | What | Value |
 |------|-------|
-| The slowest single call of the searches expected to answer, run 4 (the clean run), cold first calls included | 1,128.6 ms (N11, round 195, answered 200) |
-| The same, run 3 | 1,206.3 ms (N2, round 55, answered 200) |
+| The slowest single call of the searches expected to answer, run 4 (the clean run), cold first calls included | 1,128.6 ms (N11, round 196, answered 200) |
+| The same, run 3 | 1,206.3 ms (N2, round 56, answered 200) |
 | 2,000 ms against those calls | 1.77 and 1.66 times: **about 1.7 times**, above the rule's 1.5 |
-| For the record: the slowest newest-first call of every search, run 4 | 3,399.5 ms (N18, round 192, answered 422): a known limit, refused |
+| For the record: the slowest newest-first call of every search, run 4 | 3,399.5 ms (N18, round 193, answered 422): a known limit, refused |
 | The time limit | **Stays 2,000 ms** |
 
 ### 5.8 Sizes and build times (spec §13.8, item 5)
@@ -526,7 +527,7 @@ Run 4's own. These go to Ivan with this record. The target for calls other than 
 | Write | Calls | Failed | First ms | Median ms | 95th percentile ms | Slowest ms |
 |-------|------:|-------:|---------:|----------:|-------------------:|-----------:|
 | listing create | 200 | 0 | 1,866.0 | 78.1 | 145.6 | 1,866.0 |
-| owner edit | 200 | 0 | 342.1 | 70.8 | 144.6 | 513.2 |
+| owner edit | 200 | 0 | 342.1 | 70.9 | 144.6 | 513.2 |
 | offer write | 200 | 0 | 201.8 | 22.5 | 50.1 | 201.8 |
 | offer write, listing at the caps | 20 | 0 | 24.9 | 24.8 | 39.8 | 40.1 |
 | edit of the text, listing at the caps | 20 | 0 | 232.5 | 165.8 | 212.9 | 232.5 |
@@ -552,3 +553,16 @@ The listing at the caps: SearchNames (cap 5,000) 5,000; SearchDescriptions (cap 
 - The hooks spec §17 names for later tasks, the note for T22 among them.
 - **Release 9**, the next step, with Ivan's recorded OK, by the procedure built in T09 (plan section 12): T11 with T11f, T11g and T11h, and the listing-read fix (#101). `main` also holds T12 (#113, #115), whose own plan releases it after T12 closes and gives its part of the note for a shared release; whether release 9 carries it is Ivan's choice when the note is sent.
 - `scripts/upgrade-rehearsal/run.sh` connects by `localhost` (section 5.1): harmless in CI on Linux, left as it is.
+
+## 7. The review
+
+| # | Severity | Finding | What was done |
+|---|----------|---------|---------------|
+| 1 | Should fix | The record named `b83210f` as run 4's commit and as the script's fix, but that commit was never pushed, so it would not be reachable after the merge | Fixed: the script's fix is named as this pull request's `2ec4774`; `b83210f` stays named as the commit run 4 ran, with what it is (`a231c51` and that same `proof.sh` change; its `src/` and `tools/` are `a231c51`'s), which the reviewer confirmed |
+| 2 | Should fix | The `localhost` fault slowed the refusals of runs 1 and 2 as well (medians 4,096.4 and 4,108.4 ms), not only run 3's | Fixed in section 5.1, the four-run table's note, the plan's "How it ran" row and spec §13.8 |
+| 3 | Nit | Round numbers were counted from 0; the tool counts rounds from 1 | Fixed: every round number counts from 1 |
+| 4 | Nit | The class-word table has 278 words, not 277 | Fixed |
+| 5 | Nit | Small roundings: the owner edit's median, run 4's refusal median, four values ending in .5 in the four-run table | Fixed: 70.9, 2,071.4, and the four rounded up |
+| 6 | Nit | Spec §10.2 gave the near-target searches' medians as about 220 to 390 ms | Fixed: about 270 to 390 ms in run 4, 145 to 233 ms in run 3 |
+| 7 | Nit | Section 5.2's tool commit is run 4's tool, not the tool that counted the data before run 1 | Fixed: both are named |
+| 8 | Nit | Spec §13.8's "the final proof's first run of 3 December" was ambiguous | Fixed: run 3, on `5f6f11d` |
