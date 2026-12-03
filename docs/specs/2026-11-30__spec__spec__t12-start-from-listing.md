@@ -249,7 +249,7 @@ The caller's intent is taken as given, under section 4 alone. The start is not r
 
 ### 6.2 What is not checked against the owner
 
-The owner's row is read, not claimed. A deactivation by the operator that commits after the read and before the start's commit lets that one start through. That is accepted until T24, which brings suspension (architecture step, section 7).
+The owner's row is read, not claimed. A deactivation by the operator that commits after the read and before the start's commit lets that one start through. That is accepted until T24, which brings suspension (architecture step, section 7); Ivan accepted it on 3 December 2026 at 07:37 ET (architecture step, section 8.3).
 
 ### 6.3 The domain
 
