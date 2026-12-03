@@ -68,7 +68,7 @@
 | `docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md` | S6 (`:318-335`): the negotiation becomes Agreed; a dated note at its head |
 | `.github/workflows/ci.yml` | `FullyQualifiedName~NegotiationDeal` in the filter (`:141`), and the step's name (`:137`) |
 | `e2e/console/lists.spec.ts`, `e2e/console/seed_entities.py` and any other spec whose counts the new rows change | The five statuses in the negotiation list's filter (`lists.spec.ts:53`); a Reserved listing seeded with its Agreed negotiation, its holding reservation and one Paused negotiation (`seed_entities.py:40`, `:193-212`), with `ListingReservations` added first to the tables it empties (`:36`); the other specs' counts of listings, negotiations and offers checked. The enum's new names reach the console's filter in this piece, and the browser tests run on every pull request. |
-| `scripts/upgrade-rehearsal/run.sh` | One step after this commit's migrate (`:150`): the previous release's migrate runs again on the new schema, and its exit code is checked (spec §15.2, rule 3; §16.2). Read from the code, it is expected to exit 1, because the previous release's grant step refuses `ListingReservations`. If it does, the step is not loosened to pass: it checks the rollback path that is then settled, T13a's record states the finding, and the path is brought to Ivan with the release note before T13's release (section 8). Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it; the step then checks that the previous release's migrate refuses cleanly, changing nothing, and that its API runs, as steps 5 and 6 already prove. |
+| `scripts/upgrade-rehearsal/run.sh` | One step after this commit's migrate (`:150`): the previous release's migrate runs again on the new schema, and its exit code is checked (spec §15.2, rule 3; §16.2). Read from the code, it is expected to exit 1, because the previous release's grant step refuses `ListingReservations`. If it does, the step is not loosened to pass: it checks the rollback path that is then settled, T13a's record states the finding, and the path is brought to Ivan with the release note before T13's release (section 8). Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it; the step then accepts either exit 0 (once the previous release itself has T13 and knows the table) or exit 1 with the "in neither list" refusal and no grant changed (its search-text refill may have run before the refusal), and checks that its API runs, as steps 5 and 6 already prove. |
 
 ### Tests to write first
 
@@ -180,7 +180,7 @@ From this project's measured cycles: a build takes 35 to 110 minutes; review, fi
 
 | Piece | Build | Review, fixes, merge | Checks | In all |
 |-------|-------|----------------------|--------|--------|
-| T13a | 180–240 min: the accept and four other moves rebuilt, the migration, about 28 new tests, and about 58 accept calls in 14 test files reviewed, with about 29 race tests moved to new hooks | 100–130 min | 14 min | 5.0–6.4 h |
+| T13a | 180–240 min: the accept and four other moves rebuilt, the migration, about 30 new tests, and about 58 accept calls in 14 test files reviewed, with the race tests at 10 hook sites moved to new hooks | 100–130 min | 14 min | 5.0–6.4 h |
 | T13b | 120–160 min | 75–100 min | 14 min, plus the browser tests' run | 3.5–4.6 h |
 | T13c | 40–60 min | 40–55 min | 14 min | 1.6–2.2 h |
 | Closing pull request | Record 30–45 min | 30–45 min | 7 min | 1.1–1.6 h |
