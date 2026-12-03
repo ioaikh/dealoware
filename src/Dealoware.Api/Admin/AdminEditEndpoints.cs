@@ -410,6 +410,25 @@ public static partial class AdminEditEndpoints
                                     && a.OwnerParticipantId == hadOwner
                                     && a.UpdatedAt == wasUpdatedAt)
                         .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), ct));
+
+                // T13 (spec §11.3, decision 91): after the claim on the listing row, which every
+                // start, accept and removal also takes, so neither can change what is read here
+                // before the commit. A Reserved listing, or one with stored negotiations that
+                // are Open or Paused and not soft-deleted (a lapsed Open one counts until
+                // something expires it), is refused: nothing written, no audit row.
+                if (newOwnerSub is not null)
+                {
+                    if (artifact.Status == ListingStatus.Reserved)
+                        throw new OwnerMoveRefusedException(AdminEditCopy.OwnerMoveReserved);
+                    var live = await db.Negotiations.CountAsync(
+                        n => n.ArtifactId == id
+                             && n.DeletedAt == null
+                             && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused),
+                        ct);
+                    if (live > 0)
+                        throw new OwnerMoveRefusedException(AdminEditCopy.OwnerMoveLive(live));
+                }
+
                 if (subjectId is { } entity)
                 {
                     await ClaimAsync(
@@ -554,6 +573,12 @@ public static partial class AdminEditEndpoints
             {
                 return Refuse(db);
             }
+
+            // T13a: the operator closes an Open negotiation only, as built. The domain's close
+            // now also takes a Paused one (a party's close); the operator's close of a Paused
+            // negotiation comes in T13b (plan §2). Agreed is refused as Closed and Expired are.
+            if (negotiation.Status != NegotiationStatus.Open)
+                return Refuse(db);
 
             // Both cancel the open offers loaded above. Closed and Expired are final.
             var done = wanted == NegotiationStatus.Closed ? negotiation.Close() : negotiation.Expire();
@@ -1018,6 +1043,9 @@ public static partial class AdminEditEndpoints
     /// </summary>
     private sealed class StaleEditException : Exception;
 
+    /// <summary>T13 (spec §11.3): the owner move refused inside its transaction, with its message.</summary>
+    private sealed class OwnerMoveRefusedException(string message) : Exception(message);
+
     /// <summary>
     /// Claims one row inside the write's transaction: an update that changes
     /// nothing and matches only while the row is exactly as it was read
@@ -1056,6 +1084,14 @@ public static partial class AdminEditEndpoints
         {
             db.ChangeTracker.Clear();
             return AdminDeny.ConflictResult();
+        }
+        catch (OwnerMoveRefusedException refused)
+        {
+            db.ChangeTracker.Clear();
+            return AdminDeny.ValidationResult(new Dictionary<string, string>
+            {
+                ["ownerParticipantId"] = refused.Message
+            });
         }
 
         return AdminReadEndpoints.DetailResult(context, await readBackAsync());

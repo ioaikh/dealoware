@@ -315,14 +315,24 @@ public sealed class Artifact
     /// </summary>
     public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
 
-    /// <summary>T13 placeholder: the accept's reservation.</summary>
-    public bool Reserve(DateTimeOffset now) => throw new NotImplementedException();
+    /// <summary>
+    /// T13 (spec §4.3, step 5.2): a single-item accept reserves the listing, from Active or
+    /// from Paused (decision 92). False, with nothing changed, from any other status.
+    /// </summary>
+    public bool Reserve(DateTimeOffset now)
+        => Status is (ListingStatus.Active or ListingStatus.Paused) && MoveTo(ListingStatus.Reserved, now);
 
-    /// <summary>T13 placeholder: the owner's complete.</summary>
-    public bool Complete(DateTimeOffset now) => throw new NotImplementedException();
+    /// <summary>T13 (spec §7.2): the owner completes a Reserved listing. Its route comes in T13b.</summary>
+    public bool Complete(DateTimeOffset now)
+        => Status == ListingStatus.Reserved && MoveTo(ListingStatus.Completed, now);
 
-    /// <summary>T13 placeholder: the owner's reopen.</summary>
-    public bool Reopen(DateTimeOffset now) => throw new NotImplementedException();
+    /// <summary>
+    /// T13 (spec §7.3): the owner reopens a Reserved listing, back to Active. Its route comes
+    /// in T13b. Not the operator's release of a Held listing (T23), which is the same move
+    /// from another status.
+    /// </summary>
+    public bool Reopen(DateTimeOffset now)
+        => Status == ListingStatus.Reserved && MoveTo(ListingStatus.Active, now);
 
     /// <summary>
     /// T10 (spec §4.2): the one way a listing's status changes; the owner's

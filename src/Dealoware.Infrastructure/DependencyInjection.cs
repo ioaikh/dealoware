@@ -90,6 +90,11 @@ public static class DependencyInjection
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
+        services.AddScoped<IListingReservationRepository, ListingReservationRepository>();
+
+        // T13 (spec §10): the engine's own after-deal rule, which never makes a repeatable
+        // listing single. Registered by default; T21 replaces it with the strategy's.
+        services.TryAddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.NoStricterRule>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
 

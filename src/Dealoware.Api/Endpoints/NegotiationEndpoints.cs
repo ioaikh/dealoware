@@ -393,6 +393,9 @@ public static class NegotiationEndpoints
             return Results.Conflict(new { error = "Negotiation has expired" });
         }
 
+        if (OfferEndpoints.StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
         if (negotiation.Status != NegotiationStatus.Open)
             return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot place offer" });
 
@@ -428,20 +431,35 @@ public static class NegotiationEndpoints
         // One transaction whose first statement claims the listing at that content version. A
         // material edit that got in first makes the claim match nothing: the transaction rolls
         // back and the engine answers 409 (ListingClaims). One that comes after waits for this
-        // commit, and its cancel then sees this offer.
-        await unitOfWork.ExecuteAsync(
+        // commit, and its cancel then sees this offer. T13 (spec §6.1): then the negotiation is
+        // claimed while Open and not lapsed, so no offer gets into a negotiation that has just
+        // become Agreed or Paused; matching nothing, it rolls back and the answer is read again
+        // from the negotiation (§6.2).
+        var placed = await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, DateTimeOffset.UtcNow, ct) != 1)
+                    return false;
                 await offerRepository.AddAsync(offer!, ct);
                 return true;
             },
             cancellationToken);
+        if (!placed)
+            return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, negotiation.Id, OfferEndpoints.PausedRefusal, cancellationToken) });
 
         var response = NegotiationMapper.ToOfferResponse(offer!);
         return Results.Created($"/offers/{offer!.Id}", response);
     }
 
+    /// <summary>
+    /// A party's close. T13 (spec §3.3, §6.1): Open or Paused; an Agreed one is refused with
+    /// row 4. One transaction, the listing not claimed: the negotiation to Closed by a
+    /// conditional write at the status and version read, not soft-deleted and not lapsed; then
+    /// its open, not soft-deleted offers cancelled, the frozen ones of a Paused negotiation
+    /// included. A write that matches nothing rolls back and is answered by reading the
+    /// negotiation again (§6.2): Agreed → row 4, anything else → the engine's 409.
+    /// </summary>
     private static async Task<IResult> CloseNegotiation(
         HttpContext context,
         Guid id,
@@ -450,6 +468,7 @@ public static class NegotiationEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -468,17 +487,30 @@ public static class NegotiationEndpoints
             return Results.Conflict(new { error = "Negotiation has expired" });
         }
 
-        if (!negotiation.Close())
+        if (negotiation.Status == NegotiationStatus.Agreed)
+            return Results.Conflict(new { error = OfferEndpoints.AgreedRefusal });
+
+        if (!NegotiationMoves.IsAllowed(negotiation.Status, NegotiationStatus.Closed))
             return Results.Conflict(new { error = $"Cannot close negotiation in status {negotiation.Status}" });
 
-        var openOffers = await offerRepository.GetOpenByNegotiationAsync(negotiation.Id, cancellationToken);
-        foreach (var offer in openOffers)
-        {
-            offer.Cancel();
-        }
-        offerRepository.UpdateRange(openOffers);
+        var statusRead = negotiation.Status;
+        var version = negotiation.Version;
+        var closed = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
+                    return false;
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, ct);
+                return true;
+            },
+            cancellationToken);
+        if (!closed)
+            return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, id, null, cancellationToken) });
 
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // The answer, as built: the read copy shows it closed and its open offers cancelled.
+        // Nothing saves it again.
+        negotiation.Close();
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
         return Results.Ok(response);

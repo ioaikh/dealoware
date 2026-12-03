@@ -157,6 +157,19 @@ public class ArtifactRepository : IArtifactRepository
                         && a.Version == version)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
 
+    public Task<int> ClaimForAcceptAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id && a.DeletedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
+    /// <remarks>
+    /// Read after the claim, in the claim's transaction: on PostgreSQL, read committed, it sees
+    /// the row as the claim left it. No include: no content table is read (T13 spec §4.3, step 2).
+    /// </remarks>
+    public Task<Artifact?> GetClaimedForAcceptAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
+
     public Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts
             .AsNoTracking()

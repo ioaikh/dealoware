@@ -47,6 +47,25 @@ public interface IOfferRepository
     Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T13 (spec §4.3, step 6; §6.1): moves one offer from Open to <paramref name="to"/>
+    /// (Accepted, Declined, Superseded or Cancelled), one conditional statement: its ID, Open,
+    /// at <paramref name="version"/>, not soft-deleted. Sets the next version and
+    /// <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
+    /// </summary>
+    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.3, steps 5.5 and 7; §6.1): cancels the open, not soft-deleted offers of the
+    /// negotiations named, but <paramref name="exceptOfferId"/>, in one conditional statement:
+    /// Cancelled, the next version, the time of change. Returns how many it cancelled.
+    /// </summary>
+    Task<int> CancelOpenOffersOfNegotiationsAsync(
+        IReadOnlyCollection<Guid> negotiationIds,
+        Guid? exceptOfferId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds a new offer.
     /// </summary>
     Task AddAsync(Offer offer, CancellationToken cancellationToken = default);

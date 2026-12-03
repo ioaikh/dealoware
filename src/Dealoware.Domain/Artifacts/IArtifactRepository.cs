@@ -66,6 +66,22 @@ public interface IArtifactRepository
     Task<int> ClaimForOwnerRemovalAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T13 (spec §4.3, step 1): the accept's claim, the first statement of its transaction.
+    /// Matches while the listing is not removed, in any status. Matching, it holds the row,
+    /// so a second accept on the same listing, a start, an edit, a pause, a removal and the
+    /// operator's owner move wait for the accept, or the accept waits for them. It changes no
+    /// value. Returns the rows matched, 1 or 0; it never throws for 0.
+    /// </summary>
+    Task<int> ClaimForAcceptAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.3, steps 2 and 5.2): the listing row the accept claimed, tracked, with
+    /// nothing of its content: its status, kind and owner are read from it, and a single-item
+    /// accept moves it to Reserved on this copy. Null when it is removed or gone.
+    /// </summary>
+    Task<Artifact?> GetClaimedForAcceptAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §5.8, §11.3): the listing's content version as it stands,
     /// for an offer write to claim; null when the listing is removed or gone.
     /// </summary>

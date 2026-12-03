@@ -8,6 +8,7 @@ using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Endpoints;
 
@@ -31,6 +32,29 @@ namespace Dealoware.Api.Endpoints;
 /// </summary>
 public static class OfferEndpoints
 {
+    /// <summary>T13 spec §12, row 3: place, counter, accept or decline in a Paused negotiation.</summary>
+    public const string PausedRefusal =
+        "This negotiation is paused: the item was agreed in another negotiation. It can only be closed, until the owner reopens the listing.";
+
+    /// <summary>T13 spec §12, row 4: place, counter, accept, decline or close in an Agreed negotiation.</summary>
+    public const string AgreedRefusal =
+        "This negotiation is Agreed: the deal is made. Nothing more can be offered, accepted, declined, countered or closed in it.";
+
+    /// <summary>
+    /// T13 spec §12, row 5: the accept finds the listing Reserved, the unique index refuses its
+    /// reservation, or its read again finds its negotiation Paused.
+    /// </summary>
+    public const string AgreedElsewhere = "This item has just been agreed in another negotiation.";
+
+    /// <summary>
+    /// T13 spec §12, row 6: the accept, on a single deal, finds the listing Held or Completed,
+    /// or the owner not a party.
+    /// </summary>
+    public const string CannotReserve = "This listing cannot be reserved now, so the offer cannot be accepted.";
+
+    /// <summary>The holding index's columns as SQLite's message names them (spec §4.3).</summary>
+    private const string HoldingIndexColumns = ListingReservation.TableName + "." + nameof(ListingReservation.ArtifactId);
+
     public static void MapOfferEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/offers");
@@ -114,17 +138,31 @@ public static class OfferEndpoints
     /// <summary>
     /// Accepts an offer and creates Accept grants for contact sharing.
     /// Stage B (#42): Contact on accept - counterparty ContactEmail revealed.
+    /// <para>
+    /// T13 (spec §4): the accept makes the deal. Pre-checks on the read copies (§4.2), then one
+    /// transaction in the order of §4.3: the listing row claimed, in any status; its status,
+    /// kind and owner read; the negotiation to Agreed; for a single item (or a repeatable one
+    /// the after-deal rule makes single), the listing reserved, the reservation held, the other
+    /// live negotiations paused and the lapsed ones expired; the offer to Accepted; the
+    /// negotiation's other open offers cancelled; the two contact grants. Every write is a
+    /// conditional statement; one that matches nothing rolls the whole back, and the answer is
+    /// read again from the negotiation (§4.5). The answer is unchanged, field for field.
+    /// </para>
     /// </summary>
     private static async Task<IResult> AcceptOffer(
         HttpContext context,
         Guid id,
         IOfferRepository offerRepository,
         INegotiationRepository negotiationRepository,
+        IArtifactRepository artifactRepository,
+        IListingReservationRepository reservationRepository,
         IAcceptGrantRepository acceptGrantRepository,
+        IAfterDealRule afterDealRule,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -150,32 +188,101 @@ public static class OfferEndpoints
             return Results.Conflict(new { error = "Negotiation has expired" });
         }
 
+        if (StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
         if (negotiation.Status != NegotiationStatus.Open)
             return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot accept offer" });
 
         if (offer.Status != OfferStatus.Open)
             return Results.Conflict(new { error = $"Offer is {offer.Status}, cannot accept" });
 
-        if (!offer.Accept(sub))
-            return Results.Conflict(new { error = "Failed to accept offer" });
+        var negotiationId = negotiation.Id;
+        var negotiationVersion = negotiation.Version;
+        var offerId = offer.Id;
+        var offerVersion = offer.Version;
+        var artifactId = negotiation.ArtifactId;
+        var partyA = negotiation.PartyAParticipantId;
+        var partyB = negotiation.PartyBParticipantId;
+        var offeror = offer.FromParticipantId;
+        string? refusal = null;
 
-        var openOffers = await offerRepository.GetOpenByNegotiationAsync(negotiation.Id, cancellationToken);
-        foreach (var otherOffer in openOffers.Where(o => o.Id != offer.Id))
+        bool agreed;
+        try
         {
-            otherOffer.Cancel();
+            agreed = await unitOfWork.ExecuteAsync(
+                async ct =>
+                {
+                    var now = DateTimeOffset.UtcNow;
+
+                    // 1 and 2: the listing row, claimed in any status while not removed, then
+                    // its status, kind and owner, from the claimed row.
+                    if (await artifactRepository.ClaimForAcceptAsync(artifactId, ct) != 1)
+                        return false;
+                    var listing = await artifactRepository.GetClaimedForAcceptAsync(artifactId, ct);
+                    if (listing is null)
+                        return false;
+
+                    // 3: the negotiation to Agreed, at the version read, Open, not lapsed.
+                    if (await negotiationRepository.AgreeAsync(negotiationId, negotiationVersion, now, ct) != 1)
+                        return false;
+
+                    // 4: single by its kind; a repeatable one only when the after-deal rule says so.
+                    var single = listing.Kind == ListingKind.Single;
+                    var reason = ReservationReason.ListingKind;
+                    if (!single)
+                    {
+                        single = await afterDealRule.TreatAsSingleAsync(
+                            new AfterDealQuestion(artifactId, listing.OwnerParticipantId, negotiationId, offerId), ct);
+                        reason = ReservationReason.AfterDealRule;
+                    }
+
+                    // 5: the single path.
+                    if (single)
+                    {
+                        if (listing.Status == ListingStatus.Reserved)
+                        {
+                            refusal = AgreedElsewhere;
+                            return false;
+                        }
+
+                        var ownerIsAParty = listing.OwnerParticipantId == partyA || listing.OwnerParticipantId == partyB;
+                        if (!ownerIsAParty || !listing.Reserve(now))
+                        {
+                            refusal = CannotReserve;
+                            return false;
+                        }
+
+                        await reservationRepository.HoldAsync(
+                            ListingReservation.Hold(artifactId, negotiationId, offerId, reason, now), ct);
+                        await negotiationRepository.PauseOthersOnListingAsync(artifactId, negotiationId, now, ct);
+                        var expired = await negotiationRepository.ExpireLapsedOthersOnListingAsync(artifactId, negotiationId, now, ct);
+                        await offerRepository.CancelOpenOffersOfNegotiationsAsync(expired, null, now, ct);
+                    }
+
+                    // 6 and 7: the offer to Accepted; the negotiation's other open offers cancelled.
+                    if (await offerRepository.MoveOpenOfferAsync(offerId, offerVersion, OfferStatus.Accepted, now, ct) != 1)
+                        return false;
+                    await offerRepository.CancelOpenOffersOfNegotiationsAsync([negotiationId], offerId, now, ct);
+
+                    // 8: the two contact grants, saved by the unit of work before it commits.
+                    var (acceptorToOfferor, offerorToAcceptor) = AcceptGrant.CreatePair(offerId, negotiationId, sub, offeror);
+                    await acceptGrantRepository.AddRangeAsync(new[] { acceptorToOfferor, offerorToAcceptor }, ct);
+                    return true;
+                },
+                cancellationToken);
         }
-        offerRepository.UpdateRange(openOffers);
-        offerRepository.Update(offer);
+        catch (Exception ex) when (DatabaseErrors.IsUniqueViolationOfIndex(ex, ListingReservation.HoldingIndexName, HoldingIndexColumns))
+        {
+            // Another accept reserved the item first (spec §4.3, "The unique violation").
+            return Results.Conflict(new { error = AgreedElsewhere });
+        }
 
-        var (acceptorToOfferor, offerorToAcceptor) = AcceptGrant.CreatePair(
-            offer.Id,
-            negotiation.Id,
-            sub,
-            offer.FromParticipantId);
-        
-        await acceptGrantRepository.AddRangeAsync(new[] { acceptorToOfferor, offerorToAcceptor }, cancellationToken);
+        if (!agreed)
+            return Results.Conflict(new { error = refusal ?? await LostRaceAnswerAsync(negotiationRepository, negotiationId, AgreedElsewhere, cancellationToken) });
 
-        await offerRepository.SaveChangesAsync(cancellationToken);
+        // The answer, as built: the read copy shows the offer accepted. Nothing saves it again.
+        offer.Accept(sub);
 
         var counterparty = await participantRepository.GetBySubAsync(offer.FromParticipantId, cancellationToken);
         if (counterparty is null)
@@ -193,6 +300,44 @@ public static class OfferEndpoints
         return Results.Ok(response);
     }
 
+    /// <summary>
+    /// T13 (spec §4.2, §6.2): the refusals of a Paused or an Agreed negotiation, placed after the
+    /// expiry check: row 3 or row 4. Null for any other status.
+    /// </summary>
+    internal static string? StatusRefusal(NegotiationStatus status) => status switch
+    {
+        NegotiationStatus.Paused => PausedRefusal,
+        NegotiationStatus.Agreed => AgreedRefusal,
+        _ => null
+    };
+
+    /// <summary>
+    /// T13 (spec §4.5, §6.2): after a write that matched nothing and rolled back, the
+    /// negotiation is read again. Paused → <paramref name="pausedAnswer"/> (row 5 for the
+    /// accept, row 3 for the other moves; null for a close, which gets the engine's 409 and
+    /// closes it on a retry); Agreed → row 4; anything else → the engine's 409, thrown for
+    /// <see cref="EngineWriteConflictMiddleware"/> to answer.
+    /// </summary>
+    internal static async Task<string> LostRaceAnswerAsync(
+        INegotiationRepository negotiations,
+        Guid negotiationId,
+        string? pausedAnswer,
+        CancellationToken cancellationToken)
+    {
+        var status = await negotiations.GetStatusAsync(negotiationId, cancellationToken);
+        if (status == NegotiationStatus.Paused && pausedAnswer is not null)
+            return pausedAnswer;
+        if (status == NegotiationStatus.Agreed)
+            return AgreedRefusal;
+        throw new DbUpdateConcurrencyException("The negotiation changed during the request.");
+    }
+
+    /// <summary>
+    /// T13 (spec §6.1): one transaction, negotiation then offer, the listing not claimed: the
+    /// negotiation claimed while Open, not soft-deleted and not lapsed; the offer to Declined at
+    /// the version read. A claim or write that matches nothing rolls back and is answered by
+    /// reading the negotiation again (§6.2).
+    /// </summary>
     private static async Task<IResult> DeclineOffer(
         HttpContext context,
         Guid id,
@@ -201,6 +346,7 @@ public static class OfferEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -226,17 +372,30 @@ public static class OfferEndpoints
             return Results.Conflict(new { error = "Negotiation has expired" });
         }
 
+        if (StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
         if (negotiation.Status != NegotiationStatus.Open)
             return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot decline offer" });
 
         if (offer.Status != OfferStatus.Open)
             return Results.Conflict(new { error = $"Offer is {offer.Status}, cannot decline" });
 
-        if (!offer.Decline(sub))
-            return Results.Conflict(new { error = "Failed to decline offer" });
+        var negotiationId = negotiation.Id;
+        var offerVersion = offer.Version;
+        var declined = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                return await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) == 1
+                       && await offerRepository.MoveOpenOfferAsync(id, offerVersion, OfferStatus.Declined, now, ct) == 1;
+            },
+            cancellationToken);
+        if (!declined)
+            return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
 
-        offerRepository.Update(offer);
-        await offerRepository.SaveChangesAsync(cancellationToken);
+        // The answer, as built: the read copy shows the offer declined. Nothing saves it again.
+        offer.Decline(sub);
 
         var response = NegotiationMapper.ToOfferResponse(offer);
         return Results.Ok(response);
@@ -278,6 +437,9 @@ public static class OfferEndpoints
             return Results.Conflict(new { error = "Negotiation has expired" });
         }
 
+        if (StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
         if (negotiation.Status != NegotiationStatus.Open)
             return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot counter offer" });
 
@@ -313,23 +475,32 @@ public static class OfferEndpoints
                     { "errors", errors.ToArray() }
                 });
 
-        if (!offer.Supersede())
-            return Results.Conflict(new { error = "Failed to supersede original offer" });
-
-        offerRepository.Update(offer);
-
         // One transaction whose first statement claims the listing at that content version. A
         // material edit that got in first makes the claim match nothing (and has cancelled the
         // original): the transaction rolls back, no counter is stored, and the engine answers
-        // 409. The original's save checks its version, which that cancel moved (R4).
-        await unitOfWork.ExecuteAsync(
+        // 409. T13 (spec §6.1): then the negotiation is claimed while Open and not lapsed, and
+        // the original is superseded by a conditional write at the version read (moved inside
+        // the transaction); either matching nothing rolls back, and the answer is read again
+        // from the negotiation (§6.2).
+        var negotiationId = negotiation.Id;
+        var originalVersion = offer.Version;
+        var countered = await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                var now = DateTimeOffset.UtcNow;
+                if (await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) != 1
+                    || await offerRepository.MoveOpenOfferAsync(id, originalVersion, OfferStatus.Superseded, now, ct) != 1)
+                {
+                    return false;
+                }
+
                 await offerRepository.AddAsync(counterOffer!, ct);
                 return true;
             },
             cancellationToken);
+        if (!countered)
+            return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
 
         var response = NegotiationMapper.ToOfferResponse(counterOffer!);
         return Results.Created($"/offers/{counterOffer!.Id}", response);

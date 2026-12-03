@@ -55,12 +55,12 @@ public class NegotiationRepository : INegotiationRepository
     /// row as committed, so a close or an expiry that got there first is
     /// skipped (spec §11.4).
     /// </remarks>
-    public async Task<int> EndOpenNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public async Task<int> EndLiveNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
         var expired = await _context.Negotiations
             .Where(n => n.ArtifactId == artifactId
-                        && n.Status == NegotiationStatus.Open
+                        && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)
                         && n.DeletedAt == null
                         && n.EndsAt != null
                         && n.EndsAt <= at)
@@ -72,7 +72,7 @@ public class NegotiationRepository : INegotiationRepository
                 cancellationToken);
         var closed = await _context.Negotiations
             .Where(n => n.ArtifactId == artifactId
-                        && n.Status == NegotiationStatus.Open
+                        && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)
                         && n.DeletedAt == null)
             .ExecuteUpdateAsync(
                 s => s
@@ -82,6 +82,116 @@ public class NegotiationRepository : INegotiationRepository
                 cancellationToken);
         return expired + closed;
     }
+
+    public Task<int> AgreeAsync(Guid id, uint version, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.Negotiations
+            .Where(n => n.Id == id
+                        && n.Status == NegotiationStatus.Open
+                        && n.Version == version
+                        && n.DeletedAt == null
+                        && (n.EndsAt == null || n.EndsAt > at))
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Agreed)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+    }
+
+    public Task<int> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.Negotiations
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Id != agreedId
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null
+                        && (n.EndsAt == null || n.EndsAt > at))
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Paused)
+                    .SetProperty(n => n.PausedAt, at)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+    }
+
+    /// <remarks>
+    /// The lapsed ones are read first, then expired by ID with the same conditions, so the
+    /// caller cancels the offers of exactly those. The accept holds the listing row, so no
+    /// start, removal or other accept changes them in between; a party's close that gets in
+    /// first is skipped by the update's conditions.
+    /// </remarks>
+    public async Task<IReadOnlyList<Guid>> ExpireLapsedOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        var lapsed = await _context.Negotiations
+            .AsNoTracking()
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Id != agreedId
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null
+                        && n.EndsAt != null
+                        && n.EndsAt <= at)
+            .Select(n => n.Id)
+            .ToListAsync(cancellationToken);
+        if (lapsed.Count == 0)
+            return lapsed;
+
+        await _context.Negotiations
+            .Where(n => lapsed.Contains(n.Id)
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null
+                        && n.EndsAt != null
+                        && n.EndsAt <= at)
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Expired)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+        return lapsed;
+    }
+
+    public Task<int> ClaimOpenAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.Negotiations
+            .Where(n => n.Id == id
+                        && n.Status == NegotiationStatus.Open
+                        && n.DeletedAt == null
+                        && (n.EndsAt == null || n.EndsAt > at))
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+    }
+
+    public Task<int> CloseAsync(Guid id, NegotiationStatus statusRead, uint version, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        if (statusRead is not (NegotiationStatus.Open or NegotiationStatus.Paused))
+            return Task.FromResult(0);
+
+        var at = now.ToUniversalTime();
+        return _context.Negotiations
+            .Where(n => n.Id == id
+                        && n.Status == statusRead
+                        && n.Version == version
+                        && n.DeletedAt == null
+                        && (n.EndsAt == null || n.EndsAt > at))
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Closed)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+    }
+
+    public Task<NegotiationStatus?> GetStatusAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Negotiations
+            .AsNoTracking()
+            .Where(n => n.Id == id && n.DeletedAt == null)
+            .Select(n => (NegotiationStatus?)n.Status)
+            .FirstOrDefaultAsync(cancellationToken);
 
     /// <remarks>
     /// One statement. On PostgreSQL, read committed: run after the start's claim on the
@@ -96,7 +206,7 @@ public class NegotiationRepository : INegotiationRepository
             .AsNoTracking()
             .Where(n => n.ArtifactId == artifactId
                         && n.DeletedAt == null
-                        && n.Status == NegotiationStatus.Open
+                        && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)
                         && (n.EndsAt == null || n.EndsAt > at)
                         && (n.PartyAParticipantId == participantId || n.PartyBParticipantId == participantId))
             .OrderBy(n => n.CreatedAt)
