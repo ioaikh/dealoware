@@ -181,8 +181,8 @@ T12 builds only HLS items E3.1 and E3.2 (GP rule 3).
 - **T22.** E5.3 lists no start action. If one is ever asked for, it calls the same start code.
 - **T23.** The listing's intent is the owner's intent in every negotiation on it. The listing checks read it.
 - **T24.** Replace the inactive-owner stand-in with suspension, and add blocking, at the same place. Leave a suspended owner's listings out of search, which also ends T12's residue: today a listing that search shows can answer "not taking new negotiations" because its owner is inactive or removed (section 4.5).
-- **T61.** The field checks: the caller's own intent is one of the fields it checks, at the start's body checks (specification §3.3, rule 1), where it can add its check.
 - **T60.** The suggestions only suggest. The rule stays the table of section 4.4.
+- **T61.** The field checks: the caller's own intent is one of the fields it checks, at the start's body checks (specification §3.3, rule 1), where it can add its check.
 
 ## 7. Risks
 
