@@ -11,10 +11,12 @@ import path from 'node:path';
  *   - 205 participants (Alex Rivera, Blair Chen, Casey Novak who is
  *     suspended, Dana Okafor, Eli Moreau, and "Seed participant 001" to
  *     "200", every tenth suspended), and Robin Hart, soft-deleted;
- *   - 204 artifacts (Red bicycle, Oak desk, Vintage camera, Garden tools,
- *     "Seed artifact 001" to "200"), and Broken lamp, soft-deleted;
- *   - 29 negotiations, Open, Closed and Expired, one soft-deleted;
- *   - 1,234 offers in five statuses (none Withdrawn), one soft-deleted.
+ *   - 205 artifacts (Red bicycle, Oak desk, Vintage camera, Garden tools,
+ *     Pine bookcase, which is Reserved, "Seed artifact 001" to "200"), and
+ *     Broken lamp, soft-deleted;
+ *   - 31 negotiations, Open, Closed, Expired, and on Pine bookcase one
+ *     Agreed (with its holding reservation) and one Paused; one soft-deleted;
+ *   - 1,236 offers in five statuses (none Withdrawn), one soft-deleted.
  */
 
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
@@ -23,8 +25,8 @@ const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 export type Seeded = {
   participants: Record<string, { id: string; sub: string }>;
   artifacts: Record<string, string>;
-  negotiations: Record<'bicycle' | 'desk' | 'camera' | 'tools' | 'second-bicycle' | 'deleted', string>;
-  offers: Record<'terms' | 'accepted' | 'superseded' | 'deleted', string>;
+  negotiations: Record<'bicycle' | 'desk' | 'camera' | 'tools' | 'second-bicycle' | 'deleted' | 'agreed' | 'paused', string>;
+  offers: Record<'terms' | 'accepted' | 'superseded' | 'deleted' | 'agreed' | 'frozen', string>;
   counts: { participants: number; offers: number };
 };
 

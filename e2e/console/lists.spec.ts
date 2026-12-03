@@ -50,7 +50,7 @@ const LISTS = [
     path: '/admin/negotiations', name: 'negotiations', heading: 'Negotiations',
     columns: ['ID', 'Artifact', 'Participants', 'Status', 'Created', 'Updated'],
     sorts: ['status', 'created', 'updated'],
-    statuses: ['Open', 'Closed', 'Expired'],
+    statuses: ['Open', 'Closed', 'Expired', 'Paused', 'Agreed'],
     search: 'Search by artifact or participant name',
   },
   {
@@ -314,7 +314,8 @@ test('Participants filter by status; the Artifacts owner picker asks for one pag
   await expect(box).toHaveAttribute('aria-activedescendant', 'participant-options-0');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(ORIGIN + '/admin/artifacts?participant=' + encodeURIComponent(seeded.participants['Blair Chen'].sub));
-  expect(await column(page, 'Name')).toEqual(['Oak desk']);
+  // T13 seeds Pine bookcase (Reserved) for Blair Chen too, updated earlier than Oak desk.
+  expect(await column(page, 'Name')).toEqual(['Oak desk', 'Pine bookcase']);
   await expect(page.getByRole('combobox', { name: 'Owner participant' })).toHaveValue('Blair Chen');
   await expect(page.getByRole('combobox', { name: 'Owner participant' })).toBeFocused();
   await expect(page.locator('#chips')).toContainText('Owner participant: Blair Chen');
@@ -400,7 +401,8 @@ test('paging: 50, 100 or 200 a page; the range and Previous, Next and Page N; an
   await settled(page);
   await page.getByRole('link', { name: 'Next', exact: true }).click();
   await expect(page).toHaveURL(ORIGIN + '/admin/offers?offset=100&limit=100');
-  await expect(page.locator('#list-range')).toHaveText('Showing 101–200 of 1,234');
+  // 1,234 offers and the two of T13's seeded deal.
+  await expect(page.locator('#list-range')).toHaveText('Showing 101–200 of 1,236');
   await expect(page.getByRole('link', { name: 'Previous', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Page 2', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: 'Page 13', exact: true })).toBeVisible();
@@ -429,7 +431,7 @@ test('paging: 50, 100 or 200 a page; the range and Previous, Next and Page N; an
 
   // A page past the last shows the last; a size over 200 shows 200, and never asks for more.
   await open(page, '/admin/offers?limit=100&offset=99999');
-  await expect(page.locator('#list-range')).toHaveText('Showing 1,201–1,234 of 1,234');
+  await expect(page.locator('#list-range')).toHaveText('Showing 1,201–1,236 of 1,236');
   await expect(page).toHaveURL(ORIGIN + '/admin/offers?offset=1200&limit=100');
   await open(page, '/admin/offers?limit=500');
   await expect(page.locator('#limit')).toHaveValue('200');
@@ -590,7 +592,7 @@ test('each Stats total opens its list filtered as it counts, with the same total
   await open(page, '/admin/');
   await page.getByRole('link', { name: 'Refresh', exact: true }).click();
   await expect(page).toHaveURL(ORIGIN + '/admin/');
-  await expect(page.locator('#stat-offers')).toHaveText('1,234');
+  await expect(page.locator('#stat-offers')).toHaveText('1,236');
 });
 
 test('an empty table says "No {type} yet."; a filter miss says so with Clear filters; a zero total shows 0', async ({ page }) => {
@@ -712,8 +714,8 @@ test('while the next list is on its way the table is marked busy and keeps its r
   await page.locator('#sort-status').click({ noWaitAfter: true });
   await expect.poll(() => asked).toBe(1);
   await expect(page.locator('#list-region')).toHaveAttribute('aria-busy', 'true');
-  // 29 negotiations are not deleted: one page, still there.
-  await expect(rows(page)).toHaveCount(29);
+  // 31 negotiations are not deleted (T13 seeds an Agreed and a Paused one): one page, still there.
+  await expect(rows(page)).toHaveCount(31);
   expect(here(page)).toBe('/admin/negotiations');
 
   // Shown again (as from the back/forward cache, which a test cannot force): not busy,
