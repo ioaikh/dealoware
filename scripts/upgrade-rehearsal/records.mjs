@@ -24,9 +24,6 @@ class CallFailed extends Error {
   constructor(method, path, status, text) {
     super(`${method} ${path}: HTTP ${status}: ${masked(text)}`);
     this.status = status;
-    // Kept for the fallback's check only, and not enumerable: Node prints an uncaught error's
-    // enumerable fields, and this text is not masked.
-    Object.defineProperty(this, 'text', { value: text, enumerable: false });
   }
 }
 
@@ -59,44 +56,12 @@ async function call(method, path, { token, body } = {}) {
 
 const tokenFor = async (apiKey) => (await call('POST', '/auth/token', { body: { apiKey } })).accessToken;
 
-// The start (T12 spec §11.4): the buyer starts from the seller's listing with the new body. A
-// release before T12 does not know the new body: it reads the missing counterparty as an empty
-// ID and refuses with 400, this message under CounterpartyParticipantId
-// (src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs at release-8). On that refusal alone the
-// buyer sends the old body, naming the seller, so that the parties are the same on both paths.
-// Any other refusal fails the step.
-// REMOVE THE FALLBACK in the first pull request after T12's release tag: the previous release
-// then has T12, and the old body is refused (T12 plan §4, "After T12's release").
-const oldReleaseRefusal = 'Counterparty participant not found or inactive';
-
-function isOldReleaseRefusal(error) {
-  if (!(error instanceof CallFailed) || error.status !== 400) return false;
-  let answer;
-  try {
-    answer = JSON.parse(error.text);
-  } catch {
-    return false;
-  }
-  const errors = answer && typeof answer === 'object' ? answer.errors : null;
-  if (!errors || typeof errors !== 'object') return false;
-  return Object.entries(errors).some(([field, messages]) =>
-    field.toLowerCase() === 'counterpartyparticipantid'
-    && Array.isArray(messages) && messages.includes(oldReleaseRefusal));
-}
-
-async function start(buyerToken, artifactId, sellerSub) {
-  try {
-    const negotiation = await call('POST', '/negotiations', { token: buyerToken, body: { artifactId, callerIntent: 'buy' } });
-    console.log('start: new body');
-    return negotiation;
-  } catch (error) {
-    if (!isOldReleaseRefusal(error)) throw error;
-  }
-  const negotiation = await call('POST', '/negotiations', {
-    token: buyerToken,
-    body: { artifactId, counterpartyParticipantId: sellerSub, callerIntent: 'buy', counterpartyIntent: 'sell' }
-  });
-  console.log('start: old body (previous release without T12)');
+// The start (T12 spec §11.4): the buyer starts from the seller's listing with the new body. The
+// fallback to the old body for a release before T12 was removed after T12's release tag
+// (release-9): every previous release now has T12 (T12 plan §4, "After T12's release").
+async function start(buyerToken, artifactId) {
+  const negotiation = await call('POST', '/negotiations', { token: buyerToken, body: { artifactId, callerIntent: 'buy' } });
+  console.log('start: new body');
   return negotiation;
 }
 
@@ -118,7 +83,7 @@ if (mode === 'seed') {
       locations: ['Boston']
     }
   });
-  const negotiation = await start(buyerToken, artifact.id, seller.sub);
+  const negotiation = await start(buyerToken, artifact.id);
   const offer = await call('POST', `/negotiations/${negotiation.id}/offers`, {
     token: sellerToken,
     body: { amount: 22000.0, currency: 'USD', terms: 'Rehearsal terms, as sent' }
@@ -129,7 +94,6 @@ if (mode === 'seed') {
   });
   writeFileSync(stateFile, JSON.stringify({
     sellerApiKey: seller.apiKey,
-    sellerSub: seller.sub,
     artifactId: artifact.id,
     negotiationId: negotiation.id,
     offerId: offer.id,
@@ -152,7 +116,7 @@ if (mode === 'seed') {
     }
   });
   const buyerToken = await tokenFor(participant.apiKey);
-  const negotiation = await start(buyerToken, artifact.id, s.sellerSub);
+  const negotiation = await start(buyerToken, artifact.id);
   const offer = await call('POST', `/negotiations/${negotiation.id}/offers`, {
     token,
     body: { amount: 8500.0, currency: 'USD', terms: 'Written after the upgrade' }
