@@ -7,6 +7,8 @@
 | Branch | `claude/t11-close`: drafts of 29 November 2026 (`d471a53`, `b34cb21`), brought up to `main` at `a231c51` (pull request #115 merged), with the proof script's fix `b83210f`; this pull request |
 | Date | 2026-12-03 (drafts 2026-11-29; the proof's clean run 3 December 2026, 09:34 to 10:49 UTC) |
 | Ivan's decisions | PRD decision 87 (2 December 2026, 15:08 ET) and PRD decision 90 (3 December 2026, 04:29 ET and, after a correction, before 06:36 ET): the proof's misses are known limits at 10 million listings, or searches near the target, decided at the growth step; T11 closes; the time limit stays 2,000 ms (section 5.5). At the close, Ivan's answer on how the time limit's rule reads: at least about 1.5 times the slowest call of the searches expected to answer (section 5.7) |
+| Time zones | The Started column of section 5.1 and every date and time of the proof's run (sections 5.1 to 5.10) are UTC, as the tool writes them. The times of Ivan's decisions and answers (the Ivan's decisions row; sections 1, 2, 3.1, 4 and 5.5) are ET |
+| Evidence | The tool's full output of each run (every class word, every plan in full) is kept privately by the project, by PRD decision 90; this record keeps its summary tables |
 | Result | **T11 closes** when this pull request merges with CI green on `main`, by PRD decision 90 |
 
 ## 1. What was merged
@@ -25,7 +27,7 @@
 | #108 | **T11f**, added after the first speed proof: newest first in two steps inside one statement; the word list's statistics target, a second migration | `29cb6b2` | [t11f-adaptive-search](2026-11-30__qa__verification__t11f-adaptive-search.md) |
 | #110 | **T11g**, under PRD decision 87: each search in its own read-only transaction with its own settings; at most `Search:Places` searches at once per engine task; the memory rule | `c603b34` | [t11g-search-settings](2026-12-02__qa__verification__t11g-search-settings.md) |
 | #114 | **T11h**, after the proof's run on `c603b34`: JIT off for the search; the proof's plans taken under the engine's settings | `5f6f11d` | [t11h-search-jit](2026-12-02__qa__verification__t11h-search-jit.md) |
-| This pull request | This record; the proof script's fix (`b83210f`: it connects by `127.0.0.1`, and its certificate names `127.0.0.1`); the specification, architecture step and plan as corrected at the close (section 4); the tool's own output of the clean run, as an appendix | when it merges | This record |
+| This pull request | This record; the proof script's fix (`b83210f`: it connects by `127.0.0.1`, and its certificate names `127.0.0.1`); the specification, architecture step and plan as corrected at the close (section 4) | when it merges | This record |
 
 Every piece had a builder and a separate adversarial reviewer, who did not write it, tried to break it, and re-reviewed each fix. Each piece's record lists its findings and what was done.
 
@@ -111,7 +113,7 @@ E2.3 by Ivan's answer to question 2: a **local** proof, for one caller at a time
 
 ### 5.1 The runs
 
-The 10-million-listing database was made once (29 November 2026) and timed four times. **The proof is run 4, the clean run.** Run 3 is shown beside it because Ivan's decision 90 records both; runs 1 and 2 are named for the record. Times are UTC, as the tool writes them.
+The 10-million-listing database was made once (29 November 2026) and timed four times. **The proof is run 4, the clean run.** Run 3 is shown beside it because Ivan's decision 90 records both; runs 1 and 2 are named for the record.
 
 | Run | Output folder | Engine and tool | Started | Timed run | Judged searches passed | What it shows |
 |-----|---------------|-----------------|---------|----------:|-----------------------:|---------------|
@@ -222,7 +224,7 @@ As counted by the tool before run 1; the same data in every run.
 | N19: `latitude`, share of all listings / held older and newer than a year / shown under category goods, state TX, city Town 16765 (placed; 1 to 50) | 3.004% / 150,083 and 150,299 / 30 (30) |
 | N19: `crooked`, share of all listings / held older and newer than a year / shown under category goods, state OH, city Town 13884 (placed; 1 to 50) | 5.009% / 250,847 and 250,096 / 30 (30) |
 
-**Every class word**, with the Active listings it matches typed as the last word: the full table of 277 words is in the appendix, section 1. By class, against spec §13.3:
+**Every class word**, with the Active listings it matches typed as the last word: the full table of 277 words is in the tool's full output, kept privately by the project. By class, against spec §13.3:
 
 | Class | Share asked | Words | Share of Active listings, lowest to highest |
 |-------|-------------|------:|---------------------------------------------|
@@ -405,7 +407,7 @@ All are decided at the growth step that reaches 10 million listings, among the m
 
 ### 5.6 The plans of statement 2 (spec §13.8, item 4)
 
-Read with `EXPLAIN (ANALYZE, BUFFERS)` on the statement the public search call sends, inside a transaction that begins with the engine's own settings text at 32 MB (T11h), after the timed run, so on a warm cache: they show each plan's shape, not a cold call. "Statements sent" is the number the search call sent in all: statement 1, the find and the loads of the page (spec §9.5); the command that opens the transaction is not counted. "Indexes named" includes those of a step that did not run. The full plans are in the appendix, section 4.
+Read with `EXPLAIN (ANALYZE, BUFFERS)` on the statement the public search call sends, inside a transaction that begins with the engine's own settings text at 32 MB (T11h), after the timed run, so on a warm cache: they show each plan's shape, not a cold call. "Statements sent" is the number the search call sent in all: statement 1, the find and the loads of the page (spec §9.5); the command that opens the transaction is not counted. "Indexes named" includes those of a step that did not run. The full plans are in the tool's full output, kept privately by the project.
 
 | # | Statements sent | Indexes named | Rows returned; pages read | ms under EXPLAIN | Full read of `Artifacts`, `ArtifactValues` or `TimePeriods` |
 |---|----------------:|---------------|---------------------------|-----------------:|-------------------------------------------------------------|
@@ -540,7 +542,7 @@ The listing at the caps: SearchNames (cap 5,000) 5,000; SearchDescriptions (cap 
 - A call refused at the time limit is timed at about the limit, so its time is a lower bound.
 - The plans were read warm, after the run.
 - The engine ran the proof server's settings, 3 places and 32 MB, by the memory rule of spec §10.2; production runs 1 place and 16 MB.
-- Nothing private is in this record or its appendix: no host, account, cost, key, password or user name. The tool refuses to write its own record if it would hold one.
+- Nothing private is in this record: no host, account, cost, key, password or user name. The tool refuses to write its own record if it would hold one.
 
 ## 6. What T11 leaves, and where it is tracked
 
@@ -550,7 +552,3 @@ The listing at the caps: SearchNames (cap 5,000) 5,000; SearchDescriptions (cap 
 - The hooks spec §17 names for later tasks, the note for T22 among them.
 - **Release 9**, the next step, with Ivan's recorded OK, by the procedure built in T09 (plan section 12): T11 with T11f, T11g and T11h, and the listing-read fix (#101). `main` also holds T12 (#113, #115), whose own plan releases it after T12 closes and gives its part of the note for a shared release; whether release 9 carries it is Ivan's choice when the note is sent.
 - `scripts/upgrade-rehearsal/run.sh` connects by `localhost` (section 5.1): harmless in CI on Linux, left as it is.
-
-## Appendix
-
-The tool's own output of run 4, unchanged: [t11-speed-proof-output](2026-12-03__qa__verification__t11-speed-proof-output.md). Its section 1 holds every class word, section 4 every plan in full.
