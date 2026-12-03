@@ -249,7 +249,7 @@ public class ListingLimitTests : IClassFixture<ListingLimitWebApplicationFactory
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         using (var list = await owner.Client.GetAsync("/artifacts"))
             Assert.Equal(3, (await JsonAsync(list)).GetArrayLength());
-        using (var start = await StartAsync(buyer.Client, first, owner.Sub))
+        using (var start = await StartAsync(buyer.Client, first))
             Assert.Equal(HttpStatusCode.Created, start.StatusCode);
     }
 

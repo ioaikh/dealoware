@@ -15,6 +15,9 @@ public sealed record MachineResult
     public required string CacheEmptied { get; init; }
     public required string ToolCommit { get; init; }
     public required string EngineCommit { get; init; }
+
+    /// <summary>The search settings the script gave the engine it started (spec §10.2): places and work_mem.</summary>
+    public required string EngineSearchSettings { get; init; }
     public required Dictionary<string, string> Container { get; init; }
     public required string SharedMemory { get; init; }
     public required string PostgresVersion { get; init; }
@@ -72,6 +75,7 @@ public static class MachineInfo
             CacheEmptied = Option("cache"),
             ToolCommit = Option("tool-commit"),
             EngineCommit = Option("engine-commit"),
+            EngineSearchSettings = Option("engine-search"),
             Container = options.TryGetValue("container", out var inspect) && File.Exists(inspect) ? Container(await File.ReadAllTextAsync(inspect, cancellationToken)) : [],
             SharedMemory = Option("shm"),
             PostgresVersion = version,

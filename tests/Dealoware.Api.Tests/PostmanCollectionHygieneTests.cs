@@ -147,6 +147,50 @@ public class PostmanCollectionHygieneTests
         Assert.Contains(failures, f => f.Contains("refreshToken", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// T12-21 (T12 spec §11.3, §14): the start's body no longer names the other participant or
+    /// the other intent (decision 79), so no request body in <c>postman/</c> may name either
+    /// retired field, in any letter case, as the engine reads property names without regard to case.
+    /// </summary>
+    [Fact]
+    public void T12_21_CommittedPostmanCollections_SendNoRetiredStartField()
+    {
+        var postmanDir = Path.Combine(RepoRoot(), "postman");
+        var files = Directory.GetFiles(postmanDir, "*.postman_collection.json", SearchOption.AllDirectories);
+        Assert.NotEmpty(files);
+        Assert.Empty(CollectRetiredStartFieldFailures(files));
+    }
+
+    [Fact]
+    public void T12_21_HygieneScan_FindsARetiredStartField_InANestedRequestBody_InAnyLetterCase()
+    {
+        using var temp = new TempPostmanDir();
+        File.WriteAllText(
+            Path.Combine(temp.PostmanDir, "mut-retired.postman_collection.json"),
+            """
+            {
+              "variable": [ { "key": "baseUrl", "value": "http://localhost:5287", "type": "string" } ],
+              "item": [
+                { "name": "Folder", "item": [
+                  { "name": "Old start", "request": { "method": "POST", "body": { "mode": "raw",
+                    "raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"CounterpartyIntent\": \"sell\"\n}" } } },
+                  { "name": "Old start, form", "request": { "method": "POST", "body": { "mode": "urlencoded",
+                    "urlencoded": [ { "key": "COUNTERPARTYPARTICIPANTID", "value": "x" } ] } } },
+                  { "name": "New start", "request": { "method": "POST", "description": "counterpartyIntent is retired",
+                    "body": { "mode": "raw", "raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}" } } }
+                ] }
+              ]
+            }
+            """);
+
+        var failures = CollectRetiredStartFieldFailures(
+            Directory.GetFiles(temp.PostmanDir, "*.postman_collection.json", SearchOption.AllDirectories));
+        Assert.Equal(2, failures.Count);
+        Assert.Contains(failures, f => f.Contains("Folder / Old start:", StringComparison.Ordinal) && f.Contains("counterpartyIntent", StringComparison.Ordinal));
+        Assert.Contains(failures, f => f.Contains("Folder / Old start, form:", StringComparison.Ordinal) && f.Contains("counterpartyParticipantId", StringComparison.Ordinal));
+        Assert.DoesNotContain(failures, f => f.Contains("New start", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("https://api.core.dealoware.com")]
     [InlineData("http://localhost:5287@api.core.dealoware.com")]
@@ -187,6 +231,53 @@ public class PostmanCollectionHygieneTests
                 failures.Add($"{label} baseUrl must be {LocalBaseUrl}");
 
             CollectSecretFailures(label, seen, failures);
+        }
+
+        return failures;
+    }
+
+    /// <summary>The two fields of the start's body that T12 retired (spec §3.2).</summary>
+    private static readonly string[] RetiredStartFields = ["counterpartyParticipantId", "counterpartyIntent"];
+
+    /// <summary>
+    /// Every request body of every collection, in folders at any depth, whatever its mode: one
+    /// failure for each retired field it names, in any letter case.
+    /// </summary>
+    private static List<string> CollectRetiredStartFieldFailures(IEnumerable<string> files)
+    {
+        var failures = new List<string>();
+        foreach (var file in files)
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            var label = Path.GetFileName(file);
+            if (doc.RootElement.TryGetProperty("item", out var items))
+                Walk(items, "");
+
+            void Walk(JsonElement list, string path)
+            {
+                if (list.ValueKind != JsonValueKind.Array)
+                    return;
+                foreach (var item in list.EnumerateArray())
+                {
+                    var name = item.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
+                    var here = path.Length == 0 ? name ?? "(unnamed)" : $"{path} / {name ?? "(unnamed)"}";
+                    if (item.TryGetProperty("item", out var children))
+                        Walk(children, here);
+                    if (!item.TryGetProperty("request", out var request)
+                        || request.ValueKind != JsonValueKind.Object
+                        || !request.TryGetProperty("body", out var body))
+                    {
+                        continue;
+                    }
+
+                    var text = body.GetRawText();
+                    foreach (var field in RetiredStartFields)
+                    {
+                        if (text.Contains(field, StringComparison.OrdinalIgnoreCase))
+                            failures.Add($"{label} {here}: the request body names the retired field {field}");
+                    }
+                }
+            }
         }
 
         return failures;

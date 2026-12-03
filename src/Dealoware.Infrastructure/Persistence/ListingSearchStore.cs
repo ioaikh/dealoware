@@ -20,6 +20,12 @@ namespace Dealoware.Infrastructure.Persistence;
 /// only read: none writes, none opens a transaction (spec §5.4).
 /// </para>
 /// <para>
+/// Newest first on PostgreSQL is sent as one statement in two steps (<see cref="BuildNewestFind"/>,
+/// spec §9.5, corrected after the speed proof): the newest K listings first, and the word
+/// index only when they do not fill the page. Its answer is that of <see cref="BuildFind"/>,
+/// which best match and SQLite still send.
+/// </para>
+/// <para>
 /// The words. On PostgreSQL (spec §5.4, §9.5) statement 1 asks which words the English rules
 /// ignore, and statement 2 matches each word it is given in the listing's word list: whole,
 /// but the last, which may be the start of a word (spec §5.5). Best match orders by the rank
@@ -31,10 +37,17 @@ namespace Dealoware.Infrastructure.Persistence;
 public sealed class ListingSearchStore
 {
     private readonly DealowareDbContext _db;
+    private readonly ListingSearchGate _gate;
+    private readonly string _settingsSql;
 
-    public ListingSearchStore(DealowareDbContext db)
+    /// <param name="db">The engine's database.</param>
+    /// <param name="gate">The engine's one gate of searches at once (T11g); <see cref="ListingSearchGate.Default"/> when none is given.</param>
+    /// <param name="options">The engine's search settings, checked at start-up (T11g); the defaults when none are given.</param>
+    public ListingSearchStore(DealowareDbContext db, ListingSearchGate? gate = null, ListingSearchOptions? options = null)
     {
         _db = db;
+        _gate = gate ?? ListingSearchGate.Default;
+        _settingsSql = SearchSettingsSql((options ?? new ListingSearchOptions()).WorkMemMegabytes);
     }
 
     // ---- Who is shown (spec §4): the four rules, in every statement ---------------------------
@@ -80,17 +93,7 @@ public sealed class ListingSearchStore
     /// </summary>
     internal static Statement BuildFind(ListingSearchPageQuery query, bool postgres)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        if (query.Words.Count == 0)
-            throw new ArgumentException("A search is never sent without a text condition.", nameof(query));
-
-        var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
-        var where = new StringBuilder(WhoIsShownSql);
-        if (postgres)
-            AppendPostgresWords(where, parameters, query.Words, query.LastWord);
-        else
-            AppendWords(where, parameters, query.Words);
-        AppendFilters(where, parameters, query.Filters, postgres);
+        var (where, parameters) = Conditions(query, postgres);
 
         var sql = new StringBuilder();
         if (query.Order == ListingSearchOrder.Newest)
@@ -124,6 +127,141 @@ public sealed class ListingSearchStore
         parameters.Add(new("take", query.Take));
         return new Statement(sql.ToString(), parameters);
     }
+
+    /// <summary>
+    /// Who is shown, the words and the filters of <paramref name="query"/>, as one condition on
+    /// the listing <c>a</c>, with their parameters: every line of statement 2 but the place
+    /// after the cursor (spec §9.5).
+    /// </summary>
+    private static (StringBuilder Where, List<KeyValuePair<string, object>> Parameters) Conditions(ListingSearchPageQuery query, bool postgres)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.Words.Count == 0)
+            throw new ArgumentException("A search is never sent without a text condition.", nameof(query));
+
+        var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
+        var where = new StringBuilder(WhoIsShownSql);
+        if (postgres)
+            AppendPostgresWords(where, parameters, query.Words, query.LastWord);
+        else
+            AppendWords(where, parameters, query.Words);
+        AppendFilters(where, parameters, query.Filters, postgres);
+        return (where, parameters);
+    }
+
+    // ---- Statement 2, newest first, on PostgreSQL: two steps (T11f, spec §9.5) ---------------
+
+    /// <summary>
+    /// K of spec §9.5: how many of the newest Active listings after the cursor's place the
+    /// first step reads, at most, before the second step is taken. A search whose matches are
+    /// at least about 51 / K of the newest Active listings, about 0.1% at 50,000, fills a page
+    /// of 50 in the first step. A miss reads K rows that lie together on disk, the newest ones,
+    /// which every newest-first search reads and so are mostly in memory: about 6,000 pages,
+    /// 27 to 36 ms warm, measured in T11f on 500,000 listings (spec §10.2). Below that share,
+    /// the second step reads about one page a match, and at 10 million listings that costs
+    /// fewer pages than walking on at about 0.09% (about 8 listings a page): K is set near
+    /// that point. 20,000 left searches of 0.1% to 0.25% to the second step, which at 10
+    /// million reads 8,000 to 20,000 pages where walking on reads 6,000 to 2,500; 100,000
+    /// doubled every miss (51 to 69 ms warm).
+    /// </summary>
+    internal const int RecentListings = 50_000;
+
+    /// <summary>
+    /// The columns the first step carries from the newest-order walk to its conditions: those
+    /// that who is shown, the words and the filters read (a filter on values or periods reads
+    /// <c>"Id"</c>), and nothing else, so that no text column but the word list is carried.
+    /// It is a fixed list: a new filter on another column must be added here (the T11-59 walks
+    /// catch a miss once the filter is added to their searches).
+    /// </summary>
+    private const string RecentColumns =
+        "\"Id\", \"CreatedAt\", \"DeletedAt\", \"Status\", \"OwnerParticipantId\", \"" + ListingSearchRules.WordListColumn + "\", "
+        + "\"Intent\", \"Category\", \"LocationState\", \"LocationCity\", \"LocationZip\"";
+
+    /// <summary>
+    /// Statement 2, newest first, as PostgreSQL is sent it (spec §9.5, corrected after the
+    /// speed proof). One statement in two steps, so that the planner never has to choose
+    /// between the word index and the newest-order walk on its guess of how many listings
+    /// match:
+    /// <list type="number">
+    /// <item><b>The newest.</b> At most <paramref name="recent"/> (K) of the newest Active
+    /// listings after the cursor's place, by the newest-order index (index 2) with a row bound;
+    /// then the conditions on those rows, and the first <c>@take</c> in newest order.</item>
+    /// <item><b>By the words.</b> Taken only when the first step did not fill its <c>@take</c>
+    /// rows: every match of the conditions after the cursor's place, in a common table
+    /// expression kept apart (<c>MATERIALIZED</c>) and with no order and no row bound inside,
+    /// so that the planner finds the matches through the word index or a filter's index, and
+    /// never by walking the newest order; then ordered and bounded outside.</item>
+    /// </list>
+    /// When the first step fills its rows, they are the answer, and the second step is never
+    /// run: the K rows read are the newest after the place, so no listing outside them comes
+    /// before any of them in newest order, and the order (time, then ID) has no ties. Otherwise
+    /// the second step's rows are the answer, and they are by construction those of the single
+    /// statement of <see cref="BuildFind"/>: the same conditions, the same place, the same order.
+    /// Every value is a parameter, as in <see cref="BuildFind"/>; K is a parameter too. The
+    /// statement starts with <c>SELECT</c>, the two steps inside it, so that, like every other
+    /// statement of the search, it is plainly a read (spec §11.1, T11-35).
+    /// </summary>
+    internal static Statement BuildNewestFind(ListingSearchPageQuery query, int recent = RecentListings)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.Order != ListingSearchOrder.Newest)
+            throw new ArgumentException("The two steps are for newest first only.", nameof(query));
+        if (recent < query.Take)
+            throw new ArgumentOutOfRangeException(nameof(recent), "The first step must be able to fill a page.");
+
+        var (where, parameters) = Conditions(query, postgres: true);
+        var after = query.After is not null;
+
+        var sql = new StringBuilder()
+            .Append("SELECT s.\"Id\", s.\"CreatedAt\" FROM (WITH \"Recent\" AS MATERIALIZED (SELECT a.\"Id\", a.\"CreatedAt\" FROM (SELECT ")
+            .Append(RecentColumns)
+            .Append(" FROM \"Artifacts\" WHERE ")
+            .Append(ListingSearchRules.ActiveCondition)
+            .Append(after ? " AND (\"CreatedAt\", \"Id\") < (@time, @id)" : string.Empty)
+            .Append(" ORDER BY \"CreatedAt\" DESC, \"Id\" DESC LIMIT @recent) AS a WHERE ")
+            .Append(where)
+            .Append(" ORDER BY a.\"CreatedAt\" DESC, a.\"Id\" DESC LIMIT @take), ")
+            .Append("\"Matched\" AS MATERIALIZED (SELECT a.\"Id\", a.\"CreatedAt\" FROM \"Artifacts\" AS a WHERE ")
+            .Append(where)
+            .Append(after ? " AND (a.\"CreatedAt\", a.\"Id\") < (@time, @id)" : string.Empty)
+            .Append(") SELECT r.\"Id\", r.\"CreatedAt\" FROM \"Recent\" AS r WHERE (SELECT count(*) FROM \"Recent\") = @take")
+            .Append(" UNION ALL ")
+            .Append("SELECT m.\"Id\", m.\"CreatedAt\" FROM \"Matched\" AS m WHERE (SELECT count(*) FROM \"Recent\") < @take")
+            .Append(") AS s ORDER BY s.\"CreatedAt\" DESC, s.\"Id\" DESC LIMIT @take");
+
+        if (query.After is { } place)
+            AddPlace(parameters, place, postgres: true, withRank: false);
+        parameters.Add(new("recent", recent));
+        parameters.Add(new("take", query.Take));
+        return new Statement(sql.ToString(), parameters);
+    }
+
+    /// <summary>
+    /// The statement 2 the store sends: newest first on PostgreSQL, the two steps of
+    /// <see cref="BuildNewestFind"/>, but when <see cref="NoIndexNarrowsTheFilters"/>; then,
+    /// best match on PostgreSQL, and both orders on SQLite, the single statement of
+    /// <see cref="BuildFind"/>. Best match scores every match anyway, so a first step would only
+    /// add to it; SQLite has no word index to choose.
+    /// </summary>
+    internal static Statement BuildFindToSend(ListingSearchPageQuery query, bool postgres)
+        => postgres && query.Order == ListingSearchOrder.Newest && !NoIndexNarrowsTheFilters(query.Filters)
+            ? BuildNewestFind(query)
+            : BuildFind(query, postgres);
+
+    /// <summary>
+    /// Filters set, and none of them one that an index of spec §9.6 narrows: a value range or a
+    /// time window, or both, with no intent, category, state, city or ZIP. For such a search
+    /// the second step would read every match of the words and every value or period in range,
+    /// in full, however close to the newest K its matches lie (measured in review on 2 million
+    /// listings: 398 to 419 ms, against 44 to 56 ms for the single statement, and growing with
+    /// the table). So newest first sends the single statement for it, which walks index 2 under
+    /// its page's row limit, or takes the word index for a rare word. Step 1 is not sent first:
+    /// it is a bounded prefix of that same walk, so it saves nothing when it fills the page and
+    /// costs up to K rows when it does not (spec §9.5).
+    /// </summary>
+    internal static bool NoIndexNarrowsTheFilters(ListingSearchFilters? filters)
+        => filters is { Intent: null, Category: null, State: null, City: null, Zip: null }
+           && (filters.ValueUnit is not null || filters.TimeFrom is not null || filters.TimeTo is not null);
 
     /// <summary>The columns a word is looked for in (spec §5.3, rule 3; §5.7, rule 2).</summary>
     private static readonly string[] WordColumns =
@@ -392,11 +530,142 @@ public sealed class ListingSearchStore
         public bool Ignored { get; set; }
     }
 
+    // ---- The search's reads and their two settings (T11g, spec §10.2) -----------------------
+
+    /// <summary>
+    /// How many pages PostgreSQL may ask the disk for at once in a bitmap heap scan
+    /// (<c>effective_io_concurrency</c>), for the search's statements only. The server's
+    /// default, 1, reads one page after another. Measured on the 10-million-listing proof
+    /// database in 4 GB, with <c>work_mem</c> 64 MB: cold best match on a 0.1%
+    /// word fell from a 95th percentile of 3,122 ms to 445 ms, as the pages of the matches are
+    /// read ahead, many at once, in page order (spec §10.2).
+    /// </summary>
+    public const int SearchReadAhead = 64;
+
+    // The memory each step of a search statement that holds rows may use (work_mem) is the
+    // engine setting ListingSearchOptions.WorkMemMegabytes, 16 to 64 MB, default 16, for the
+    // search's statements only. At the server's default, 4 MB, the bitmap of a large set of
+    // candidates turns lossy: PostgreSQL reads whole pages and checks every row on them
+    // (330,000 pages for one many-filter search in the measurement of spec §10.2). An exact
+    // bitmap takes about 64 bytes a page: 16 MB holds about 262,000 pages, 32 MB about
+    // 524,000, against the 111,920 of M1, the largest measured. A hash larger than work_mem
+    // goes to disk in batches. It is per step, per connection, so it is never a server or
+    // connection default, only a setting of the search's own transaction.
+
+    /// <summary>
+    /// How many times the search's <c>work_mem</c> a hash step of a search statement may use
+    /// (<c>hash_mem_multiplier</c>), for the search's statements only, fixed: 1, so that every
+    /// step of a statement that takes memory, hash or not, takes at most <c>work_mem</c>. The
+    /// server's value, 2, would let each hash step take twice that (spec §10.2).
+    /// </summary>
+    public const int SearchHashMemMultiplier = 1;
+
+    /// <summary>
+    /// The first command of the search's transaction on PostgreSQL: read only, the read-ahead,
+    /// <paramref name="workMemMegabytes"/> as <c>work_mem</c>, hash steps held to it, no
+    /// parallel workers, so that a search holds the memory of one process and the gate bounds
+    /// the whole (each parallel worker would take its own <c>work_mem</c>), and no JIT
+    /// compilation (T11h): the two-step statement's cost counts its second step even when that
+    /// step never runs, about 1,080,000 on 10 million listings, over every JIT threshold, so
+    /// PostgreSQL spent up to about a second compiling a statement whose work took under a
+    /// millisecond (spec §10.2). <c>SET LOCAL</c> keeps all five to this transaction. The speed
+    /// proof's plan step runs its plans under this same text.
+    /// <para>
+    /// Fixed text, no value typed by a caller (spec §11.1): <c>SET</c> takes no parameter, so
+    /// the one value that varies, the engine setting, goes in as an <see cref="int"/>, checked
+    /// here against its range whatever checked it before, and written with the invariant
+    /// culture: digits only. No text from configuration or from a caller ever reaches it.
+    /// </para>
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="workMemMegabytes"/> is outside 16 to 64.</exception>
+    public static string SearchSettingsSql(int workMemMegabytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(workMemMegabytes, ListingSearchOptions.LeastWorkMemMegabytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(workMemMegabytes, ListingSearchOptions.MostWorkMemMegabytes);
+        return "SET TRANSACTION READ ONLY; "
+            + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
+            + "SET LOCAL work_mem = '" + workMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
+            + "SET LOCAL hash_mem_multiplier = " + SearchHashMemMultiplier.ToString(CultureInfo.InvariantCulture) + "; "
+            + "SET LOCAL max_parallel_workers_per_gather = 0; "
+            + "SET LOCAL jit = off";
+    }
+
+    /// <summary>This store's first command of the search's transaction: <see cref="SearchSettingsSql"/> at the engine's work_mem.</summary>
+    internal string SettingsSql => _settingsSql;
+
+    /// <summary>
+    /// Opens the reads of one search (T11g, spec §10.2): on PostgreSQL it first waits for a
+    /// place at the engine's gate (<see cref="ListingSearchGate"/>), within
+    /// <paramref name="cancellationToken"/>, which carries the search's time limit; then a
+    /// read-only transaction, at read committed as each statement had before, that begins with
+    /// <see cref="SearchSettingsSql"/> and holds only the search's reads. On SQLite, or inside
+    /// a transaction already open, nothing. Disposing it ends the transaction by a rollback (it
+    /// wrote nothing), also after a cancelled statement, so that the connection goes back to
+    /// the pool with no transaction and the server's own settings; then it gives the place
+    /// back. If the settings command fails or is cancelled, the transaction is rolled back and
+    /// the place given back before the fault goes on.
+    /// </summary>
+    public async Task<IAsyncDisposable> BeginReadsAsync(CancellationToken cancellationToken)
+    {
+        if (!_db.Database.IsNpgsql() || _db.Database.CurrentTransaction is not null)
+            return NoReads.Instance;
+
+        await _gate.EnterAsync(cancellationToken);
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = null;
+        try
+        {
+            transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+            await _db.Database.ExecuteSqlRawAsync(_settingsSql, cancellationToken);
+            return new Reads(transaction, _gate);
+        }
+        catch
+        {
+            try
+            {
+                if (transaction is not null)
+                    await transaction.DisposeAsync();
+            }
+            finally
+            {
+                _gate.Leave();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>The search's transaction, and its place at the gate, given back after the transaction ends.</summary>
+    private sealed class Reads(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, ListingSearchGate gate) : IAsyncDisposable
+    {
+        private int _disposed;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            finally
+            {
+                gate.Leave();
+            }
+        }
+    }
+
+    private sealed class NoReads : IAsyncDisposable
+    {
+        public static readonly NoReads Instance = new();
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     /// <summary>Statement 2, run: the places of the page, in the order asked for.</summary>
     public async Task<IReadOnlyList<ListingSearchPlace>> FindPageAsync(ListingSearchPageQuery query, CancellationToken cancellationToken)
     {
         var postgres = _db.Database.IsNpgsql();
-        var statement = BuildFind(query, postgres);
+        var statement = BuildFindToSend(query, postgres);
         var parameters = statement.DbParameters(postgres);
         var sql = statement.ForRawQuery;
         var ranked = query.Order == ListingSearchOrder.Best;

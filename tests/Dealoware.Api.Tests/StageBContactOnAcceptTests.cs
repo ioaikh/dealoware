@@ -85,13 +85,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var getResponse = await clientB.GetAsync($"/negotiations/{negotiation!.Id}");
@@ -114,13 +109,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -150,13 +140,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -190,13 +175,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -227,13 +207,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -265,13 +240,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var unauthClient = _factory.CreateClient();
@@ -294,13 +264,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",
@@ -421,13 +386,8 @@ public class StageBContactOnAcceptTests
         var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        var negResponse = await clientA.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
 
         var offerResponse = await clientA.PostAsJsonAsync($"/negotiations/{negotiation!.Id}/offers",

@@ -35,7 +35,7 @@ public sealed record SearchCall(string Search, int Round, IReadOnlyList<KeyValue
 }
 
 /// <summary>A cursor read before the run, for N14 or B3, and the page its call asks for.</summary>
-public sealed record ProofCursor(string Search, string Word, string Cursor, int Page, int Offset);
+public sealed record ProofCursor(string Search, string Word, string Cursor, int Page, int Offset, int Retries = 0);
 
 /// <summary>The cursors read once before the run (spec §13.5, N14 and B3).</summary>
 public sealed record CursorsResult(List<ProofCursor> Cursors);

@@ -41,7 +41,7 @@ public class ListingStartTests
         var id = await CreateIdAsync(owner.Client);
         await SetStatusAsync(_factory, id, status);
 
-        using var response = await StartAsync(owner.Client, id, buyer.Sub);
+        using var response = await StartAsync(buyer.Client, id);
 
         await AssertNotTakingNegotiationsAsync(response, status);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -59,7 +59,7 @@ public class ListingStartTests
         var id = await CreateIdAsync(owner.Client);
         await SetStatusAsync(_factory, id, status);
 
-        using var response = await StartAsync(buyer.Client, id, owner.Sub);
+        using var response = await StartAsync(buyer.Client, id);
 
         await AssertNotTakingNegotiationsAsync(response, status);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -72,7 +72,7 @@ public class ListingStartTests
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
 
-        using var response = await StartAsync(owner.Client, id, buyer.Sub);
+        using var response = await StartAsync(buyer.Client, id);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var negotiationId = (await JsonAsync(response)).GetProperty("id").GetGuid();
@@ -93,7 +93,7 @@ public class ListingStartTests
         await SetStatusAsync(_factory, id, ListingStatus.Paused);
         await SetRemovedAsync(_factory, id);
 
-        using var response = await StartAsync(buyer.Client, id, owner.Sub);
+        using var response = await StartAsync(buyer.Client, id);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal("Artifact not found", (await JsonAsync(response)).GetProperty("error").GetString());
@@ -107,28 +107,36 @@ public class ListingStartTests
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
         await SetStatusAsync(_factory, id, ListingStatus.Paused);
-        using (var refused = await StartAsync(buyer.Client, id, owner.Sub))
+        using (var refused = await StartAsync(buyer.Client, id))
             Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
 
         // The resume of T10c, set here in the database.
         await SetStatusAsync(_factory, id, ListingStatus.Active);
 
-        using var response = await StartAsync(buyer.Client, id, owner.Sub);
+        using var response = await StartAsync(buyer.Client, id);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal(1, await NegotiationCountAsync(_factory, id));
     }
 
     // The start's existing checks come first, as they did: a refused body is still its 400.
+    // T12 (spec §12, rule 9): the owner on their own Paused listing is now 409 (row 8), so the
+    // body fault is a blank callerIntent, sent by the buyer: row 3, before the listing's status.
     [Fact]
     public async Task T10_18_TheExistingChecks_StillComeFirst()
     {
         var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
         await SetStatusAsync(_factory, id, ListingStatus.Paused);
 
-        using var withSelf = await StartAsync(owner.Client, id, owner.Sub);
+        using var blankIntent = await NegotiationStartHelper.StartAsync(buyer.Client, id, callerIntent: " ");
 
-        Assert.Equal(HttpStatusCode.BadRequest, withSelf.StatusCode);
+        var text = await blankIntent.Content.ReadAsStringAsync();
+        Assert.True(blankIntent.StatusCode == HttpStatusCode.BadRequest, $"{(int)blankIntent.StatusCode}: {text}");
+        var errors = JsonDocument.Parse(text).RootElement.GetProperty("errors");
+        Assert.Equal(
+            NegotiationEndpoints.CallerIntentRequired,
+            Assert.Single(errors.GetProperty(NegotiationEndpoints.CallerIntentField).EnumerateArray()).GetString());
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
     }
 

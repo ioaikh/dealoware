@@ -862,7 +862,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("PartyBIntent")
                         .IsRequired()
-                        .HasMaxLength(50)
+                        .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PartyBParticipantId")

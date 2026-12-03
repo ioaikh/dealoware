@@ -23,13 +23,15 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
             .IsRequired()
             .HasMaxLength(100);
 
+        // The caller's own intent: at most 50 characters after trimming (T12 spec §4.2).
         builder.Property(n => n.PartyAIntent)
             .IsRequired()
             .HasMaxLength(50);
 
+        // The listing's intent, whole: the listing's own limit, 256 (T12 spec §10.1).
         builder.Property(n => n.PartyBIntent)
             .IsRequired()
-            .HasMaxLength(50);
+            .HasMaxLength(256);
 
         builder.Property(n => n.Status)
             .IsRequired()

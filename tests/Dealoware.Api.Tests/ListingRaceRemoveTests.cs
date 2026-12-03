@@ -61,14 +61,18 @@ public class ListingRaceRemoveTests
     public async Task TheRemovalsEnd_GivesTheStatusesOfTheDomainsClose_AndMovesEachChangedRowsVersion()
     {
         var deal = await DealAsync();
-        var lapsed = await StartEndingAsync(deal.Owner.Client, deal.Listing, deal.Buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
-        var inLapsed = await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, lapsed, 410m));
+        // T12 (spec §12, rule 5): the deal's negotiation between the owner and the buyer stays
+        // live, so one other participant starts lapsed, closed and future in turn: lapsed has
+        // lapsed before closed starts, and closed is closed before future starts.
+        var other = await RegisterAsync(_factory, "other");
+        var lapsed = await StartEndingAsync(other.Client, deal.Listing, DateTimeOffset.UtcNow.AddHours(1));
+        var inLapsed = await CreatedIdAsync(PlaceAsync(other.Client, lapsed, 410m));
         await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
-        var closed = await StartIdAsync(deal.Owner.Client, deal.Listing, deal.Buyer.Sub);
-        await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, closed, 420m));
-        await OkAsync(CloseAsync(deal.Buyer.Client, closed));
-        var future = await StartEndingAsync(deal.Owner.Client, deal.Listing, deal.Buyer.Sub, DateTimeOffset.UtcNow.AddDays(7));
-        var inFuture = await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, future, 430m));
+        var closed = await StartIdAsync(other.Client, deal.Listing);
+        await CreatedIdAsync(PlaceAsync(other.Client, closed, 420m));
+        await OkAsync(CloseAsync(other.Client, closed));
+        var future = await StartEndingAsync(other.Client, deal.Listing, DateTimeOffset.UtcNow.AddDays(7));
+        var inFuture = await CreatedIdAsync(PlaceAsync(other.Client, future, 430m));
 
         // What the domain's close would make of each, worked out on copies that are not saved.
         var expected = await ReadAsync(_factory, async db =>
@@ -488,7 +492,7 @@ public class ListingRaceRemoveTests
         await using var host = WithUnitOfWork(beforeTransaction: () => PauseOkAsync(owner.Client, id));
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         await AssertNotTakingNegotiationsAsync(response);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -504,7 +508,7 @@ public class ListingRaceRemoveTests
         var (owner, buyer, id) = await ListingWithBuyerAsync();
         Guid? started = null;
         await using var host = WithUnitOfWork(beforeTransaction: async () =>
-            started = await StartIdAsync(buyer.Client, id, owner.Sub));
+            started = await StartIdAsync(buyer.Client, id));
         using var client = ClientOf(host, owner);
 
         var paused = await PauseOkAsync(client, id);
@@ -524,7 +528,7 @@ public class ListingRaceRemoveTests
         Task<HttpResponseMessage>? starting = null;
         await using var host = WithUnitOfWork(afterWrite: async () =>
         {
-            starting = StartAsync(buyer.Client, id, owner.Sub);
+            starting = StartAsync(buyer.Client, id);
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(starting.IsCompleted);
         });
@@ -556,7 +560,7 @@ public class ListingRaceRemoveTests
         });
         using var client = ClientOf(host, buyer);
 
-        var started = await StartIdAsync(client, id, owner.Sub);
+        var started = await StartIdAsync(client, id);
 
         Assert.NotNull(pausing);
         using (var pause = await pausing)
@@ -576,7 +580,7 @@ public class ListingRaceRemoveTests
         for (var round = 0; round < 10; round++)
         {
             var (owner, buyer, id) = await ListingWithBuyerAsync();
-            var starting = StartAsync(buyer.Client, id, owner.Sub);
+            var starting = StartAsync(buyer.Client, id);
             var pausing = PauseAsync(owner.Client, id);
 
             using var response = await starting;
@@ -608,7 +612,7 @@ public class ListingRaceRemoveTests
         var (owner, buyer, id) = await ListingWithBuyerAsync();
         Guid? started = null;
         await using var host = WithUnitOfWork(beforeTransaction: async () =>
-            started = await StartIdAsync(buyer.Client, id, owner.Sub));
+            started = await StartIdAsync(buyer.Client, id));
         using var client = ClientOf(host, owner);
 
         await RemoveOkAsync(client, id);
@@ -629,7 +633,7 @@ public class ListingRaceRemoveTests
         await using var host = WithUnitOfWork(beforeTransaction: () => RemoveOkAsync(owner.Client, id));
         using var client = ClientOf(host, buyer);
 
-        using var response = await StartAsync(client, id, owner.Sub);
+        using var response = await StartAsync(client, id);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -648,7 +652,7 @@ public class ListingRaceRemoveTests
         });
         using var client = ClientOf(host, buyer);
 
-        var started = await StartIdAsync(client, id, owner.Sub);
+        var started = await StartIdAsync(client, id);
 
         Assert.NotNull(removing);
         using (var removal = await removing)
@@ -664,7 +668,7 @@ public class ListingRaceRemoveTests
         Task<HttpResponseMessage>? starting = null;
         await using var host = WithUnitOfWork(afterWrite: async () =>
         {
-            starting = StartAsync(buyer.Client, id, owner.Sub);
+            starting = StartAsync(buyer.Client, id);
             await WaitUntilARequestWaitsOnARowLockAsync(_factory);
             Assert.False(starting.IsCompleted);
         });
@@ -684,7 +688,7 @@ public class ListingRaceRemoveTests
         for (var round = 0; round < 10; round++)
         {
             var (owner, buyer, id) = await ListingWithBuyerAsync();
-            var starting = StartAsync(buyer.Client, id, owner.Sub);
+            var starting = StartAsync(buyer.Client, id);
             var removing = RemoveAsync(owner.Client, id);
 
             using var response = await starting;
@@ -769,7 +773,7 @@ public class ListingRaceRemoveTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
-        var lapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
+        var lapsed = await StartEndingAsync(buyer.Client, id, DateTimeOffset.UtcNow.AddHours(1));
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, lapsed, 500m));
         await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
         var landed = 0;
@@ -1019,7 +1023,7 @@ public class ListingRaceRemoveTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var listing = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, listing, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
         return new Deal(owner, buyer, listing, negotiation, offer);
     }
@@ -1036,7 +1040,7 @@ public class ListingRaceRemoveTests
     private async Task<Guid> SecondNegotiationWithAnOpenOfferAsync(Deal deal)
     {
         var third = await RegisterAsync(_factory, "third");
-        var negotiation = await StartIdAsync(deal.Owner.Client, deal.Listing, third.Sub);
+        var negotiation = await StartIdAsync(third.Client, deal.Listing);
         return await CreatedIdAsync(PlaceAsync(third.Client, negotiation, 450m));
     }
 

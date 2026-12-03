@@ -240,13 +240,8 @@ public class StageCBasicUITests
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
         Assert.NotNull(artifact);
 
-        var negResponse = await caller.PostAsJsonAsync("/negotiations", new
-        {
-            ArtifactId = artifact.Id,
-            CounterpartyParticipantId = counterpartySub,
-            CallerIntent = "Sell",
-            CounterpartyIntent = "Buy"
-        });
+        // T12: the counterparty starts from the caller's listing, with the partner of its intent.
+        var negResponse = await NegotiationStartHelper.StartAsync(counterparty, artifact.Id, "Buy");
         Assert.True(negResponse.IsSuccessStatusCode, $"Create negotiation failed: {await negResponse.Content.ReadAsStringAsync()}");
         var negotiation = await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>();
         Assert.NotNull(negotiation);

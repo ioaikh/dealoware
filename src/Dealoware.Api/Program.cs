@@ -67,6 +67,11 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 // keep the throw so existing startup tests work.
 try
 {
+    // T11g (spec §10.2): the search's places and work_mem, read and checked here, before the
+    // infrastructure, which uses them; a value out of range refuses the start.
+    var listingSearchOptions = Dealoware.Infrastructure.Persistence.ListingSearchOptionsValidator.Read(key => builder.Configuration[key]);
+    builder.Services.AddSingleton(listingSearchOptions);
+
     builder.Services.AddInfrastructure(
         connectionString,
         Environment.GetEnvironmentVariable,
@@ -303,6 +308,12 @@ app.Logger.LogInformation(
     "[RateLimiting] AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s",
     rateLimitOptions.AuthRegister.PermitLimit, rateLimitOptions.AuthRegister.WindowSeconds,
     rateLimitOptions.AuthToken.PermitLimit, rateLimitOptions.AuthToken.WindowSeconds);
+
+// The search's settings, said once at start-up (spec §10.2): the release checks them here.
+var searchOptions = app.Services.GetRequiredService<Dealoware.Infrastructure.Persistence.ListingSearchOptions>();
+app.Logger.LogInformation(
+    "[Search] Places: {Places}, WorkMemMegabytes: {WorkMemMegabytes}, at most {MostMegabytes} MB per engine task",
+    searchOptions.Places, searchOptions.WorkMemMegabytes, searchOptions.MostMegabytesPerEngineTask);
 
 // Said once at start-up: without the public site key the admin forms cannot be submitted.
 if (TurnstileOptionsValidator.SiteKeyWarning(

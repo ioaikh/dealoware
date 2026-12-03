@@ -488,7 +488,7 @@ public class StrategyCrudTests
     public async Task Negotiation_Response_NeverExposesStrategyBody()
     {
         var (clientA, subA, _) = await CreateAuthenticatedClientAsync($"neg-strat-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"neg-strat-b-{Guid.NewGuid()}");
+        var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"neg-strat-b-{Guid.NewGuid()}");
 
         await clientA.PostAsJsonAsync("/strategies", CreateStrategyRequest("My Secret Strategy"));
 
@@ -501,13 +501,9 @@ public class StrategyCrudTests
         using var artifactDoc = JsonDocument.Parse(artifactJson);
         var artifactId = Guid.Parse(artifactDoc.RootElement.GetProperty("id").GetString()!);
 
-        var negotiationResponse = await clientA.PostAsJsonAsync("/negotiations", new
-        {
-            ArtifactId = artifactId,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        // T12: the buyer starts from the seller's listing; the seller reads it below.
+        var negotiationResponse = await NegotiationStartHelper.StartAsync(clientB, artifactId, "buy");
+        Assert.Equal(HttpStatusCode.Created, negotiationResponse.StatusCode);
         var negotiationJson = await negotiationResponse.Content.ReadAsStringAsync();
         using var negotiationDoc = JsonDocument.Parse(negotiationJson);
         var negotiationId = Guid.Parse(negotiationDoc.RootElement.GetProperty("id").GetString()!);
@@ -524,7 +520,7 @@ public class StrategyCrudTests
     public async Task NegotiationList_Response_NeverExposesStrategyBody()
     {
         var (clientA, subA, _) = await CreateAuthenticatedClientAsync($"neg-list-strat-a-{Guid.NewGuid()}");
-        var (_, subB, _) = await CreateAuthenticatedClientAsync($"neg-list-strat-b-{Guid.NewGuid()}");
+        var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"neg-list-strat-b-{Guid.NewGuid()}");
 
         await clientA.PostAsJsonAsync("/strategies", CreateStrategyRequest("Secret Negotiation Strategy"));
 
@@ -537,13 +533,8 @@ public class StrategyCrudTests
         using var artifactDoc = JsonDocument.Parse(artifactJson);
         var artifactId = Guid.Parse(artifactDoc.RootElement.GetProperty("id").GetString()!);
 
-        await clientA.PostAsJsonAsync("/negotiations", new
-        {
-            ArtifactId = artifactId,
-            CounterpartyParticipantId = subB,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
+        // T12: the buyer starts from the seller's listing; the seller lists it below.
+        await NegotiationStartHelper.StartIdAsync(clientB, artifactId, "buy");
 
         var listResponse = await clientA.GetAsync("/negotiations");
         var body = await listResponse.Content.ReadAsStringAsync();

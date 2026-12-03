@@ -46,6 +46,21 @@ public class AdminHostFailClosedExitTests
     }
 
     [Fact]
+    public void Process_Production_SearchPlacesOutOfRange_ExitsWithCode1()
+    {
+        // T11g (spec §10.2): the search's settings are checked at start-up like the others.
+        var (exitCode, stderr) = RunApiProcess(environment =>
+        {
+            environment["Search__Places"] = "17";
+        });
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(Dealoware.Infrastructure.Persistence.ListingSearchOptionsValidator.PlacesMessage, stderr);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("   at ", stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Process_Production_ShortIpHmacKey_ExitsWithCode1()
     {
         var shortKey = Convert.ToBase64String(new byte[16]);

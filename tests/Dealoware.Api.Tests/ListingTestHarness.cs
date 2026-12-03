@@ -90,15 +90,12 @@ internal static partial class ListingTestHarness
     public static async Task<Guid> CreateIdAsync(HttpClient owner, string? json = null)
         => (await CreateAsync(owner, json ?? Body())).GetProperty("id").GetGuid();
 
-    /// <summary>Starts a negotiation on the listing, the caller selling and the counterparty buying.</summary>
-    public static Task<HttpResponseMessage> StartAsync(HttpClient caller, Guid artifactId, string counterpartySub)
-        => caller.PostAsJsonAsync("/negotiations", new
-        {
-            artifactId,
-            counterpartyParticipantId = counterpartySub,
-            callerIntent = "sell",
-            counterpartyIntent = "buy"
-        });
+    /// <summary>
+    /// Starts a negotiation on the listing with the start's body (T12): the caller, who is not
+    /// the owner, buying a listing whose intent is <c>sell</c>, the owner's. The owner is party B.
+    /// </summary>
+    public static Task<HttpResponseMessage> StartAsync(HttpClient caller, Guid artifactId)
+        => NegotiationStartHelper.StartAsync(caller, artifactId, "buy");
 
     public static async Task<JsonElement> JsonAsync(HttpResponseMessage response)
         => JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
@@ -184,14 +181,9 @@ internal static partial class ListingTestHarness
         return JsonDocument.Parse(text).RootElement.Clone();
     }
 
-    /// <summary>Starts a negotiation through the real call; 201 or the test fails. Its id.</summary>
-    public static async Task<Guid> StartIdAsync(HttpClient caller, Guid artifactId, string counterpartySub)
-    {
-        using var response = await StartAsync(caller, artifactId, counterpartySub);
-        var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.Created, $"start: {(int)response.StatusCode} {text}");
-        return JsonDocument.Parse(text).RootElement.GetProperty("id").GetGuid();
-    }
+    /// <summary>Starts a negotiation through the real call, as <see cref="StartAsync"/>; 201 or the test fails. Its id.</summary>
+    public static Task<Guid> StartIdAsync(HttpClient caller, Guid artifactId)
+        => NegotiationStartHelper.StartIdAsync(caller, artifactId, "buy");
 
     public static Task<HttpResponseMessage> PlaceAsync(HttpClient party, Guid negotiationId, decimal amount)
         => party.PostAsJsonAsync($"/negotiations/{negotiationId}/offers", new { amount, currency = "USD", terms = TermsAsSent });

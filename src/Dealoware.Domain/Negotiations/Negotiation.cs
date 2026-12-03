@@ -6,7 +6,9 @@ namespace Dealoware.Domain.Negotiations;
 /// Invariants:
 /// - Exactly one Artifact (artifactId is immutable after creation)
 /// - Exactly two distinct parties (partyA ≠ partyB)
-/// - Parties must have complementary intents at creation
+/// - Parties must have complementary intents at creation when the listing's intent is in
+///   the table (<see cref="IntentComplement"/>); when it is not, the caller's own intent is
+///   taken as given (T12 spec §5.4)
 /// - Status transitions: Open → Closed | Expired (terminal states)
 /// - When Closed or Expired, all open offers are cancelled
 /// - If endsAt is set and now ≥ endsAt, status becomes Expired on any mutating operation
@@ -145,8 +147,8 @@ public sealed class Negotiation
             ArtifactId = artifactId,
             PartyAParticipantId = partyAParticipantId,
             PartyBParticipantId = partyBParticipantId,
-            PartyAIntent = partyAIntent.Trim().ToLowerInvariant(),
-            PartyBIntent = partyBIntent.Trim().ToLowerInvariant(),
+            PartyAIntent = IntentComplement.Normalize(partyAIntent),
+            PartyBIntent = IntentComplement.Normalize(partyBIntent),
             Status = NegotiationStatus.Open,
             // Persist as UTC: PostgreSQL timestamptz (Npgsql) only accepts offset zero.
             StartsAt = startsAt?.ToUniversalTime(),
@@ -155,6 +157,74 @@ public sealed class Negotiation
         };
 
         return (negotiation, errors);
+    }
+
+    /// <summary>
+    /// T12 (spec §6.3): the start from a listing. The caller is party A and the listing's
+    /// owner party B, always; party B's intent is the listing's. Applies, in this order: the
+    /// own-listing rule (row 9), the intent rule (row 11: when the listing's intent is in the
+    /// table, the caller's must be one of its partners; when it is not, the caller's intent is
+    /// taken as given, decision 80), and the times (row 6, which the endpoint has already
+    /// checked, so that this never builds a bad negotiation). Both intents are stored in
+    /// normal form, the listing's whole.
+    /// <para>
+    /// A refusal is returned as a value, never thrown. The body checks of the caller's intent
+    /// (rows 3 to 5) are the endpoint's; a blank caller, owner or caller's intent is a misuse,
+    /// and throws <see cref="ArgumentException"/>.
+    /// </para>
+    /// </summary>
+    /// <param name="artifactId">The listing</param>
+    /// <param name="callerParticipantId">The signed-in caller: party A</param>
+    /// <param name="callerIntent">The caller's own intent, as sent</param>
+    /// <param name="ownerParticipantId">The listing's owner, read from the claimed row: party B</param>
+    /// <param name="listingIntent">The listing's intent, as stored: party B's intent</param>
+    /// <param name="startsAt">Optional start time</param>
+    /// <param name="endsAt">Optional end time</param>
+    public static (Negotiation? Negotiation, StartRefusal? Refusal) StartFromListing(
+        Guid artifactId,
+        string callerParticipantId,
+        string callerIntent,
+        string ownerParticipantId,
+        string listingIntent,
+        DateTimeOffset? startsAt = null,
+        DateTimeOffset? endsAt = null)
+    {
+        if (artifactId == Guid.Empty)
+            throw new ArgumentException("The listing is required.", nameof(artifactId));
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerParticipantId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerIntent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerParticipantId);
+        ArgumentNullException.ThrowIfNull(listingIntent);
+
+        if (string.Equals(callerParticipantId, ownerParticipantId, StringComparison.Ordinal))
+            return (null, StartRefusal.OwnListing);
+
+        var callerNormal = IntentComplement.Normalize(callerIntent);
+        var listingNormal = IntentComplement.Normalize(listingIntent);
+
+        var partners = IntentComplement.PartnersOf(listingNormal);
+        if (partners.Count > 0 && !partners.Contains(callerNormal, StringComparer.Ordinal))
+            return (null, StartRefusal.IntentsNotComplementary(listingNormal, partners));
+
+        if (startsAt.HasValue && endsAt.HasValue && startsAt.Value >= endsAt.Value)
+            return (null, StartRefusal.EndsNotAfterStarts);
+
+        var negotiation = new Negotiation
+        {
+            Id = Guid.NewGuid(),
+            ArtifactId = artifactId,
+            PartyAParticipantId = callerParticipantId,
+            PartyBParticipantId = ownerParticipantId,
+            PartyAIntent = callerNormal,
+            PartyBIntent = listingNormal,
+            Status = NegotiationStatus.Open,
+            // Persist as UTC: PostgreSQL timestamptz (Npgsql) only accepts offset zero.
+            StartsAt = startsAt?.ToUniversalTime(),
+            EndsAt = endsAt?.ToUniversalTime(),
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        return (negotiation, null);
     }
 
     /// <summary>
