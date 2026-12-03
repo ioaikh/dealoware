@@ -51,6 +51,33 @@ public class NegotiationDealAdminTests
         Assert.Equal(audits, await AuditCountAsync());
     }
 
+    // Naming the current owner moves nothing: on a Reserved listing, or one with an Open
+    // negotiation, the rest of the edit is saved.
+    [Fact]
+    public async Task T13_33_TheCurrentOwnerNamed_ReservedOrLive_NotRefused_TheNameSaved()
+    {
+        var session = await AdminSessionAsync(_factory);
+        var reserved = await DealAsync(_factory);
+        await OkAsync(AcceptAsync(reserved.Buyer.Client, reserved.Offer));
+        var live = await DealAsync(_factory);
+
+        foreach (var (deal, name) in new[] { (reserved, "Kept by its owner"), (live, "Still its owner") })
+        {
+            var audits = await AuditCountAsync();
+            using var edit = await AdminSendAsync(_factory, HttpMethod.Patch, $"/admin/api/artifacts/{deal.Listing}", session,
+                JsonSerializer.Serialize(new { ownerParticipantId = deal.Owner.Sub, name }),
+                await AdminETagAsync(_factory, session, deal.Listing));
+
+            var text = await edit.Content.ReadAsStringAsync();
+            Assert.True(edit.StatusCode == HttpStatusCode.OK, $"{(int)edit.StatusCode}: {text}");
+            Assert.Equal(name, JsonDocument.Parse(text).RootElement.GetProperty("name").GetString());
+            Assert.Equal(deal.Owner.Sub, (await ListingAsync(_factory, deal.Listing)).OwnerParticipantId);
+            Assert.Equal(audits + 1, await AuditCountAsync());
+        }
+
+        Assert.Equal(ListingStatus.Reserved, (await ListingAsync(_factory, reserved.Listing)).StoredStatus);
+    }
+
     [Fact]
     public async Task T13_33_OneOpenNegotiation_TheOneNegotiationMessage_TwoOpenAndPaused_TheCountedMessage()
     {

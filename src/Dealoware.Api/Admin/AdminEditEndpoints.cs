@@ -415,8 +415,9 @@ public static partial class AdminEditEndpoints
                 // start, accept and removal also takes, so neither can change what is read here
                 // before the commit. A Reserved listing, or one with stored negotiations that
                 // are Open or Paused and not soft-deleted (a lapsed Open one counts until
-                // something expires it), is refused: nothing written, no audit row.
-                if (newOwnerSub is not null)
+                // something expires it), is refused: nothing written, no audit row. Only a move
+                // to another owner: naming the current owner moves nothing and is not refused.
+                if (newOwnerSub is not null && !string.Equals(newOwnerSub, hadOwner, StringComparison.Ordinal))
                 {
                     if (artifact.Status == ListingStatus.Reserved)
                         throw new OwnerMoveRefusedException(AdminEditCopy.OwnerMoveReserved);
