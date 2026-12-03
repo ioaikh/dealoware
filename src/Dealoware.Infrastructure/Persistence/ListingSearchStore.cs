@@ -562,10 +562,14 @@ public sealed class ListingSearchStore
 
     /// <summary>
     /// The first command of the search's transaction on PostgreSQL: read only, the read-ahead,
-    /// <paramref name="workMemMegabytes"/> as <c>work_mem</c>, hash steps held to it, and no
+    /// <paramref name="workMemMegabytes"/> as <c>work_mem</c>, hash steps held to it, no
     /// parallel workers, so that a search holds the memory of one process and the gate bounds
-    /// the whole (each parallel worker would take its own <c>work_mem</c>). <c>SET LOCAL</c>
-    /// keeps all four to this transaction.
+    /// the whole (each parallel worker would take its own <c>work_mem</c>), and no JIT
+    /// compilation (T11h): the two-step statement's cost counts its second step even when that
+    /// step never runs, about 1,080,000 on 10 million listings, over every JIT threshold, so
+    /// PostgreSQL spent up to about a second compiling a statement whose work took under a
+    /// millisecond (spec §10.2). <c>SET LOCAL</c> keeps all five to this transaction. The speed
+    /// proof's plan step runs its plans under this same text.
     /// <para>
     /// Fixed text, no value typed by a caller (spec §11.1): <c>SET</c> takes no parameter, so
     /// the one value that varies, the engine setting, goes in as an <see cref="int"/>, checked
@@ -574,7 +578,7 @@ public sealed class ListingSearchStore
     /// </para>
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="workMemMegabytes"/> is outside 16 to 64.</exception>
-    internal static string SearchSettingsSql(int workMemMegabytes)
+    public static string SearchSettingsSql(int workMemMegabytes)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(workMemMegabytes, ListingSearchOptions.LeastWorkMemMegabytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(workMemMegabytes, ListingSearchOptions.MostWorkMemMegabytes);
@@ -582,7 +586,8 @@ public sealed class ListingSearchStore
             + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
             + "SET LOCAL work_mem = '" + workMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
             + "SET LOCAL hash_mem_multiplier = " + SearchHashMemMultiplier.ToString(CultureInfo.InvariantCulture) + "; "
-            + "SET LOCAL max_parallel_workers_per_gather = 0";
+            + "SET LOCAL max_parallel_workers_per_gather = 0; "
+            + "SET LOCAL jit = off";
     }
 
     /// <summary>This store's first command of the search's transaction: <see cref="SearchSettingsSql"/> at the engine's work_mem.</summary>

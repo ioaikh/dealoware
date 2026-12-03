@@ -3,6 +3,7 @@ using System.Data.Common;
 using Dealoware.Application.Search;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Infrastructure.Persistence;
+using Dealoware.SearchProof;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,12 +28,12 @@ public class ListingSearchSettingsTests
 
     private const string Caller = "participant:settings-caller";
 
-    /// <summary>The server's own values of the settings, of read only, of the hash memory and of the parallel workers, in PostgreSQL 16.</summary>
-    private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel) ServerDefaults = ("1", "4MB", "off", "2", "2");
+    /// <summary>The server's own values of the settings, of read only, of the hash memory, of the parallel workers and of JIT, in PostgreSQL 16.</summary>
+    private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel, string Jit) ServerDefaults = ("1", "4MB", "off", "2", "2", "on");
 
     /// <summary>The search's values, with the work_mem of the engine's setting.</summary>
-    private static (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel) SearchSettings(int workMemMegabytes)
-        => ("64", workMemMegabytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "MB", "on", "1", "0");
+    private static (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel, string Jit) SearchSettings(int workMemMegabytes)
+        => ("64", workMemMegabytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "MB", "on", "1", "0", "off");
 
     /// <summary>The places of the gate in the gate tests: not the default, so a gate sized by a constant would show.</summary>
     private const int Places = 4;
@@ -46,7 +47,7 @@ public class ListingSearchSettingsTests
         {
             Assert.Equal(
                 "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '" + workMem + "MB'; SET LOCAL hash_mem_multiplier = 1; "
-                + "SET LOCAL max_parallel_workers_per_gather = 0",
+                + "SET LOCAL max_parallel_workers_per_gather = 0; SET LOCAL jit = off",
                 ListingSearchStore.SearchSettingsSql(workMem));
         }
 
@@ -325,6 +326,67 @@ public class ListingSearchSettingsTests
         }
     }
 
+    // ---- The speed proof's plans run under the engine's settings (T11h) -----------------------
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11h_TheProofsPlanStep_ExplainsUnderTheEnginesSettings_NoJit_NoParallelWorkers()
+    {
+        // A server made eager for JIT and parallel workers, for this session: the same find
+        // explained without the engine's settings shows them (when this server has JIT), and
+        // under them, as the proof's plan step runs it, shows neither.
+        const string name = "dealoware_ci_listing_search_settings_proof_plans";
+        await using var database = await SeededAsync(name);
+        var finds = new FindCapture();
+        await using (var db = database.Context(finds))
+            Assert.Equal(ListingSearchOutcome.Found, (await Search(db).SearchAsync(Caller, new ListingSearchRequest("lamp"), CancellationToken.None)).Outcome);
+        var (sql, parameters) = Assert.Single(finds.Finds);
+
+        await using var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(name));
+        await connection.OpenAsync();
+        await using (var eager = new NpgsqlCommand(
+                         "SET jit_above_cost = 0; SET jit_inline_above_cost = 0; SET jit_optimize_above_cost = 0; "
+                         + "SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET min_parallel_table_scan_size = 0; "
+                         + "SET min_parallel_index_scan_size = 0; SET enable_indexscan = off; SET enable_bitmapscan = off", connection))
+            await eager.ExecuteNonQueryAsync();
+
+        await using (var available = new NpgsqlCommand("SELECT pg_jit_available()", connection))
+        {
+            var bare = await PlanCapture.ExplainUnderSearchSettingsAsync(connection, "SELECT 1", sql, parameters, CancellationToken.None);
+            if ((bool)(await available.ExecuteScalarAsync())!)
+                Assert.Contains(bare, l => l.StartsWith("JIT:", StringComparison.Ordinal));
+            Assert.Contains(bare, l => l.Contains("Workers Planned", StringComparison.Ordinal));
+        }
+
+        var settings = ListingSearchStore.SearchSettingsSql(PlanCapture.ProofWorkMemMegabytes);
+        var plan = await PlanCapture.ExplainUnderSearchSettingsAsync(connection, settings, sql, parameters, CancellationToken.None);
+        Assert.Contains(plan, l => l.Contains("Execution Time:", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, l => l.TrimStart().StartsWith("JIT:", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, l => l.Contains("Gather", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, l => l.Contains("Workers Planned", StringComparison.Ordinal));
+
+        // The settings were the transaction's only: the session has its own values back.
+        await using var after = new NpgsqlCommand("SELECT current_setting('jit'), current_setting('work_mem'), current_setting('max_parallel_workers_per_gather'), current_setting('transaction_read_only')", connection);
+        await using var reader = await after.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal(("on", "4MB", "2", "off"), (reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+    }
+
+    /// <summary>Keeps the text and a copy of the parameters of each find a search sends.</summary>
+    private sealed class FindCapture : DbCommandInterceptor
+    {
+        private readonly ConcurrentQueue<(string Sql, IReadOnlyList<NpgsqlParameter> Parameters)> _finds = new();
+
+        public IReadOnlyList<(string Sql, IReadOnlyList<NpgsqlParameter> Parameters)> Finds => _finds.ToArray();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (SlowSearchStatements.IsFind(command.CommandText))
+                _finds.Enqueue((command.CommandText, command.Parameters.OfType<NpgsqlParameter>().Select(p => p.Clone()).ToList()));
+            return ValueTask.FromResult(result);
+        }
+    }
+
     // ---- Helpers ------------------------------------------------------------------------------
 
     private static async Task<(ListingSearchResult Result, DateTime Ended)> GatedSearchAsync(
@@ -436,16 +498,16 @@ public class ListingSearchSettingsTests
         return database;
     }
 
-    private static async Task<(int Backend, (string, string, string, string, string) Settings, bool InTransaction)> StateAsync(DealowareDbContext db)
+    private static async Task<(int Backend, (string, string, string, string, string, string) Settings, bool InTransaction)> StateAsync(DealowareDbContext db)
     {
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
             "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only'), "
-            + "current_setting('hash_mem_multiplier'), current_setting('max_parallel_workers_per_gather')", connection);
+            + "current_setting('hash_mem_multiplier'), current_setting('max_parallel_workers_per_gather'), current_setting('jit')", connection);
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());
-        var state = (reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5)), false);
+        var state = (reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6)), false);
         await reader.CloseAsync();
 
         // A statement outside a transaction is its own: two in a row see two start times.
@@ -473,9 +535,9 @@ public class ListingSearchSettingsTests
     /// </summary>
     private sealed class SettingsWatch : DbCommandInterceptor
     {
-        private readonly ConcurrentQueue<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string, string) Settings)> _seen = new();
+        private readonly ConcurrentQueue<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string, string, string) Settings)> _seen = new();
 
-        public IReadOnlyList<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string, string) Settings)> Seen => _seen.ToArray();
+        public IReadOnlyList<(string Sql, DbTransaction? Transaction, int Backend, (string, string, string, string, string, string) Settings)> Seen => _seen.ToArray();
 
         public void Clear() => _seen.Clear();
 
@@ -487,10 +549,10 @@ public class ListingSearchSettingsTests
                 await using var read = command.Connection!.CreateCommand();
                 read.Transaction = command.Transaction;
                 read.CommandText = "SELECT pg_backend_pid(), current_setting('effective_io_concurrency'), current_setting('work_mem'), current_setting('transaction_read_only'), "
-                    + "current_setting('hash_mem_multiplier'), current_setting('max_parallel_workers_per_gather')";
+                    + "current_setting('hash_mem_multiplier'), current_setting('max_parallel_workers_per_gather'), current_setting('jit')";
                 await using var reader = await read.ExecuteReaderAsync(CancellationToken.None);
                 await reader.ReadAsync(CancellationToken.None);
-                _seen.Enqueue((command.CommandText, command.Transaction, reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5))));
+                _seen.Enqueue((command.CommandText, command.Transaction, reader.GetInt32(0), (reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetString(6))));
             }
 
             return result;

@@ -34,18 +34,30 @@ public sealed record PlansResult(List<SearchPlan> Plans);
 /// to the database. Its statement 2 (the find: the one ordered by creation time) is then run
 /// again under <c>EXPLAIN (ANALYZE, BUFFERS)</c> with the same parameters. So the tool depends on
 /// the public search call and its parameters only, not on how the statement is built.
+/// <para>
+/// T11h: each <c>EXPLAIN</c> runs as the engine runs the statement, inside a transaction that
+/// begins with the engine's own settings text, <see cref="ListingSearchStore.SearchSettingsSql"/>
+/// at the <c>work_mem</c> the proof gives the engine (<c>--work-mem</c>, 32 by default): the
+/// one source, so the plans recorded are the engine's (no JIT, no parallel workers).
+/// </para>
 /// </summary>
 public static class PlanCapture
 {
     /// <summary>The caller's ID is a made-up participant's, but the plans name it only as this.</summary>
     public const string CallerMark = "<caller>";
 
+    /// <summary>The <c>work_mem</c>, in MB, proof.sh gives the engine it starts, unless told otherwise.</summary>
+    public const int ProofWorkMemMegabytes = 32;
+
     public static async Task<PlansResult> CaptureAsync(
-        ProofDatabase database, MakeResult made, ProofSearches searches, ProofFiles files, TextWriter log, CancellationToken cancellationToken)
+        ProofDatabase database, MakeResult made, ProofSearches searches, ProofFiles files, TextWriter log, CancellationToken cancellationToken,
+        int workMemMegabytes = ProofWorkMemMegabytes)
     {
+        var settings = ListingSearchStore.SearchSettingsSql(workMemMegabytes);
         var capture = new StatementCapture();
         var services = new ServiceCollection();
         services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton(new ListingSearchOptions { Places = 1, WorkMemMegabytes = workMemMegabytes });
         services.AddInfrastructure(database.ConnectionString, _ => null, strictNonDevelopment: false);
         services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(capture));
         // Long enough for best match on a common word to finish: only its statements are wanted here.
@@ -80,7 +92,9 @@ public static class PlanCapture
                 continue;
             }
 
-            var lines = await ExplainAsync(database, find.Sql, find.Parameters, cancellationToken);
+            List<string> lines;
+            await using (var connection = await database.OpenAsync(cancellationToken))
+                lines = await ExplainUnderSearchSettingsAsync(connection, settings, find.Sql, find.Parameters, cancellationToken);
             var execution = lines.Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("Execution Time:", StringComparison.Ordinal));
             plans.Add(new SearchPlan
             {
@@ -125,16 +139,28 @@ public static class PlanCapture
             TimeTo: V("timeTo"));
     }
 
-    private static async Task<List<string>> ExplainAsync(ProofDatabase database, string sql, IReadOnlyList<NpgsqlParameter> parameters, CancellationToken cancellationToken)
+    /// <summary>
+    /// <c>EXPLAIN (ANALYZE, BUFFERS)</c> of <paramref name="sql"/> as the engine runs it: in a
+    /// transaction at read committed whose first command is <paramref name="settings"/>, the
+    /// engine's settings text, ended by a rollback, so the connection keeps none of it.
+    /// </summary>
+    public static async Task<List<string>> ExplainUnderSearchSettingsAsync(
+        NpgsqlConnection connection, string settings, string sql, IReadOnlyList<NpgsqlParameter> parameters, CancellationToken cancellationToken)
     {
-        await using var connection = await database.OpenAsync(cancellationToken);
-        await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS) " + sql, connection) { CommandTimeout = 0 };
+        await using var transaction = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+        await using (var set = new NpgsqlCommand(settings, connection, transaction))
+            await set.ExecuteNonQueryAsync(cancellationToken);
+        await using var explain = new NpgsqlCommand("EXPLAIN (ANALYZE, BUFFERS) " + sql, connection, transaction) { CommandTimeout = 0 };
         foreach (var p in parameters)
             explain.Parameters.Add(p.Clone());
         var lines = new List<string>();
-        await using var reader = await explain.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-            lines.Add(reader.GetString(0));
+        await using (var reader = await explain.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+                lines.Add(reader.GetString(0));
+        }
+
+        await transaction.RollbackAsync(cancellationToken);
         return lines;
     }
 
