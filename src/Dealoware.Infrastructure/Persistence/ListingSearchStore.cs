@@ -540,26 +540,37 @@ public sealed class ListingSearchStore
     public const int SearchReadAhead = 64;
 
     /// <summary>
-    /// The memory, in MB, each sort or bitmap of a search statement may use (<c>work_mem</c>),
+    /// The memory, in MB, each sort, bitmap, stored step or hash of a search statement may use
+    /// (<c>work_mem</c>, and <see cref="SearchHashMemMultiplier"/> for a hash),
     /// for the search's statements only. At the server's default, 4 MB, the bitmap of a large
     /// set of candidates turns lossy: PostgreSQL reads whole pages and checks every row on
     /// them (330,000 pages for one many-filter search in the measurement of spec §10.2). At
-    /// 64 MB it stays exact. It is per sort or bitmap, per connection, so it is never a
-    /// server or connection default, only a setting of the search's own transaction.
+    /// 64 MB it stays exact. It is per step, per connection, so it is never a server or
+    /// connection default, only a setting of the search's own transaction.
     /// </summary>
     public const int SearchWorkMemMegabytes = 64;
 
     /// <summary>
+    /// How many times <see cref="SearchWorkMemMegabytes"/> a hash step of a search statement
+    /// may use (<c>hash_mem_multiplier</c>), for the search's statements only: 1, so that every
+    /// step of a statement that takes memory, hash or not, takes at most 64 MB. The server's
+    /// value, 2, would let each hash step take 128 MB (spec §10.2).
+    /// </summary>
+    public const int SearchHashMemMultiplier = 1;
+
+    /// <summary>
     /// The first command of the search's transaction on PostgreSQL: read only, the two
-    /// settings, and no parallel workers, so that a search holds the memory of one process and
-    /// <see cref="ListingSearchGate.MostAtOnce"/> bounds the whole (each parallel worker would
-    /// take its own <c>work_mem</c>). <c>SET LOCAL</c> keeps all three to this transaction.
-    /// Fixed text, no value typed by a caller (spec §11.1).
+    /// settings, hash steps held to the memory of the others, and no parallel workers, so that
+    /// a search holds the memory of one process and <see cref="ListingSearchGate.MostAtOnce"/>
+    /// bounds the whole (each parallel worker would take its own <c>work_mem</c>).
+    /// <c>SET LOCAL</c> keeps all four to this transaction. Fixed text, no value typed by a
+    /// caller (spec §11.1).
     /// </summary>
     internal static readonly string SearchSettingsSql =
         "SET TRANSACTION READ ONLY; "
         + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
         + "SET LOCAL work_mem = '" + SearchWorkMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
+        + "SET LOCAL hash_mem_multiplier = " + SearchHashMemMultiplier.ToString(CultureInfo.InvariantCulture) + "; "
         + "SET LOCAL max_parallel_workers_per_gather = 0";
 
     /// <summary>

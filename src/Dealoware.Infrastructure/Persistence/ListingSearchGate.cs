@@ -13,15 +13,21 @@ namespace Dealoware.Infrastructure.Persistence;
 public sealed class ListingSearchGate
 {
     /// <summary>
-    /// At most 8 searches read PostgreSQL at once. Each statement of a search may hold a bitmap
-    /// and a sort of up to <see cref="ListingSearchStore.SearchWorkMemMegabytes"/> (64 MB) each,
-    /// or a hash step of up to twice that (PostgreSQL's <c>hash_mem_multiplier</c>, 2), and
-    /// runs no parallel workers: about 128 MB a search at most, so 8 of them stay near 1 GB
-    /// on a 4 GB database server, beside its 1 GB of shared buffers. The pool allows 100
-    /// connections and search has no speed limit until T18; without the gate, 100 searches
-    /// at once could ask for over 12 GB.
+    /// At most 4 searches read PostgreSQL at once, per engine task. Each step of a search
+    /// statement that holds rows in memory (a sort, a bitmap, a stored step of the two-step
+    /// statement, a hash) may use up to <see cref="ListingSearchStore.SearchWorkMemMegabytes"/>
+    /// (64 MB), hash steps included (<see cref="ListingSearchStore.SearchHashMemMultiplier"/>,
+    /// 1), and the statement runs no parallel workers. The most such steps in one plan of the
+    /// 1,440 measured was 7 (2 sorts, 1 bitmap, 2 stored steps, 2 hashes); the two-step
+    /// statement can take a hash for each of the value and time filters in each step, 9 in
+    /// all. So one search may take up to 9 × 64 MB = 576 MB, and 4 at once up to 2.25 GB
+    /// (spec §10.2). The cap is the engine task's: with several tasks the database sees 4
+    /// searches per task, up to 2.25 GB each. The server has 2 cores, so a fifth search at
+    /// once would not be answered sooner. The pool allows 100 connections and search has no
+    /// speed limit until T18; without the gate, 100 searches at once could ask for many times
+    /// the server's memory.
     /// </summary>
-    public const int MostAtOnce = 8;
+    public const int MostAtOnce = 4;
 
     /// <summary>The gate of a store made without one.</summary>
     public static ListingSearchGate Default { get; } = new();
