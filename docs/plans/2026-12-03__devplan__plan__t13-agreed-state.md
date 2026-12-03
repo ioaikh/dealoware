@@ -35,13 +35,13 @@
 
 **Why the owner move is in T13a.** Decision 91 settles it "before an accept can reserve a listing". T13a is where an accept starts to reserve, so `main` never has one without the other.
 
-**`main` is never broken.** Between T13a and T13b, a reserved listing has no complete or reopen, and a paused negotiation can only be closed by a party or the operator; nothing is released in between. The README and Postman describe the old accept until T13c; nothing runs them in CI except the hygiene test.
+**`main` is never broken.** Between T13a and T13b, a reserved listing has no complete or reopen, and a paused negotiation can only be closed by a party: the operator's close of a Paused negotiation and the refused cancel of a frozen offer come in T13b. Nothing is released in between. The README and Postman describe the old accept until T13c; nothing runs them in CI except the hygiene test.
 
 ## 3. T13a — the accept, the party moves and the database
 
 **Goal.** Spec §3 to §6, §8, §10, §11.1, §11.3, §13 to §15, on both databases, with every existing engine test moved by spec §17.2.
 
-**Spec sections.** §3, §4, §5, §6, §8, §10, §11.1, §11.3, §12 rows 1 to 6 and 9, §13, §14, §15, §16.3 (the guide's row), §17.2.
+**Spec sections.** §3, §4, §5, §6, §8, §10, §11.1, §11.3, §12 rows 1 to 6 and 9, §13, §14, §15, §16.2, §16.3 (the guide's, the browser tests' list and the rehearsal's rows), §16.4, §17.2.
 
 **Branch.** `claude/t13a-agreed-state`.
 
@@ -67,7 +67,8 @@
 | `src/Dealoware.Api/Admin/AdminEditEndpoints.cs`, `AdminEditCopy.cs` | The owner move's refusal of spec §11.3, inside its claim (`:405-434`) |
 | `docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md` | S6 (`:318-335`): the negotiation becomes Agreed; a dated note at its head |
 | `.github/workflows/ci.yml` | `FullyQualifiedName~NegotiationDeal` in the filter (`:141`), and the step's name (`:137`) |
-| `e2e/console/lists.spec.ts`, `e2e/console/seed_entities.py` | The five statuses in the negotiation list's filter (`lists.spec.ts:53`); one Paused and one Agreed negotiation seeded (`seed_entities.py:40`, `:193-212`). The enum's new names reach the console's filter in this piece, and the browser tests run on every pull request. |
+| `e2e/console/lists.spec.ts`, `e2e/console/seed_entities.py` and any other spec whose counts the new rows change | The five statuses in the negotiation list's filter (`lists.spec.ts:53`); a Reserved listing seeded with its Agreed negotiation, its holding reservation and one Paused negotiation (`seed_entities.py:40`, `:193-212`), with `ListingReservations` added first to the tables it empties (`:36`); the other specs' counts of listings, negotiations and offers checked. The enum's new names reach the console's filter in this piece, and the browser tests run on every pull request. |
+| `scripts/upgrade-rehearsal/run.sh` | One step after this commit's migrate (`:150`): the previous release's migrate runs again on the new schema, and its exit code is checked (spec §15.2, rule 3; §16.2). Read from the code, it is expected to exit 1, because the previous release's grant step refuses `ListingReservations`. If it does, the step is not loosened to pass: it checks the rollback path that is then settled, T13a's record states the finding, and the path is brought to Ivan with the release note before T13's release (section 8). Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it; the step then checks that the previous release's migrate refuses cleanly, changing nothing, and that its API runs, as steps 5 and 6 already prove. |
 
 ### Tests to write first
 
@@ -76,7 +77,7 @@
 | T13-01, T13-02 | `NegotiationDealDomainTests` (no host) |
 | T13-03 to T13-08, T13-29 | `NegotiationDealAcceptTests` |
 | T13-09 to T13-12 (T13-11 **PG**) | `NegotiationDealOneAtATimeTests` |
-| T13-13 to T13-21 (their **PG** parts) | `NegotiationDealRaceTests`, with the wait detection of `ListingTestHarness` |
+| T13-13 to T13-21, T13-39, T13-40 (their **PG** parts) | `NegotiationDealRaceTests`, with the wait detection of `ListingTestHarness` |
 | T13-30, T13-31 | `NegotiationDealLiveAndRemovalTests` |
 | T13-33 | `NegotiationDealAdminTests` |
 | T13-34 (the list's part) | The console's browser tests |
@@ -84,7 +85,7 @@
 | T13-37 | `NegotiationDealPrivacyTests` |
 | T13-38 (engine part) | Every existing class |
 
-T13-10 forces its fault with a transaction interceptor, in the pattern of `ListingPauseRemoveTests.T10_21_*` (`tests/Dealoware.Api.Tests/ListingPauseRemoveTests.cs:641`), and reads the statement order from the test host's statement list (`tests/Dealoware.Api.Tests/TestCollection.cs`). T13-36 inserts with the previous release's columns named, in the pattern of `NegotiationStartMigrationTests.T12_20_*`.
+T13-10 forces its fault at the commit, after the unit of work's final save, with a transaction interceptor, in the pattern of `ListingPauseRemoveTests.T10_21_*` (`tests/Dealoware.Api.Tests/ListingPauseRemoveTests.cs:641`), and reads the statement order from the test host's statement list (`tests/Dealoware.Api.Tests/TestCollection.cs`). T13-36 inserts with the previous release's columns named, in the pattern of `NegotiationStartMigrationTests.T12_20_*`.
 
 ### The existing tests
 
@@ -103,8 +104,10 @@ The reviewer tries to break it, at least by:
 - checking every new write's lock order against R6, and that decline and close never take the listing;
 - checking that a frozen offer cannot be acted on, and that Agreed is never written over;
 - checking that the hook is never asked for a single listing, and that no answer of it can skip the single path;
+- checking that no T13 statement writes a soft-deleted negotiation or offer;
+- checking that the accept catches only its own index's unique violation, matched by name, and that every other fault keeps its built answer;
 - checking that no refusal names a participant;
-- checking that the migration passes the release check without loosening it, and that the previous release's columns still work;
+- checking that the migration passes the release check without loosening it, that the previous release's columns still work, and what the new rehearsal step shows of the previous release's migrate;
 - checking each changed test against its old version, as above.
 
 **Verification record.** `docs/verification/<date>__qa__verification__t13a-agreed-state.md`.
@@ -129,6 +132,7 @@ The reviewer tries to break it, at least by:
 | `tests/Dealoware.Api.Tests/TestCollection.cs` | `DEALOWARE_PAUSE_LIMIT_DISABLED` set to `true` for the run, beside the refill's (`:40`) |
 | `src/Dealoware.Api/Admin/AdminEngineSettingsEndpoints.cs`, `AdminEngineSettingsPage`, `AdminConsoleCopy.cs`, `AdminEditCopy.cs` | The pause-limit routes and the second row of S-E1 (spec §11.4) |
 | `src/Dealoware.Api/Admin/AdminEditEndpoints.cs`, `AdminEditPage.cs` | Close on Paused (`:457-470`, `:508-512`); the offer cancel's claim on the negotiation and its refusal in Paused (`:641-701`); the page's actions (`AdminEditPage.cs:108-117`) |
+| `src/Dealoware.Api/Admin/AdminDeleteEndpoints.cs` | The delete screen counts Open and Paused as live (`:643`, `:668`; spec §11.2) |
 | `e2e/console/engine-settings.spec.ts`, `edit.spec.ts` | Spec §16.3: the pause-limit row; close offered on a Paused negotiation, nothing on an Agreed one |
 
 ### Tests to write first
@@ -144,7 +148,7 @@ T13-26 calls the pass directly with its own time; T13-28 starts a host without t
 
 ### Review
 
-The reviewer checks that complete and reopen take the listing first and change only Paused negotiations; that reopen's three outcomes follow "end time wins", then the limit; that a reopened deal stays Agreed with its grants; that the task never takes the listing row, ends each negotiation once against every other writer, writes at most two Error lines with the type only, and is off in the test run; that the setting's range, audit and refusals match the listing limit's pattern; that the operator cannot change an Agreed negotiation or a frozen offer; and that the browser tests pass.
+The reviewer checks that complete and reopen take the listing first, change only Paused negotiations, and leave one ended meanwhile as it is; that reopen's three outcomes follow "end time wins", then the limit; that a reopened deal stays Agreed with its grants; that the task never takes the listing row, ends each negotiation once against every other writer, tries each due row at most once a pass and always ends, writes at most two Error lines with the type only, and is off in the test run; that the setting's range, audit and refusals match the listing limit's pattern; that the operator cannot change an Agreed negotiation or a frozen offer; and that the browser tests pass.
 
 **Verification record.** `docs/verification/<date>__qa__verification__t13b-complete-reopen-pause-limit.md`.
 
@@ -195,7 +199,7 @@ The **closing pull request** (`claude/t13-close`) holds any wording fix found on
 | 4. Existing data survives; the previous release still runs | T13-35, T13-36; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched: the Platform is not built. The accept, complete and reopen are part of the API the Platform will call (T25 onward). |
 | 6. Alerts and an operator's note | The pause-limit task writes Error lines only on a fault, with its type, at most two a pass, which the alarms outside the engine count, as they count the search refill's. The operator's note is in section 8. |
-| 7. The General Plan's private tracker names the proof | The four pull requests and the three piece records; the T10 race row ("before T13 closes") closed by T13a's record |
+| 7. The General Plan's private tracker names the proof | The four pull requests and the three piece records; the T10 race follow-up, due before T13 closes, closed by T13a's record |
 
 Releasing to production is not part of closing. It is the next step.
 
@@ -216,12 +220,13 @@ Nothing is released until Ivan has recorded his OK for this release. T13 can go 
 - Removing a listing leaves an agreed negotiation as it is, and also closes paused ones.
 - In the admin console: the lists show Paused and Agreed; the operator can close a paused negotiation; a listing cannot be moved to another owner while it is reserved or has open or paused negotiations, and the console says how many; the pause limit is a setting on the engine settings screen.
 
-**The database change.** One migration, additions only: a table of reservations with one unique rule, one empty column on the negotiations table, and one settings row. It rewrites no data. The upgrade rehearsal has checked that the previous release keeps working on it.
+**The database change.** One migration, additions only: a table of reservations with one unique rule, one empty column on the negotiations table, and one settings row. It rewrites no data. The upgrade rehearsal has checked that the previous release's API keeps working on it, and what the previous release's migrate step does on it (T13a's record).
 
 **Checks before the release.**
 
 1. One read-only look in the admin console on the live engine: the "accepts" total, and the negotiations list for any Open negotiation that already holds an accepted offer, or whose listing's owner is not one of its parties. Recorded in the private release note. Whatever it shows, nothing breaks; a found row is listed for Ivan with what T13 would do with it (architecture step, section 7).
 2. Whether the restore test's check needs to know the new table is confirmed in the private release note, and the release waits for a passed restore test within the age the procedure requires.
+3. The rollback path. If T13a's rehearsal step showed that the previous release's migrate refuses the new schema, the note says how a rollback runs (recommended: without the previous release's migrate, because the schema is ahead), and Ivan's OK covers it.
 
 **Checks after the release.**
 
@@ -231,7 +236,7 @@ Nothing is released until Ivan has recorded his OK for this release. T13 can go 
 4. The console's engine settings screen shows the pause limit at 7.
 5. A deal end to end needs participants and listings. If records marked as test records must be written for it, that waits for Ivan's separate OK. Otherwise it is first proved by the Stage 1 exit run (T19).
 
-**If it has to be rolled back.** Redeploy the previous release, named when this note is sent. The new table, column and row stay, and the previous release runs on them. Paused and Agreed negotiations then show as "3" and "4", and nothing can be done in them; reserved listings stay reserved; the pause limit is not applied. No data is lost. Rolling forward again unfreezes them.
+**If it has to be rolled back.** Redeploy the previous release, named when this note is sent, by the rollback path settled above. The new table, column and row stay, and the previous release's API runs on them. Paused and Agreed negotiations then show as "3" and "4", and nothing can be done in them; reserved listings stay reserved; the pause limit is not applied. No data is lost. Rolling forward again unfreezes them.
 
 **Cost and access.** No purchase and no change to cloud access. The release follows the procedure built in T09.
 
