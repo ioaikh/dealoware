@@ -5,7 +5,7 @@
 | Scope | T13a of the T13 implementation plan (`docs/plans/2026-12-03__devplan__plan__t13-agreed-state.md` §3): spec §3 to §6, §8, §10, §11.1, §11.3, §12 rows 1 to 6 and 9, §13 to §15, §16.2, §16.3 (the guide's, the browser tests' list and the rehearsal's rows), §16.4, §17.2; tests T13-01 to T13-21, T13-29 to T13-31, T13-33, T13-34 (the list's part), T13-35 to T13-37, T13-39, T13-40. T13b follows: complete and reopen, the pause-limit task and setting, the operator's close of a Paused negotiation and the refused cancel of a frozen offer. |
 | Branch | `claude/t13a-agreed-state` from `main` at `ece6dc5`, pull request #120 |
 | Date | 2026-12-03 |
-| Review | Not yet. This draft holds what was built, the tests run and the departures; the review section is the reviewer's. |
+| Review | One independent, adversarial reviewer, who did not write the code: **merge after fixes** at `cd8bf1d` (three blockers, all on PostgreSQL; two should-fix; four nits), all fixed in `6f1306a` to `68bfe00`; the re-check at `68bfe00`: **merge**, no new finding. Section "The review" |
 
 ## What was built
 
@@ -90,6 +90,43 @@ The classes' private `BeforeSave<T>`, `BeforeCommit<T>` and `WithDbInterceptor` 
 | The upgrade rehearsal from release-9, step 4b (CI job 144471363680, on `cd8bf1d`) | GitHub, PostgreSQL 16 | Passed on its settled outcome; below |
 
 **The rehearsal's step 4b.** On CI's upgrade run from release-9, release-9's migrate step, run again on this commit's schema, exits 1 with `1 table(s) in the database are in neither list; 0 listed table(s) are missing` (the new `ListingReservations`), and changes no grant. The step passes on that settled outcome (spec §16.2); release-9 then runs on the new schema, every seeded record reads back unchanged, and it writes every kind. So a deploy that goes back to release-9 must not run release-9's migrate step: the rollback path goes to the owner with T13's release note, and an infrastructure change that skips the migrate step when a deploy goes back to an older engine version is being built separately.
+
+## The review
+
+One independent, adversarial reviewer read the spec, the plan, the architecture step, the documents' review and this record, compared the whole diff with them, and read CI's logs. It changed nothing. At `cd8bf1d` CI's PostgreSQL job failed 3 of 1,467; the other checks passed.
+
+### What it found correct
+
+- **The accept** claims the listing row in any status (not soft-deleted), reads the listing from the claimed row, then agrees the negotiation (Open, version, not deleted, not lapsed), then answers row 5 (Reserved) or row 6 (held, completed, or the owner not a party), then reserves, updates the listing, inserts the reservation, pauses, expires lapsed negotiations and cancels their offers, then writes the offers and the grants: spec §4.3's order.
+- **Every conditional write** that matches nothing rolls the transaction back; the re-read is made after the rollback, untracked.
+- **The unique-violation catch** matches only `IX_ListingReservations_ArtifactId_Holding` (PostgreSQL by constraint name, SQLite by column); the grants' violation stays a 500 (T13-09 on PostgreSQL).
+- **Soft deletes:** every new statement filters `DeletedAt`.
+- **Lock order:** decline and a party's close take the negotiation, then its offers; place and counter take the listing, the negotiation, then the offers; the removal, the owner move and the admin delete claims follow it. No cycle.
+- **The migration** carries `[DbContext]` and `[Migration]`; the snapshot, the filtered index, the setting row and the lists match.
+- **Rehearsal step 4b** relaxes `set -e` around the migrate only, and passes on exit 0, or on exit 1 with the "in neither list" text and an unchanged rights listing; anything else fails.
+- **The moved tests:** every change maps to a §17.2 rule or a listed rule-9 case.
+- **The seed:** Paused exists only on the Reserved listing with its holding reservation.
+- **Nothing private** in the diff.
+- **The PostgreSQL race tests** (T13-11, 13 to 15, 18 to 21, 33, 39, 40) all ran on PostgreSQL and passed; the statement-text wait does see the listing-row wait.
+- **The ten departures:** 1, 2, 4, 5, 8, 9 and 10 harmless or allowed by the plan; 3 needed for the spec's order (confirmed on PostgreSQL by T13-10); 6 and 7 not code defects but spec errors (finding 5).
+
+### Findings
+
+| # | Severity | Finding | How it was closed |
+|---|----------|---------|-------------------|
+| 1 | Blocker | The T11 proof tool read only the foreign keys from listing tables, so it never dropped the new `FK_ListingReservations_Artifacts_ArtifactId`, and dropping `PK_Artifacts` failed (`2BP01`, `ListingSearchProofToolTests.T11_47`) | It also reads, drops and re-adds the foreign keys that point into a listing table, and its catalog check covers them; T11-47 asserts the new key is in the catalog (`6f1306a`) |
+| 2 | Blocker | T13-35's catalog query concatenated a `"char"` column (`42725: operator is not unique`) | Both sides cast to `text` (`0424911`) |
+| 3 | Blocker | T13-10 counted the two grant inserts as two commands; Npgsql sends them in one batch | Each command is split into its writes; exactly two `INSERT INTO "AcceptGrants"` from the first on, and nothing else writing (`99ccb1b`) |
+| 4 | Should fix | The record said CI was pending and did not state step 4b's finding | The CI row with the counts, and the step 4b paragraph (`4d5a3f4`, `68bfe00`) |
+| 5 | Should fix | The accepted spec contradicts what was built in two places (departures 6 and 7) | Section "Spec errata"; the closing pull request corrects the spec (`4d5a3f4`) |
+| 6 | Nit | The lapsed negotiations' IDs came from a plain read, so their offers were cancelled even when the guarded update skipped the row (a soft delete in between) | The IDs are read again after the update, only those now Expired and not deleted; new test `T13_10_ALapsedNegotiationSoftDeletedBeforeTheAcceptExpiresIt_IsNotWritten_ItsOfferStaysOpen`, failing before the fix (`99ccb1b`) |
+| 7 | Nit | The owner move was refused whenever the request named an owner, even the current one | Refused only when the new owner differs; new test `T13_33_TheCurrentOwnerNamed_ReservedOrLive_NotRefused_TheNameSaved` (`d983d2e`) |
+| 8 | Nit | A party's close built its answer by closing again with a later clock, so the answer could say Expired while the row said Closed | `Close` takes the write's time; a domain test pins both sides of the end time (`41ddc62`) |
+| 9 | Nit | Coverage: no single-item parallel accept and removal; T13-40's live test lacked the counter, and its decline could be refused at its pre-check; E12 no longer proved the admin's token sees a status change without a version change | A single-item parallel round, 204 or the engine's 409, then a retry (`02349e9`); T13-40 sends place, counter and decline together and waits until all three hold row locks (`02349e9`); a new E12 test (`d6c2c41`) |
+
+### The re-check
+
+At `68bfe00` the reviewer checked each fix in the code, not the fixer's claims: all nine fixed, no new finding, nothing weakened, nothing private. On finding 6 it found the re-read race-free: the rows the update expired stay locked until the commit, and a row another writer expired is genuinely Expired, whose open offers that writer cancels itself. On finding 9 it found the new live test cannot hang (the wait gives up after about 10 s and the accept rolls back, releasing the waiting requests). **Verdict: merge.** CI on `68bfe00`: all 9 checks pass.
 
 ## Departures from the plan, recorded
 
