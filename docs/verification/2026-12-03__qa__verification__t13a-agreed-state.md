@@ -87,6 +87,9 @@ The classes' private `BeforeSave<T>`, `BeforeCommit<T>` and `WithDbInterceptor` 
 | `NegotiationDeal` | SQLite | 93: 71 passed, 22 skipped (PostgreSQL only) |
 | The changed classes, `NegotiationStart`, `NegotiationDeal`, `PocNegotiation` | SQLite | 859: 782 passed, 77 skipped |
 | CI on the pull request | GitHub | PENDING |
+| The upgrade rehearsal from release-9, step 4b (CI job 144471363680, on `cd8bf1d`) | GitHub, PostgreSQL 16 | Passed on its settled outcome; below |
+
+**The rehearsal's step 4b.** On CI's upgrade run from release-9, release-9's migrate step, run again on this commit's schema, exits 1 with `1 table(s) in the database are in neither list; 0 listed table(s) are missing` (the new `ListingReservations`), and changes no grant. The step passes on that settled outcome (spec §16.2); release-9 then runs on the new schema, every seeded record reads back unchanged, and it writes every kind. So a deploy that goes back to release-9 must not run release-9's migrate step: the rollback path goes to the owner with T13's release note, and an infrastructure change that skips the migrate step when a deploy goes back to an older engine version is being built separately.
 
 ## Departures from the plan, recorded
 
@@ -100,6 +103,13 @@ The classes' private `BeforeSave<T>`, `BeforeCommit<T>` and `WithDbInterceptor` 
 8. **Eight new tests passed before the code** (above): they pin behaviour that stays.
 9. **The rule-5 hooks** are the harness's `WithAcceptHooks`. `EngineSave_StoppedAsATransactionCollision_…` raises its fault at the accept's commit moment, not before its first write: a fault before the transaction begins would not be a save that PostgreSQL stopped, and at the commit the roll back is seen to leave nothing.
 10. **No test adds a check of the lock's relation** among the moved PostgreSQL tests: none of them depends on which row the other request waits at. The comments that named the row were corrected where the accept now holds the listing or the negotiation first.
+
+## Spec errata, for T13's closing pull request
+
+The spec is not changed in this pull request. Its closing pull request corrects:
+
+1. **§13, the row "Accept and the owner's removal"** says the removal waits. On a single item, a removal that read the listing before the accept gets the engine's 409: the accept moves the listing's version (it reserves the item), and §8 keeps the removal's claim at the version it read. A retry removes the listing and leaves the Agreed negotiation and its holding reservation. Only a removal that reads the listing after the accept, or one on a repeatable listing, waits and then removes it. (Departure 6.)
+2. **T13-11** says the loser gets row 5 each round. It may get row 3: when the winner commits before the loser's pre-check reads its negotiation, that negotiation is already Paused, and §4.2's pre-check answers row 3 first. Both say the item was agreed elsewhere. (Departure 7.)
 
 ## Not done in T13a
 
