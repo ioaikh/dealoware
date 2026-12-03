@@ -7,6 +7,8 @@
 | **Scope** | PoC API validation |
 | **Companion** | [Postman Collection](../../postman/Dealoware-PoC-Negotiations.postman_collection.json) |
 
+> **T12 note, 2 December 2026.** A negotiation now starts from a listing (T12 specification, `docs/specs/2026-11-30__spec__spec__t12-start-from-listing.md`). The participant who is not the listing's owner starts it, sending `artifactId` and `callerIntent` only (and `startsAt` and `endsAt` if wanted). The owner is always the other party, party B, with the listing's intent. `counterpartyParticipantId` and `counterpartyIntent` are retired: a request that carries either with any value but `null` is refused with 400. The owner cannot start on their own listing (409), and a caller with a live negotiation on the listing is refused (409, naming it). The intent table gains four pairs, and a listing whose intent is not in the table takes the caller's own intent. The scenarios and the catalog below follow. The Postman collection follows in T12b.
+
 ## Purpose
 
 This document catalogs all negotiation scenarios for the Dealoware PoC, mapping happy paths and important error/edge cases to real API endpoints. Use this alongside the [Postman collection](../../postman/Dealoware-PoC-Negotiations.postman_collection.json) to exercise the full negotiation flow.
@@ -32,16 +34,16 @@ This document catalogs all negotiation scenarios for the Dealoware PoC, mapping 
 
 ## Complementary Intent Pairs
 
-Negotiations require complementary intents between the two parties. All pairs are **directional**: one party expresses a seeker/acquirer intent, and the counterparty expresses the complementary provider/offerer intent.
+When a listing's intent is in the table below, the participant who starts from it must send one of its partners as `callerIntent`. All built pairs are **directional**: one party expresses a seeker/acquirer intent, and the other the complementary provider/offerer intent.
 
 For example:
 - A buyer (`buy`) negotiates with a seller (`sell`)
 - A tenant seeking to rent (`rent`) negotiates with a landlord offering to rent out (`rent out`)
 - A visitor (`visit`) negotiates with a host (`host`)
 
-**PoC Implementation Note:** Complementarity is a case-insensitive string match. The catalog below documents the recognized PoC pairs; this is not a closed enum but a documented catalog for the PoC phase.
+**Implementation note:** both intents are put in normal form (trimmed, then lower-cased by the invariant culture; inner spaces kept, so `rent  out` with two spaces is not `rent out`) and compared exactly. The catalog below is the engine's fixed table (`IntentComplement`).
 
-### Directional Pairs Catalog (~40 Intent Tokens)
+### Directional Pairs Catalog (24 pairs, 44 intent tokens)
 
 #### Commerce/Goods
 
@@ -98,11 +100,25 @@ For example:
 |---------------|-----------------|----------|
 | `seek` | `offer` | General-purpose negotiation fallback |
 
+#### Added in T12 (decisions 80 and 84)
+
+| Intent | Partner | Use Case |
+|--------|---------|----------|
+| `rent in` | `rent out` | Renting, said with its direction |
+| `lease in` | `lease out` | Leasing, said with its direction |
+| `exchange` | `exchange` | A trade of one thing for another: each side exchanges |
+| `swap` | `swap` | The same, in other words |
+
 ### Summary
 
-The catalog contains **40 unique intent tokens** across **20 directional pairs**. Both directions of each pair are valid:
-- `buy` ↔ `sell` works as either `callerIntent: "buy", counterpartyIntent: "sell"` or vice versa.
-- Intents like `rent` and `rent out` are distinct tokens — `rent` ↔ `rent` is **not** valid; use `rent` ↔ `rent out`.
+The table holds **24 pairs**, **44 intent tokens** and **46 ordered (intent, partner) entries**. Each pair works both ways:
+- A listing whose intent is `sell` takes `callerIntent: "buy"`; a listing whose intent is `buy` takes `callerIntent: "sell"`.
+- `rent out` has two partners, in this order: `rent`, then `rent in`. `lease out` has `lease`, then `lease in`. `rent in` has only `rent out`; `lease in` has only `lease out`.
+- `rent` and `rent in` are not partners of each other, nor are `lease` and `lease in`. `exchange` and `swap` pair with themselves, not with each other.
+- Intents like `rent` and `rent out` are distinct tokens — `rent` ↔ `rent` is **not** valid.
+- When the caller's intent is not a partner, the start is refused with 400 under `callerIntent`, naming the listing's intent and its partners: `Intents are not complementary. This listing's intent is "rent out"; send callerIntent "rent" or "rent in".`
+
+**A listing intent not in the table** (for example `barter`, or `Exchange my bike for a laptop`): the caller's own intent is taken as given and the start is not refused for the intents (decision 80). The caller's intent must not be blank, must not contain U+0000, and must be at most 50 characters after trimming. The owner's intent stored is the listing's whole intent in normal form, up to 256 characters.
 
 ### MVP+ (Future — Document Only)
 
@@ -115,7 +131,7 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 **Future matching concern:** Weighted complement ranking `{intent, complementary-intent, weight}` may be needed to prioritize matches when multiple complements are valid. This is out of scope for PoC.
 
-**PoC constraint:** Each intent has exactly **one** complement (1:1 exclusive pairs). The runtime enforces this; multi-complement matching is deferred to MVP+.
+**Constraint today:** the table is fixed. Since T12, `rent out` and `lease out` have two partners each; every other intent has one. Weighted or suggested complements are deferred (T60).
 
 ---
 
@@ -186,23 +202,21 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 ---
 
-### S3: Create Negotiation (Sell ↔ Buy)
+### S3: Create Negotiation (Buy ↔ Sell)
 
-**Goal:** Seller initiates a negotiation with the Buyer around the artifact.
+**Goal:** The Buyer starts a negotiation from the Seller's listing (T12).
 
-**Actors:** Seller (initiator), Buyer (counterparty)
+**Actors:** Buyer (initiator), Seller (the listing's owner, the other party)
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 3.1 | POST | `/negotiations` | Seller | See below | 201, returns negotiation with `status: "Open"` |
+| 3.1 | POST | `/negotiations` | Buyer | See below | 201, returns negotiation with `status: "Open"` |
 
 **Request Body:**
 ```json
 {
   "artifactId": "{{artifactId}}",
-  "counterpartyParticipantId": "{{buyerSub}}",
-  "callerIntent": "sell",
-  "counterpartyIntent": "buy"
+  "callerIntent": "buy"
 }
 ```
 
@@ -211,17 +225,20 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 {
   "id": "...",
   "artifactId": "...",
-  "partyAParticipantId": "participant:...",
-  "partyBParticipantId": "participant:...",
-  "partyAIntent": "sell",
-  "partyBIntent": "buy",
+  "partyAParticipantId": "{{buyerSub}}",
+  "partyBParticipantId": "{{sellerSub}}",
+  "partyAIntent": "buy",
+  "partyBIntent": "sell",
   "status": "Open",
   "identitySealed": true
 }
 ```
 
 **Notes:**
-- Caller becomes `partyA`, counterparty becomes `partyB`
+- The caller becomes `partyA`; the listing's owner is always `partyB`, with the listing's intent. Neither side needs the other's ID first.
+- The Seller cannot start on their own listing: 409, `You cannot start a negotiation on your own listing.`
+- A second start by the Buyer on this listing while the first is live: 409, `You already have an open negotiation on this listing.`, with its `negotiationId`
+- The old body, with `counterpartyParticipantId` or `counterpartyIntent`, is refused with 400 under each retired field's name
 - `identitySealed: true` — no contact PII exposed (PoC stub)
 - Capture `negotiationId` for offers
 
@@ -362,19 +379,17 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 **Goal:** Verify that non-complementary intents are rejected.
 
-**Actors:** Seller
+**Actors:** Buyer
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 9.1 | POST | `/negotiations` | Seller | See below | 400, validation error |
+| 9.1 | POST | `/negotiations` | Buyer | See below | 400, validation error |
 
-**Request Body (invalid — both want to sell):**
+**Request Body (invalid — the listing sells, and the caller also wants to sell):**
 ```json
 {
   "artifactId": "{{artifactId}}",
-  "counterpartyParticipantId": "{{buyerSub}}",
-  "callerIntent": "sell",
-  "counterpartyIntent": "sell"
+  "callerIntent": "sell"
 }
 ```
 
@@ -385,7 +400,7 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
   "title": "One or more validation errors occurred.",
   "status": 400,
   "errors": {
-    "errors": ["Intents are not complementary: 'sell' and 'sell'. See Complementary Intent Pairs in product documentation."]
+    "callerIntent": ["Intents are not complementary. This listing's intent is \"sell\"; send callerIntent \"buy\"."]
   }
 }
 ```
@@ -467,7 +482,7 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 13.1 | POST | `/negotiations` | Seller | Include `endsAt` in past | 201 (or set short window) |
+| 13.1 | POST | `/negotiations` | Buyer | Include `endsAt` in past | 201 (or set short window) |
 | 13.2 | POST | `/negotiations/{{negotiationId}}/offers` | Seller | Any | 409, "Negotiation has expired" |
 | 13.3 | GET | `/negotiations/{{negotiationId}}` | Seller | None | 200, `status: "Expired"` |
 
@@ -475,9 +490,7 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 ```json
 {
   "artifactId": "{{artifactId}}",
-  "counterpartyParticipantId": "{{buyerSub}}",
-  "callerIntent": "sell",
-  "counterpartyIntent": "buy",
+  "callerIntent": "buy",
   "endsAt": "2026-09-20T00:00:00Z"
 }
 ```
@@ -491,7 +504,7 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 ### S14: Optional — Alternative Intent Pairs
 
-**Goal:** Verify various complementary intent pairs work beyond buy/sell.
+**Goal:** Verify various complementary intent pairs work beyond buy/sell. In each, the listing holds the provider's intent and the other participant starts from it with the partner (T12).
 
 **Actors:** Various (see each sub-scenario)
 
@@ -499,33 +512,33 @@ The catalog contains **40 unique intent tokens** across **20 directional pairs**
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 14.1 | POST | `/negotiations` | Provider | `callerIntent: "provide"`, `counterpartyIntent: "consume"` | 201 |
+| 14.1 | POST | `/negotiations` | Consumer | On a `provide` listing: `callerIntent: "consume"` | 201 |
 
 #### S14.2: Rent ↔ Rent Out (Rental)
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 14.2 | POST | `/negotiations` | Landlord | `callerIntent: "rent out"`, `counterpartyIntent: "rent"` | 201 |
+| 14.2 | POST | `/negotiations` | Tenant | On the landlord's `rent out` listing: `callerIntent: "rent"` (or `"rent in"`) | 201 |
 
-**Note:** `rent` ↔ `rent` is NOT valid. Use `rent` (tenant seeking) ↔ `rent out` (landlord offering).
+**Note:** `rent` ↔ `rent` is NOT valid. Use `rent` or `rent in` (tenant seeking) ↔ `rent out` (landlord offering).
 
 #### S14.3: See ↔ Show (Viewing/Demo)
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 14.3 | POST | `/negotiations` | Viewer | `callerIntent: "see"`, `counterpartyIntent: "show"` | 201 |
+| 14.3 | POST | `/negotiations` | Viewer | On a `show` listing: `callerIntent: "see"` | 201 |
 
 #### S14.4: Lease ↔ Lease Out (Long-term)
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 14.4 | POST | `/negotiations` | Tenant | `callerIntent: "lease"`, `counterpartyIntent: "lease out"` | 201 |
+| 14.4 | POST | `/negotiations` | Tenant | On a `lease out` listing: `callerIntent: "lease"` (or `"lease in"`) | 201 |
 
 #### S14.5: Visit ↔ Host (Hospitality)
 
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
-| 14.5 | POST | `/negotiations` | Guest | `callerIntent: "visit"`, `counterpartyIntent: "host"` | 201 |
+| 14.5 | POST | `/negotiations` | Guest | On a `host` listing: `callerIntent: "visit"` | 201 |
 
 ---
 
