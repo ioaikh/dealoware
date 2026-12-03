@@ -492,6 +492,51 @@ public class ListingRaceRemoveTests
         }
     }
 
+    // The same on a single item. T13 (spec §8, §17.2): an accept that goes first reserves the
+    // item and moves the listing's version, so a removal that read the listing before it is
+    // answered with the engine's 409, and a retry removes the listing, leaving the deal Agreed
+    // with its reservation kept; a removal that goes first closes the negotiation, and the
+    // accept is refused. An Accepted offer is never Cancelled.
+    [PostgresOnlyFact]
+    public async Task T10_32_PostgresParallel_ARemovalAndAnAcceptSentTogether_OnASingleItem_204OrTheEngines409()
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            var deal = await DealAsync();
+            var removing = RemoveAsync(deal.Owner.Client, deal.Listing);
+            var accepting = AcceptAsync(deal.Buyer.Client, deal.Offer);
+
+            using var removal = await removing;
+            using var accept = await accepting;
+
+            var accepted = accept.StatusCode == HttpStatusCode.OK;
+            if (removal.StatusCode != HttpStatusCode.NoContent)
+            {
+                await AssertEngineWriteConflictAsync(removal);
+                Assert.True(accepted, $"round {round}: the removal lost to no accept");
+                Assert.Equal(ListingStatus.Reserved, (await ListingAsync(_factory, deal.Listing)).StoredStatus);
+                await RemoveOkAsync(deal.Owner.Client, deal.Listing);
+            }
+
+            if (accepted)
+            {
+                await AssertAcceptStandsAsync(deal.Offer);
+                Assert.Single(await NegotiationDealHelper.ReservationsAsync(_factory, deal.Listing), r => r.ReleasedAt is null);
+            }
+            else
+            {
+                Assert.Equal(HttpStatusCode.Conflict, accept.StatusCode);
+                await AssertCancelledByTheRemovalAsync(deal.Offer);
+                Assert.Equal(0, await AcceptGrantCountAsync(_factory, deal.Offer));
+                Assert.Empty(await NegotiationDealHelper.ReservationsAsync(_factory, deal.Listing));
+            }
+
+            Assert.NotNull((await ListingAsync(_factory, deal.Listing)).DeletedAt);
+            Assert.Equal(accepted ? NegotiationStatus.Agreed : NegotiationStatus.Closed, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
+            await AssertNothingOpenOnTheListingAsync(_factory, deal.Listing);
+        }
+    }
+
     // ---- T10-33: the pause and starting a negotiation -----------------------------------------
 
     // The pause lands inside the start, after it read the listing and before its transaction:

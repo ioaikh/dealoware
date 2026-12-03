@@ -135,7 +135,7 @@ internal static partial class ListingTestHarness
     /// Returns once PostgreSQL shows a connection of this database waiting on
     /// a lock: the second writer has reached the row the first one holds.
     /// </summary>
-    public static async Task WaitUntilARequestWaitsOnARowLockAsync(WebApplicationFactory<Program> host)
+    public static async Task WaitUntilARequestWaitsOnARowLockAsync(WebApplicationFactory<Program> host, int atLeast = 1)
     {
         for (var attempt = 0; attempt < 200; attempt++)
         {
@@ -144,12 +144,14 @@ internal static partial class ListingTestHarness
                     "SELECT count(*)::int AS \"Value\" FROM pg_stat_activity "
                     + "WHERE datname = current_database() AND wait_event_type = 'Lock'")
                 .SingleAsync());
-            if (waiting > 0)
+            if (waiting >= atLeast)
                 return;
             await Task.Delay(50);
         }
 
-        Assert.Fail("No writer came to wait on the row the other transaction holds.");
+        Assert.Fail(atLeast == 1
+            ? "No writer came to wait on the row the other transaction holds."
+            : $"Fewer than {atLeast} writers came to wait on the rows the other transaction holds.");
     }
 
     // ---- T10b: the owner's edit, offers on a listing, and the admin console ----------------

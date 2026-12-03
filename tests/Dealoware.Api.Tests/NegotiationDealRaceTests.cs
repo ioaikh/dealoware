@@ -858,31 +858,44 @@ public class NegotiationDealRaceTests
         await AssertNothingAfterThePauseAsync(b.Negotiation);
     }
 
+    // The place, the counter and the decline in B all read B as Open before the accept in A
+    // commits, so each passes its checks and reaches its transaction: all three are seen waiting
+    // on a row the accept holds (the place and the counter on the listing row, the decline on
+    // B's row, which the accept paused) before the accept commits. Each then finds B Paused.
     [PostgresOnlyFact]
-    public async Task T13_40_PostgresLive_TheAcceptInAHolds_ThePlaceAndTheDeclineInBWaitThen409Row3()
+    public async Task T13_40_PostgresLive_TheAcceptInAHolds_ThePlaceTheCounterAndTheDeclineInBWaitThen409Row3()
     {
         var deal = await DealAsync(_factory);
         var b = await AnotherSideAsync(_factory, deal);
-        Task<HttpResponseMessage>? placing = null;
-        Task<HttpResponseMessage>? declining = null;
+        var offerBefore = await OfferAsync(_factory, b.Offer);
+        Task<HttpResponseMessage>[]? moves = null;
         await using var host = WithAcceptHooks(_factory, beforeCommit: async () =>
         {
-            placing = PlaceAsync(b.Buyer.Client, b.Negotiation, 300m);
-            declining = DeclineAsync(b.Buyer.Client, b.Offer);
-            await WaitUntilARequestWaitsOnARowLockAsync(_factory);
-            Assert.False(placing.IsCompleted);
-            Assert.False(declining.IsCompleted);
+            moves =
+            [
+                PlaceAsync(b.Buyer.Client, b.Negotiation, 300m),
+                CounterAsync(b.Buyer.Client, b.Offer, 300m),
+                DeclineAsync(b.Buyer.Client, b.Offer),
+            ];
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory, atLeast: 3);
+            Assert.All(moves, m => Assert.False(m.IsCompleted));
         });
         using var buyer = ClientOf(host, deal.Buyer);
 
         await OkAsync(AcceptAsync(buyer, deal.Offer));
 
-        using (var place = await placing!)
-            await AssertRefusedAsync(place, PausedRefusal);
-        using (var decline = await declining!)
-            await AssertRefusedAsync(decline, PausedRefusal);
+        Assert.NotNull(moves);
+        foreach (var move in moves)
+        {
+            using var refused = await move;
+            await AssertRefusedAsync(refused, PausedRefusal);
+        }
+
         Assert.Equal(NegotiationStatus.Paused, (await NegotiationAsync(_factory, b.Negotiation)).Status);
-        Assert.Equal(OfferStatus.Open, Assert.Single(await OffersOfNegotiationAsync(_factory, b.Negotiation)).Status);
+        var offer = Assert.Single(await OffersOfNegotiationAsync(_factory, b.Negotiation));
+        Assert.Equal(OfferStatus.Open, offer.Status);
+        Assert.Equal(offerBefore.Version, offer.Version);
+        await AssertNothingAfterThePauseAsync(b.Negotiation);
     }
 
     [PostgresOnlyFact]
