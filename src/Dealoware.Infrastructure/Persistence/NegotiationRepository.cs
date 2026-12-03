@@ -119,10 +119,12 @@ public class NegotiationRepository : INegotiationRepository
     }
 
     /// <remarks>
-    /// The lapsed ones are read first, then expired by ID with the same conditions, so the
-    /// caller cancels the offers of exactly those. The accept holds the listing row, so no
-    /// start, removal or other accept changes them in between; a party's close that gets in
-    /// first is skipped by the update's conditions.
+    /// The lapsed ones are read first, then expired by ID with the same conditions. The accept
+    /// holds the listing row, so no start, removal or other accept changes them in between; a
+    /// party's close, or an operator's soft delete (which does not take the listing row), that
+    /// gets in first is skipped by the update's conditions. The IDs returned are those of the
+    /// read that are now Expired and not deleted, read again after the update, so the caller
+    /// cancels the offers of no negotiation the update skipped (spec §2: never written).
     /// </remarks>
     public async Task<IReadOnlyList<Guid>> ExpireLapsedOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
@@ -152,7 +154,11 @@ public class NegotiationRepository : INegotiationRepository
                     .SetProperty(n => n.Version, n => n.Version + 1)
                     .SetProperty(n => n.UpdatedAt, at),
                 cancellationToken);
-        return lapsed;
+        return await _context.Negotiations
+            .AsNoTracking()
+            .Where(n => lapsed.Contains(n.Id) && n.Status == NegotiationStatus.Expired && n.DeletedAt == null)
+            .Select(n => n.Id)
+            .ToListAsync(cancellationToken);
     }
 
     public Task<int> ClaimOpenAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken = default)

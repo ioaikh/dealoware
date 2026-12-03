@@ -142,10 +142,44 @@ public class NegotiationDealOneAtATimeTests
         Assert.True(offerWrite > pause, $"offer write {offerWrite}, pause {pause}");
         Assert.True(grants > offerWrite, $"grants {grants}, offer write {offerWrite}");
 
-        // The two grants are the last writes: nothing but their inserts from the first on.
-        var writesFromTheGrants = statements.Skip(grants).Where(IsWrite).ToList();
-        Assert.Equal(2, writesFromTheGrants.Count);
-        Assert.All(writesFromTheGrants, s => Assert.Contains("INSERT INTO \"AcceptGrants\"", s, StringComparison.Ordinal));
+        // The two grants are the last writes: nothing but their inserts from the first on. Npgsql
+        // may send both inserts in one command, so the writes are counted within each command text.
+        var writesFromTheGrants = statements.Skip(grants).SelectMany(WritesIn).ToList();
+        Assert.Equal(2, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"AcceptGrants\"", StringComparison.Ordinal)));
+        Assert.All(writesFromTheGrants, w => Assert.StartsWith("INSERT INTO \"AcceptGrants\"", w, StringComparison.Ordinal));
+    }
+
+    // ---- Review: a lapsed negotiation soft-deleted before its expiry is never written ----------
+
+    [Fact]
+    public async Task T13_10_ALapsedNegotiationSoftDeletedBeforeTheAcceptExpiresIt_IsNotWritten_ItsOfferStaysOpen()
+    {
+        var deal = await DealAsync(_factory);
+        var lapsedBuyer = await RegisterAsync(_factory, "lapsed");
+        var lapsed = await StartEndingAsync(lapsedBuyer.Client, deal.Listing, DateTimeOffset.UtcNow.AddDays(1));
+        var lapsedOffer = await CreatedIdAsync(PlaceAsync(deal.Owner.Client, lapsed, 200m));
+        await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
+        var offerVersion = (await OfferAsync(_factory, lapsedOffer)).Version;
+        var negotiationVersion = (await NegotiationAsync(_factory, lapsed)).Version;
+
+        // The operator's soft delete lands after the accept read the lapsed ones, before it expires them.
+        var hook = new BeforeFirst(
+            text => text.StartsWith("UPDATE \"Negotiations\"", StringComparison.Ordinal)
+                    && Regex.IsMatch(text, "\"EndsAt\" <= "),
+            $"UPDATE \"Negotiations\" SET \"DeletedAt\" = '2026-12-03T10:00:00.0000000Z' WHERE \"Id\" = '{G(lapsed)}'");
+        await using var host = WithInterceptor(hook);
+        using var buyer = ClientOf(host, deal.Buyer);
+
+        await OkAsync(AcceptAsync(buyer, deal.Offer));
+
+        Assert.Equal(1, hook.Ran);
+        var negotiation = await NegotiationAsync(_factory, lapsed);
+        Assert.NotNull(negotiation.DeletedAt);
+        Assert.Equal(NegotiationStatus.Open, negotiation.Status);
+        Assert.Equal(negotiationVersion, negotiation.Version);
+        var offer = await OfferAsync(_factory, lapsedOffer);
+        Assert.Equal(OfferStatus.Open, offer.Status);
+        Assert.Equal(offerVersion, offer.Version);
     }
 
     // ---- T13-11: two accepts at once, on PostgreSQL ------------------------------------------
@@ -273,12 +307,23 @@ public class NegotiationDealOneAtATimeTests
     private static bool IsWrite(string sql)
         => Regex.IsMatch(sql, "^(UPDATE|INSERT|DELETE)", RegexOptions.Multiline);
 
+    /// <summary>Each write within one command text (a batch may hold several), from its verb to the end of its line.</summary>
+    private static IEnumerable<string> WritesIn(string sql)
+        => Regex.Matches(sql, @"^(UPDATE|INSERT|DELETE)[^\r\n]*", RegexOptions.Multiline).Select(m => m.Value);
+
     /// <summary>
     /// Once, just before the first statement that inserts into <paramref name="table"/>, runs
     /// <paramref name="sql"/> on the same connection and in the same transaction: a row that
     /// the request's own insert then meets.
     /// </summary>
-    private sealed class BeforeInsertInto(string table, string sql) : DbCommandInterceptor
+    private sealed class BeforeInsertInto(string table, string sql)
+        : BeforeFirst(text => text.Contains($"INSERT INTO \"{table}\"", StringComparison.Ordinal), sql);
+
+    /// <summary>
+    /// Once, just before the first statement whose text <paramref name="matches"/>, runs
+    /// <paramref name="sql"/> on the same connection and in the same transaction.
+    /// </summary>
+    private class BeforeFirst(Func<string, bool> matches, string sql) : DbCommandInterceptor
     {
         private int _ran;
 
@@ -300,8 +345,7 @@ public class NegotiationDealOneAtATimeTests
 
         private async Task RunAsync(DbCommand command, CancellationToken cancellationToken)
         {
-            if (!command.CommandText.Contains($"INSERT INTO \"{table}\"", StringComparison.Ordinal)
-                || Interlocked.Exchange(ref _ran, 1) == 1)
+            if (!matches(command.CommandText) || Interlocked.Exchange(ref _ran, 1) == 1)
             {
                 return;
             }
