@@ -33,6 +33,7 @@ public static class DatabaseTableGrants
         "ArtifactValues",
         "EngineSettings",
         "EntityProperties",
+        "ListingReservations",
         "Negotiations",
         "Offers",
         "ParticipantBudgets",
