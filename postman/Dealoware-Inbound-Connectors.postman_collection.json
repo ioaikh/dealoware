@@ -223,7 +223,7 @@
 			"name": "02-Create-Negotiation",
 			"item": [
 				{
-					"name": "Create Negotiation (Seller initiates)",
+					"name": "Create Negotiation (Buyer starts from the listing)",
 					"event": [
 						{
 							"listen": "test",
@@ -244,6 +244,12 @@
 									"    pm.expect(jsonData.status).to.eql('Open');",
 									"});",
 									"",
+									"pm.test(\"The buyer is party A, and the listing's owner, the seller, party B\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.partyBParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"});",
+									"",
 									"var jsonData = pm.response.json();",
 									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);",
 									"console.log(\"Negotiation created - ID: \" + jsonData.id);"
@@ -261,24 +267,24 @@
 							},
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{sellerApiKey}}"
+								"value": "ApiKey {{buyerApiKey}}"
 							}
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"counterpartyParticipantId\": \"{{buyerSub}}\",\n  \"callerIntent\": \"sell\",\n  \"counterpartyIntent\": \"buy\"\n}"
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/negotiations",
 							"host": ["{{baseUrl}}"],
 							"path": ["negotiations"]
 						},
-						"description": "Create negotiation. Contract: Create still returns an id. Captures negotiationId."
+						"description": "Create negotiation: the buyer starts from the seller's sell listing with the new body, artifactId and callerIntent buy (T12); the listing's owner, the seller, is the other party. Contract: Create still returns an id. Captures negotiationId."
 					},
 					"response": []
 				},
 				{
-					"name": "Counterparty GETs Negotiation (Buyer)",
+					"name": "Counterparty GETs Negotiation (Seller)",
 					"event": [
 						{
 							"listen": "test",
@@ -295,8 +301,8 @@
 									"",
 									"pm.test(\"Intents are correct\", function () {",
 									"    var jsonData = pm.response.json();",
-									"    pm.expect(jsonData.partyAIntent).to.eql('sell');",
-									"    pm.expect(jsonData.partyBIntent).to.eql('buy');",
+									"    pm.expect(jsonData.partyAIntent).to.eql('buy');",
+									"    pm.expect(jsonData.partyBIntent).to.eql('sell');",
 									"});",
 									"",
 									"console.log(\"Counterparty successfully retrieved negotiation\");"
@@ -310,7 +316,7 @@
 						"header": [
 							{
 								"key": "Authorization",
-								"value": "ApiKey {{buyerApiKey}}"
+								"value": "ApiKey {{sellerApiKey}}"
 							}
 						],
 						"url": {
@@ -318,12 +324,12 @@
 							"host": ["{{baseUrl}}"],
 							"path": ["negotiations", "{{negotiationId}}"]
 						},
-						"description": "Contract: The other Participant can GET it."
+						"description": "Contract: The other Participant can GET it. Since T12 the buyer starts, so the other participant is the seller, the listing's owner."
 					},
 					"response": []
 				}
 			],
-			"description": "Create negotiation and verify counterparty can GET it."
+			"description": "The buyer starts a negotiation from the seller's listing, and the counterparty, the seller, can GET it."
 		},
 		{
 			"name": "03-Inbound-Connectors",

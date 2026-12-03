@@ -242,7 +242,8 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 
 **Key Concepts:**
 - **1:1 Negotiations**: Exactly two parties (partyA and partyB) negotiate around exactly one Artifact
-- **Complementary Intents**: Parties must have complementary intents (buy↔sell, provide↔consume, rent↔rent)
+- **Started from a listing**: The participant who does not own the listing starts the negotiation and is partyA; the listing's owner is always partyB, with the listing's intent
+- **Complementary Intents**: The caller's intent must be a partner of the listing's intent (buy↔sell, consume↔provide, rent↔rent out); a listing whose intent is not in the table takes the caller's own intent
 - **Offers**: Each party can place offers; one open offer per side at a time
 - **Accept/Decline/Counter**: Only the offer recipient (toParticipantId) can accept, decline, or counter
 
@@ -251,24 +252,26 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 #### Create Negotiation (D7)
 
 ```bash
+# The buyer starts from the seller's "sell" listing, with the buyer's own key
 curl -X POST http://localhost:5287/negotiations \
   -H "Content-Type: application/json" \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..." \
   -d '{
     "artifactId": "artifact-uuid-here",
-    "counterpartyParticipantId": "participant:other-uuid",
-    "callerIntent": "sell",
-    "counterpartyIntent": "buy",
+    "callerIntent": "buy",
     "startsAt": "2026-09-20T00:00:00Z",
     "endsAt": "2026-09-30T23:59:59Z"
   }'
 # Returns 201 with negotiation including status "Open"
-# Caller = partyA (from principal sub), counterparty = partyB
+# Caller = partyA (from principal sub), with callerIntent;
+# the listing's owner = partyB, with the listing's intent
 ```
+
+The body is `artifactId` and `callerIntent` (required, at most 50 characters), with `startsAt` and `endsAt` if wanted. Neither side needs the other's ID first: the engine reads the listing's owner and makes them the other party. The old fields `counterpartyParticipantId` and `counterpartyIntent` are retired (T12): a request that carries either, with any value but `null`, is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller who already has an open negotiation on the listing is refused (409, with that negotiation's `negotiationId`).
 
 **Complementary Intent Pairs (PoC):**
 
-The PoC supports ~40 intent tokens across 20 directional pairs. Common examples:
+The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. Common examples:
 
 | Seeker Intent | Provider Intent | Use Case |
 |--------------|-----------------|----------|
@@ -369,15 +372,13 @@ If `endsAt` is set on a negotiation and the current time exceeds it, the negotia
 - **GET still works**: Party can still view the expired negotiation
 
 ```bash
-# Creating a negotiation with expiration
+# Creating a negotiation with expiration (the buyer, on a "sell" listing)
 curl -X POST http://localhost:5287/negotiations \
   -H "Content-Type: application/json" \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..." \
   -d '{
     "artifactId": "artifact-uuid",
-    "counterpartyParticipantId": "participant:uuid",
-    "callerIntent": "sell",
-    "counterpartyIntent": "buy",
+    "callerIntent": "buy",
     "endsAt": "2026-09-25T23:59:59Z"
   }'
 ```
@@ -390,13 +391,11 @@ PARTICIPANT_A=$(curl -s -X POST http://localhost:5287/auth/register \
   -H "Content-Type: application/json" \
   -d '{"displayName": "Seller"}')
 API_KEY_A=$(echo $PARTICIPANT_A | jq -r '.apiKey')
-SUB_A=$(echo $PARTICIPANT_A | jq -r '.sub')
 
 PARTICIPANT_B=$(curl -s -X POST http://localhost:5287/auth/register \
   -H "Content-Type: application/json" \
   -d '{"displayName": "Buyer"}')
 API_KEY_B=$(echo $PARTICIPANT_B | jq -r '.apiKey')
-SUB_B=$(echo $PARTICIPANT_B | jq -r '.sub')
 
 # 2. Create an artifact (seller)
 ARTIFACT=$(curl -s -X POST http://localhost:5287/artifacts \
@@ -409,15 +408,14 @@ ARTIFACT=$(curl -s -X POST http://localhost:5287/artifacts \
   }')
 ARTIFACT_ID=$(echo $ARTIFACT | jq -r '.id')
 
-# 3. Create a negotiation (seller initiates)
+# 3. The buyer starts a negotiation from the seller's listing
+#    (the buyer is partyA; the seller, the listing's owner, is partyB)
 NEGOTIATION=$(curl -s -X POST http://localhost:5287/negotiations \
   -H "Content-Type: application/json" \
-  -H "Authorization: ApiKey $API_KEY_A" \
+  -H "Authorization: ApiKey $API_KEY_B" \
   -d "{
     \"artifactId\": \"$ARTIFACT_ID\",
-    \"counterpartyParticipantId\": \"$SUB_B\",
-    \"callerIntent\": \"sell\",
-    \"counterpartyIntent\": \"buy\"
+    \"callerIntent\": \"buy\"
   }")
 NEGOTIATION_ID=$(echo $NEGOTIATION | jq -r '.id')
 
@@ -459,9 +457,9 @@ For comprehensive scenario coverage and interactive testing:
 #### Negotiation Error Responses
 
 - **401 Unauthorized**: Missing or invalid `Authorization` header
-- **400 Bad Request**: Non-complementary intents, same party A and B, already has open offer
-- **404 Not Found**: Negotiation/Offer not found OR caller is not a party (no information leak)
-- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition
+- **400 Bad Request**: Non-complementary intents, a retired start field (`counterpartyParticipantId`, `counterpartyIntent`), a blank or too long `callerIntent`, already has open offer
+- **404 Not Found**: Negotiation/Offer not found OR caller is not a party (no information leak); the listing of a start not found
+- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition; a start on a listing that is not taking negotiations, on the caller's own listing, or while the caller has an open negotiation on it
 
 ### Identity Seal (PoC Stub)
 
@@ -482,8 +480,8 @@ The identity-seal feature protects counterparty contact information until a deal
   "artifactId": "660e8400-e29b-41d4-a716-446655440001",
   "partyAParticipantId": "participant:770e8400-e29b-41d4-a716-446655440002",
   "partyBParticipantId": "participant:880e8400-e29b-41d4-a716-446655440003",
-  "partyAIntent": "sell",
-  "partyBIntent": "buy",
+  "partyAIntent": "buy",
+  "partyBIntent": "sell",
   "status": "Open",
   "identitySealed": true,
   "createdAt": "2026-09-20T10:00:00Z"

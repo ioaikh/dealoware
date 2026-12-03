@@ -5,7 +5,10 @@ using System.Text;
 using System.Text.Json;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.SearchProof;
 
@@ -38,6 +41,13 @@ public sealed record WritesResult
 /// engine, timed whole at the client, as the searches are. The refill is the engine's own pass,
 /// run here against the database, timed for one stale listing. Two participants are written
 /// for it: an owner, whose listing limit is raised for the 200 creates, and a buyer.
+/// <para>
+/// The offers' negotiations start from the listing (T12 spec §11.5): the buyer sends the
+/// listing and the first partner of its intent, and the listing's owner is the other party.
+/// The filled table's owners have no participant rows, so one active row is written for each
+/// sampled owner that has none, before the starts and not timed. A start that is not 201 stops
+/// the step: the timings never lose their negotiations silently.
+/// </para>
 /// </summary>
 public static class WriteTimer
 {
@@ -47,7 +57,7 @@ public static class WriteTimer
     public static async Task<WritesResult> TimeAsync(
         ProofDatabase database, ProofWords words, MakeResult made, Uri engine, ProofFiles files, TextWriter log, CancellationToken cancellationToken)
     {
-        var (ownerSub, ownerKey) = await DataMaker.AddParticipantAsync(database, "Speed proof writer", listingLimit: 10_000, cancellationToken);
+        var (_, ownerKey) = await DataMaker.AddParticipantAsync(database, "Speed proof writer", listingLimit: 10_000, cancellationToken);
         var (_, buyerKey) = await DataMaker.AddParticipantAsync(database, "Speed proof buyer", listingLimit: null, cancellationToken);
         using var owner = Client(engine, ownerKey);
         using var buyer = Client(engine, buyerKey);
@@ -84,15 +94,14 @@ public static class WriteTimer
 
         results.Add(Summary("owner edit", times));
 
-        // 200 offer writes, each on a listing of the filled table, in a negotiation started first.
+        // 200 offer writes, each on a listing of the filled table, in a negotiation the buyer
+        // starts first from the listing, its owner the other party (T12 spec §11.5).
         var listings = await SampleListingsAsync(database, made, Count, cancellationToken);
+        var ownerRows = await AddOwnerRowsAsync(database, listings.Select(l => l.Owner), cancellationToken);
+        await log.WriteLineAsync($"Owners: {ownerRows} participant rows written for the sampled listings' owners.");
         var negotiations = new List<Guid>();
         foreach (var listing in listings)
-        {
-            var negotiation = await StartNegotiationAsync(buyer, listing, ownerSub, cancellationToken);
-            if (negotiation is { } n)
-                negotiations.Add(n);
-        }
+            negotiations.Add(await StartNegotiationAsync(buyer, listing.Id, listing.Intent, cancellationToken));
 
         times = [];
         foreach (var negotiation in negotiations)
@@ -119,8 +128,7 @@ public static class WriteTimer
         }
 
         var capTexts = await CapTextsAsync(database, capId, cancellationToken);
-        var capNegotiation = await StartNegotiationAsync(buyer, capId, ownerSub, cancellationToken)
-                             ?? throw new ProofException("No negotiation could be started on the listing at the caps.");
+        var capNegotiation = await StartNegotiationAsync(buyer, capId, cap.Intent!, cancellationToken);
 
         times = [];
         for (var k = 0; k < CapRepeats; k++)
@@ -213,28 +221,71 @@ public static class WriteTimer
 
     private static object Offer() => new { amount = 100m, currency = "USD", terms = "speed proof" };
 
-    private static async Task<Guid?> StartNegotiationAsync(HttpClient buyer, Guid listing, string ownerSub, CancellationToken cancellationToken)
+    /// <summary>
+    /// The intent the buyer sends on a listing (T12 spec §11.5, rule 3): the first partner of the
+    /// listing's intent in the engine's own table, or <c>buy</c> when the intent is not in it.
+    /// </summary>
+    public static string CallerIntentFor(string listingIntent)
+        => IntentComplement.PartnersOf(listingIntent) is [var first, ..] ? first : "buy";
+
+    /// <summary>
+    /// The start of T12 (spec §3.2): the listing and the caller's own intent, nothing else. The
+    /// owner is the other party. Anything but 201 stops the step, naming the status.
+    /// </summary>
+    public static async Task<Guid> StartNegotiationAsync(HttpClient caller, Guid listing, string listingIntent, CancellationToken cancellationToken)
     {
-        using var response = await buyer.PostAsJsonAsync("/negotiations", new
+        using var response = await caller.PostAsJsonAsync("/negotiations", new
         {
             artifactId = listing,
-            counterpartyParticipantId = ownerSub,
-            callerIntent = "buy",
-            counterpartyIntent = "sell"
+            callerIntent = CallerIntentFor(listingIntent)
         }, cancellationToken);
-        return response.IsSuccessStatusCode ? await IdOfAsync(response, cancellationToken) : null;
+        if (response.StatusCode != System.Net.HttpStatusCode.Created)
+            throw new ProofException($"A negotiation could not be started on listing {listing}: HTTP {(int)response.StatusCode}, not 201.");
+        return await IdOfAsync(response, cancellationToken);
     }
 
-    /// <summary>Listings of the filled table, spread over it, Active and not the caller's.</summary>
-    private static async Task<List<Guid>> SampleListingsAsync(ProofDatabase database, MakeResult made, int count, CancellationToken cancellationToken)
+    /// <summary>A listing of the write timings' sample, with its intent and its owner.</summary>
+    public sealed record SampledListing(Guid Id, string Intent, string Owner);
+
+    /// <summary>Listings of the filled table, spread over it, Active and not the caller's, each with its intent and owner.</summary>
+    public static async Task<List<SampledListing>> SampleListingsAsync(ProofDatabase database, MakeResult made, int count, CancellationToken cancellationToken)
     {
         var percent = Math.Clamp(count * 400.0 / made.Listings, 0.01, 100);
         await using var connection = await database.OpenAsync(cancellationToken);
         var rows = await ProofDatabase.RowsAsync(connection,
-            $"SELECT \"Id\" FROM \"Artifacts\" TABLESAMPLE SYSTEM ({percent.ToString(System.Globalization.CultureInfo.InvariantCulture)}) REPEATABLE (7) "
+            $"SELECT \"Id\", \"Intent\", \"OwnerParticipantId\" FROM \"Artifacts\" TABLESAMPLE SYSTEM ({percent.ToString(System.Globalization.CultureInfo.InvariantCulture)}) REPEATABLE (7) "
             + $"WHERE {ListingSearchRules.ActiveCondition} AND \"OwnerParticipantId\" <> @c LIMIT {count}",
             cancellationToken, ("c", made.CallerSub));
-        return rows.Select(r => (Guid)r[0]!).ToList();
+        return rows.Select(r => new SampledListing((Guid)r[0]!, (string)r[1]!, (string)r[2]!)).ToList();
+    }
+
+    /// <summary>
+    /// One active participant row for each owner that has none (T12 spec §11.5, rule 2), written
+    /// straight to the database as <see cref="DataMaker.AddParticipantAsync"/> writes
+    /// participants: its <c>Sub</c> the owner's ID, and its <c>Id</c> the ID inside it. The
+    /// filled table's owners have no rows, and after T12 a start on a listing whose owner has
+    /// none is refused. Owners that have a row are left as they are. Returns the rows written.
+    /// </summary>
+    public static async Task<int> AddOwnerRowsAsync(ProofDatabase database, IEnumerable<string> owners, CancellationToken cancellationToken)
+    {
+        var wanted = owners.Distinct(StringComparer.Ordinal).ToList();
+        await using var context = database.Context();
+        var existing = await context.Participants.Where(p => wanted.Contains(p.Sub)).Select(p => p.Sub).ToListAsync(cancellationToken);
+        var missing = wanted.Except(existing, StringComparer.Ordinal).ToList();
+        foreach (var owner in missing)
+        {
+            const string prefix = "participant:";
+            if (!owner.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(owner[prefix.Length..], "D", out var id))
+                throw new ProofException("A sampled listing's owner is not a participant ID of the form participant:<GUID>.");
+            var participant = Participant.Create("Speed proof owner");
+            var entry = context.Entry(participant);
+            entry.Property(p => p.Id).CurrentValue = id;
+            entry.Property(p => p.Sub).CurrentValue = owner;
+            entry.State = EntityState.Added;
+        }
+
+        await context.SaveChangesAsync(cancellationToken);
+        return missing.Count;
     }
 
     private static async Task<Dictionary<string, long>> CapTextsAsync(ProofDatabase database, Guid id, CancellationToken cancellationToken)
