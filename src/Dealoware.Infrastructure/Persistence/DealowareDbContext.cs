@@ -104,6 +104,12 @@ public class DealowareDbContext : DbContext
     /// </summary>
     public DbSet<EngineSetting> EngineSettings => Set<EngineSetting>();
 
+    /// <summary>
+    /// T13 (spec §5): the reservations of listings by agreed deals; one holding row per
+    /// listing at most. Incremental after the frozen 15-table stamp — not a BaselineSchema table.
+    /// </summary>
+    public DbSet<ListingReservation> ListingReservations => Set<ListingReservation>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -188,6 +194,9 @@ public class DealowareDbContext : DbContext
 
         // T10d: the engine settings
         modelBuilder.ApplyConfiguration(new EngineSettingEntityConfiguration());
+
+        // T13: the reservations of listings by agreed deals
+        modelBuilder.ApplyConfiguration(new ListingReservationEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

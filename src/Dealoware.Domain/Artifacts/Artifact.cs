@@ -315,6 +315,15 @@ public sealed class Artifact
     /// </summary>
     public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
 
+    /// <summary>T13 placeholder: the accept's reservation.</summary>
+    public bool Reserve(DateTimeOffset now) => throw new NotImplementedException();
+
+    /// <summary>T13 placeholder: the owner's complete.</summary>
+    public bool Complete(DateTimeOffset now) => throw new NotImplementedException();
+
+    /// <summary>T13 placeholder: the owner's reopen.</summary>
+    public bool Reopen(DateTimeOffset now) => throw new NotImplementedException();
+
     /// <summary>
     /// T10 (spec §4.2): the one way a listing's status changes; the owner's
     /// pause, resume and removal (T10c), and later T13's and T23's moves, go

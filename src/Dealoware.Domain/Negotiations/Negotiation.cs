@@ -81,6 +81,13 @@ public sealed class Negotiation
     public uint Version { get; private set; }
 
     /// <summary>
+    /// T13 (spec §3.5): when the negotiation paused, because another negotiation of the same
+    /// single item was agreed. Cleared when it resumes, kept when it ends, null on every other
+    /// row. Not in any answer: a party reads the status only.
+    /// </summary>
+    public DateTimeOffset? PausedAt { get; private set; }
+
+    /// <summary>
     /// Navigation property for Offers in this negotiation.
     /// </summary>
     private readonly List<Offer> _offers = new();
@@ -282,6 +289,15 @@ public sealed class Negotiation
         CancelAllOpenOffers();
         return true;
     }
+
+    /// <summary>T13 placeholder: the accept's move to Agreed.</summary>
+    public bool Agree(DateTimeOffset now) => throw new NotImplementedException();
+
+    /// <summary>T13 placeholder: the move to Paused.</summary>
+    public bool Pause(DateTimeOffset now) => throw new NotImplementedException();
+
+    /// <summary>T13 placeholder: the move back to Open.</summary>
+    public bool Resume(DateTimeOffset now) => throw new NotImplementedException();
 
     /// <summary>
     /// Admin edit path E8: expires an open negotiation now, whatever its

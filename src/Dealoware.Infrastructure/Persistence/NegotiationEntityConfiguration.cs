@@ -53,6 +53,10 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
         builder.HasIndex(n => n.Status);
         
         builder.Property(n => n.DeletedAt);
+
+        // T13 (spec §3.5): when it paused; nullable, no default, so every existing row and
+        // every insert of the previous release, which does not name it, gets null.
+        builder.Property(n => n.PausedAt);
         
         builder.Property(n => n.Version)
             .IsConcurrencyToken()
