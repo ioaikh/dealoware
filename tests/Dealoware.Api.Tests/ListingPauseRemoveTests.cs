@@ -298,7 +298,7 @@ public class ListingPauseRemoveTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 300m));
         // A material edit first, so that the content version is not 0.
         await EditOkAsync(owner.Client, id, Body(name: "Renamed by the owner"), 0);
@@ -334,8 +334,8 @@ public class ListingPauseRemoveTests
         var buyer = await RegisterAsync(_factory, "buyer");
         var third = await RegisterAsync(_factory, "third");
         var id = await CreateIdAsync(owner.Client);
-        var first = await StartIdAsync(owner.Client, id, buyer.Sub);
-        var second = await StartIdAsync(owner.Client, id, third.Sub);
+        var first = await StartIdAsync(buyer.Client, id);
+        var second = await StartIdAsync(third.Client, id);
         await PauseOkAsync(owner.Client, id);
 
         var placed = await CreatedIdAsync(PlaceAsync(buyer.Client, first, 300m));
@@ -370,11 +370,15 @@ public class ListingPauseRemoveTests
         var buyer = await RegisterAsync(_factory, "buyer");
         var third = await RegisterAsync(_factory, "third");
         var searcher = await RegisterAsync(_factory, "searcher");
+        // T12 (spec §12, rule 5): open (the buyer) and withAccept (the third) stay live, so one
+        // fourth participant starts lapsed, closed and expired in turn: lapsed has lapsed before
+        // closed starts, and closed is closed before expired starts.
+        var fourth = await RegisterAsync(_factory, "fourth");
         var word = $"lantern{Guid.NewGuid():N}";
         var id = await CreateIdAsync(owner.Client, Body(name: $"Brass {word}"));
 
         // Open, to be Closed: Superseded, Declined, and two Open offers.
-        var open = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var open = await StartIdAsync(buyer.Client, id);
         var superseded = await CreatedIdAsync(PlaceAsync(owner.Client, open, 100m));
         var declined = await CreatedIdAsync(CounterAsync(buyer.Client, superseded, 90m));
         await OkAsync(DeclineAsync(owner.Client, declined));
@@ -382,25 +386,25 @@ public class ListingPauseRemoveTests
         var openFromOwner = await CreatedIdAsync(PlaceAsync(owner.Client, open, 98m));
 
         // Open, to be Closed: an Accepted offer, the one that accept cancelled, and one Open after it.
-        var withAccept = await StartIdAsync(owner.Client, id, third.Sub);
+        var withAccept = await StartIdAsync(third.Client, id);
         var accepted = await CreatedIdAsync(PlaceAsync(owner.Client, withAccept, 200m));
         var cancelledByAccept = await CreatedIdAsync(PlaceAsync(third.Client, withAccept, 150m));
         await OkAsync(AcceptAsync(third.Client, accepted));
         var openAfterAccept = await CreatedIdAsync(PlaceAsync(third.Client, withAccept, 160m));
 
         // Open in its row but past its end time, to be Expired, with an Open offer.
-        var lapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
-        var openInLapsed = await CreatedIdAsync(PlaceAsync(buyer.Client, lapsed, 80m));
+        var lapsed = await StartEndingAsync(fourth.Client, id, DateTimeOffset.UtcNow.AddHours(1));
+        var openInLapsed = await CreatedIdAsync(PlaceAsync(fourth.Client, lapsed, 80m));
         await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
 
         // Already Closed, and already Expired (a party's read expired it): not touched.
-        var closed = await StartIdAsync(owner.Client, id, third.Sub);
-        var cancelledByClose = await CreatedIdAsync(PlaceAsync(third.Client, closed, 70m));
+        var closed = await StartIdAsync(fourth.Client, id);
+        var cancelledByClose = await CreatedIdAsync(PlaceAsync(fourth.Client, closed, 70m));
         await OkAsync(CloseAsync(owner.Client, closed));
-        var expired = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
+        var expired = await StartEndingAsync(fourth.Client, id, DateTimeOffset.UtcNow.AddHours(1));
         var cancelledByExpiry = await CreatedIdAsync(PlaceAsync(owner.Client, expired, 60m));
         await SetEndsAtAsync(_factory, expired, DateTimeOffset.UtcNow.AddMinutes(-1));
-        using (var expiring = await buyer.Client.GetAsync($"/negotiations/{expired}"))
+        using (var expiring = await fourth.Client.GetAsync($"/negotiations/{expired}"))
             Assert.Equal("Expired", (await JsonAsync(expiring)).GetProperty("status").GetString());
 
         var cancelled = new[] { openFromBuyer, openFromOwner, openAfterAccept, openInLapsed };
@@ -478,7 +482,7 @@ public class ListingPauseRemoveTests
                      (owner, withAccept, "Closed", new[] { openAfterAccept }),
                      (third, withAccept, "Closed", new[] { openAfterAccept }),
                      (owner, lapsed, "Expired", new[] { openInLapsed }),
-                     (buyer, lapsed, "Expired", new[] { openInLapsed }),
+                     (fourth, lapsed, "Expired", new[] { openInLapsed }),
                  })
         {
             using var read = await party.Client.GetAsync($"/negotiations/{negotiation}");
@@ -513,13 +517,17 @@ public class ListingPauseRemoveTests
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
+        // T12 (spec §12, rule 5): each of the three stays live while the next starts, so each
+        // has its own participant: the buyer, a third and a fourth.
+        var third = await RegisterAsync(_factory, "third");
+        var fourth = await RegisterAsync(_factory, "fourth");
         var id = await CreateIdAsync(owner.Client);
-        var live = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var live = await StartIdAsync(buyer.Client, id);
         var liveOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, live, 300m));
-        var deleted = await StartIdAsync(owner.Client, id, buyer.Sub);
-        var deletedOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, deleted, 310m));
-        var deletedLapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
-        var deletedLapsedOffer = await CreatedIdAsync(PlaceAsync(buyer.Client, deletedLapsed, 320m));
+        var deleted = await StartIdAsync(third.Client, id);
+        var deletedOffer = await CreatedIdAsync(PlaceAsync(third.Client, deleted, 310m));
+        var deletedLapsed = await StartEndingAsync(fourth.Client, id, DateTimeOffset.UtcNow.AddHours(1));
+        var deletedLapsedOffer = await CreatedIdAsync(PlaceAsync(fourth.Client, deletedLapsed, 320m));
         await SetEndsAtAsync(_factory, deletedLapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
         var at = DateTimeOffset.UtcNow;
         await ReadAsync(_factory, db => db.Negotiations
@@ -635,15 +643,18 @@ public class ListingPauseRemoveTests
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
+        // T12 (spec §12, rule 5): open (the buyer) stays live, so a third participant starts
+        // lapsed and then closed: lapsed has lapsed before closed starts.
+        var third = await RegisterAsync(_factory, "third");
         var id = await CreateIdAsync(owner.Client);
-        var open = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var open = await StartIdAsync(buyer.Client, id);
         await CreatedIdAsync(PlaceAsync(owner.Client, open, 500m));
         await CreatedIdAsync(PlaceAsync(buyer.Client, open, 450m));
-        var lapsed = await StartEndingAsync(owner.Client, id, buyer.Sub, DateTimeOffset.UtcNow.AddHours(1));
-        await CreatedIdAsync(PlaceAsync(buyer.Client, lapsed, 440m));
+        var lapsed = await StartEndingAsync(third.Client, id, DateTimeOffset.UtcNow.AddHours(1));
+        await CreatedIdAsync(PlaceAsync(third.Client, lapsed, 440m));
         await SetEndsAtAsync(_factory, lapsed, DateTimeOffset.UtcNow.AddMinutes(-1));
-        var closed = await StartIdAsync(owner.Client, id, buyer.Sub);
-        await OkAsync(CloseAsync(buyer.Client, closed));
+        var closed = await StartIdAsync(third.Client, id);
+        await OkAsync(CloseAsync(third.Client, closed));
 
         var listing = await ListingAsync(_factory, id);
         var negotiations = (await NegotiationsOfListingAsync(_factory, id)).Select(NegotiationRowOf).ToList();
@@ -692,7 +703,7 @@ public class ListingPauseRemoveTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         var offer = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 300m));
         if (status == ListingStatus.Paused)
             await PauseOkAsync(owner.Client, id);
@@ -736,7 +747,7 @@ public class ListingPauseRemoveTests
         var buyer = await RegisterAsync(_factory, "buyer");
         var stranger = await RegisterAsync(_factory, "stranger");
         var id = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 300m));
         await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 320m));
         if (status != ListingStatus.Active)
@@ -812,7 +823,7 @@ public class ListingPauseRemoveTests
         var id = await CreateIdAsync(owner.Client);
         await PauseOkAsync(owner.Client, id);
 
-        using (var refused = await StartAsync(buyer.Client, id, owner.Sub))
+        using (var refused = await StartAsync(buyer.Client, id))
         {
             var text = await refused.Content.ReadAsStringAsync();
             Assert.True(refused.StatusCode == HttpStatusCode.Conflict, $"{(int)refused.StatusCode}: {text}");
@@ -823,7 +834,7 @@ public class ListingPauseRemoveTests
 
         await ResumeOkAsync(owner.Client, id);
 
-        using var started = await StartAsync(buyer.Client, id, owner.Sub);
+        using var started = await StartAsync(buyer.Client, id);
         Assert.Equal(HttpStatusCode.Created, started.StatusCode);
         Assert.Equal(1, await NegotiationCountAsync(_factory, id));
     }
@@ -836,7 +847,7 @@ public class ListingPauseRemoveTests
         var id = await CreateIdAsync(owner.Client);
         await RemoveOkAsync(owner.Client, id);
 
-        using var response = await StartAsync(buyer.Client, id, owner.Sub);
+        using var response = await StartAsync(buyer.Client, id);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, await NegotiationCountAsync(_factory, id));
@@ -909,14 +920,15 @@ public class ListingPauseRemoveTests
         private async Task ThrowAsync(DbConnection connection, DbTransaction? transaction)
         {
             Fired++;
+            // T12 (spec §12, rule 3): the owner is party B of every negotiation on the listing.
             Seen = (
                 await CountAsync(connection, transaction,
-                    "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner AND \"Status\" = 0 AND \"DeletedAt\" IS NULL"),
+                    "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyBParticipantId\" = @owner AND \"Status\" = 0 AND \"DeletedAt\" IS NULL"),
                 await CountAsync(connection, transaction,
-                    "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner AND \"Status\" = 2"),
+                    "SELECT COUNT(*) FROM \"Negotiations\" WHERE \"PartyBParticipantId\" = @owner AND \"Status\" = 2"),
                 await CountAsync(connection, transaction,
                     "SELECT COUNT(*) FROM \"Offers\" WHERE \"Status\" = 0 AND \"DeletedAt\" IS NULL AND \"NegotiationId\" IN "
-                    + "(SELECT \"Id\" FROM \"Negotiations\" WHERE \"PartyAParticipantId\" = @owner)"),
+                    + "(SELECT \"Id\" FROM \"Negotiations\" WHERE \"PartyBParticipantId\" = @owner)"),
                 await CountAsync(connection, transaction,
                     "SELECT COUNT(*) FROM \"Artifacts\" WHERE \"OwnerParticipantId\" = @owner AND \"DeletedAt\" IS NOT NULL"));
             throw new InvalidOperationException($"fault {Point}");

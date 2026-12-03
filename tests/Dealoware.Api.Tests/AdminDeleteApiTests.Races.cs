@@ -195,7 +195,7 @@ public partial class AdminDeleteApiTests
         var intent = await IntentAsync("participants", recipientId, session);
         Guid? started = null;
         await using var host = WithUnitOfWork(beforeTransaction: async () =>
-            started = await StartNegotiationAsync(deal.Maker, deal.RecipientSub));
+            started = await StartNegotiationAsync(deal.Maker, deal.Recipient));
 
         using var delete = await DeleteAsync("participants", recipientId, session, intent.Token, host);
 
@@ -487,7 +487,7 @@ public partial class AdminDeleteApiTests
     {
         var (maker, makerSub, makerKey) = await PartyAsync("maker");
         var (recipient, recipientSub, recipientKey) = await PartyAsync("recipient");
-        var negotiationId = await StartNegotiationAsync(maker, recipientSub);
+        var negotiationId = await StartNegotiationAsync(maker, recipient);
 
         using var offerResponse = await maker.PostAsJsonAsync(
             $"/negotiations/{negotiationId}/offers",
@@ -498,8 +498,11 @@ public partial class AdminDeleteApiTests
         return new PartyDeal(maker, makerSub, makerKey, recipient, recipientSub, recipientKey, negotiationId, offer!.Id);
     }
 
-    /// <summary>A new artifact of the maker's and a negotiation about it with the counterparty.</summary>
-    private static async Task<Guid> StartNegotiationAsync(HttpClient maker, string counterpartySub)
+    /// <summary>
+    /// A new artifact of the maker's and a negotiation about it with the counterparty, who starts
+    /// it from the listing (T12 spec §12, rule 2).
+    /// </summary>
+    private static async Task<Guid> StartNegotiationAsync(HttpClient maker, HttpClient counterparty)
     {
         using var artifactResponse = await maker.PostAsJsonAsync("/artifacts", new CreateArtifactRequest
         {
@@ -509,15 +512,7 @@ public partial class AdminDeleteApiTests
         Assert.Equal(HttpStatusCode.Created, artifactResponse.StatusCode);
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
 
-        using var negotiationResponse = await maker.PostAsJsonAsync("/negotiations", new CreateNegotiationRequest
-        {
-            ArtifactId = artifact!.Id,
-            CounterpartyParticipantId = counterpartySub,
-            CallerIntent = "sell",
-            CounterpartyIntent = "buy"
-        });
-        Assert.Equal(HttpStatusCode.Created, negotiationResponse.StatusCode);
-        return (await negotiationResponse.Content.ReadFromJsonAsync<NegotiationResponse>())!.Id;
+        return await NegotiationStartHelper.StartIdAsync(counterparty, artifact!.Id, "buy");
     }
 
     private async Task<(HttpClient Client, string Sub, string ApiKey)> PartyAsync(string role)

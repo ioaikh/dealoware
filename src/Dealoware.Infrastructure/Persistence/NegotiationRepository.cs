@@ -83,6 +83,28 @@ public class NegotiationRepository : INegotiationRepository
         return expired + closed;
     }
 
+    /// <remarks>
+    /// One statement. On PostgreSQL, read committed: run after the start's claim on the
+    /// listing, it sees every negotiation committed before it starts, so a start that held
+    /// the listing first is seen (T12 spec §8.1). The indexes on the listing and on each
+    /// party serve it; no index is added (spec §7.2).
+    /// </remarks>
+    public Task<Guid?> FindLiveNegotiationAsync(Guid artifactId, string participantId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.Negotiations
+            .AsNoTracking()
+            .Where(n => n.ArtifactId == artifactId
+                        && n.DeletedAt == null
+                        && n.Status == NegotiationStatus.Open
+                        && (n.EndsAt == null || n.EndsAt > at)
+                        && (n.PartyAParticipantId == participantId || n.PartyBParticipantId == participantId))
+            .OrderBy(n => n.CreatedAt)
+            .ThenBy(n => n.Id)
+            .Select(n => (Guid?)n.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public async Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default)
     {
         await _context.Negotiations.AddAsync(negotiation, cancellationToken);

@@ -59,21 +59,12 @@ internal static partial class ListingTestHarness
         return JsonDocument.Parse(text).RootElement.Clone();
     }
 
-    /// <summary>Starts a negotiation that ends at <paramref name="endsAt"/>; 201 or the test fails. Its id.</summary>
-    public static async Task<Guid> StartEndingAsync(HttpClient caller, Guid artifactId, string counterpartySub, DateTimeOffset endsAt)
-    {
-        using var response = await caller.PostAsJsonAsync("/negotiations", new
-        {
-            artifactId,
-            counterpartyParticipantId = counterpartySub,
-            callerIntent = "sell",
-            counterpartyIntent = "buy",
-            endsAt
-        });
-        var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.Created, $"start: {(int)response.StatusCode} {text}");
-        return JsonDocument.Parse(text).RootElement.GetProperty("id").GetGuid();
-    }
+    /// <summary>
+    /// Starts a negotiation that ends at <paramref name="endsAt"/>, the caller (not the owner)
+    /// buying a listing whose intent is <c>sell</c>; 201 or the test fails. Its id.
+    /// </summary>
+    public static Task<Guid> StartEndingAsync(HttpClient caller, Guid artifactId, DateTimeOffset endsAt)
+        => NegotiationStartHelper.StartIdAsync(caller, artifactId, "buy", endsAt: endsAt);
 
     /// <summary>Moves a negotiation's end time in the database, as time passing would; nothing else on it changes.</summary>
     public static Task SetEndsAtAsync(WebApplicationFactory<Program> host, Guid negotiationId, DateTimeOffset endsAt)

@@ -492,7 +492,7 @@ public class ListingEditTests
         var id = await CreateIdAsync(owner.Client, Full);
 
         // Negotiation 1: Superseded, Declined, and two Open offers.
-        var first = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var first = await StartIdAsync(buyer.Client, id);
         var superseded = await CreatedIdAsync(PlaceAsync(owner.Client, first, 100m));
         var declined = await CreatedIdAsync(CounterAsync(buyer.Client, superseded, 90m));
         await OkAsync(DeclineAsync(owner.Client, declined));
@@ -500,7 +500,7 @@ public class ListingEditTests
         var openFromOwner = await CreatedIdAsync(PlaceAsync(owner.Client, first, 98m));
 
         // Negotiation 2: Accepted, Cancelled by that accept, and one Open offer after it.
-        var second = await StartIdAsync(owner.Client, id, third.Sub);
+        var second = await StartIdAsync(third.Client, id);
         var accepted = await CreatedIdAsync(PlaceAsync(owner.Client, second, 200m));
         var cancelledEarlier = await CreatedIdAsync(PlaceAsync(third.Client, second, 150m));
         await OkAsync(AcceptAsync(third.Client, accepted));
@@ -509,14 +509,14 @@ public class ListingEditTests
         // Negotiation 3: an Open offer that is soft-deleted (as an admin delete marks it). No
         // write touches a deleted row, so the cancel leaves it exactly as it is.
         var fourth = await RegisterAsync(_factory, "fourth");
-        var deletedNegotiation = await StartIdAsync(owner.Client, id, fourth.Sub);
+        var deletedNegotiation = await StartIdAsync(fourth.Client, id);
         var deletedOpen = await CreatedIdAsync(PlaceAsync(fourth.Client, deletedNegotiation, 170m));
         Assert.Equal(1, await ReadAsync(_factory, db => db.Offers.Where(o => o.Id == deletedOpen)
             .ExecuteUpdateAsync(s => s.SetProperty(o => o.DeletedAt, DateTimeOffset.UtcNow))));
 
         // The owner's other listing, with an Open offer: the cancel is for the edited listing only.
         var otherListing = await CreateIdAsync(owner.Client, Full);
-        var otherNegotiation = await StartIdAsync(owner.Client, otherListing, buyer.Sub);
+        var otherNegotiation = await StartIdAsync(buyer.Client, otherListing);
         var otherOpen = await CreatedIdAsync(PlaceAsync(buyer.Client, otherNegotiation, 99m));
         var otherBefore = RowOf(await OfferAsync(_factory, otherOpen));
         var otherListingBefore = await SnapshotAsync(otherListing);
@@ -729,7 +729,7 @@ public class ListingEditTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client, With(b => Value(b, 0)["amount"] = 10.12345m));
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         var offer = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 10m));
 
         foreach (var same in new[] { 10.12345m, 10.1235m, 10.12346m, 10.123450m })
@@ -837,7 +837,7 @@ public class ListingEditTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         var offer = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 300m));
         var session = await AdminSessionAsync(_factory);
         var token = await AdminETagAsync(_factory, session, id);
@@ -899,7 +899,7 @@ public class ListingEditTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var id = await CreateIdAsync(owner.Client, Full);
-        var negotiation = await StartIdAsync(owner.Client, id, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, id);
         var offer = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 440m));
         return (owner, buyer, id, negotiation, offer);
     }

@@ -72,6 +72,13 @@ public interface IArtifactRepository
     Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T12 (spec §6.1): the listing's owner and intent, for the start, read inside the
+    /// start's transaction after its claim on the row. Two columns and nothing of the
+    /// listing's content; null when the listing is removed or gone.
+    /// </summary>
+    Task<ListingOwnerAndIntent?> GetOwnerAndIntentAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §11.3): the claim of placing an offer or countering, the
     /// first statement of that write's transaction. Matches only while the
     /// listing is not removed and still at the content version read before.
@@ -147,3 +154,6 @@ public interface IArtifactRepository
         string callerParticipantId,
         CancellationToken cancellationToken = default);
 }
+
+/// <summary>T12 (spec §6.1): a listing's owner and its intent, as stored.</summary>
+public sealed record ListingOwnerAndIntent(string OwnerParticipantId, string Intent);

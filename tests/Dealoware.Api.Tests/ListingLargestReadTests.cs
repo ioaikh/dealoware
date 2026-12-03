@@ -49,9 +49,10 @@ public sealed class ListingStatementRecorder : DbCommandInterceptor
 /// 2,500 rows rather than one of 2,500 x 20 x 50. The owner's read, the owner's list, the
 /// owner's edit and today's search, on such a listing with short text: each finishes within
 /// <see cref="Bound"/>, answers with the whole listing, and sends the same five statements to
-/// read it as for a listing of one entity. The start of a negotiation asks only whether the
-/// listing is there, in one statement. Runs on SQLite, and in the PostgreSQL CI job, which
-/// runs this class by its name.
+/// read it as for a listing of one entity. The start of a negotiation asks whether the listing
+/// is there, and, inside its transaction, reads the listing's owner and intent (T12 spec §6.1):
+/// two statements, neither of a content table. Runs on SQLite, and in the PostgreSQL CI job,
+/// which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
 public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplicationFactory>
@@ -63,6 +64,9 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
     private const int StatementsPerRead = 5;
 
     private static readonly string[] ListingTables = ["Artifacts", "SubjectEntities", "EntityProperties", "ArtifactValues", "TimePeriods"];
+
+    /// <summary>The listing's content tables: every listing table but <c>Artifacts</c>.</summary>
+    private static readonly string[] ContentTables = ListingTables.Skip(1).ToArray();
 
     private readonly ListingLargestReadWebApplicationFactory _factory;
     private readonly ITestOutputHelper _output;
@@ -139,16 +143,24 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
         Assert.Equal(1 + StatementsPerRead, searchStatements.Count(IsListingRead));
         Assert.Equal(smallSearchStatements.Count, searchStatements.Count);
 
-        // The start of a negotiation on it: one statement asks whether the listing is there.
-        var (smallStart, smallStartStatements) = await TimedAsync(() => StartAsync(smallBuyer.Client, smallId, smallOwner.Sub));
+        // The start of a negotiation on it: one statement asks whether the listing is there, and
+        // one, inside the start's transaction, reads its owner and intent (T12 spec §12, rule 8).
+        var (smallStart, smallStartStatements) = await TimedAsync(() => StartAsync(smallBuyer.Client, smallId));
         Assert.Equal(HttpStatusCode.Created, smallStart.StatusCode);
-        var (start, startStatements) = await TimedAsync(() => StartAsync(buyer.Client, id, owner.Sub));
+        var (start, startStatements) = await TimedAsync(() => StartAsync(buyer.Client, id));
         Assert.True(start.StatusCode == HttpStatusCode.Created, $"start: {(int)start.StatusCode} {await start.Content.ReadAsStringAsync()}");
         Assert.Equal(id, (await JsonAsync(start)).GetProperty("artifactId").GetGuid());
-        Assert.Equal(1, startStatements.Count(IsListingRead));
-        Assert.Equal(1, smallStartStatements.Count(IsListingRead));
+        Assert.Equal(2, startStatements.Count(IsListingRead));
+        Assert.Equal(2, smallStartStatements.Count(IsListingRead));
         Assert.Equal(smallStartStatements.Count, startStatements.Count);
         Assert.DoesNotContain(startStatements, s => s.Contains("\"EntityProperties\"", StringComparison.Ordinal));
+        foreach (var statements in new[] { startStatements, smallStartStatements })
+        {
+            var listingReads = statements.Where(IsListingRead).ToList();
+            // Neither reads a content table; the second, the owner and intent, reads only Artifacts.
+            Assert.All(listingReads, r => Assert.DoesNotContain(ContentTables, t => r.Contains($"\"{t}\"", StringComparison.Ordinal)));
+            Assert.Contains("\"Artifacts\"", listingReads[1], StringComparison.Ordinal);
+        }
         Assert.Equal(1, await NegotiationCountAsync(_factory, id));
     }
 
@@ -177,22 +189,27 @@ public class ListingLargestReadTests : IClassFixture<ListingLargestReadWebApplic
             }
         }
 
-        // The start of a negotiation asks whether the listing is there, without a transaction.
-        // The search reads, corrected after the speed proof (T11g, spec §10.2): on PostgreSQL
-        // in one read-only transaction of its own, at read committed; on SQLite without one.
+        // The start of a negotiation asks whether the listing is there, without a transaction,
+        // and reads the listing's owner and intent in its own transaction, read committed on
+        // PostgreSQL (T12 spec §12, rule 8). The search reads, corrected after the speed proof
+        // (T11g, spec §10.2): on PostgreSQL in one read-only transaction of its own, at read
+        // committed; on SQLite without one.
         _factory.Recorder.Reset();
         var buyer = await RegisterAsync(_factory, "buyer");
-        using (var start = await StartAsync(buyer.Client, id, owner.Sub))
+        using (var start = await StartAsync(buyer.Client, id))
             Assert.Equal(HttpStatusCode.Created, start.StatusCode);
-        Assert.Single(_factory.Recorder.Reads);
+        Assert.Equal(2, _factory.Recorder.Reads.Count);
         using (var search = await buyer.Client.GetAsync("/search/artifacts?q=Road%20bike"))
             Assert.Equal(HttpStatusCode.OK, search.StatusCode);
-        var searchCallReads = _factory.Recorder.Reads;
-        Assert.Equal(2 + StatementsPerRead, searchCallReads.Count);
-        Assert.Null(searchCallReads[0].Transaction);
-        var searchReads = searchCallReads.Skip(1).ToList();
+        var all = _factory.Recorder.Reads;
+        Assert.Equal(2 + 1 + StatementsPerRead, all.Count);
+        Assert.Null(all[0].Transaction);
+        var ownerAndIntent = all[1];
+        Assert.NotNull(ownerAndIntent.Transaction);
+        var searchReads = all.Skip(2).ToList();
         if (ListingSearchDatabase.OnPostgres)
         {
+            Assert.Equal(IsolationLevel.ReadCommitted, ownerAndIntent.Isolation);
             Assert.All(searchReads, r => Assert.Equal(IsolationLevel.ReadCommitted, r.Isolation));
             Assert.Single(searchReads.Select(r => r.Transaction).Distinct());
             Assert.NotNull(searchReads[0].Transaction);

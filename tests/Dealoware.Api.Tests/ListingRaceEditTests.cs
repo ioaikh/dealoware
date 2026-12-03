@@ -614,7 +614,7 @@ public class ListingRaceEditTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var listing = await CreateIdAsync(owner.Client);
-        var negotiation = await StartIdAsync(owner.Client, listing, buyer.Sub);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
         return new Deal(owner, buyer, listing, negotiation, offer);
     }
@@ -623,7 +623,7 @@ public class ListingRaceEditTests
     private async Task<Guid> SecondNegotiationWithAnOpenOfferAsync(Deal deal)
     {
         var third = await RegisterAsync(_factory, "third");
-        var negotiation = await StartIdAsync(deal.Owner.Client, deal.Listing, third.Sub);
+        var negotiation = await StartIdAsync(third.Client, deal.Listing);
         return await CreatedIdAsync(PlaceAsync(third.Client, negotiation, 450m));
     }
 
