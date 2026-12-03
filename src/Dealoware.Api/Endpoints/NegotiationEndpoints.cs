@@ -495,10 +495,11 @@ public static class NegotiationEndpoints
 
         var statusRead = negotiation.Status;
         var version = negotiation.Version;
+        var now = DateTimeOffset.UtcNow;
         var closed = await unitOfWork.ExecuteAsync(
             async ct =>
             {
-                var now = DateTimeOffset.UtcNow;
+                now = DateTimeOffset.UtcNow;
                 if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
                     return false;
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, ct);
@@ -509,8 +510,9 @@ public static class NegotiationEndpoints
             return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, id, null, cancellationToken) });
 
         // The answer, as built: the read copy shows it closed and its open offers cancelled.
-        // Nothing saves it again.
-        negotiation.Close();
+        // Nothing saves it again. At the write's time, which the write found not lapsed, so the
+        // copy says Closed as the row does, even if its end time has passed since.
+        negotiation.Close(now);
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
         return Results.Ok(response);

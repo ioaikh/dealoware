@@ -194,6 +194,24 @@ public class NegotiationDealDomainTests
         Assert.Equal(NegotiationStatus.Expired, lapsedPaused.Status);
     }
 
+    // The close's answer copy is closed at the write's time: an end time that has passed since
+    // does not make it say Expired while the row says Closed.
+    [Fact]
+    public void T13_01_Close_AtTheWritesTime_ClosedEvenIfTheEndTimeHasPassedSince()
+    {
+        var end = DateTimeOffset.UtcNow.AddMinutes(-1);
+        foreach (var from in new[] { NegotiationStatus.Open, NegotiationStatus.Paused })
+        {
+            var n = NegotiationIn(from, endsAt: end);
+            Assert.True(n.Close(end.AddTicks(-1)), $"from {from}");
+            Assert.Equal(NegotiationStatus.Closed, n.Status);
+
+            var lapsed = NegotiationIn(from, endsAt: end);
+            Assert.False(lapsed.Close(end));
+            Assert.Equal(NegotiationStatus.Expired, lapsed.Status);
+        }
+    }
+
     // ---- T13-02: the listing's moves of a deal -------------------------------------------
 
     [Fact]

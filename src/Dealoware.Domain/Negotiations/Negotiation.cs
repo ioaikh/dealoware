@@ -264,14 +264,15 @@ public sealed class Negotiation
     /// <returns>True if negotiation is or has become expired</returns>
     /// <remarks>
     /// T13 (spec §3.2, §3.4): it covers Open and Paused; the end time keeps running while
-    /// paused. An Agreed negotiation never lapses. <see cref="PausedAt"/> is kept.
+    /// paused. An Agreed negotiation never lapses. <see cref="PausedAt"/> is kept. Compared
+    /// with <paramref name="now"/> when given, else the present time.
     /// </remarks>
-    public bool CheckAndApplyExpiration()
+    public bool CheckAndApplyExpiration(DateTimeOffset? now = null)
     {
         if (Status is not (NegotiationStatus.Open or NegotiationStatus.Paused))
             return Status == NegotiationStatus.Expired;
 
-        if (EndsAt.HasValue && DateTimeOffset.UtcNow >= EndsAt.Value)
+        if (EndsAt.HasValue && (now ?? DateTimeOffset.UtcNow) >= EndsAt.Value)
         {
             Status = NegotiationStatus.Expired;
             CancelAllOpenOffers();
@@ -285,10 +286,12 @@ public sealed class Negotiation
     /// Closes the negotiation. Cancels all open offers, the frozen offers of a Paused one
     /// included. <see cref="PausedAt"/> is kept.
     /// </summary>
+    /// <param name="now">The time it lapses against: the engine's write passes its own, so the
+    /// copy it answers with agrees with the row it wrote. The present time when not given.</param>
     /// <returns>True if successfully closed; false if it lapsed (it is expired instead) or is Agreed, Closed or Expired</returns>
-    public bool Close()
+    public bool Close(DateTimeOffset? now = null)
     {
-        CheckAndApplyExpiration();
+        CheckAndApplyExpiration(now);
 
         if (!NegotiationMoves.IsAllowed(Status, NegotiationStatus.Closed))
             return false;
