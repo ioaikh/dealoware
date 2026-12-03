@@ -577,6 +577,7 @@ public class ListingSearchProofToolTests
         {
             Processor = "A processor", LogicalProcessors = 20, MemoryBytes = 64L << 30, OperatingSystem = "An OS", Disk = "An SSD", DiskRead = "536870912 bytes copied, 0.5 s, 1.1 GB/s",
             CacheEmptied = "drop_caches", ToolCommit = new string('b', 40), EngineCommit = new string('b', 40),
+            EngineSearchSettings = "4 places, work_mem 32 MB (Search__Places=4, Search__WorkMemMegabytes=32)",
             Container = new() { ["processors"] = "2", ["memory bytes"] = "4294967296", ["shared memory bytes"] = "1073741824", ["data"] = "volume proof-data" },
             SharedMemory = "1.0G", PostgresVersion = "PostgreSQL 16", PostgresSettings = new() { ["shared_buffers"] = "131072 × 8kB (source: command line)" }
         };
@@ -592,6 +593,7 @@ public class ListingSearchProofToolTests
         Assert.Contains("| Seed | 20261129 |", text);
         Assert.Contains("| Tool commit | " + new string('b', 40) + " |", text);
         Assert.Contains("| Engine commit | " + new string('b', 40) + " |", text);
+        Assert.Contains("| The engine's search settings (spec §10.2) | 4 places, work_mem 32 MB (Search__Places=4, Search__WorkMemMegabytes=32) |", text);
         foreach (var s in ProofSearches.All)
             Assert.Contains($"| {s.Id} | {s.Description} |", text);
         Assert.Contains("| B6 |", text);

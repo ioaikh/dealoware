@@ -38,13 +38,16 @@ public sealed class ListingSearchStore
 {
     private readonly DealowareDbContext _db;
     private readonly ListingSearchGate _gate;
+    private readonly string _settingsSql;
 
     /// <param name="db">The engine's database.</param>
     /// <param name="gate">The engine's one gate of searches at once (T11g); <see cref="ListingSearchGate.Default"/> when none is given.</param>
-    public ListingSearchStore(DealowareDbContext db, ListingSearchGate? gate = null)
+    /// <param name="options">The engine's search settings, checked at start-up (T11g); the defaults when none are given.</param>
+    public ListingSearchStore(DealowareDbContext db, ListingSearchGate? gate = null, ListingSearchOptions? options = null)
     {
         _db = db;
         _gate = gate ?? ListingSearchGate.Default;
+        _settingsSql = SearchSettingsSql((options ?? new ListingSearchOptions()).WorkMemMegabytes);
     }
 
     // ---- Who is shown (spec §4): the four rules, in every statement ---------------------------
@@ -533,45 +536,57 @@ public sealed class ListingSearchStore
     /// How many pages PostgreSQL may ask the disk for at once in a bitmap heap scan
     /// (<c>effective_io_concurrency</c>), for the search's statements only. The server's
     /// default, 1, reads one page after another. Measured on the 10-million-listing proof
-    /// database in 4 GB, with <see cref="SearchWorkMemMegabytes"/>: cold best match on a 0.1%
+    /// database in 4 GB, with <c>work_mem</c> 64 MB: cold best match on a 0.1%
     /// word fell from a 95th percentile of 3,122 ms to 445 ms, as the pages of the matches are
     /// read ahead, many at once, in page order (spec §10.2).
     /// </summary>
     public const int SearchReadAhead = 64;
 
-    /// <summary>
-    /// The memory, in MB, each sort, bitmap, stored step or hash of a search statement may use
-    /// (<c>work_mem</c>, and <see cref="SearchHashMemMultiplier"/> for a hash),
-    /// for the search's statements only. At the server's default, 4 MB, the bitmap of a large
-    /// set of candidates turns lossy: PostgreSQL reads whole pages and checks every row on
-    /// them (330,000 pages for one many-filter search in the measurement of spec §10.2). At
-    /// 64 MB it stays exact. It is per step, per connection, so it is never a server or
-    /// connection default, only a setting of the search's own transaction.
-    /// </summary>
-    public const int SearchWorkMemMegabytes = 64;
+    // The memory each step of a search statement that holds rows may use (work_mem) is the
+    // engine setting ListingSearchOptions.WorkMemMegabytes, 16 to 64 MB, default 16, for the
+    // search's statements only. At the server's default, 4 MB, the bitmap of a large set of
+    // candidates turns lossy: PostgreSQL reads whole pages and checks every row on them
+    // (330,000 pages for one many-filter search in the measurement of spec §10.2). An exact
+    // bitmap takes about 64 bytes a page: 16 MB holds about 262,000 pages, 32 MB about
+    // 524,000, against the 111,920 of M1, the largest measured. A hash larger than work_mem
+    // goes to disk in batches. It is per step, per connection, so it is never a server or
+    // connection default, only a setting of the search's own transaction.
 
     /// <summary>
-    /// How many times <see cref="SearchWorkMemMegabytes"/> a hash step of a search statement
-    /// may use (<c>hash_mem_multiplier</c>), for the search's statements only: 1, so that every
-    /// step of a statement that takes memory, hash or not, takes at most 64 MB. The server's
-    /// value, 2, would let each hash step take 128 MB (spec §10.2).
+    /// How many times the search's <c>work_mem</c> a hash step of a search statement may use
+    /// (<c>hash_mem_multiplier</c>), for the search's statements only, fixed: 1, so that every
+    /// step of a statement that takes memory, hash or not, takes at most <c>work_mem</c>. The
+    /// server's value, 2, would let each hash step take twice that (spec §10.2).
     /// </summary>
     public const int SearchHashMemMultiplier = 1;
 
     /// <summary>
-    /// The first command of the search's transaction on PostgreSQL: read only, the two
-    /// settings, hash steps held to the memory of the others, and no parallel workers, so that
-    /// a search holds the memory of one process and <see cref="ListingSearchGate.MostAtOnce"/>
-    /// bounds the whole (each parallel worker would take its own <c>work_mem</c>).
-    /// <c>SET LOCAL</c> keeps all four to this transaction. Fixed text, no value typed by a
-    /// caller (spec §11.1).
+    /// The first command of the search's transaction on PostgreSQL: read only, the read-ahead,
+    /// <paramref name="workMemMegabytes"/> as <c>work_mem</c>, hash steps held to it, and no
+    /// parallel workers, so that a search holds the memory of one process and the gate bounds
+    /// the whole (each parallel worker would take its own <c>work_mem</c>). <c>SET LOCAL</c>
+    /// keeps all four to this transaction.
+    /// <para>
+    /// Fixed text, no value typed by a caller (spec §11.1): <c>SET</c> takes no parameter, so
+    /// the one value that varies, the engine setting, goes in as an <see cref="int"/>, checked
+    /// here against its range whatever checked it before, and written with the invariant
+    /// culture: digits only. No text from configuration or from a caller ever reaches it.
+    /// </para>
     /// </summary>
-    internal static readonly string SearchSettingsSql =
-        "SET TRANSACTION READ ONLY; "
-        + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
-        + "SET LOCAL work_mem = '" + SearchWorkMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
-        + "SET LOCAL hash_mem_multiplier = " + SearchHashMemMultiplier.ToString(CultureInfo.InvariantCulture) + "; "
-        + "SET LOCAL max_parallel_workers_per_gather = 0";
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="workMemMegabytes"/> is outside 16 to 64.</exception>
+    internal static string SearchSettingsSql(int workMemMegabytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(workMemMegabytes, ListingSearchOptions.LeastWorkMemMegabytes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(workMemMegabytes, ListingSearchOptions.MostWorkMemMegabytes);
+        return "SET TRANSACTION READ ONLY; "
+            + "SET LOCAL effective_io_concurrency = " + SearchReadAhead.ToString(CultureInfo.InvariantCulture) + "; "
+            + "SET LOCAL work_mem = '" + workMemMegabytes.ToString(CultureInfo.InvariantCulture) + "MB'; "
+            + "SET LOCAL hash_mem_multiplier = " + SearchHashMemMultiplier.ToString(CultureInfo.InvariantCulture) + "; "
+            + "SET LOCAL max_parallel_workers_per_gather = 0";
+    }
+
+    /// <summary>This store's first command of the search's transaction: <see cref="SearchSettingsSql"/> at the engine's work_mem.</summary>
+    internal string SettingsSql => _settingsSql;
 
     /// <summary>
     /// Opens the reads of one search (T11g, spec §10.2): on PostgreSQL it first waits for a
@@ -595,7 +610,7 @@ public sealed class ListingSearchStore
         try
         {
             transaction = await _db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
-            await _db.Database.ExecuteSqlRawAsync(SearchSettingsSql, cancellationToken);
+            await _db.Database.ExecuteSqlRawAsync(_settingsSql, cancellationToken);
             return new Reads(transaction, _gate);
         }
         catch

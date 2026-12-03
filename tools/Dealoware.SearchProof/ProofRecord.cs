@@ -119,6 +119,7 @@ public static class ProofRecord
             Line($"| Shared memory in the container | {machine.SharedMemory} |");
             Line($"| How the cache was emptied | {machine.CacheEmptied} |");
             Line($"| Engine commit | {machine.EngineCommit} |");
+            Line($"| The engine's search settings (spec §10.2) | {machine.EngineSearchSettings} |");
             Line($"| PostgreSQL | {machine.PostgresVersion} |");
             Line();
             Line("| PostgreSQL setting | Value |");

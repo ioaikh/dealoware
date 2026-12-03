@@ -12,30 +12,24 @@ namespace Dealoware.Infrastructure.Persistence;
 /// </summary>
 public sealed class ListingSearchGate
 {
-    /// <summary>
-    /// At most 4 searches read PostgreSQL at once, per engine task. Each step of a search
-    /// statement that holds rows in memory (a sort, a bitmap, a stored step of the two-step
-    /// statement, a hash) may use up to <see cref="ListingSearchStore.SearchWorkMemMegabytes"/>
-    /// (64 MB), hash steps included (<see cref="ListingSearchStore.SearchHashMemMultiplier"/>,
-    /// 1), and the statement runs no parallel workers. The most such steps in one plan of the
-    /// 1,440 measured was 7 (2 sorts, 1 bitmap, 2 stored steps, 2 hashes); the two-step
-    /// statement can take a hash for each of the value and time filters in each step, 9 in
-    /// all. So one search may take up to 9 × 64 MB = 576 MB, and 4 at once up to 2.25 GB
-    /// (spec §10.2). The cap is the engine task's: with several tasks the database sees 4
-    /// searches per task, up to 2.25 GB each. The server has 2 cores, so a fifth search at
-    /// once would not be answered sooner. The pool allows 100 connections and search has no
-    /// speed limit until T18; without the gate, 100 searches at once could ask for many times
-    /// the server's memory.
-    /// </summary>
-    public const int MostAtOnce = 4;
+    // How many places: ListingSearchOptions.Places, an engine setting checked at start-up
+    // (1 to 16, default 2). Each search may take up to ListingSearchOptions.MostStepsOfASearch
+    // (9) allowances of the search's work_mem, hash steps included (hash_mem_multiplier 1),
+    // and runs no parallel workers, so the searches of one engine task take at most
+    // places × 9 × work_mem: 288 MB at the defaults, 1,152 MB at the proof's 4 places and
+    // 32 MB. The cap is the engine task's: with several tasks the database sees the places
+    // of each. The rule (spec §10.2): engine tasks x places × 9 × work_mem at most a quarter
+    // of the database server's memory. The pool allows 100 connections and search has no
+    // speed limit until T18; without the gate, 100 searches at once could ask for many times
+    // the server's memory.
 
-    /// <summary>The gate of a store made without one.</summary>
+    /// <summary>The gate of a store made without one: <see cref="ListingSearchOptions.DefaultPlaces"/> places.</summary>
     public static ListingSearchGate Default { get; } = new();
 
     private readonly SemaphoreSlim _places;
 
     public ListingSearchGate()
-        : this(MostAtOnce)
+        : this(ListingSearchOptions.DefaultPlaces)
     {
     }
 

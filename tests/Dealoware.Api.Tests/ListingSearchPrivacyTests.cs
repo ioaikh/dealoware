@@ -135,7 +135,7 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         Assert.True(finds > 0);
         var expected = ListingSearchDatabase.OnPostgres ? finds : 0;
         Assert.Equal(expected, transactions);
-        Assert.Equal(expected, statements.Count(s => s == ListingSearchStore.SearchSettingsSql));
+        Assert.Equal(expected, statements.Count(s => s == ListingSearchStore.SearchSettingsSql(ListingSearchOptions.DefaultWorkMemMegabytes)));
         Assert.All(SearchStatements(statements), s => Assert.DoesNotContain("SET ", s, StringComparison.Ordinal));
     }
 

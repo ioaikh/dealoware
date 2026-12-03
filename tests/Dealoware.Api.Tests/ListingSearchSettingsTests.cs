@@ -15,8 +15,10 @@ namespace Dealoware.Api.Tests;
 /// and loads run in one read-only transaction that sets, for it alone, the read-ahead and the
 /// memory of a sort, bitmap or hash. Each statement runs under them; nothing is left on the
 /// pooled connection, after an answer or after a time-limit cancel; on SQLite nothing changes.
-/// At most <see cref="ListingSearchGate.MostAtOnce"/> searches read at once, and the wait for
-/// a place counts against the time limit. The PostgreSQL CI job runs this class by its name.
+/// work_mem is the engine's setting (<see cref="ListingSearchOptions"/>), read from it at a
+/// value other than the default too. At most the gate's places of searches read at once, and
+/// the wait for a place counts against the time limit. The PostgreSQL CI job runs this class
+/// by its name.
 /// </summary>
 [Collection("WebAppTests")]
 public class ListingSearchSettingsTests
@@ -28,26 +30,49 @@ public class ListingSearchSettingsTests
     /// <summary>The server's own values of the settings, of read only, of the hash memory and of the parallel workers, in PostgreSQL 16.</summary>
     private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel) ServerDefaults = ("1", "4MB", "off", "2", "2");
 
-    private static readonly (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel) SearchSettings = ("64", "64MB", "on", "1", "0");
+    /// <summary>The search's values, with the work_mem of the engine's setting.</summary>
+    private static (string ReadAhead, string WorkMem, string ReadOnly, string HashMem, string Parallel) SearchSettings(int workMemMegabytes)
+        => ("64", workMemMegabytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + "MB", "on", "1", "0");
+
+    /// <summary>The places of the gate in the gate tests: not the default, so a gate sized by a constant would show.</summary>
+    private const int Places = 4;
 
     [Fact]
     public void T11g_TheSettingsAreTheNamedValues_SentAsFixedText()
     {
         Assert.Equal(64, ListingSearchStore.SearchReadAhead);
-        Assert.Equal(64, ListingSearchStore.SearchWorkMemMegabytes);
         Assert.Equal(1, ListingSearchStore.SearchHashMemMultiplier);
-        Assert.Equal(
-            "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '64MB'; SET LOCAL hash_mem_multiplier = 1; "
-            + "SET LOCAL max_parallel_workers_per_gather = 0",
-            ListingSearchStore.SearchSettingsSql);
-        Assert.Equal(4, ListingSearchGate.MostAtOnce);
-        Assert.Equal(4, new ListingSearchGate().Places);
+        foreach (var workMem in new[] { 16, 32, 64 })
+        {
+            Assert.Equal(
+                "SET TRANSACTION READ ONLY; SET LOCAL effective_io_concurrency = 64; SET LOCAL work_mem = '" + workMem + "MB'; SET LOCAL hash_mem_multiplier = 1; "
+                + "SET LOCAL max_parallel_workers_per_gather = 0",
+                ListingSearchStore.SearchSettingsSql(workMem));
+        }
+
+        // Only a whole number in range is ever written into the text, whatever made the options.
+        Assert.Throws<ArgumentOutOfRangeException>(() => ListingSearchStore.SearchSettingsSql(15));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ListingSearchStore.SearchSettingsSql(65));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ListingSearchStore.SearchSettingsSql(-1));
+
+        // A store made without settings takes the defaults; with them, their work_mem.
+        using var db = new DealowareDbContext(new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite("Data Source=:memory:").Options);
+        Assert.Equal(ListingSearchStore.SearchSettingsSql(16), new ListingSearchStore(db).SettingsSql);
+        Assert.Equal(ListingSearchStore.SearchSettingsSql(48), new ListingSearchStore(db, null, new ListingSearchOptions { WorkMemMegabytes = 48 }).SettingsSql);
     }
 
     [PostgresOnlyFact(PostgresOnly)]
-    public async Task T11g_EachStatementOfTheFindAndTheLoads_RunsInOneReadOnlyTransaction_UnderBothSettings()
+    public async Task T11g_EachStatementOfTheFindAndTheLoads_RunsInOneReadOnlyTransaction_UnderTheSettings_AtTheDefaultWorkMem()
+        => await EachStatementRunsUnderTheSettings("dealoware_ci_listing_search_settings_each", options: null, expectedWorkMem: 16);
+
+    [PostgresOnlyFact(PostgresOnly)]
+    public async Task T11g_EachStatementOfTheFindAndTheLoads_RunsUnderTheWorkMemOfTheEngineSetting_NotADefault()
+        => await EachStatementRunsUnderTheSettings(
+            "dealoware_ci_listing_search_settings_each_32", new ListingSearchOptions { Places = 3, WorkMemMegabytes = 32 }, expectedWorkMem: 32);
+
+    private static async Task EachStatementRunsUnderTheSettings(string name, ListingSearchOptions? options, int expectedWorkMem)
     {
-        await using var database = await SeededAsync("dealoware_ci_listing_search_settings_each");
+        await using var database = await SeededAsync(name);
         var watch = new SettingsWatch();
         var requests = new[]
         {
@@ -63,7 +88,9 @@ public class ListingSearchSettingsTests
         {
             watch.Clear();
             await using var db = database.Context(watch);
-            var result = await Search(db).SearchAsync(Caller, request, CancellationToken.None);
+            var store = new ListingSearchStore(db, new ListingSearchGate(options?.Places ?? ListingSearchOptions.DefaultPlaces), options);
+            var search = new ListingSearch(new ArtifactRepository(db, store), ListingSearchTimeLimit.Default, NullLoggerFactory.Instance);
+            var result = await search.SearchAsync(Caller, request, CancellationToken.None);
             Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
             Assert.NotEmpty(result.Listings);
 
@@ -74,7 +101,7 @@ public class ListingSearchSettingsTests
             Assert.Single(reads, s => SlowSearchStatements.IsFind(s.Sql));
             Assert.Contains(reads, s => SlowSearchStatements.IsLoad(s.Sql));
             Assert.True(reads.Count >= 4, $"{request.Q}: {reads.Count} statements.");
-            Assert.All(reads, s => Assert.Equal(SearchSettings, s.Settings));
+            Assert.All(reads, s => Assert.Equal(SearchSettings(expectedWorkMem), s.Settings));
             Assert.Single(reads.Select(s => s.Transaction).Distinct());
             Assert.All(reads, s => Assert.NotNull(s.Transaction));
 
@@ -124,7 +151,7 @@ public class ListingSearchSettingsTests
         }
 
         // The slow statement ran inside the search's transaction, under its settings.
-        Assert.Contains(watch.Seen, s => s.Transaction is not null && s.Settings == SearchSettings);
+        Assert.Contains(watch.Seen, s => s.Transaction is not null && s.Settings == SearchSettings(ListingSearchOptions.DefaultWorkMemMegabytes));
         var searchBackend = Assert.Single(watch.Seen.Select(s => s.Backend).Distinct());
 
         // The same connection, next: no transaction left (aborted or not), the server's values,
@@ -159,36 +186,36 @@ public class ListingSearchSettingsTests
         Assert.DoesNotContain(commands.Statements, s => s.Contains("SET ", StringComparison.Ordinal));
     }
 
-    // ---- The gate: at most 4 searches read PostgreSQL at once ---------------------------------
+    // ---- The gate: at most its places of searches read PostgreSQL at once ---------------------
 
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11g_OneSearchMoreThanThePlaces_WaitsForAPlace_ThenIsAnswered()
     {
         await using var database = await SeededAsync("dealoware_ci_listing_search_settings_gate");
-        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var gate = new ListingSearchGate(Places);
         var hold = new HoldFinds(TimeSpan.FromMilliseconds(800));
         var started = DateTime.UtcNow;
-        var results = await Task.WhenAll(Enumerable.Range(0, ListingSearchGate.MostAtOnce + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromSeconds(10))));
+        var results = await Task.WhenAll(Enumerable.Range(0, Places + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromSeconds(10))));
 
         Assert.All(results, r => Assert.Equal(ListingSearchOutcome.Found, r.Result.Outcome));
-        Assert.Equal(ListingSearchGate.MostAtOnce, hold.MostAtOnce);
+        Assert.Equal(Places, hold.MostAtOnce);
         // The one more waited for a place: it ended a hold after the others.
         Assert.True(results.Max(r => r.Ended) - started >= TimeSpan.FromMilliseconds(1500), "No search waited for a place.");
-        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+        Assert.Equal(Places, gate.Free);
     }
 
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11g_OneSearchMoreThatGetsAPlaceTooLate_IsRefusedAtTheLimit_AndThePlacesAreAllGivenBack()
     {
         await using var database = await SeededAsync("dealoware_ci_listing_search_settings_gate_limit");
-        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var gate = new ListingSearchGate(Places);
         var hold = new HoldFinds(TimeSpan.FromMilliseconds(1200));
-        var results = await Task.WhenAll(Enumerable.Range(0, ListingSearchGate.MostAtOnce + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromMilliseconds(2000))));
+        var results = await Task.WhenAll(Enumerable.Range(0, Places + 1).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromMilliseconds(2000))));
 
-        Assert.Equal(ListingSearchGate.MostAtOnce, results.Count(r => r.Result.Outcome == ListingSearchOutcome.Found));
+        Assert.Equal(Places, results.Count(r => r.Result.Outcome == ListingSearchOutcome.Found));
         Assert.Equal(1, results.Count(r => r.Result.Outcome == ListingSearchOutcome.TimeLimitReached));
-        Assert.Equal(ListingSearchGate.MostAtOnce, hold.MostAtOnce);
-        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+        Assert.Equal(Places, hold.MostAtOnce);
+        Assert.Equal(Places, gate.Free);
     }
 
     [PostgresOnlyFact(PostgresOnly)]
@@ -198,11 +225,11 @@ public class ListingSearchSettingsTests
         // must be refused near 1 s, while it still waits for a place: before its find is sent,
         // and not when a place comes free at 3 s.
         await using var database = await SeededAsync("dealoware_ci_listing_search_settings_gate_wait");
-        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var gate = new ListingSearchGate(Places);
         var hold = new HoldFinds(TimeSpan.FromSeconds(3));
-        var holders = Enumerable.Range(0, ListingSearchGate.MostAtOnce).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromSeconds(20))).ToList();
+        var holders = Enumerable.Range(0, Places).Select(_ => GatedSearchAsync(database, gate, hold, TimeSpan.FromSeconds(20))).ToList();
         var waited = DateTime.UtcNow;
-        while (hold.Now < ListingSearchGate.MostAtOnce)
+        while (hold.Now < Places)
         {
             Assert.True(DateTime.UtcNow - waited < TimeSpan.FromSeconds(10), "The holders did not all reach their find.");
             await Task.Delay(10);
@@ -225,11 +252,11 @@ public class ListingSearchSettingsTests
         Assert.DoesNotContain(commands.Statements, SlowSearchStatements.IsFind);
         Assert.DoesNotContain(commands.Statements, s => s.Contains("SET LOCAL", StringComparison.Ordinal));
         // Still waiting when it was refused: every place was held, and the holders still are.
-        Assert.Equal(ListingSearchGate.MostAtOnce, hold.Now);
+        Assert.Equal(Places, hold.Now);
 
         var answers = await Task.WhenAll(holders);
         Assert.All(answers, a => Assert.Equal(ListingSearchOutcome.Found, a.Result.Outcome));
-        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+        Assert.Equal(Places, gate.Free);
     }
 
     [Fact]
@@ -253,7 +280,7 @@ public class ListingSearchSettingsTests
     public async Task T11g_TheSearchEndsItsTransactionItself_BeforeItsContextIsDisposed_AndGivesItsPlaceBack()
     {
         await using var database = await SeededAsync("dealoware_ci_listing_search_settings_own_end");
-        var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+        var gate = new ListingSearchGate(Places);
         var watch = new SettingsWatch();
         await using var db = database.Context(watch);
         var search = new ListingSearch(new ArtifactRepository(db, new ListingSearchStore(db, gate)), ListingSearchTimeLimit.Default, NullLoggerFactory.Instance);
@@ -263,7 +290,7 @@ public class ListingSearchSettingsTests
         Assert.Equal(ListingSearchOutcome.Found, result.Outcome);
         Assert.Contains(watch.Seen, s => s.Transaction is not null);
         Assert.Null(db.Database.CurrentTransaction);
-        Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+        Assert.Equal(Places, gate.Free);
         var (_, settings, inTransaction) = await StateAsync(db);
         Assert.Equal(ServerDefaults, settings);
         Assert.False(inTransaction);
@@ -276,7 +303,7 @@ public class ListingSearchSettingsTests
         await using var database = await SeededAsync(name);
         foreach (var fault in new[] { SettingsFault.Throws, SettingsFault.IsCancelled })
         {
-            var gate = new ListingSearchGate(ListingSearchGate.MostAtOnce);
+            var gate = new ListingSearchGate(Places);
             var watch = new SettingsWatch();
             await using (var db = PoolOfOne(name, new FailSettings(fault), watch))
             {
@@ -287,7 +314,7 @@ public class ListingSearchSettingsTests
 
                 // Rolled back at once: no transaction on the context, the place given back.
                 Assert.Null(db.Database.CurrentTransaction);
-                Assert.Equal(ListingSearchGate.MostAtOnce, gate.Free);
+                Assert.Equal(Places, gate.Free);
             }
 
             // The same server process, next: no transaction and the server's own values.
@@ -357,7 +384,7 @@ public class ListingSearchSettingsTests
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText != ListingSearchStore.SearchSettingsSql)
+            if (!command.CommandText.StartsWith("SET TRANSACTION READ ONLY; ", StringComparison.Ordinal))
                 return result;
             if (fault == SettingsFault.Throws)
                 throw new InvalidOperationException("The settings command failed (test).");

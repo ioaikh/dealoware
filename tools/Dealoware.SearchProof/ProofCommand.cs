@@ -12,7 +12,7 @@ namespace Dealoware.SearchProof;
 /// <item><term>run</term><description>The interleaved rounds over HTTP, then every answer checked. <c>--engine</c>, <c>--rounds</c> (200).</description></item>
 /// <item><term>plans</term><description>Each search's statement 2 under <c>EXPLAIN (ANALYZE, BUFFERS)</c>.</description></item>
 /// <item><term>writes</term><description>The write timings of spec §13.8, item 7. <c>--engine</c>.</description></item>
-/// <item><term>machine</term><description>The machine, the container and PostgreSQL's settings. <c>--disk</c>, <c>--cache</c>, <c>--shm</c>, <c>--container</c>, <c>--tool-commit</c>, <c>--engine-commit</c>.</description></item>
+/// <item><term>machine</term><description>The machine, the container and PostgreSQL's settings. <c>--disk</c>, <c>--cache</c>, <c>--shm</c>, <c>--container</c>, <c>--tool-commit</c>, <c>--engine-commit</c>, <c>--engine-search</c>.</description></item>
 /// <item><term>report</term><description>The record's tables, <c>record.md</c>, checked to hold nothing private.</description></item>
 /// </list>
 /// Every mode takes <c>--out</c> (the output folder, <c>proof-out</c> by default). The scratch
