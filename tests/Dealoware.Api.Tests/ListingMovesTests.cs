@@ -10,7 +10,7 @@ public class ListingMovesTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 28, 9, 30, 0, TimeSpan.Zero);
 
-    /// <summary>The 12 moves of spec §4.2, written out again here, apart from the code.</summary>
+    /// <summary>The 12 moves of spec §4.2, and T13's Paused → Reserved (T13 spec §4.3), written out again here, apart from the code.</summary>
     private static readonly HashSet<(ListingStatus From, ListingStatus To)> SpecMoves =
     [
         (ListingStatus.Active, ListingStatus.Paused),
@@ -25,6 +25,7 @@ public class ListingMovesTests
         (ListingStatus.Paused, ListingStatus.Removed),
         (ListingStatus.Reserved, ListingStatus.Removed),
         (ListingStatus.Completed, ListingStatus.Removed),
+        (ListingStatus.Paused, ListingStatus.Reserved),
     ];
 
     private static readonly ListingStatus[] Statuses = Enum.GetValues<ListingStatus>();
@@ -45,7 +46,7 @@ public class ListingMovesTests
     }
 
     [Fact]
-    public void T10_05_AllThirtySixPairs_ExactlyTheTwelveMovesOfTheSpecAreAllowed()
+    public void T10_05_AllThirtySixPairs_ExactlyTheThirteenMovesOfTheSpecAreAllowed()
     {
         var tried = 0;
         var allowed = new List<(ListingStatus, ListingStatus)>();
@@ -62,7 +63,7 @@ public class ListingMovesTests
         }
 
         Assert.Equal(36, tried);
-        Assert.Equal(12, allowed.Count);
+        Assert.Equal(13, allowed.Count);
         Assert.Equal(SpecMoves.OrderBy(m => m).ToArray(), ListingMoves.All.OrderBy(m => m).ToArray());
     }
 

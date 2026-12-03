@@ -11,7 +11,8 @@ Called by e2e/console/entities.ts with one JSON object on standard input:
             (e2e/console/edit.spec.ts), listed under EDIT ROWS below
 
 Every run starts from the same rows: the four tables (and the subject
-entities of artifacts) are emptied, then filled. It prints one JSON object
+entities of artifacts, and the listings' reservations) are emptied, then
+filled. It prints one JSON object
 with the ids the tests look for. Nothing here is real: names are invented,
 addresses are on example.test.
 
@@ -32,12 +33,13 @@ RUN_DATABASE = "e2e.db"
 RUN_MARKER = ".dealoware-e2e-run"
 RUN_MARKER_TEXT = "dealoware e2e run"
 
-# Children first.
-TABLES = ("Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
+# Children first: the reservations hold keys of the listings, negotiations and offers (T13).
+TABLES = ("ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
 MAY_BE_EMPTIED = {"Participants", "Artifacts", "Negotiations", "Offers"}
 
 # Status numbers as the app stores them.
-NEGOTIATION = {"Open": 0, "Closed": 1, "Expired": 2}
+NEGOTIATION = {"Open": 0, "Closed": 1, "Expired": 2, "Paused": 3, "Agreed": 4}
+LISTING_RESERVED = 3
 OFFER = {"Open": 0, "Accepted": 1, "Declined": 2, "Superseded": 3, "Cancelled": 4}
 
 NAMED_PEOPLE = [
@@ -58,6 +60,12 @@ NAMED_THINGS = [
     ("Garden tools", "Eli Moreau", "Spade, rake and shears."),
 ]
 DELETED_THING = ("Broken lamp", "Alex Rivera", "Does not switch on.")
+
+# T13: a single item agreed in one negotiation, so Reserved, with its holding reservation; and
+# one other negotiation on it, Paused by that deal, its open offer kept frozen. A Paused
+# negotiation is seeded only on a Reserved listing, as only an accept makes one.
+RESERVED_THING = ("Pine bookcase", "Blair Chen", "Five shelves, 180 cm tall.")
+DEAL_OFFERS = 2  # the agreed negotiation's accepted offer and the paused one's frozen offer
 
 # EDIT ROWS, only with "edit": an artifact with two subject entities; an open negotiation with
 # three open offers and an accepted one, one with no offers, one with a start and an end time,
@@ -151,14 +159,15 @@ def main() -> None:
                 things[name] = aid
                 return aid
 
-            def negotiation(artifact, a_sub, b_sub, status, created, updated=None, deleted=None, ends=None):
+            def negotiation(artifact, a_sub, b_sub, status, created, updated=None, deleted=None, ends=None,
+                            paused=None):
                 nid = new_id()
                 con.execute(
                     """INSERT INTO Negotiations (Id, ArtifactId, PartyAParticipantId, PartyBParticipantId,
                          PartyAIntent, PartyBIntent, Status, StartsAt, EndsAt, CreatedAt, UpdatedAt, DeletedAt,
-                         Version) VALUES (?, ?, ?, ?, 'sell', 'buy', ?, NULL, ?, ?, ?, ?, 0)""",
+                         PausedAt, Version) VALUES (?, ?, ?, ?, 'sell', 'buy', ?, NULL, ?, ?, ?, ?, ?, 0)""",
                     (nid, artifact, a_sub, b_sub, NEGOTIATION[status], stamp(ends), stamp(created),
-                     stamp(updated), stamp(deleted)),
+                     stamp(updated), stamp(deleted), stamp(paused)),
                 )
                 return nid
 
@@ -212,7 +221,8 @@ def main() -> None:
                     things[f"Seed artifact {i:03d}"], sub[f"Seed participant {i:03d}"],
                     sub[f"Seed participant {i + 100:03d}"], cycle[i % 3], BASE - timedelta(days=12, minutes=i)))
 
-            # Offers: 1,234 not deleted, in five statuses (none Withdrawn: nothing writes it yet), and one deleted.
+            # Offers: 1,234 not deleted, in five statuses (none Withdrawn: nothing writes it yet), and one deleted;
+            # and the two of T13's deal below.
             o = out["offers"]
             o["terms"] = offer(n["bicycle"], sub["Alex Rivera"], sub["Blair Chen"], "Open", Decimal("1250.5"), "USD",
                                "Pick-up in person.\nCash or bank transfer.", BASE - timedelta(days=5),
@@ -238,6 +248,26 @@ def main() -> None:
                 from_sub, to_sub = (a, b) if i % 2 == 0 else (b, a)
                 offer(neg, from_sub, to_sub, statuses[i % len(statuses)], Decimal(10) + Decimal(i) * Decimal("1.25"),
                       "USD" if i % 3 else "EUR", None, BASE - timedelta(days=3, minutes=i))
+
+            # T13: the Reserved listing, its Agreed negotiation (the owner is party B) with the
+            # accepted offer, its holding reservation, and one Paused negotiation with a frozen offer.
+            name, owner, description = RESERVED_THING
+            bookcase = thing(name, sub[owner], description, BASE - timedelta(days=14), updated=BASE - timedelta(hours=9))
+            agreed_at = BASE - timedelta(hours=9)
+            con.execute("UPDATE Artifacts SET Status = ?, Version = 1 WHERE Id = ?", (LISTING_RESERVED, bookcase))
+            n["agreed"] = negotiation(bookcase, sub["Dana Okafor"], sub[owner], "Agreed", BASE - timedelta(days=13),
+                                      updated=agreed_at)
+            o["agreed"] = offer(n["agreed"], sub[owner], sub["Dana Okafor"], "Accepted", Decimal("75"), "USD", None,
+                                BASE - timedelta(days=12), updated=agreed_at)
+            con.execute(
+                """INSERT INTO ListingReservations (Id, ArtifactId, NegotiationId, OfferId, Reason, ReservedAt, ReleasedAt)
+                   VALUES (?, ?, ?, ?, 0, ?, NULL)""",
+                (new_id(), bookcase, n["agreed"], o["agreed"], stamp(agreed_at)),
+            )
+            n["paused"] = negotiation(bookcase, sub["Eli Moreau"], sub[owner], "Paused", BASE - timedelta(days=12),
+                                      updated=agreed_at, paused=agreed_at)
+            o["frozen"] = offer(n["paused"], sub[owner], sub["Eli Moreau"], "Open", Decimal("70"), "USD", None,
+                                BASE - timedelta(days=11))
 
             if edit:
                 name, owner, parts = EDIT_THING
@@ -270,6 +300,8 @@ def main() -> None:
                 n["lapsed"] = negotiation(things["Vintage camera"], sub["Dana Okafor"], sub["Blair Chen"], "Open",
                                           BASE - timedelta(days=6), ends=datetime(2026, 11, 1, 16, 0, tzinfo=timezone.utc))
 
+            if empty & {"Offers", "Negotiations", "Artifacts"}:
+                con.execute("DELETE FROM ListingReservations")
             for table in ("Offers", "Negotiations", "Artifacts", "Participants"):
                 if table in empty:
                     if table == "Artifacts":
@@ -283,7 +315,7 @@ def main() -> None:
     out["artifacts"] = {name: value.lower() for name, value in things.items() if not name.startswith("Seed ")}
     out["negotiations"] = {key: value.lower() for key, value in out["negotiations"].items()}
     out["offers"] = {key: value.lower() for key, value in out["offers"].items()}
-    out["counts"] = {"participants": len(NAMED_PEOPLE) + BULK, "offers": OFFERS}
+    out["counts"] = {"participants": len(NAMED_PEOPLE) + BULK, "offers": OFFERS + DEAL_OFFERS}
     json.dump(out, sys.stdout)
 
 

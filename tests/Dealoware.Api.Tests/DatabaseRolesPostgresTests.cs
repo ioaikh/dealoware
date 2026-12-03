@@ -153,13 +153,13 @@ public class DatabaseRolesPostgresTests
 
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, result.Tables.Count);
         Assert.NotNull(result.Migration);
-        // A new database holds no rows but the engine settings' seeded one (T10 spec §8.2),
-        // which the app login reads like any other.
+        // A new database holds no rows but the engine settings' seeded ones (T10 spec §8.2, and
+        // T13 spec §9.1's pause limit), which the app login reads like any other.
         Assert.All(result.Tables.Where(t => t.Table != "EngineSettings"), t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
         var settings = Assert.Single(result.Tables, t => t.Table == "EngineSettings");
         Assert.Null(settings.Rows);
-        Assert.Equal(1L, settings.UncutRows);
-        Assert.Single(settings.Known);
+        Assert.Equal(2L, settings.UncutRows);
+        Assert.Equal(2, settings.Known.Count);
         setup.AssertNothingSensitive(result.ToJson());
     }
 

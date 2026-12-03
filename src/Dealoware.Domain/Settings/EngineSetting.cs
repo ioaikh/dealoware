@@ -6,7 +6,8 @@ namespace Dealoware.Domain.Settings;
 /// One engine setting (T10 spec §8.1): a row of the EngineSettings table,
 /// its value kept as text and read by the code for its key. The id is fixed
 /// in the code, so every audit row of a setting points at one record. T10
-/// has one setting, the listing limit (§8.2); T22 adds its three as more rows.
+/// has one setting, the listing limit (§8.2); T13 adds the pause limit (T13 spec
+/// §9.1); T22 adds its three as more rows.
 /// </summary>
 public sealed class EngineSetting
 {
@@ -30,6 +31,24 @@ public sealed class EngineSetting
 
     /// <summary>The largest limit, of the setting and of an override (spec §8.2, §8.4).</summary>
     public const int ListingLimitMax = 10_000;
+
+    /// <summary>T13 (spec §9.1): the pause limit's key, in whole days.</summary>
+    public const string PauseLimitKey = "negotiation-pause-limit-days";
+
+    /// <summary>T13 (spec §9.1): the pause limit's row, the same in every database.</summary>
+    public static readonly Guid PauseLimitId = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100200");
+
+    /// <summary>
+    /// T13 (spec §9.1, PRD decision 95): the pause limit when the row is missing or holds no
+    /// limit. A different default is a change here, never to the seeded row.
+    /// </summary>
+    public const int PauseLimitDefaultDays = 7;
+
+    /// <summary>The shortest pause limit, in days (spec §9.1).</summary>
+    public const int PauseLimitMinDays = 1;
+
+    /// <summary>The longest pause limit, in days (spec §9.1).</summary>
+    public const int PauseLimitMaxDays = 90;
 
     public Guid Id { get; private set; }
 
@@ -75,6 +94,18 @@ public sealed class EngineSetting
         => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) && IsListingLimit(limit)
             ? limit
             : ListingLimitDefault;
+
+    /// <summary>Whether a whole number is a pause limit: 1 to 90 days (spec §9.1).</summary>
+    public static bool IsPauseLimit(int days) => days is >= PauseLimitMinDays and <= PauseLimitMaxDays;
+
+    /// <summary>
+    /// The pause limit a stored value gives, in days (spec §9.1): the value when it is a whole
+    /// number from 1 to 90, otherwise (and with no row) the default, 7.
+    /// </summary>
+    public static int PauseLimitDaysFrom(string? value)
+        => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var days) && IsPauseLimit(days)
+            ? days
+            : PauseLimitDefaultDays;
 
     /// <summary>
     /// The limit in force for one participant (spec §7.2): the participant's

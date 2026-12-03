@@ -4,7 +4,9 @@ using Npgsql;
 namespace Dealoware.Infrastructure.Persistence;
 
 /// <summary>
-/// Classifies database faults by provider error code, never by message text.
+/// Classifies database faults by provider error code, never by message text, but for
+/// SQLite's naming of a unique index's columns, which it gives only in its message
+/// (<see cref="IsUniqueViolationOfIndex"/>).
 /// </summary>
 public static class DatabaseErrors
 {
@@ -38,6 +40,42 @@ public static class DatabaseErrors
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// T13 (spec §4.3): true only for a unique violation of the one index named. PostgreSQL
+    /// names it: matched by <see cref="PostgresException.ConstraintName"/>. SQLite does not name
+    /// the index; its message names the table and the columns, which are matched exactly
+    /// (<paramref name="sqliteTableAndColumns"/>, as <c>Table.Column</c>), after its unique
+    /// code. Every other unique violation, and every other fault, is false: this never widens
+    /// <see cref="IsUniqueViolation"/>.
+    /// </summary>
+    public static bool IsUniqueViolationOfIndex(Exception exception, string indexName, string sqliteTableAndColumns)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres)
+                return string.Equals(postgres.ConstraintName, indexName, StringComparison.Ordinal);
+
+            if (current is SqliteException { SqliteErrorCode: SqliteConstraint, SqliteExtendedErrorCode: SqliteConstraintUnique } sqlite)
+                return SqliteUniqueColumns(sqlite.Message) == sqliteTableAndColumns;
+        }
+
+        return false;
+    }
+
+    /// <summary>The columns of SQLite's unique-violation message: <c>... UNIQUE constraint failed: T.a, T.b'.</c></summary>
+    private static string? SqliteUniqueColumns(string message)
+    {
+        const string Lead = "UNIQUE constraint failed: ";
+        var start = message.IndexOf(Lead, StringComparison.Ordinal);
+        if (start < 0)
+            return null;
+
+        var rest = message[(start + Lead.Length)..];
+        var end = rest.IndexOf('\'');
+        return (end < 0 ? rest : rest[..end]).TrimEnd('.', ' ');
     }
 
     /// <summary>

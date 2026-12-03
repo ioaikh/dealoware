@@ -53,13 +53,18 @@ public class AdminDeleteConfirmTokenMigrationTests
             db.AdminSessions.Add(session);
             db.AdminSessionStepUps.Add(AdminSessionStepUp.Create(session.Id, now));
             db.AdminSessionRecoveryNotices.Add(AdminSessionRecoveryNotice.Create(session.Id, now));
-            db.Negotiations.Add(negotiation);
             await db.SaveChangesAsync();
 
-            // The participants, the listing and the offer with the previous release's columns
-            // only: the current model also names the columns that later migrations add (T10a on
-            // the listing, T10b on the listing and the offer, T10d on the participants), which
-            // this schema has not got.
+            // The participants, the listing, the negotiation and the offer with the previous
+            // release's columns only: the current model also names the columns that later
+            // migrations add (T10a on the listing, T10b on the listing and the offer, T10d on the
+            // participants, T13 on the negotiation), which this schema has not got.
+            await db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"Negotiations\" (\"Id\", \"ArtifactId\", \"PartyAParticipantId\", \"PartyBParticipantId\", \"PartyAIntent\", "
+                + "\"PartyBIntent\", \"Status\", \"CreatedAt\", \"Version\") VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, 0)",
+                negotiation.Id, negotiation.ArtifactId, negotiation.PartyAParticipantId, negotiation.PartyBParticipantId,
+                negotiation.PartyAIntent, negotiation.PartyBIntent, (int)negotiation.Status,
+                negotiation.CreatedAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture));
             foreach (var party in new[] { partyA, partyB })
             {
                 await db.Database.ExecuteSqlRawAsync(

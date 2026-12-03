@@ -23,24 +23,70 @@ public interface INegotiationRepository
     Task<IReadOnlyList<Negotiation>> GetByParticipantAsync(string participantId, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// T10 (spec §6.3, §11.2, R3 and R4): ends the open negotiations of a
-    /// listing, for the owner's removal, inside its transaction and after its
-    /// claim on the listing. Conditional updates in the database: they change
-    /// only negotiations still Open and not deleted, and never write a copy
-    /// loaded earlier, so one a party closed or a read expired meanwhile stays
-    /// as that left it. One whose end time is at or before
-    /// <paramref name="now"/> becomes Expired, as reading it would make it;
-    /// the others become Closed. Each one changed takes the next version and
-    /// <paramref name="now"/> as its time of last change; nothing else on it
-    /// changes. Their open offers are the caller's to cancel, in the same
-    /// transaction. Returns how many it changed.
+    /// T10 (spec §6.3, §11.2, R3 and R4), widened by T13 (spec §8): ends the live negotiations
+    /// of a listing, Open and Paused, for the owner's removal, inside its transaction and after
+    /// its claim on the listing. Conditional updates in the database: they change only
+    /// negotiations still Open or Paused and not deleted, and never write a copy loaded
+    /// earlier, so one a party closed or a read expired meanwhile stays as that left it, and an
+    /// Agreed one is never touched. One whose end time is at or before <paramref name="now"/>
+    /// becomes Expired, as reading it would make it; the others become Closed. Each one changed
+    /// takes the next version and <paramref name="now"/> as its time of last change; its
+    /// <c>PausedAt</c> is kept and nothing else on it changes. Their open offers, the frozen
+    /// ones included, are the caller's to cancel, in the same transaction. Returns how many it
+    /// changed.
     /// </summary>
-    Task<int> EndOpenNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<int> EndLiveNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.3, step 3): the accept's write of its negotiation to Agreed, one
+    /// conditional statement: its ID, Open, at <paramref name="version"/>, not soft-deleted,
+    /// and with no end time or one later than <paramref name="now"/>. Sets the next version and
+    /// <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
+    /// </summary>
+    Task<int> AgreeAsync(Guid id, uint version, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.3, step 5.4): pauses every other negotiation on the listing that is Open,
+    /// not soft-deleted and not lapsed at <paramref name="now"/>, in one conditional statement:
+    /// Paused, <c>PausedAt</c> and the time of change <paramref name="now"/>, the next version.
+    /// Their offers are not touched. Returns how many it paused.
+    /// </summary>
+    Task<int> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.3, step 5.5): expires every other negotiation on the listing that is Open,
+    /// not soft-deleted and lapsed at <paramref name="now"/>: Expired, the next version, the time
+    /// of change. Returns the IDs it expired, whose open offers the caller cancels.
+    /// </summary>
+    Task<IReadOnlyList<Guid>> ExpireLapsedOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §6.1): the claim that place, counter and decline make on their negotiation:
+    /// it matches while it is Open, not soft-deleted and not lapsed at <paramref name="now"/>,
+    /// and changes no value. Matching, it holds the row until the commit, so an accept's write
+    /// to Agreed or its pause waits, or the claim waits for them and then matches nothing.
+    /// Returns the rows matched, 1 or 0.
+    /// </summary>
+    Task<int> ClaimOpenAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §6.1): a party's close, one conditional statement: its ID, the status
+    /// <paramref name="statusRead"/> (Open or Paused), at <paramref name="version"/>, not
+    /// soft-deleted and not lapsed at <paramref name="now"/>. Closed, the next version, the time
+    /// of change; <c>PausedAt</c> kept. Returns the rows changed, 1 or 0.
+    /// </summary>
+    Task<int> CloseAsync(Guid id, NegotiationStatus statusRead, uint version, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §4.5, §6.2): a negotiation's stored status, read again after a write that
+    /// matched nothing, outside its rolled-back transaction. Null when it is soft-deleted or gone.
+    /// </summary>
+    Task<NegotiationStatus?> GetStatusAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T12 (spec §7.1, §7.2): the live negotiation of <paramref name="participantId"/> on the
     /// listing, for the start's live check, inside its transaction. Live: on the listing, not
-    /// removed (<c>DeletedAt</c> null), Open, with no end time or one later than
+    /// removed (<c>DeletedAt</c> null), Open or Paused (T13 spec §14), with no end time or one later than
     /// <paramref name="now"/>, and the participant party A or party B, whichever side started
     /// it. <c>StartsAt</c> plays no part. One query; when several are live, the one created
     /// first (by <c>CreatedAt</c>, then by ID). Null when none is live.

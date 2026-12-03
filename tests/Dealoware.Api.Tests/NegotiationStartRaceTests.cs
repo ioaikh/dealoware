@@ -230,8 +230,9 @@ public class NegotiationStartRaceTests : IClassFixture<EditWebApplicationFactory
         Assert.Equal(0, await NegotiationCountAsync(_factory, listing));
     }
 
-    // The start holds the row: the move waits. The negotiation keeps the old owner as party B;
-    // the move then succeeds and does not change it (decision 81).
+    // The start holds the row: the move waits. The negotiation keeps the old owner as party B
+    // (decision 81). T13 (spec §11.3, decision 91): the move, once it has the row, counts the
+    // new Open negotiation and is refused, so the listing keeps its owner too.
     [PostgresOnlyFact]
     public async Task T12_14_PostgresLive_TheStartHoldsTheRow_TheMoveWaits_TheNegotiationKeepsTheOldOwner()
     {
@@ -251,8 +252,9 @@ public class NegotiationStartRaceTests : IClassFixture<EditWebApplicationFactory
         var started = await NegotiationAsync(id);
 
         Assert.NotNull(moving);
-        await AssertMovedAsync(moving);
-        Assert.Equal(buyer.Sub, (await ListingAsync(_factory, listing)).OwnerParticipantId);
+        using (var move = await moving)
+            await NegotiationDealHelper.AssertOwnerMoveRefusedAsync(move, NegotiationDealHelper.OwnerMoveOneLive);
+        Assert.Equal(owner.Sub, (await ListingAsync(_factory, listing)).OwnerParticipantId);
         var after = await NegotiationAsync(id);
         Assert.Equal(buyer.Sub, after.PartyAParticipantId);
         Assert.Equal(owner.Sub, after.PartyBParticipantId);

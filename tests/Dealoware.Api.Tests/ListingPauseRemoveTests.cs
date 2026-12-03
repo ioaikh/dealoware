@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.ListingTestHarness;
+using static Dealoware.Api.Tests.NegotiationDealHelper;
 
 namespace Dealoware.Api.Tests;
 
@@ -333,7 +334,9 @@ public class ListingPauseRemoveTests
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
         var third = await RegisterAsync(_factory, "third");
-        var id = await CreateIdAsync(owner.Client);
+        // T13 (spec §17.2, rule 2): repeatable, so the accept reserves nothing and the listing
+        // stays Paused while the second negotiation goes on.
+        var id = await CreateIdAsync(owner.Client, Body(extra: "\"kind\": \"repeatable\""));
         var first = await StartIdAsync(buyer.Client, id);
         var second = await StartIdAsync(third.Client, id);
         await PauseOkAsync(owner.Client, id);
@@ -375,7 +378,9 @@ public class ListingPauseRemoveTests
         // closed starts, and closed is closed before expired starts.
         var fourth = await RegisterAsync(_factory, "fourth");
         var word = $"lantern{Guid.NewGuid():N}";
-        var id = await CreateIdAsync(owner.Client, Body(name: $"Brass {word}"));
+        // T13 (spec §17.2, rule 2): repeatable, so the accept below reserves nothing and the
+        // later starts on the listing go ahead.
+        var id = await CreateIdAsync(owner.Client, Body(name: $"Brass {word}", extra: "\"kind\": \"repeatable\""));
 
         // Open, to be Closed: Superseded, Declined, and two Open offers.
         var open = await StartIdAsync(buyer.Client, id);
@@ -385,12 +390,15 @@ public class ListingPauseRemoveTests
         var openFromBuyer = await CreatedIdAsync(PlaceAsync(buyer.Client, open, 95m));
         var openFromOwner = await CreatedIdAsync(PlaceAsync(owner.Client, open, 98m));
 
-        // Open, to be Closed: an Accepted offer, the one that accept cancelled, and one Open after it.
+        // Agreed by its accept, to be left as it is: an Accepted offer and the one that accept
+        // cancelled. T13 (spec §17.2, rules 3 and 4): a place after the accept is refused with
+        // row 4, so no offer is open after it.
         var withAccept = await StartIdAsync(third.Client, id);
         var accepted = await CreatedIdAsync(PlaceAsync(owner.Client, withAccept, 200m));
         var cancelledByAccept = await CreatedIdAsync(PlaceAsync(third.Client, withAccept, 150m));
         await OkAsync(AcceptAsync(third.Client, accepted));
-        var openAfterAccept = await CreatedIdAsync(PlaceAsync(third.Client, withAccept, 160m));
+        using (var openAfterAccept = await PlaceAsync(third.Client, withAccept, 160m))
+            await AssertRefusedAsync(openAfterAccept, AgreedRefusal);
 
         // Open in its row but past its end time, to be Expired, with an Open offer.
         var lapsed = await StartEndingAsync(fourth.Client, id, DateTimeOffset.UtcNow.AddHours(1));
@@ -407,13 +415,14 @@ public class ListingPauseRemoveTests
         using (var expiring = await fourth.Client.GetAsync($"/negotiations/{expired}"))
             Assert.Equal("Expired", (await JsonAsync(expiring)).GetProperty("status").GetString());
 
-        var cancelled = new[] { openFromBuyer, openFromOwner, openAfterAccept, openInLapsed };
+        var cancelled = new[] { openFromBuyer, openFromOwner, openInLapsed };
         var offersBefore = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
-        Assert.Equal(10, offersBefore.Count);
+        Assert.Equal(9, offersBefore.Count);
         Assert.All(cancelled, o => Assert.Equal(OfferStatus.Open, offersBefore[o].Status));
         var negotiationsBefore = (await NegotiationsOfListingAsync(_factory, id)).ToDictionary(n => n.Id, NegotiationRowOf);
         Assert.Equal(NegotiationStatus.Closed, negotiationsBefore[closed].Status);
         Assert.Equal(NegotiationStatus.Expired, negotiationsBefore[expired].Status);
+        Assert.Equal(NegotiationStatus.Agreed, negotiationsBefore[withAccept].Status);
         var removedFrom = DateTimeOffset.UtcNow.AddSeconds(-1);
 
         await RemoveOkAsync(owner.Client, id);
@@ -428,13 +437,12 @@ public class ListingPauseRemoveTests
         Assert.Equal(ListingStatus.Active, listing.StoredStatus);
         Assert.Equal(ListingStatus.Removed, listing.Status);
 
-        // The negotiations: the open ones Closed, the lapsed one Expired, each with its version moved
-        // and the removal's time; the ones already ended exactly as they were.
+        // The negotiations: the open one Closed, the lapsed one Expired, each with its version moved
+        // and the removal's time; the ones already ended, and the Agreed one, exactly as they were.
         var negotiationsAfter = (await NegotiationsOfListingAsync(_factory, id)).ToDictionary(n => n.Id, NegotiationRowOf);
         foreach (var (negotiation, status) in new[]
                  {
                      (open, NegotiationStatus.Closed),
-                     (withAccept, NegotiationStatus.Closed),
                      (lapsed, NegotiationStatus.Expired),
                  })
         {
@@ -446,6 +454,8 @@ public class ListingPauseRemoveTests
 
         Assert.Equal(negotiationsBefore[closed], negotiationsAfter[closed]);
         Assert.Equal(negotiationsBefore[expired], negotiationsAfter[expired]);
+        Assert.Equal(negotiationsBefore[withAccept], negotiationsAfter[withAccept]);
+        Assert.Equal(NegotiationStatus.Agreed, negotiationsAfter[withAccept].Status);
 
         // The offers: the open ones Cancelled, byte for byte as sent; every other one as it was.
         var offersAfter = (await OffersOfListingAsync(_factory, id)).ToDictionary(o => o.Id, RowOf);
@@ -474,13 +484,13 @@ public class ListingPauseRemoveTests
             Assert.DoesNotContain(id, (await JsonAsync(list)).EnumerateArray().Select(a => a.GetProperty("id").GetGuid()));
         Assert.Empty(await SearchAsync(searcher, word));
 
-        // Both parties read their negotiation as Closed or Expired, and the open offers as Cancelled.
+        // Both parties read their negotiation as Closed, Expired or Agreed, and the open offers as Cancelled.
         foreach (var (party, negotiation, status, offers) in new[]
                  {
                      (owner, open, "Closed", new[] { openFromBuyer, openFromOwner }),
                      (buyer, open, "Closed", new[] { openFromBuyer, openFromOwner }),
-                     (owner, withAccept, "Closed", new[] { openAfterAccept }),
-                     (third, withAccept, "Closed", new[] { openAfterAccept }),
+                     (owner, withAccept, "Agreed", new[] { cancelledByAccept }),
+                     (third, withAccept, "Agreed", new[] { cancelledByAccept }),
                      (owner, lapsed, "Expired", new[] { openInLapsed }),
                      (fourth, lapsed, "Expired", new[] { openInLapsed }),
                  })
@@ -503,7 +513,7 @@ public class ListingPauseRemoveTests
         // Nothing more can be offered there.
         using (var late = await PlaceAsync(buyer.Client, open, 99m))
             Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
-        Assert.Equal(10, (await OffersOfListingAsync(_factory, id)).Count);
+        Assert.Equal(9, (await OffersOfListingAsync(_factory, id)).Count);
     }
 
     // Plan §4: the end of the negotiations changes only those still Open and not deleted (spec

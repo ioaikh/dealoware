@@ -985,7 +985,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
     }
 
     /// <summary>Not soft-deleted, its Version where it was, and no delete audit row for it.</summary>
-    private async Task AssertLiveAsync(string type, Guid id)
+    private async Task AssertLiveAsync(string type, Guid id, uint expectedVersion = 0u)
     {
         var (deletedAt, version) = type switch
         {
@@ -995,7 +995,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
             _ => await ReadAsync(db => db.Offers.Where(o => o.Id == id).Select(o => new { o.DeletedAt, o.Version }).SingleAsync()) is var o ? (o.DeletedAt, o.Version) : default
         };
         Assert.Null(deletedAt);
-        Assert.Equal(0u, version);
+        Assert.Equal(expectedVersion, version);
         Assert.DoesNotContain(await AuditAsync(id), a => a.Action == AdminAuditActions.EntityDelete);
     }
 

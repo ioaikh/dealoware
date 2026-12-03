@@ -228,6 +228,13 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
     {
         var seed = await SeedAsync();
         var session = await NewSessionAsync();
+        // T13 (spec §11.3): a listing with an Open or Paused negotiation cannot move to another
+        // owner (T13-33 covers that refusal). This test is about whom it may move to, so the
+        // seed's live negotiations on it are ended first, in the store.
+        await ReadAsync(db => db.Negotiations
+            .Where(n => n.ArtifactId == seed.Artifact.Id
+                        && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused))
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Status, NegotiationStatus.Closed)));
         var read = await GetAsync("artifacts", seed.Artifact.Id, session);
 
         // By Sub, as the read model gives it.
@@ -387,7 +394,7 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
 
         // Final: no way back, and no way across.
         var etag = ETagOf(response);
-        foreach (var next in new[] { "Open", "Closed", "Expired" })
+        foreach (var next in new[] { "Open", "Closed", "Expired", "Paused", "Agreed" })
         {
             using var again = await PatchAsync("negotiations", seed.Open.Id, new { status = next }, session, etag);
             await AssertGenericDenyAsync(again);

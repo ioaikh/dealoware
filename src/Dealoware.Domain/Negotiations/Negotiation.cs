@@ -9,9 +9,12 @@ namespace Dealoware.Domain.Negotiations;
 /// - Parties must have complementary intents at creation when the listing's intent is in
 ///   the table (<see cref="IntentComplement"/>); when it is not, the caller's own intent is
 ///   taken as given (T12 spec §5.4)
-/// - Status transitions: Open → Closed | Expired (terminal states)
+/// - Status transitions: only the moves of <see cref="NegotiationMoves"/> (T13 spec §3.2):
+///   Open → Agreed | Paused | Closed | Expired; Paused → Open | Closed | Expired.
+///   Agreed, Closed and Expired are final.
 /// - When Closed or Expired, all open offers are cancelled
-/// - If endsAt is set and now ≥ endsAt, status becomes Expired on any mutating operation
+/// - If endsAt is set and now ≥ endsAt, an Open or Paused negotiation becomes Expired on any
+///   mutating operation; an Agreed one never lapses
 /// </summary>
 public sealed class Negotiation
 {
@@ -79,6 +82,13 @@ public sealed class Negotiation
     /// Concurrency token for optimistic concurrency control.
     /// </summary>
     public uint Version { get; private set; }
+
+    /// <summary>
+    /// T13 (spec §3.5): when the negotiation paused, because another negotiation of the same
+    /// single item was agreed. Cleared when it resumes, kept when it ends, null on every other
+    /// row. Not in any answer: a party reads the status only.
+    /// </summary>
+    public DateTimeOffset? PausedAt { get; private set; }
 
     /// <summary>
     /// Navigation property for Offers in this negotiation.
@@ -252,12 +262,17 @@ public sealed class Negotiation
     /// If expired, updates status to Expired.
     /// </summary>
     /// <returns>True if negotiation is or has become expired</returns>
-    public bool CheckAndApplyExpiration()
+    /// <remarks>
+    /// T13 (spec §3.2, §3.4): it covers Open and Paused; the end time keeps running while
+    /// paused. An Agreed negotiation never lapses. <see cref="PausedAt"/> is kept. Compared
+    /// with <paramref name="now"/> when given, else the present time.
+    /// </remarks>
+    public bool CheckAndApplyExpiration(DateTimeOffset? now = null)
     {
-        if (Status != NegotiationStatus.Open)
+        if (Status is not (NegotiationStatus.Open or NegotiationStatus.Paused))
             return Status == NegotiationStatus.Expired;
 
-        if (EndsAt.HasValue && DateTimeOffset.UtcNow >= EndsAt.Value)
+        if (EndsAt.HasValue && (now ?? DateTimeOffset.UtcNow) >= EndsAt.Value)
         {
             Status = NegotiationStatus.Expired;
             CancelAllOpenOffers();
@@ -268,18 +283,71 @@ public sealed class Negotiation
     }
 
     /// <summary>
-    /// Closes the negotiation. Cancels all open offers.
+    /// Closes the negotiation. Cancels all open offers, the frozen offers of a Paused one
+    /// included. <see cref="PausedAt"/> is kept.
     /// </summary>
-    /// <returns>True if successfully closed, false if already closed/expired</returns>
-    public bool Close()
+    /// <param name="now">The time it lapses against: the engine's write passes its own, so the
+    /// copy it answers with agrees with the row it wrote. The present time when not given.</param>
+    /// <returns>True if successfully closed; false if it lapsed (it is expired instead) or is Agreed, Closed or Expired</returns>
+    public bool Close(DateTimeOffset? now = null)
     {
-        CheckAndApplyExpiration();
+        CheckAndApplyExpiration(now);
 
-        if (Status != NegotiationStatus.Open)
+        if (!NegotiationMoves.IsAllowed(Status, NegotiationStatus.Closed))
             return false;
 
         Status = NegotiationStatus.Closed;
         CancelAllOpenOffers();
+        return true;
+    }
+
+    /// <summary>
+    /// T13 (spec §3.2, §4.3): the accept's move, Open → Agreed. Moves <see cref="Version"/> and
+    /// <see cref="UpdatedAt"/>. The engine writes it by a conditional statement; this is the
+    /// same move on a copy, for the answer and for the domain's rules.
+    /// </summary>
+    /// <returns>False, with nothing changed, when not Open</returns>
+    public bool Agree(DateTimeOffset now)
+        => MoveTo(NegotiationStatus.Agreed, now);
+
+    /// <summary>
+    /// T13 (spec §3.2, §3.5): Open → Paused, when another negotiation of the same single item is
+    /// agreed. Sets <see cref="PausedAt"/>; moves <see cref="Version"/> and <see cref="UpdatedAt"/>.
+    /// Its open offers are kept, frozen.
+    /// </summary>
+    /// <returns>False, with nothing changed, when not Open</returns>
+    public bool Pause(DateTimeOffset now)
+    {
+        if (!MoveTo(NegotiationStatus.Paused, now))
+            return false;
+
+        PausedAt = now.ToUniversalTime();
+        return true;
+    }
+
+    /// <summary>
+    /// T13 (spec §3.2, §7.3): Paused → Open, by the owner's reopen. Clears
+    /// <see cref="PausedAt"/>; moves <see cref="Version"/> and <see cref="UpdatedAt"/>.
+    /// </summary>
+    /// <returns>False, with nothing changed, when not Paused</returns>
+    public bool Resume(DateTimeOffset now)
+    {
+        if (!MoveTo(NegotiationStatus.Open, now))
+            return false;
+
+        PausedAt = null;
+        return true;
+    }
+
+    /// <summary>One move of <see cref="NegotiationMoves"/>, with the next version and the time of change.</summary>
+    private bool MoveTo(NegotiationStatus to, DateTimeOffset now)
+    {
+        if (!NegotiationMoves.IsAllowed(Status, to))
+            return false;
+
+        Status = to;
+        Version++;
+        UpdatedAt = now.ToUniversalTime();
         return true;
     }
 
@@ -300,12 +368,13 @@ public sealed class Negotiation
     }
 
     /// <summary>
-    /// True when the stored status is still Open but <see cref="EndsAt"/> has
+    /// True when the stored status is still Open or Paused but <see cref="EndsAt"/> has
     /// passed: the negotiation has expired, and the status says so the next
-    /// time something applies it (<see cref="CheckAndApplyExpiration"/>).
+    /// time something applies it (<see cref="CheckAndApplyExpiration"/>). An Agreed
+    /// negotiation never lapses (T13 spec §3.2).
     /// </summary>
     public bool HasLapsed(DateTimeOffset now)
-        => Status == NegotiationStatus.Open && EndsAt.HasValue && now >= EndsAt.Value;
+        => Status is (NegotiationStatus.Open or NegotiationStatus.Paused) && EndsAt.HasValue && now >= EndsAt.Value;
 
     /// <summary>
     /// Admin edit path E6: sets or clears <see cref="EndsAt"/> while the

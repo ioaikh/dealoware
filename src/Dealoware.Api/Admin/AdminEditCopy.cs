@@ -27,6 +27,18 @@ public static class AdminEditCopy
     public const string DescriptionTooLong = "Enter a description of at most 4096 characters.";
     public const string OwnerNotChosen = "Choose an existing participant.";
 
+    /// <summary>T13 spec §11.3, item 1 (decision 91): the owner move of a Reserved listing.</summary>
+    public const string OwnerMoveReserved =
+        "This listing is reserved by a deal. It cannot be moved to another owner until its owner completes or reopens it.";
+
+    /// <summary>
+    /// T13 spec §11.3, item 2 (decision 91): the owner move of a listing with
+    /// <paramref name="live"/> stored negotiations that are Open or Paused and not soft-deleted.
+    /// </summary>
+    public static string OwnerMoveLive(int live) => live == 1
+        ? "This listing has 1 open or paused negotiation. Close it first, then move the listing."
+        : $"This listing has {live} open or paused negotiations. Close them first, then move the listing.";
+
     public const string EndsAtInvalid = "Enter a valid end time.";
     public const string EndsAtNotAfterStart = "Ends at must be after Starts at.";
 

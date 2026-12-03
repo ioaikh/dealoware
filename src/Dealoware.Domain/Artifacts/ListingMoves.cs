@@ -2,9 +2,10 @@ namespace Dealoware.Domain.Artifacts;
 
 /// <summary>
 /// The one table of the moves a listing's status may make (T10 spec §4.2,
-/// HLS E1.4): 12 of the 36 pairs. No move from a status to itself, and none
+/// HLS E1.4): 13 of the 36 pairs. No move from a status to itself, and none
 /// out of Removed. In T10 only the owner's pause, resume and removal are
-/// made; the others are here for T13 and T23.
+/// made; the others are here for T13 and T23. T13 adds Paused → Reserved: an
+/// accept reserves a listing its owner paused (decision 92, T13 spec §4.3).
 /// </summary>
 public static class ListingMoves
 {
@@ -19,8 +20,10 @@ public static class ListingMoves
         (ListingStatus.Held, ListingStatus.Active),
         (ListingStatus.Held, ListingStatus.Removed),
 
-        // A single-item accept reserves it; the owner completes or reopens it (T13).
+        // A single-item accept reserves it, Active or paused by its owner; the owner
+        // completes or reopens it (T13).
         (ListingStatus.Active, ListingStatus.Reserved),
+        (ListingStatus.Paused, ListingStatus.Reserved),
         (ListingStatus.Reserved, ListingStatus.Completed),
         (ListingStatus.Reserved, ListingStatus.Active),
 

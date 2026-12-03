@@ -177,7 +177,7 @@ public partial class AdminListPageTests
             "/admin/negotiations",
             ["ID", "Artifact", "Participants", "Status", "Created", "Updated"],
             ["status", "created", "updated"],
-            ["Open", "Closed", "Expired"],
+            ["Open", "Closed", "Expired", "Paused", "Agreed"],
             "Search by artifact or participant name"
         },
         {

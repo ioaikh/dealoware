@@ -9,6 +9,8 @@
 
 > **T12 note, 2 December 2026.** A negotiation now starts from a listing (T12 specification, `docs/specs/2026-11-30__spec__spec__t12-start-from-listing.md`). The participant who is not the listing's owner starts it, sending `artifactId` and `callerIntent` only (and `startsAt` and `endsAt` if wanted). The owner is always the other party, party B, with the listing's intent. `counterpartyParticipantId` and `counterpartyIntent` are retired: a request that carries either with any value but `null` is refused with 400. The owner cannot start on their own listing (409), and a caller with a live negotiation on the listing is refused (409, naming it). The intent table gains four pairs, and a listing whose intent is not in the table takes the caller's own intent. The scenarios and the catalog below follow. The Postman collection follows in T12b.
 
+> **T13 note, 3 December 2026.** An accept now makes the deal (T13 specification, `docs/specs/2026-12-03__spec__spec__t13-agreed-state.md`). The negotiation becomes `Agreed`, a final status: nothing more can be offered, accepted, declined, countered or closed in it (409). On a single item (a listing's kind is `single` unless it is made `repeatable`) the accept also reserves the listing and pauses the buyer's rivals: their negotiations become `Paused`, with their open offers kept, frozen, and can only be closed until the owner completes or reopens the listing. S6 below follows. The README and the Postman collection follow in T13c.
+
 ## Purpose
 
 This document catalogs all negotiation scenarios for the Dealoware PoC, mapping happy paths and important error/edge cases to real API endpoints. Use this alongside the [Postman collection](../../postman/Dealoware-PoC-Negotiations.postman_collection.json) to exercise the full negotiation flow.
@@ -324,12 +326,13 @@ The table holds **24 pairs**, **44 intent tokens** and **46 ordered (intent, par
 | Step | Method | Endpoint | Auth | Body | Expected |
 |------|--------|----------|------|------|----------|
 | 6.1 | POST | `/offers/{{counterOfferId}}/accept` | Seller | None | 200, returns offer with `status: "Accepted"` |
-| 6.2 | GET | `/negotiations/{{negotiationId}}` | Seller | None | 200, negotiation with accepted offer in `offers[]` |
+| 6.2 | GET | `/negotiations/{{negotiationId}}` | Seller | None | 200, negotiation with `status: "Agreed"` and the accepted offer in `offers[]` |
 
 **Outcome:**
 - Accepted offer → `status: "Accepted"`
 - All other open offers in negotiation → `status: "Cancelled"`
-- Negotiation remains `Open` (no auto-close on accept in PoC)
+- Negotiation → `status: "Agreed"` (T13): the deal is made, and nothing more can be offered, accepted, declined, countered or closed in it
+- On a single-item listing, the listing is reserved and every other live negotiation on it is `Paused`
 
 **Notes:**
 - Only the offer recipient (`toParticipantId`) can accept

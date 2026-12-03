@@ -832,6 +832,44 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("AcceptGrants", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Negotiations.ListingReservation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArtifactId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("ReleasedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("ReservedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArtifactId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ListingReservations_ArtifactId_Holding")
+                        .HasFilter("\"ReleasedAt\" IS NULL");
+
+                    b.HasIndex("NegotiationId");
+
+                    b.HasIndex("OfferId");
+
+                    b.ToTable("ListingReservations", (string)null);
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Negotiations.Negotiation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -868,6 +906,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("PartyBParticipantId")
                         .IsRequired()
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PausedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset?>("StartsAt")
@@ -1111,6 +1152,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                             Key = "listing-limit",
                             Value = "100",
                             Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100200"),
+                            Key = "negotiation-pause-limit-days",
+                            Value = "7",
+                            Version = 0u
                         });
                 });
 
@@ -1221,6 +1269,27 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .WithMany("TimePeriods")
                         .HasForeignKey("ArtifactId")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Negotiations.ListingReservation", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Artifacts.Artifact", null)
+                        .WithMany()
+                        .HasForeignKey("ArtifactId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Dealoware.Domain.Negotiations.Negotiation", null)
+                        .WithMany()
+                        .HasForeignKey("NegotiationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Dealoware.Domain.Negotiations.Offer", null)
+                        .WithMany()
+                        .HasForeignKey("OfferId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Negotiations.Offer", b =>

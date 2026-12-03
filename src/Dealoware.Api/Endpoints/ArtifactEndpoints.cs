@@ -400,9 +400,11 @@ public static class ArtifactEndpoints
     /// the listing the caller's and not removed (404 otherwise: to anyone
     /// else, and for a second removal). Then one transaction, in the order of
     /// R6 (the listing, then negotiations, then offers): its first statement
-    /// claims the listing at the version read here; the listing's open
-    /// negotiations are ended, one past its end time Expired and the others
-    /// Closed; the open offers in the listing's negotiations are cancelled,
+    /// claims the listing at the version read here; the listing's live
+    /// negotiations, Open and Paused, are ended, one past its end time Expired
+    /// and the others Closed, and an Agreed one is left as it is (T13 spec §8);
+    /// the open offers in the listing's negotiations, the frozen ones of a
+    /// Paused negotiation included, are cancelled,
     /// with the same conditional update as a material edit's; the listing is
     /// soft-deleted (<see cref="Artifact.MarkRemoved"/>).
     /// Each negotiation and offer it changes takes the next version (R3, R4),
@@ -447,7 +449,7 @@ public static class ArtifactEndpoints
                 await ListingClaims.ForOwnerRemovalAsync(artifactRepository, id, sub, version, ct);
 
                 var now = DateTimeOffset.UtcNow;
-                await negotiationRepository.EndOpenNegotiationsOfListingAsync(id, now, ct);
+                await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
                 await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
                 return artifact.MarkRemoved(now);
             },

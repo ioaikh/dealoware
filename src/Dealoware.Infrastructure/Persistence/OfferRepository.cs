@@ -81,6 +81,49 @@ public class OfferRepository : IOfferRepository
                 cancellationToken);
     }
 
+    public Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        if (to is not (OfferStatus.Accepted or OfferStatus.Declined or OfferStatus.Superseded or OfferStatus.Cancelled))
+            throw new ArgumentOutOfRangeException(nameof(to), to, "An open offer moves only to Accepted, Declined, Superseded or Cancelled.");
+
+        var at = now.ToUniversalTime();
+        return _context.Offers
+            .Where(o => o.Id == id
+                        && o.Status == OfferStatus.Open
+                        && o.Version == version
+                        && o.DeletedAt == null)
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(o => o.Status, to)
+                    .SetProperty(o => o.Version, o => o.Version + 1)
+                    .SetProperty(o => o.UpdatedAt, at),
+                cancellationToken);
+    }
+
+    public Task<int> CancelOpenOffersOfNegotiationsAsync(
+        IReadOnlyCollection<Guid> negotiationIds,
+        Guid? exceptOfferId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        if (negotiationIds.Count == 0)
+            return Task.FromResult(0);
+
+        var at = now.ToUniversalTime();
+        var ids = negotiationIds.ToList();
+        return _context.Offers
+            .Where(o => ids.Contains(o.NegotiationId)
+                        && o.Status == OfferStatus.Open
+                        && o.DeletedAt == null
+                        && (exceptOfferId == null || o.Id != exceptOfferId))
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(o => o.Status, OfferStatus.Cancelled)
+                    .SetProperty(o => o.Version, o => o.Version + 1)
+                    .SetProperty(o => o.UpdatedAt, at),
+                cancellationToken);
+    }
+
     public async Task AddAsync(Offer offer, CancellationToken cancellationToken = default)
     {
         await _context.Offers.AddAsync(offer, cancellationToken);
