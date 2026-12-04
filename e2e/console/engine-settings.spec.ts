@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { test, expect, type Page, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
 import { seedEntities, type Seeded } from './entities';
@@ -26,6 +28,8 @@ const API = '/admin/api/settings/engine/listing-limit';
 const PAUSE_API = '/admin/api/settings/engine/pause-limit';
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
 const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
+const DB = process.env.SIGN_IN_E2E_DB ?? '';
+const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 
 const LIMIT_RULE = 'The listing limit must be a whole number from 1 to 10,000.';
 const PAUSE_RULE = 'The pause limit must be a whole number of days from 1 to 90.';
@@ -97,6 +101,17 @@ async function putTheSettingBack(page: Page, api: string = API, value: number = 
     data: { value },
   });
   expect(reset.status()).toBe(200);
+}
+
+/** Takes a setting's row away, or puts it back as it was, behind the page's back (setting_rows.py, which refuses any other database). */
+function settingRows(request: { take?: string; put?: unknown }): string {
+  const run = spawnSync(PYTHON, [path.join(__dirname, 'setting_rows.py')], {
+    input: JSON.stringify({ db: DB, ...request }),
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (run.status !== 0) throw new Error(`setting_rows.py failed: ${run.stderr}`);
+  return run.stdout;
 }
 
 const live = (page: Page) => page.locator('#console-status');
@@ -234,6 +249,37 @@ test(`T13, S-E1's second row: the pause limit, a record of its own; Edit hides t
   } finally {
     await putTheSettingBack(page, PAUSE_API, 7);
   }
+});
+
+test(`T13, S-E1 with the listing limit's row missing: no #record, and the pause limit is still edited and saved in the browser`, async ({ page }) => {
+  await signIn(page);
+  const row = JSON.parse(settingRows({ take: 'listing-limit' }));
+  const pauseEdit = page.getByRole('button', { name: 'Edit pause limit', exact: true });
+  const daysBox = page.getByRole('textbox', { name: 'Pause limit', exact: true });
+  try {
+    await open(page, PAGE);
+    await expect(page.locator('#listing-limit-missing')).toBeVisible();
+    await expect(page.locator('#record')).toHaveCount(0);
+    await expect(editButton(page)).toHaveCount(0);
+    await expect(pauseEdit).toBeVisible();
+
+    await pauseEdit.click();
+    await expect(daysBox).toBeFocused();
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true, dwRecord: '-pause' });
+    const patches = patchesOf(page);
+    await daysBox.fill('9');
+    await saveButton(page).click();
+    await expect(live(page)).toHaveText('Changes saved.');
+    await expect(page.locator('#record-pause .details .view')).toHaveText('9 days');
+    await expect(pauseEdit).toBeFocused();
+    expect(patches[0].postDataJSON()).toEqual({ value: 9 });
+    expect(patches).toHaveLength(1);
+    expect((await (await page.request.get(PAUSE_API)).json()).value).toBe(9);
+  } finally {
+    await putTheSettingBack(page, PAUSE_API, 7);
+    settingRows({ put: row });
+  }
+  expect((await page.request.get(API)).status()).toBe(200);
 });
 
 test('S-E1: a change made elsewhere after the page was opened is a 409 with Reload; nothing is saved over it', async ({ page }) => {

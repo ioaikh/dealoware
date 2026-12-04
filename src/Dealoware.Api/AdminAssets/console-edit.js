@@ -69,18 +69,21 @@
 (function (startRecord) {
   "use strict";
 
+  // #record when the page has it, then each further record. A further record can be the only one
+  // (S-E1 with its listing limit's row missing still edits the pause limit).
   var root = document.getElementById("record");
-  if (!root) return;
+  var more = document.querySelectorAll("[data-record-suffix]");
+  if (!root && more.length === 0) return;
   // A helper did not arrive: the page stays as the server wrote it, read-only.
   if (typeof AdminRequest === "undefined" || typeof AdminDom === "undefined") return;
 
   var shared = { instances: [], active: null };
-  startRecord(root, "", shared);
-  var more = document.querySelectorAll("[data-record-suffix]");
+  if (root) startRecord(root, "", shared);
   for (var i = 0; i < more.length; i += 1) {
     var suffix = more[i].getAttribute("data-record-suffix") || "";
     if (suffix !== "" && /^[-A-Za-z0-9]+$/.test(suffix)) startRecord(more[i], suffix, shared);
   }
+  if (shared.instances.length === 0) return;
 
   /* ---- What was just done, said once the page has loaded anew ---- */
 
