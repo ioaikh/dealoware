@@ -208,7 +208,7 @@ curl -X POST http://localhost:5287/artifacts \
 # status "Active"; kind "single" (left out above)
 ```
 
-`kind` is `single` (the default) or `repeatable`, in any letter case; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
+`kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
 
 #### Get Artifact
 
@@ -347,7 +347,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/accept \
 
 The accept makes the deal, in one transaction. What else it does depends on the listing's `kind`:
 
-- **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused`, its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
+- **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused` (or `Expired`, if it is past its `endsAt`), its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
 - **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one.
 
 Refusals (409, `{ "error": "..." }`):
@@ -501,7 +501,7 @@ COUNTER=$(curl -s -X POST http://localhost:5287/offers/$OFFER_A_ID/counter \
 COUNTER_ID=$(echo $COUNTER | jq -r '.id')
 
 # 6. Seller accepts the counter: the deal is made
-#    (the offer "Accepted", the buyer's contact in the answer)
+#    (the offer "Accepted"; the buyer's display name, and contact email if any, in the answer)
 curl -X POST http://localhost:5287/offers/$COUNTER_ID/accept \
   -H "Authorization: ApiKey $API_KEY_A"
 
@@ -544,8 +544,8 @@ The identity-seal feature protects counterparty contact information until a deal
 #### Current Behavior (PoC)
 
 - **Opaque IDs only**: All Negotiation/Offer responses expose participant identifiers in opaque format (`participant:{uuid}`) — no email, phone, address, or other contact PII
-- **`identitySealed: true`**: All Negotiation and Offer responses include this flag, indicating contact is protected
-- **State-only responses**: Accept/Decline/Counter/Close return offer/negotiation state only — no contact release event, no PII enrichment
+- **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true`, indicating contact is protected; the accept's answer, which shares the counterparty's contact, carries `false`
+- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release event, no PII enrichment. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`
 - **Leak-proof design**: DTOs are designed without contact fields; tests verify no PII leaks on any happy-path flow
 
 #### Example Response

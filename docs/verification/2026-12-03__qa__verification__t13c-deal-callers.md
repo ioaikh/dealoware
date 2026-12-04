@@ -5,7 +5,7 @@
 | Scope | T13c of the T13 implementation plan (`docs/plans/2026-12-03__devplan__plan__t13-agreed-state.md` §5): spec §16.3 (the README's and the Postman collection's rows) and T13-38 (its Postman part). T13a and T13b built the engine; this piece changes no engine code. |
 | Branch | `claude/t13c-deal-callers` from `main` at `6303ee4` (T13b's merge), pull request #122 |
 | Date | 2026-12-03 |
-| Review | To be written by an independent reviewer |
+| Review | One independent, adversarial reviewer: **merge after fixes** at `6c058a8` (one should-fix, five nits), all fixed in the commit that adds this section. Section "The review" |
 
 ## What was built
 
@@ -52,6 +52,19 @@
 | newman, the collection on `main` | SQLite, Development | 47 requests, 21 of 98 assertions failed |
 | CI on the pull request, head `88705af` (run 47263804216) | GitHub | Build & Test, SQLite (`test-results.trx`): 3,883: 3,703 passed, 180 skipped (PostgreSQL only), 0 failed, T13-38 and the 4 newman-script tests among the passed. PostgreSQL Sec Tests (`postgres-sec-results.trx`): 1,553: 1,551 passed, 2 skipped, 0 failed (T13c adds no PostgreSQL test). The other checks pass; the record's commit runs them again |
 
+## The review
+
+One independent, adversarial reviewer, who did not write the change, read the whole diff and checked every route, status code, refusal message, field and status value against the code at `6303ee4`. It reproduced the collection's run (newman 6, a Development build on SQLite with a fresh database outside the repository): **60 requests, 118 assertions, 0 failed**, the same figure. It then sent the README's claims to the same engine: every answer matched, rows 3, 4, 7 and 8 word for word. It found no wrong route, status code or field name; T13-38 fails if the sell listing is not repeatable (missing `kind`, `single`, or the request renamed, duplicated or moved); nothing private is added; the three endpoint blob hashes in the collection's description equal those at `6303ee4`. It accepted all five departures (on the second buyer's variables: no filled value is committed, and the key and sub stay secret slots, which is stricter than the plan's literal sentence).
+
+| # | Severity | Finding | How it was closed |
+|---|----------|---------|-------------------|
+| 1 | Should fix | The README's Identity Seal section still said the accept returns state only, and that every Offer response has `identitySealed: true`, against the accept text this pull request adds (the accept answers `false` with the counterparty's contact) | The section now says Decline, Counter and Close return state only, and the accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false` |
+| 2 | Nit | "anything else is refused with 400" was wrong for a blank `kind`, which is taken as left out | "a blank `kind` is the same as leaving it out" |
+| 3 | Nit | The accept on a single item: a lapsed live negotiation becomes Expired, not Paused | "(or `Expired`, if it is past its `endsAt`)" |
+| 4 | Nit | The walk-through's buyer has a display name only, so the accept's contact email is `null` | "the buyer's display name, and contact email if any" |
+| 5 | Nit | The collection's description: the pause limit's boundary ("paused for the limit or longer") and complete's lapsed negotiations (Expired) | Both corrected, as the README has them |
+| 6 | Nit | The scenarios guide's folder list did not name `12-Single-Item-Deal` | Added. The QA guide has no folder list (it says to run the folders in order), so it needs no change |
+
 ## Departures, recorded
 
 1. **The second buyer's variables.** The plan says the second buyer "uses a variable that the hygiene test does not count as a secret, empty in the file, as the keys are". Read here as: the folder's own handles that the matcher does not count as secrets (`singleListing`, `secondBuyerNegotiation`, `frozenOffer`, none ending in `Id` or `Sub`) are empty in the file like the keys. The second buyer's key and subject are `secondBuyerApiKey` and `secondBuyerSub`, which the matcher does count, also empty. The hygiene test passes; no check of the non-secret variables was added, as the plan allows T13c one new check.
@@ -62,7 +75,5 @@
 
 ## Not done
 
-- The README's "Identity Seal (PoC Stub)" section still says the accept returns state only, with no contact released; the accept has answered with the counterparty's contact since before T13. Outside spec §16.3's rows; for T13's closing pull request to weigh.
 - An older line of the README, the collection's description and `scripts/run-newman.sh` name a person as the one who approves a live run. Older than this piece and outside its rows; not changed.
-- `docs/qa/2026-09-20__qa__guide__poc-test-suite.md` and the PoC scenarios guide's folder list (`:594-595`) do not name `12-Single-Item-Deal`. Not among spec §16.3's rows.
 - T13's closing pull request (the plan's §7), with T13a's spec errata.

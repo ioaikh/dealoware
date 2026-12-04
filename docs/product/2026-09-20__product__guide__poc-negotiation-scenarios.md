@@ -593,6 +593,7 @@ Import the [Postman collection](../../postman/Dealoware-PoC-Negotiations.postman
    - `09-Expiration`
    - `10-Other-Intents`
    - `11-Optional-Rotate-and-Revoke`
+   - `12-Single-Item-Deal` (two buyers on a single item: the accept reserves it, the other negotiation is Paused, then complete)
 
 The collection uses Tests scripts to automatically capture and propagate IDs between requests.
 
