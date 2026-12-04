@@ -342,21 +342,21 @@ public static class AdminConsoleCopy
         => "No listing limit setting is stored, so the default of "
            + defaultLimit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " is in use.";
 
-    /// <summary>T13 (spec §11.4): S-E1's second row, and the heading of its own page.</summary>
+    /// <summary>T13 (spec §11.4): S-E1's second row.</summary>
     public const string PauseLimit = "Pause limit";
 
     /// <summary>T13 (spec §11.4): the pause limit's one-line hint, on S-E1 and under its input.</summary>
     public const string PauseLimitHint =
         "How many days a negotiation may stay paused after another negotiation agreed the item, before it is closed. A whole number from 1 to 90.";
 
+    /// <summary>The pause limit's Edit on S-E1, by its name, beside the listing limit's Edit. New copy.</summary>
+    public const string EditPauseLimit = "Edit pause limit";
+
     /// <summary>The pause limit as S-E1 shows it.</summary>
     public static string PauseLimitDays(int days)
         => days.ToString(System.Globalization.CultureInfo.InvariantCulture) + (days == 1 ? " day" : " days");
 
-    /// <summary>S-E1's link to the pause limit's own page, where it is changed. New copy.</summary>
-    public const string ChangePauseLimit = "Change the pause limit";
-
-    /// <summary>S-E1 and the pause limit's page with no row stored: the engine uses the default (spec §9.1).</summary>
+    /// <summary>S-E1 with no pause limit stored: the engine uses the default (spec §9.1).</summary>
     public static string PauseLimitSettingMissing(int defaultDays)
         => "No pause limit setting is stored, so the default of " + PauseLimitDays(defaultDays) + " is in use.";
 

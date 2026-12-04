@@ -729,11 +729,12 @@ public static partial class AdminEditEndpoints
             [audit],
             async ct =>
             {
-                // T13 (spec §11.2): its negotiation first, while Open, then the offer (R6), so a
-                // pause that lands between the read and this write makes the cancel lose (409).
+                // T13 (spec §11.2): its negotiation first, while Open and not soft-deleted (spec
+                // §2), then the offer (R6), so a pause or a soft delete that lands between the read
+                // and this write makes the cancel lose (409).
                 await ClaimAsync(
                     db.Negotiations
-                        .Where(n => n.Id == negotiationId && n.Status == NegotiationStatus.Open)
+                        .Where(n => n.Id == negotiationId && n.Status == NegotiationStatus.Open && n.DeletedAt == null)
                         .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), ct));
                 await ClaimAsync(
                     db.Offers

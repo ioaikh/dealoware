@@ -29,12 +29,11 @@ public static class AdminReturnPath
 
     /// <summary>
     /// Pages that are not lists, returned to by their exact path and with no query: S-E1
-    /// Engine settings (T10), and the pause limit's page under it (T13).
+    /// Engine settings (T10).
     /// </summary>
     private static readonly HashSet<string> PagePaths = new(StringComparer.OrdinalIgnoreCase)
     {
-        AdminSignedInPage.EngineSettings,
-        AdminSignedInPage.PauseLimitSetting
+        AdminSignedInPage.EngineSettings
     };
 
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)

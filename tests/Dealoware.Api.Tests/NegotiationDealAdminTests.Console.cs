@@ -27,8 +27,6 @@ public partial class NegotiationDealAdminTests
 {
     private const string GenericDeny = """{"error":"BadRequest"}""";
     private const string PauseLimitPath = AdminEngineSettingsEndpoints.PauseLimitPath;
-    private const string PauseLimitPage = AdminSignedInPage.EngineSettings + "/pause-limit";
-
     private const string PauseLimitHint =
         "How many days a negotiation may stay paused after another negotiation agreed the item, before it is closed. A whole number from 1 to 90.";
 
@@ -231,11 +229,11 @@ public partial class NegotiationDealAdminTests
         }
     }
 
-    // S-E1 shows both rows: the listing limit as built, and the pause limit with its hint and the
-    // way to its change; the pause limit's page is in the console's edit pattern, with the read's
-    // own token.
+    // S-E1 shows both rows, each a record of its own in the console's edit pattern, with the read's
+    // own token: the listing limit as built (#record), and the pause limit (#record-pause), whose
+    // parts' ids end in "-pause", with its hint under its input.
     [Fact]
-    public async Task T13_25_S_E1_ShowsBothRows_AndThePauseLimitsPage_IsInTheEditPattern()
+    public async Task T13_25_S_E1_ShowsBothRows_EachARecordInTheEditPattern()
     {
         await ResetPauseLimitAsync(_factory);
         var session = await AdminSessionAsync(_factory);
@@ -243,46 +241,67 @@ public partial class NegotiationDealAdminTests
         var html = await AdminPageAsync(AdminSignedInPage.EngineSettings, session);
         Assert.Contains("<dt>Listing limit</dt>", html, StringComparison.Ordinal);
         Assert.Contains("<dt>Pause limit</dt>", html, StringComparison.Ordinal);
-        Assert.Contains("7 days", html, StringComparison.Ordinal);
-        Assert.Contains(PauseLimitHint, html, StringComparison.Ordinal);
-        Assert.Contains($"href=\"{PauseLimitPage}\"", html, StringComparison.Ordinal);
-        // The listing limit stays the page's one editable record.
-        Assert.Single(Regex.Matches(html, "<div class=\"edit\" hidden>"));
         Assert.Equal(EngineSetting.ListingLimitId.ToString("D"), Attribute(html, "record", "data-id"));
+        Assert.Equal(2, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
+        Assert.Equal(["value", "value"], Regex.Matches(html, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
 
-        var page = await AdminPageAsync(PauseLimitPage, session);
-        Assert.Contains("<title>Pause limit · Dealoware admin</title>", page, StringComparison.Ordinal);
-        Assert.Contains("<h1 id=\"page-heading\">Pause limit</h1>", page, StringComparison.Ordinal);
-        Assert.Matches("<a href=\"/admin/settings/engine\" aria-current=\"page\">Engine settings</a>", page);
-        Assert.Equal(EngineSetting.PauseLimitId.ToString("D"), Attribute(page, "record", "data-id"));
-        Assert.Equal(PauseLimitPath, Attribute(page, "record", "data-api"));
-        Assert.Equal(await ReadPauseLimitETagAsync(session), WebUtility.HtmlDecode(Attribute(page, "record", "data-etag")));
-        Assert.Contains("<div class=\"view\">7 days</div>", page, StringComparison.Ordinal);
-        Assert.Contains("<label for=\"edit-value\">Pause limit</label>", page, StringComparison.Ordinal);
-        Assert.Contains($"<p id=\"edit-value-hint\" class=\"hint\">{WebUtility.HtmlEncode(PauseLimitHint)}</p>", page, StringComparison.Ordinal);
+        Assert.Equal(EngineSetting.PauseLimitId.ToString("D"), Attribute(html, "record-pause", "data-id"));
+        Assert.Equal("-pause", Attribute(html, "record-pause", "data-record-suffix"));
+        Assert.Equal(PauseLimitPath, Attribute(html, "record-pause", "data-api"));
+        Assert.Equal(await ReadPauseLimitETagAsync(session), WebUtility.HtmlDecode(Attribute(html, "record-pause", "data-etag")));
+        Assert.Equal(AdminConsoleCopy.ChangesSaved, Attribute(html, "record-pause", "data-note-saved"));
+        Assert.Contains("<div class=\"view\">7 days</div>", html, StringComparison.Ordinal);
+        Assert.Contains("<div id=\"record-actions-pause\" class=\"record-actions\" hidden><button type=\"button\" id=\"edit-button-pause\" aria-label=\"Edit pause limit\">Edit</button></div>", html, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"edit-value-pause\">Pause limit</label>", html, StringComparison.Ordinal);
+        Assert.Contains($"<p id=\"edit-value-hint-pause\" class=\"hint\">{WebUtility.HtmlEncode(PauseLimitHint)}</p>", html, StringComparison.Ordinal);
         Assert.Contains(
-            "<input type=\"text\" id=\"edit-value\" data-key=\"value\" data-number inputmode=\"numeric\" maxlength=\"5\" autocomplete=\"off\" spellcheck=\"false\""
-            + " aria-describedby=\"edit-value-hint edit-value-error\" value=\"7\">",
-            page, StringComparison.Ordinal);
-        Assert.Equal(["value"], Regex.Matches(page, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
-        Assert.Contains("/admin/assets/console-edit.js", page, StringComparison.Ordinal);
+            "<input type=\"text\" id=\"edit-value-pause\" data-key=\"value\" data-number inputmode=\"numeric\" maxlength=\"5\" autocomplete=\"off\" spellcheck=\"false\""
+            + " aria-describedby=\"edit-value-hint-pause edit-value-error-pause\" value=\"7\">",
+            html, StringComparison.Ordinal);
+        Assert.Contains("<p id=\"edit-value-error-pause\" class=\"field-error\"></p>", html, StringComparison.Ordinal);
+        Assert.Contains("<form id=\"edit-form-pause\" class=\"edit-form\" autocomplete=\"off\" novalidate>", html, StringComparison.Ordinal);
+        Assert.Contains("<dialog id=\"discard-dialog-pause\"", html, StringComparison.Ordinal);
+
+        // Every id once: the two records' parts never share one.
+        var ids = Regex.Matches(html, " id=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.Single(Regex.Matches(html, "/admin/assets/console-edit.js"));
+        Assert.DoesNotContain(AdminSignedInPage.EngineSettings + "/pause-limit", html, StringComparison.Ordinal);
         foreach (var banned in new[] { "<style", " style=", " onclick=", " onsubmit=", " onload=", "javascript:" })
-            Assert.DoesNotContain(banned, page, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(banned, html, StringComparison.OrdinalIgnoreCase);
+
+        // After a change the row shows the new value and the new token.
+        using (var saved = await PatchPauseLimitAsync("""{"value":12}""", session, await ReadPauseLimitETagAsync(session)))
+            await AdminOkAsync(saved);
+        try
+        {
+            var after = await AdminPageAsync(AdminSignedInPage.EngineSettings, session);
+            Assert.Contains("<div class=\"view\">12 days</div>", after, StringComparison.Ordinal);
+            Assert.Equal(await ReadPauseLimitETagAsync(session), WebUtility.HtmlDecode(Attribute(after, "record-pause", "data-etag")));
+        }
+        finally
+        {
+            await ResetPauseLimitAsync(_factory);
+        }
     }
 
+    // With the pause limit's row missing, S-E1 says the default is in use and offers no change of
+    // it; the listing limit's record stays as built.
     [Fact]
-    public async Task T13_25_WithThePauseLimitsRowMissing_BothPagesSayTheDefaultIsInUse_AndOfferNoChange()
+    public async Task T13_25_WithThePauseLimitsRowMissing_S_E1_SaysTheDefaultIsInUse_AndOffersNoChangeOfIt()
     {
         await ReadAsync(_factory, db => db.EngineSettings.Where(s => s.Key == EngineSetting.PauseLimitKey).ExecuteDeleteAsync());
         try
         {
             var session = await AdminSessionAsync(_factory);
-            const string missing = "No pause limit setting is stored, so the default of 7 days is in use.";
-            Assert.Contains(missing, await AdminPageAsync(AdminSignedInPage.EngineSettings, session), StringComparison.Ordinal);
-            var page = await AdminPageAsync(PauseLimitPage, session);
-            Assert.Contains(missing, page, StringComparison.Ordinal);
-            Assert.DoesNotContain("id=\"record\"", page, StringComparison.Ordinal);
-            Assert.DoesNotContain("edit-button", page, StringComparison.Ordinal);
+            var html = await AdminPageAsync(AdminSignedInPage.EngineSettings, session);
+            Assert.Contains(
+                "<p id=\"pause-limit-missing\" class=\"hint\">No pause limit setting is stored, so the default of 7 days is in use.</p>",
+                html, StringComparison.Ordinal);
+            Assert.Contains("<dt>Pause limit</dt><dd>7 days</dd>", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("id=\"record-pause\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("edit-button-pause", html, StringComparison.Ordinal);
+            Assert.Equal(EngineSetting.ListingLimitId.ToString("D"), Attribute(html, "record", "data-id"));
             using (var get = await AdminSendAsync(_factory, HttpMethod.Get, PauseLimitPath, session))
                 Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
         }
@@ -427,6 +446,26 @@ public partial class NegotiationDealAdminTests
 
     // The pause lands between the cancel's read and its transaction: the cancel's claim on the
     // negotiation while Open matches nothing, and it loses with the console's 409.
+    // Spec §2: every T13 statement on negotiations skips soft-deleted rows. The cancel's claim on its
+    // negotiation is one: a negotiation soft-deleted after the cancel's read (its offer left as it
+    // was, as a race leaves it) makes the cancel lose with 409, and nothing is written.
+    [Fact]
+    public async Task T13_32_AnOfferCancel_WhoseNegotiationIsSoftDeletedAfterItsRead_Loses409_NothingWritten()
+    {
+        var session = await AdminSessionAsync(_factory);
+        var deal = await DealAsync(_factory);
+        var etag = await AdminETagOfAsync(_factory, session, $"/admin/api/offers/{deal.Offer}");
+        await using var host = WithAdminBeforeTransaction(() => SoftDeleteNegotiationAsync(_factory, deal.Negotiation));
+        var auditBefore = await AuditCountAsync();
+
+        using var cancel = await AdminCancelOfferAsync(host, session, deal.Offer, etag);
+
+        await AssertAdminConflictAsync(cancel);
+        var offer = await OfferAsync(_factory, deal.Offer);
+        Assert.Equal((OfferStatus.Open, 0u), (offer.Status, offer.Version));
+        Assert.Equal(auditBefore, await AuditCountAsync());
+    }
+
     [Fact]
     public async Task T13_32_AnOfferCancel_WhoseNegotiationIsPausedAfterItsRead_Loses409_TheOfferStaysFrozen()
     {

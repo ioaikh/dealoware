@@ -9,11 +9,10 @@ namespace Dealoware.Api.Admin;
 /// <summary>
 /// Screen S-E1 "Engine settings" at /admin/settings/engine (T10 spec §8.3),
 /// one call to the signed-in shell (<see cref="AdminSignedInPage"/>). It holds
-/// the listing limit (T10) and, read only, the pause limit (T13 spec §11.4),
-/// with a link to the pause limit's own page
-/// (<see cref="AdminSignedInPage.PauseLimitSetting"/>), where it is changed in
-/// the same pattern: the edit script works on one record a page. T22 adds its
-/// three to this page.
+/// two settings, each its own record in the edit pattern below, with its own
+/// edit token, Edit, PATCH and errors: the listing limit (T10, <c>#record</c>)
+/// and the pause limit (T13 spec §11.4, <c>#record-pause</c>, whose parts'
+/// ids end in <see cref="PauseSuffix"/>). T22 adds its three to this page.
 /// <para>
 /// The page is a detail page in the console's edit pattern (S-B6,
 /// <see cref="AdminEditPage"/>): the value as text, its input hidden beside
@@ -34,6 +33,9 @@ public static class AdminEngineSettingsPage
 {
     private static string E(string? value) => AdminSignedOutPage.Encode(value);
 
+    /// <summary>The pause limit's record's suffix: every id of its parts ends with it.</summary>
+    public const string PauseSuffix = "-pause";
+
     public static async Task<IResult> RenderAsync(
         HttpContext http,
         AdminAntiForgeryService antiforgery,
@@ -47,43 +49,17 @@ public static class AdminEngineSettingsPage
         var plan = Editable(detail, policy, principal)
             ? new AdminEditPage.Plan(detail!.EditToken!, false, false, false, false, false, false, false, false, false, ListingLimit: true)
             : null;
+        var pausePlan = Editable(pause, policy, principal)
+            ? new AdminEditPage.Plan(pause!.EditToken!, false, false, false, false, false, false, false, false, false, PauseLimit: true, Suffix: PauseSuffix)
+            : null;
 
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
         {
             Title = AdminConsoleCopy.Title(AdminConsoleCopy.NavEngineSettings),
             Heading = AdminConsoleCopy.NavEngineSettings,
             Section = AdminConsoleSection.EngineSettings,
-            BodyHtml = Body(detail, plan) + PauseLimitRow(pause),
-            Scripts = plan is null ? [] : [AdminSignedOutPage.DomScriptPath, AdminEditPage.ScriptPath]
-        });
-    }
-
-    /// <summary>
-    /// T13 (spec §11.4): the pause limit's own page, in the pattern of S-E1's listing limit: the
-    /// value in days, its input hidden beside it, an Edit button only the edit script shows, and
-    /// one PATCH to <see cref="AdminEngineSettingsEndpoints.PauseLimitPath"/>. With the row
-    /// missing it shows the default, says so, and offers no change.
-    /// </summary>
-    public static async Task<IResult> RenderPauseLimitAsync(
-        HttpContext http,
-        AdminAntiForgeryService antiforgery,
-        DealowareDbContext db,
-        IFieldPolicy policy,
-        CancellationToken cancellationToken)
-    {
-        var principal = AdminReadProjection.CoreOwnerFrom(http);
-        var detail = await AdminEngineSettingsEndpoints.ReadPauseLimitAsync(db, policy, principal, cancellationToken);
-        var plan = Editable(detail, policy, principal)
-            ? new AdminEditPage.Plan(detail!.EditToken!, false, false, false, false, false, false, false, false, false, PauseLimit: true)
-            : null;
-
-        return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
-        {
-            Title = AdminConsoleCopy.Title(AdminConsoleCopy.PauseLimit),
-            Heading = AdminConsoleCopy.PauseLimit,
-            Section = AdminConsoleSection.EngineSettings,
-            BodyHtml = PauseLimitBody(detail, plan),
-            Scripts = plan is null ? [] : [AdminSignedOutPage.DomScriptPath, AdminEditPage.ScriptPath]
+            BodyHtml = Body(detail, plan) + PauseLimitBody(pause, pausePlan),
+            Scripts = plan is null && pausePlan is null ? [] : [AdminSignedOutPage.DomScriptPath, AdminEditPage.ScriptPath]
         });
     }
 
@@ -119,61 +95,40 @@ public static class AdminEngineSettingsPage
         html.Append(editHtml is null
             ? $"<div class=\"detail\"><dt>{E(AdminConsoleCopy.ListingLimit)}</dt><dd>{valueHtml}</dd></div>"
             : $"<div class=\"detail editable\"><dt>{E(AdminConsoleCopy.ListingLimit)}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
-        AppendUpdated(html, record);
+        if (record is not null && record.ContainsKey("updatedAt"))
+        {
+            var updated = record["updatedAt"] is DateTimeOffset at ? AdminListPages.TimeHtml(at) : E(AdminConsoleCopy.NoValue);
+            html.Append($"<div class=\"detail\"><dt>{E(AdminConsoleCopy.ColumnUpdated)}</dt><dd>{updated}</dd></div>");
+        }
+
         html.Append("</dl>");
         if (plan is not null)
             html.Append(AdminEditPage.End(plan));
         return html.ToString();
     }
 
-    private static void AppendUpdated(StringBuilder html, Dictionary<string, object?>? record)
-    {
-        if (record is not null && record.ContainsKey("updatedAt"))
-        {
-            var updated = record["updatedAt"] is DateTimeOffset at ? AdminListPages.TimeHtml(at) : E(AdminConsoleCopy.NoValue);
-            html.Append($"<div class=\"detail\"><dt>{E(AdminConsoleCopy.ColumnUpdated)}</dt><dd>{updated}</dd></div>");
-        }
-    }
-
     /// <summary>
-    /// S-E1's second row (T13 spec §11.4), read only: the pause limit in days, its hint, and the
-    /// link to its own page; with the row missing, the default and the sentence that says so.
+    /// S-E1's second row (T13 spec §11.4): the pause limit in days, a record of its own in the
+    /// same pattern, its hint under its input. With the row missing, the default and the
+    /// sentence that says so, and no change offered.
     /// </summary>
-    private static string PauseLimitRow(AdminReadEndpoints.Detail? detail)
-    {
-        var record = detail?.Dto;
-        var days = ValueOf(record) ?? (record is null ? EngineSetting.PauseLimitDefaultDays : null);
-        var valueHtml = days is { } d ? E(AdminConsoleCopy.PauseLimitDays(d)) : E(AdminConsoleCopy.NoValue);
-        var html = new StringBuilder(1024);
-        html.Append("<dl id=\"pause-limit-details\" class=\"details\">");
-        html.Append($"<div class=\"detail\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd>{valueHtml}");
-        html.Append($"<p id=\"pause-limit-hint\" class=\"hint\">{E(AdminConsoleCopy.PauseLimitHint)}</p>");
-        html.Append(record is null
-            ? $"<p id=\"pause-limit-missing\" class=\"hint\">{E(AdminConsoleCopy.PauseLimitSettingMissing(EngineSetting.PauseLimitDefaultDays))}</p>"
-            : $"<p><a href=\"{AdminSignedInPage.PauseLimitSetting}\">{E(AdminConsoleCopy.ChangePauseLimit)}</a></p>");
-        html.Append("</dd></div></dl>");
-        return html.ToString();
-    }
-
     private static string PauseLimitBody(AdminReadEndpoints.Detail? detail, AdminEditPage.Plan? plan)
     {
         var record = detail?.Dto;
         var days = ValueOf(record);
         var html = new StringBuilder(4096);
-        html.Append($"<p class=\"lede\">{E(AdminConsoleCopy.EngineSettingsLede)}</p>");
         if (record is null)
             html.Append($"<p id=\"pause-limit-missing\" class=\"hint\">{E(AdminConsoleCopy.PauseLimitSettingMissing(EngineSetting.PauseLimitDefaultDays))}</p>");
         if (plan is not null)
-            html.Append(AdminEditPage.StartSetting((Guid)record!["id"]!, AdminEngineSettingsEndpoints.PauseLimitPath, plan));
+            html.Append(AdminEditPage.StartSetting((Guid)record!["id"]!, AdminEngineSettingsEndpoints.PauseLimitPath, plan, AdminConsoleCopy.EditPauseLimit));
 
-        html.Append("<dl id=\"details\" class=\"details\">");
+        html.Append($"<dl id=\"details{PauseSuffix}\" class=\"details\">");
         var shown = days ?? (record is null ? EngineSetting.PauseLimitDefaultDays : null);
         var valueHtml = shown is { } value ? E(AdminConsoleCopy.PauseLimitDays(value)) : E(AdminConsoleCopy.NoValue);
         var editHtml = plan is null || days is null ? null : AdminEditPage.PauseLimitSetting(plan, days.Value);
         html.Append(editHtml is null
             ? $"<div class=\"detail\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd>{valueHtml}</dd></div>"
             : $"<div class=\"detail editable\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
-        AppendUpdated(html, record);
         html.Append("</dl>");
         if (plan is not null)
             html.Append(AdminEditPage.End(plan));

@@ -683,8 +683,11 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
                 html, StringComparison.Ordinal);
             Assert.Contains("<dt>Listing limit</dt><dd>100</dd>", html, StringComparison.Ordinal);
             Assert.DoesNotContain("id=\"record\"", html, StringComparison.Ordinal);
-            Assert.DoesNotContain("edit-button", html, StringComparison.Ordinal);
-            Assert.DoesNotContain("console-edit.js", html, StringComparison.Ordinal);
+            // T13 (spec §11.4): the pause limit's row, a record of its own after this one, still
+            // offers its change, with the edit script; the listing limit's part of the page has none.
+            Assert.DoesNotContain("edit-button", ListingLimitPart(html), StringComparison.Ordinal);
+            Assert.DoesNotContain("id=\"edit-button\"", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("console-edit.js", ListingLimitPart(html), StringComparison.Ordinal);
 
             using (var get = await SendAsync(HttpMethod.Get, Path, null, session))
                 Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
@@ -739,8 +742,9 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
             + " aria-describedby=\"edit-value-hint edit-value-error\" value=\"100\">",
             html, StringComparison.Ordinal);
         Assert.Contains("<label for=\"edit-value\">Listing limit</label>", html, StringComparison.Ordinal);
-        Assert.Single(Regex.Matches(html, "<div class=\"edit\" hidden>"));
-        Assert.Equal(["value"], Regex.Matches(html, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
+        // T13 (spec §11.4): the pause limit's row follows, a record of its own; these hold for this one.
+        Assert.Single(Regex.Matches(ListingLimitPart(html), "<div class=\"edit\" hidden>"));
+        Assert.Equal(["value"], Regex.Matches(ListingLimitPart(html), "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
         Assert.Contains("<form id=\"edit-form\" class=\"edit-form\" autocomplete=\"off\" novalidate>", html, StringComparison.Ordinal);
         Assert.Contains("<dialog id=\"discard-dialog\"", html, StringComparison.Ordinal);
         Assert.Equal(
@@ -1152,5 +1156,19 @@ public class AdminEngineSettingsTests : IClassFixture<EngineSettingsWebApplicati
                 auditEntries,
                 cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// S-E1 up to the pause limit's part (T13 spec §11.4: its row is a record of its own after the
+    /// listing limit's), so the listing limit's record is checked alone.
+    /// </summary>
+    private static string ListingLimitPart(string html)
+    {
+        var ends = new[] { "<p id=\"pause-limit-missing\"", "<div id=\"record-pause\"", "<dl id=\"details-pause\"" }
+            .Select(marker => html.IndexOf(marker, StringComparison.Ordinal))
+            .Where(i => i >= 0)
+            .ToList();
+        Assert.NotEmpty(ends);
+        return html[..ends.Min()];
     }
 }

@@ -23,13 +23,13 @@ const SIGN_IN = '/admin/sign-in';
 const CODE = '/admin/sign-in/code';
 const PAGE = '/admin/settings/engine';
 const API = '/admin/api/settings/engine/listing-limit';
-const PAUSE_PAGE = '/admin/settings/engine/pause-limit';
 const PAUSE_API = '/admin/api/settings/engine/pause-limit';
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
 const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 
 const LIMIT_RULE = 'The listing limit must be a whole number from 1 to 10,000.';
 const PAUSE_RULE = 'The pause limit must be a whole number of days from 1 to 90.';
+const PAUSE_HINT = 'How many days a negotiation may stay paused after another negotiation agreed the item, before it is closed. A whole number from 1 to 90.';
 const OVERRIDE_RULE = 'Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000.';
 const CONFLICT = 'This record changed after you opened it. Reload it and try again.';
 
@@ -136,7 +136,7 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
   await expect(page.locator('h1')).toHaveText('Engine settings');
   await expect(nav.locator('[aria-current="page"]')).toHaveText('Engine settings');
   try {
-    await expect(page.locator('.details .view')).toHaveText('100');
+    await expect(page.locator('#record .details .view')).toHaveText('100');
     await expect(editButton(page)).toBeVisible();
     await expect(limitBox(page)).toBeHidden();
     await expectNoSeriousAxeFindings(page, 'engine_settings_view');
@@ -171,7 +171,7 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
     await limitBox(page).fill('150');
     await saveButton(page).click();
     await expect(live(page)).toHaveText('Changes saved.');
-    await expect(page.locator('.details .view')).toHaveText('150');
+    await expect(page.locator('#record .details .view')).toHaveText('150');
     await expect(limitBox(page)).toBeHidden();
     expect(patches[2].postDataJSON()).toEqual({ value: 150 });
     expect(patches).toHaveLength(3);
@@ -182,33 +182,36 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
   }
 });
 
-test('T13, the pause limit: S-E1 shows it read only with its link; its own page edits it, 0 refused under the field, 14 saved as a number; axe', async ({ page }) => {
+test('T13, S-E1's second row: the pause limit, a record of its own; Edit hides the listing limit's Edit; 0 refused under its field; 14 saved as a number; "Changes saved."; axe', async ({ page }) => {
   await signIn(page);
   await open(page, PAGE);
-  const row = page.locator('#pause-limit-details');
-  await expect(row.locator('dt')).toHaveText('Pause limit');
-  await expect(row.locator('dd')).toContainText('7 days');
-  await row.getByRole('link', { name: 'Change the pause limit', exact: true }).click();
-  await expect(page).toHaveURL(ORIGIN + PAUSE_PAGE);
-  await expectStyled(page);
-  await expect(page).toHaveTitle('Pause limit · Dealoware admin');
-  await expect(page.locator('h1')).toHaveText('Pause limit');
-  const nav = page.getByRole('navigation', { name: 'Admin' });
-  await expect(nav.locator('[aria-current="page"]')).toHaveText('Engine settings');
+  const record = page.locator('#record-pause');
+  const pauseEdit = page.getByRole('button', { name: 'Edit pause limit', exact: true });
   const daysBox = page.getByRole('textbox', { name: 'Pause limit', exact: true });
   try {
-    await expect(page.locator('.details .view')).toHaveText('7 days');
-    await expectNoSeriousAxeFindings(page, 'pause_limit_view');
+    await expect(record.locator('dt')).toHaveText('Pause limit');
+    await expect(record.locator('.details .view')).toHaveText('7 days');
+    await expect(page.locator('#record .details .view')).toHaveText('100');
+    await expect(pauseEdit).toBeVisible();
+    await expect(editButton(page)).toBeVisible();
+    await expect(daysBox).toBeHidden();
 
-    await editButton(page).click();
+    await pauseEdit.click();
     await expect(daysBox).toBeFocused();
     await expect(daysBox).toHaveValue('7');
+    await expect(page.locator('#edit-value-hint-pause')).toHaveText(PAUSE_HINT);
+    // One record in edit mode at a time: the listing limit's Edit is gone meanwhile.
+    await expect(editButton(page)).toBeHidden();
+    await expect(limitBox(page)).toBeHidden();
+    await expectNoSeriousAxeFindings(page, 'pause_limit_edit');
 
     const patches = patchesOf(page);
     await daysBox.fill('0');
     await saveButton(page).click();
-    await expect(page.locator('#edit-value-error')).toHaveText(PAUSE_RULE);
-    await expect(page.locator('#edit-summary')).toBeFocused();
+    await expect(page.locator('#edit-value-error-pause')).toHaveText(PAUSE_RULE);
+    await expect(page.locator('#edit-summary-pause')).toBeFocused();
+    await expect(page.locator('#edit-summary-list-pause')).toHaveText(PAUSE_RULE);
+    await expect(daysBox).toHaveAttribute('aria-invalid', 'true');
     await expectNoSeriousAxeFindings(page, 'pause_limit_error');
     expect(patches[0].postDataJSON()).toEqual({ value: 0 });
     expect(new URL(patches[0].url()).pathname).toBe(PAUSE_API);
@@ -216,11 +219,14 @@ test('T13, the pause limit: S-E1 shows it read only with its link; its own page 
     await daysBox.fill('14');
     await saveButton(page).click();
     await expect(live(page)).toHaveText('Changes saved.');
-    await expect(page.locator('.details .view')).toHaveText('14 days');
+    await expect(record.locator('.details .view')).toHaveText('14 days');
+    await expect(pauseEdit).toBeFocused();
+    await expect(editButton(page)).toBeVisible();
     expect(patches[1].postDataJSON()).toEqual({ value: 14 });
     expect(patches).toHaveLength(2);
     expect((await (await page.request.get(PAUSE_API)).json()).value).toBe(14);
-    await shot(page, 'pause_limit_desktop');
+    expect((await (await page.request.get(API)).json()).value).toBe(100);
+    await shot(page, 'engine_settings_pause_limit_desktop');
   } finally {
     await putTheSettingBack(page, PAUSE_API, 7);
   }
@@ -247,7 +253,7 @@ test('S-E1: a change made elsewhere after the page was opened is a 409 with Relo
     expect((await (await page.request.get(API)).json()).value).toBe(120);
 
     await page.getByRole('button', { name: 'Reload', exact: true }).click();
-    await expect(page.locator('.details .view')).toHaveText('120');
+    await expect(page.locator('#record .details .view')).toHaveText('120');
   } finally {
     await putTheSettingBack(page);
   }

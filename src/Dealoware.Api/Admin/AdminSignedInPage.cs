@@ -107,9 +107,6 @@ public static class AdminSignedInPage
     /// <summary>Screen S-E1 (T10 spec §8.3).</summary>
     public const string EngineSettings = "/admin/settings/engine";
 
-    /// <summary>T13 (spec §11.4): the pause limit's own page, under S-E1 in the nav.</summary>
-    public const string PauseLimitSetting = EngineSettings + "/pause-limit";
-
     /// <summary>The nav, in order: path, label, the section it marks as current.</summary>
     public static readonly IReadOnlyList<(string Path, string Label, AdminConsoleSection Section)> Nav =
     [

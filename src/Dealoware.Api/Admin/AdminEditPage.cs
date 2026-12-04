@@ -56,7 +56,8 @@ public static class AdminEditPage
         bool Expire,
         bool CancelOffer,
         bool ListingLimit = false,
-        bool PauseLimit = false)
+        bool PauseLimit = false,
+        string Suffix = "")
     {
         public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit;
 
@@ -162,7 +163,7 @@ public static class AdminEditPage
     {
         var id = IdOf(record);
         var html = new StringBuilder(2048);
-        html.Append(RecordOpen(id, ApiPath(kind, id), plan.Token));
+        html.Append(RecordOpen(id, ApiPath(kind, id), plan.Token, plan.Suffix));
         // What the page says after it has loaded itself anew over a change it made (#edit-{note}).
         var shortId = id.ToString("D");
         if (kind != AdminListKind.Offers)
@@ -208,7 +209,7 @@ public static class AdminEditPage
         html.Append("</div>");
 
         if (plan.Fields)
-            html.Append(FormStart());
+            html.Append(FormStart(plan.Suffix));
 
         return html.ToString();
     }
@@ -216,11 +217,15 @@ public static class AdminEditPage
     /// <summary>
     /// The record's settings for the script, up to the notes: its id, its API
     /// path and edit token, and the shared sentences. The element is left open.
+    /// A further record of the page (T13, S-E1) has a <paramref name="suffix"/>:
+    /// its element says it, and every id of its parts ends with it.
     /// </summary>
-    private static string RecordOpen(Guid id, string api, string token)
+    private static string RecordOpen(Guid id, string api, string token, string suffix = "")
     {
         var html = new StringBuilder(1024);
-        html.Append("<div id=\"record\" class=\"record\"");
+        html.Append($"<div id=\"record{suffix}\" class=\"record\"");
+        if (suffix.Length > 0)
+            html.Append($" data-record-suffix=\"{E(suffix)}\"");
         html.Append($" data-id=\"{id:D}\" data-api=\"{E(api)}\" data-etag=\"{E(AdminEditToken.ToHeader(token))}\"");
         html.Append($" data-retry=\"{E(AdminSignInCopy.SubmitRetry)}\" data-refused=\"{E(AdminConsoleCopy.EditRefused)}\"");
         html.Append($" data-nothing=\"{E(AdminConsoleCopy.NothingChanged)}\" data-retry-label=\"{E(AdminConsoleCopy.Retry)}\"");
@@ -230,11 +235,11 @@ public static class AdminEditPage
     }
 
     /// <summary>The start of the edit form, with its error summary.</summary>
-    private static string FormStart()
-        => "<form id=\"edit-form\" class=\"edit-form\" autocomplete=\"off\" novalidate>"
-           + "<div id=\"edit-summary\" class=\"error-summary\" tabindex=\"-1\" hidden>"
-           + $"<h2 id=\"edit-summary-title\">{E(AdminConsoleCopy.ErrorSummaryTitle)}</h2>"
-           + "<ul id=\"edit-summary-list\"></ul></div>";
+    private static string FormStart(string suffix = "")
+        => $"<form id=\"edit-form{suffix}\" class=\"edit-form\" autocomplete=\"off\" novalidate>"
+           + $"<div id=\"edit-summary{suffix}\" class=\"error-summary\" tabindex=\"-1\" hidden>"
+           + $"<h2 id=\"edit-summary-title{suffix}\">{E(AdminConsoleCopy.ErrorSummaryTitle)}</h2>"
+           + $"<ul id=\"edit-summary-list{suffix}\"></ul></div>";
 
     /// <summary>
     /// T10, S-E1: before the setting's details list, as <see cref="Start"/>
@@ -242,17 +247,20 @@ public static class AdminEditPage
     /// button and the start of the form. The page then says "Changes saved."
     /// after a save, as a detail page does.
     /// </summary>
-    internal static string StartSetting(Guid id, string api, Plan plan)
+    internal static string StartSetting(Guid id, string api, Plan plan, string? editName = null)
     {
         var html = new StringBuilder(2048);
-        html.Append(RecordOpen(id, api, plan.Token));
+        var x = plan.Suffix;
+        html.Append(RecordOpen(id, api, plan.Token, x));
         html.Append($" data-note-saved=\"{E(AdminConsoleCopy.ChangesSaved)}\">");
         if (!plan.Fields)
             return html.ToString();
-        html.Append("<div id=\"record-actions\" class=\"record-actions\" hidden>");
-        html.Append($"<button type=\"button\" id=\"edit-button\">{E(AdminConsoleCopy.Edit)}</button>");
+        html.Append($"<div id=\"record-actions{x}\" class=\"record-actions\" hidden>");
+        // A page with more than one record (T13, S-E1) names each Edit by its row; the first keeps "Edit".
+        var named = editName is null ? string.Empty : $" aria-label=\"{E(editName)}\"";
+        html.Append($"<button type=\"button\" id=\"edit-button{x}\"{named}>{E(AdminConsoleCopy.Edit)}</button>");
         html.Append("</div>");
-        html.Append(FormStart());
+        html.Append(FormStart(x));
         return html.ToString();
     }
 
@@ -273,15 +281,16 @@ public static class AdminEditPage
         if (!plan.Any)
             return "</div>";
         var html = new StringBuilder(2048);
+        var x = plan.Suffix;
         if (plan.Fields)
         {
-            html.Append("<div id=\"edit-conflict\" class=\"edit-conflict\" tabindex=\"-1\" hidden>");
-            html.Append("<p id=\"edit-conflict-text\"></p>");
-            html.Append($"<button type=\"button\" id=\"edit-reload\" class=\"secondary\">{E(AdminConsoleCopy.Reload)}</button></div>");
-            html.Append("<p id=\"edit-alert\" class=\"edit-alert\" tabindex=\"-1\" hidden></p>");
-            html.Append("<div id=\"edit-buttons\" class=\"edit-buttons\" hidden>");
-            html.Append($"<button type=\"submit\" id=\"edit-save\" disabled>{E(AdminConsoleCopy.Save)}</button>");
-            html.Append($"<button type=\"button\" id=\"edit-cancel\" class=\"secondary\">{E(AdminConsoleCopy.CancelEdit)}</button>");
+            html.Append($"<div id=\"edit-conflict{x}\" class=\"edit-conflict\" tabindex=\"-1\" hidden>");
+            html.Append($"<p id=\"edit-conflict-text{x}\"></p>");
+            html.Append($"<button type=\"button\" id=\"edit-reload{x}\" class=\"secondary\">{E(AdminConsoleCopy.Reload)}</button></div>");
+            html.Append($"<p id=\"edit-alert{x}\" class=\"edit-alert\" tabindex=\"-1\" hidden></p>");
+            html.Append($"<div id=\"edit-buttons{x}\" class=\"edit-buttons\" hidden>");
+            html.Append($"<button type=\"submit\" id=\"edit-save{x}\" disabled>{E(AdminConsoleCopy.Save)}</button>");
+            html.Append($"<button type=\"button\" id=\"edit-cancel{x}\" class=\"secondary\">{E(AdminConsoleCopy.CancelEdit)}</button>");
             html.Append("</div></form>");
         }
 
@@ -289,26 +298,26 @@ public static class AdminEditPage
 
         if (plan.Close || plan.Expire || plan.CancelOffer)
         {
-            html.Append("<dialog id=\"action-dialog\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"action-dialog-title\" aria-describedby=\"action-dialog-body\">");
+            html.Append($"<dialog id=\"action-dialog{x}\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"action-dialog-title{x}\" aria-describedby=\"action-dialog-body{x}\">");
             html.Append("<div class=\"edit-dialog-inner\">");
-            html.Append("<h2 id=\"action-dialog-title\"></h2>");
-            html.Append("<p id=\"action-dialog-body\"></p>");
-            html.Append("<p id=\"action-dialog-alert\" class=\"edit-dialog-alert\" role=\"alert\"></p>");
+            html.Append($"<h2 id=\"action-dialog-title{x}\"></h2>");
+            html.Append($"<p id=\"action-dialog-body{x}\"></p>");
+            html.Append($"<p id=\"action-dialog-alert{x}\" class=\"edit-dialog-alert\" role=\"alert\"></p>");
             html.Append("<div class=\"edit-dialog-actions\">");
-            html.Append("<button type=\"button\" id=\"action-dialog-confirm\"></button>");
-            html.Append($"<button type=\"button\" id=\"action-dialog-reload\" hidden>{E(AdminConsoleCopy.Reload)}</button>");
-            html.Append("<button type=\"button\" id=\"action-dialog-cancel\" class=\"secondary\"></button>");
+            html.Append($"<button type=\"button\" id=\"action-dialog-confirm{x}\"></button>");
+            html.Append($"<button type=\"button\" id=\"action-dialog-reload{x}\" hidden>{E(AdminConsoleCopy.Reload)}</button>");
+            html.Append($"<button type=\"button\" id=\"action-dialog-cancel{x}\" class=\"secondary\"></button>");
             html.Append("</div></div></dialog>");
         }
 
         if (plan.Fields)
         {
-            html.Append("<dialog id=\"discard-dialog\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"discard-dialog-title\">");
+            html.Append($"<dialog id=\"discard-dialog{x}\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"discard-dialog-title{x}\">");
             html.Append("<div class=\"edit-dialog-inner\">");
-            html.Append($"<h2 id=\"discard-dialog-title\">{E(AdminConsoleCopy.DiscardTitle)}</h2>");
+            html.Append($"<h2 id=\"discard-dialog-title{x}\">{E(AdminConsoleCopy.DiscardTitle)}</h2>");
             html.Append("<div class=\"edit-dialog-actions\">");
-            html.Append($"<button type=\"button\" id=\"discard-confirm\">{E(AdminConsoleCopy.Discard)}</button>");
-            html.Append($"<button type=\"button\" id=\"discard-keep\" class=\"secondary\">{E(AdminConsoleCopy.KeepEditing)}</button>");
+            html.Append($"<button type=\"button\" id=\"discard-confirm{x}\">{E(AdminConsoleCopy.Discard)}</button>");
+            html.Append($"<button type=\"button\" id=\"discard-keep{x}\" class=\"secondary\">{E(AdminConsoleCopy.KeepEditing)}</button>");
             html.Append("</div></div></dialog>");
         }
 
@@ -318,7 +327,7 @@ public static class AdminEditPage
     /// <summary>The hidden edit part of a row: a control and the line its error goes into.</summary>
     private static string Edit(string controls) => $"<div class=\"edit\" hidden>{controls}</div>";
 
-    private static string Error(string key) => $"<p id=\"edit-{key}-error\" class=\"field-error\"></p>";
+    private static string Error(string key, string suffix = "") => $"<p id=\"edit-{key}-error{suffix}\" class=\"field-error\"></p>";
 
     /// <summary>Participant: the display name (optional, 256 characters).</summary>
     internal static string? DisplayName(Plan plan, Dictionary<string, object?> record)
@@ -436,12 +445,12 @@ public static class AdminEditPage
     /// The script sends the digits as a number and an empty box as null, and
     /// anything else as typed, which the server answers with its rule.
     /// </summary>
-    private static string LimitInput(string key, string hint, string? value, string label = AdminConsoleCopy.ListingLimit)
-        => $"<label for=\"edit-{key}\">{E(label)}</label>"
-           + $"<p id=\"edit-{key}-hint\" class=\"hint\">{E(hint)}</p>"
-           + $"<input type=\"text\" id=\"edit-{key}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"5\""
-           + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-{key}-hint edit-{key}-error\" value=\"{E(value)}\">"
-           + Error(key);
+    private static string LimitInput(string key, string hint, string? value, string label = AdminConsoleCopy.ListingLimit, string x = "")
+        => $"<label for=\"edit-{key}{x}\">{E(label)}</label>"
+           + $"<p id=\"edit-{key}-hint{x}\" class=\"hint\">{E(hint)}</p>"
+           + $"<input type=\"text\" id=\"edit-{key}{x}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"5\""
+           + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-{key}-hint{x} edit-{key}-error{x}\" value=\"{E(value)}\">"
+           + Error(key, x);
 
     /// <summary>Participant (T10, spec §8.4): the own listing limit; empty for "the setting applies".</summary>
     internal static string? ListingLimitOverride(Plan plan, Dictionary<string, object?> record)
@@ -463,7 +472,7 @@ public static class AdminEditPage
     /// <summary>T13 (spec §11.4): the pause-limit setting, in days, on its own page.</summary>
     internal static string? PauseLimitSetting(Plan plan, int days)
         => plan.PauseLimit
-            ? Edit(LimitInput("value", AdminConsoleCopy.PauseLimitHint, days.ToString(CultureInfo.InvariantCulture), AdminConsoleCopy.PauseLimit))
+            ? Edit(LimitInput("value", AdminConsoleCopy.PauseLimitHint, days.ToString(CultureInfo.InvariantCulture), AdminConsoleCopy.PauseLimit, plan.Suffix))
             : null;
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>

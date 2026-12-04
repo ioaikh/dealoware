@@ -440,7 +440,8 @@ public class AdminEditPageTests
         Assert.Contains("if (event.isComposing) return;", script, StringComparison.Ordinal);
         // What the page announces after it loaded itself anew comes from its history entry's state, never the address.
         Assert.DoesNotContain("location.hash.indexOf", script, StringComparison.Ordinal);
-        Assert.Contains("history.replaceState({ dwNote: note }", script, StringComparison.Ordinal);
+        // T13: the note names the record it was made on, for a page with more than one (S-E1).
+        Assert.Contains("history.replaceState({ dwNote: note, dwRecord: suffix }", script, StringComparison.Ordinal);
         Assert.Contains("}, true);", script, StringComparison.Ordinal);
     }
 

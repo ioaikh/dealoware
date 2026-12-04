@@ -138,7 +138,6 @@ public static class AdminRouteTable
         Page(AdminAuditPages.ListPath + "/{id:guid}", "S-D2"),
         Page(AdminSignedInPage.SecuritySettings, "S-A12"),
         Page(AdminSignedInPage.EngineSettings, "S-E1"),
-        Page(AdminSignedInPage.PauseLimitSetting, "S-E1"),
 
         // ---- Signed in: the JSON routes ----
         Api(Get, "/admin/api/me"),
