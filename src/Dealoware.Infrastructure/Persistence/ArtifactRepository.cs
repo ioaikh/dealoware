@@ -157,6 +157,15 @@ public class ArtifactRepository : IArtifactRepository
                         && a.Version == version)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
 
+    public Task<int> ClaimReservedForOwnerAsync(Guid id, string ownerParticipantId, uint version, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id
+                        && a.OwnerParticipantId == ownerParticipantId
+                        && a.DeletedAt == null
+                        && a.Version == version
+                        && a.StoredStatus == ListingStatus.Reserved)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.Version, a => a.Version), cancellationToken);
+
     public Task<int> ClaimForAcceptAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts
             .Where(a => a.Id == id && a.DeletedAt == null)

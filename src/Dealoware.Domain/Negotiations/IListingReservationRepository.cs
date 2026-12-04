@@ -11,4 +11,11 @@ public interface IListingReservationRepository
     /// (<see cref="ListingReservation.HoldingIndexName"/>), which surfaces as the save's fault.
     /// </summary>
     Task HoldAsync(ListingReservation reservation, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T13 (spec §7.3, step 2): the reopen releases the listing's holding reservation, one
+    /// statement inside its transaction: <see cref="ListingReservation.ReleasedAt"/> set to
+    /// <paramref name="now"/>. Returns the rows changed.
+    /// </summary>
+    Task<int> ReleaseHoldingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
 }

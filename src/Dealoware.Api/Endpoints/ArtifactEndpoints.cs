@@ -21,6 +21,7 @@ namespace Dealoware.Api.Endpoints;
 /// - GET /artifacts - List own artifacts (requires valid credential)
 /// - PUT /artifacts/{id} - The owner's edit (requires valid credential + owner-scope; T10 spec §5)
 /// - POST /artifacts/{id}/pause, POST /artifacts/{id}/resume - The owner's pause and resume (owner-scope; T10 spec §6.1, §6.2)
+/// - POST /artifacts/{id}/complete, POST /artifacts/{id}/reopen - The owner's complete and reopen of a Reserved listing (owner-scope; T13 spec §7)
 /// - DELETE /artifacts/{id} - The owner's removal (owner-scope; T10 spec §6.3)
 ///
 /// All endpoints use the Authorization header only (no query string or body tokens).
@@ -99,6 +100,20 @@ public static class ArtifactEndpoints
 
         group.MapPost("/{id:guid}/resume", ResumeArtifact)
             .WithName("ResumeArtifact")
+            .Produces<ArtifactResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/complete", CompleteArtifact)
+            .WithName("CompleteArtifact")
+            .Produces<ArtifactResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/reopen", ReopenArtifact)
+            .WithName("ReopenArtifact")
             .Produces<ArtifactResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
@@ -396,6 +411,126 @@ public static class ArtifactEndpoints
                 return true;
             },
             cancellationToken);
+
+        context.Response.Headers.ETag = ETagOf(artifact);
+        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+    }
+
+    /// <summary>
+    /// T13 (spec §7.2): the owner's complete of a Reserved listing (<see cref="ReservedMoveAsync"/>).
+    /// After the claim: each Paused negotiation on the listing ended, lapsed ones Expired and the
+    /// others Closed, <c>PausedAt</c> kept, and their open offers cancelled; then the listing
+    /// Completed. The reservation is kept and the Agreed negotiation is not touched.
+    /// </summary>
+    private static Task<IResult> CompleteArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifactRepository,
+        INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+        => ReservedMoveAsync(
+            context, id, NotCompletable,
+            async (artifact, now, ct) =>
+            {
+                var ended = await negotiationRepository.EndPausedOfListingAsync(artifact.Id, now, ct);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
+                return artifact.Complete(now);
+            },
+            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+
+    /// <summary>
+    /// T13 (spec §7.3): the owner's reopen of a Reserved listing (<see cref="ReservedMoveAsync"/>).
+    /// After the claim: the holding reservation released; the pause limit read once; each Paused
+    /// negotiation on the listing lapsed → Expired, paused past the limit or with no time →
+    /// Closed, their open offers cancelled, otherwise → Open with its frozen offers as they are;
+    /// then the listing Active (decision 92). The Agreed negotiation is not touched (decision 93).
+    /// </summary>
+    private static Task<IResult> ReopenArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifactRepository,
+        INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
+        IListingReservationRepository reservationRepository,
+        IEngineSettingRepository settings,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+        => ReservedMoveAsync(
+            context, id, NotReopenable,
+            async (artifact, now, ct) =>
+            {
+                await reservationRepository.ReleaseHoldingAsync(artifact.Id, now, ct);
+                var limitDays = EngineSetting.PauseLimitDaysFrom(
+                    await settings.GetValueAsync(EngineSetting.PauseLimitKey, ct));
+                var ended = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
+                return artifact.Reopen(now);
+            },
+            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+
+    /// <summary>
+    /// T13 (spec §7.1): the complete and the reopen. The checks, in this order: sign-in (401);
+    /// the listing the caller's and not removed (404, before any 409, so no reason tells anyone
+    /// else the listing's status); Reserved (409 rows 7 and 8, with the status, nothing written).
+    /// Then one transaction, in the order of R6: its first statement claims the listing row at
+    /// the version read and while Reserved (<see cref="ListingClaims.ForOwnerReservedMoveAsync"/>;
+    /// no match → the engine's 409, nothing written), then <paramref name="move"/>, then the
+    /// listing's save. Only the claim failing gives the engine's 409: a negotiation ended
+    /// meanwhile is skipped. 200, with the listing and its new version in <c>ETag</c>.
+    /// </summary>
+    private static async Task<IResult> ReservedMoveAsync(
+        HttpContext context,
+        Guid id,
+        Func<ListingStatus, string> refusal,
+        Func<Artifact, DateTimeOffset, CancellationToken, Task<bool>> move,
+        IArtifactRepository artifactRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+        {
+            return Results.Unauthorized();
+        }
+
+        var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
+        if (artifact is null)
+        {
+            return Results.NotFound();
+        }
+
+        if (artifact.Status != ListingStatus.Reserved)
+        {
+            return Results.Conflict(new { error = refusal(artifact.Status) });
+        }
+
+        var version = artifact.Version;
+        var moved = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                await ListingClaims.ForOwnerReservedMoveAsync(artifactRepository, id, sub, version, ct);
+                return await move(artifact, DateTimeOffset.UtcNow, ct);
+            },
+            cancellationToken);
+
+        if (!moved)
+        {
+            // Not reached: the claim matched a Reserved row at the version read.
+            return Stale();
+        }
 
         context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Ok(ArtifactMapper.ToResponse(artifact));

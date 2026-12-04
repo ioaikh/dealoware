@@ -161,6 +161,104 @@ public class NegotiationRepository : INegotiationRepository
             .ToListAsync(cancellationToken);
     }
 
+    /// <remarks>
+    /// As <see cref="ExpireLapsedOthersOnListingAsync"/>: the Paused ones are read first, then
+    /// ended by ID with <c>Status = Paused</c> in the conditions, one statement per outcome, and
+    /// the IDs returned are those of the read now Expired or Closed and not deleted, read again,
+    /// so a negotiation the statements skipped is not reported. The complete holds the listing
+    /// row, so no accept pauses another one meanwhile; a party's or the operator's close, or the
+    /// task, that gets in first is skipped (spec §13).
+    /// </remarks>
+    public async Task<IReadOnlyList<Guid>> EndPausedOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        var paused = await PausedOfListingAsync(artifactId, cancellationToken);
+        if (paused.Count == 0)
+            return paused;
+
+        await EndPausedAsync(paused, at, NegotiationStatus.Expired, lapsedOnly: true, cutoff: null, cancellationToken);
+        await EndPausedAsync(paused, at, NegotiationStatus.Closed, lapsedOnly: false, cutoff: null, cancellationToken);
+        return await EndedOfAsync(paused, cancellationToken);
+    }
+
+    /// <remarks>
+    /// Three statements on the IDs read, each on <c>Status = Paused</c>: the lapsed ones
+    /// expired, then those paused past the limit (or with no time) closed, then the rest
+    /// resumed. The limit is the caller's, read once (spec §7.3, step 3).
+    /// </remarks>
+    public async Task<IReadOnlyList<Guid>> ResumePausedOfListingAsync(Guid artifactId, DateTimeOffset now, int pauseLimitDays, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        var paused = await PausedOfListingAsync(artifactId, cancellationToken);
+        if (paused.Count == 0)
+            return paused;
+
+        var cutoff = at.AddDays(-pauseLimitDays);
+        await EndPausedAsync(paused, at, NegotiationStatus.Expired, lapsedOnly: true, cutoff: null, cancellationToken);
+        await EndPausedAsync(paused, at, NegotiationStatus.Closed, lapsedOnly: false, cutoff: cutoff, cancellationToken);
+        await _context.Negotiations
+            .Where(n => paused.Contains(n.Id)
+                        && n.Status == NegotiationStatus.Paused
+                        && n.DeletedAt == null
+                        && (n.EndsAt == null || n.EndsAt > at)
+                        && n.PausedAt != null
+                        && n.PausedAt > cutoff)
+            .ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.Status, NegotiationStatus.Open)
+                    .SetProperty(n => n.PausedAt, (DateTimeOffset?)null)
+                    .SetProperty(n => n.Version, n => n.Version + 1)
+                    .SetProperty(n => n.UpdatedAt, at),
+                cancellationToken);
+        return await EndedOfAsync(paused, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Guid>> PausedOfListingAsync(Guid artifactId, CancellationToken cancellationToken)
+        => await _context.Negotiations
+            .AsNoTracking()
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Status == NegotiationStatus.Paused
+                        && n.DeletedAt == null)
+            .Select(n => n.Id)
+            .ToListAsync(cancellationToken);
+
+    /// <summary>
+    /// Ends the Paused, not deleted rows among <paramref name="ids"/>: with
+    /// <paramref name="lapsedOnly"/> those lapsed at <paramref name="at"/>; otherwise, with a
+    /// <paramref name="cutoff"/>, those paused at or before it or with no time; otherwise all.
+    /// </summary>
+    private Task<int> EndPausedAsync(
+        IReadOnlyList<Guid> ids,
+        DateTimeOffset at,
+        NegotiationStatus to,
+        bool lapsedOnly,
+        DateTimeOffset? cutoff,
+        CancellationToken cancellationToken)
+    {
+        var rows = _context.Negotiations
+            .Where(n => ids.Contains(n.Id) && n.Status == NegotiationStatus.Paused && n.DeletedAt == null);
+        if (lapsedOnly)
+            rows = rows.Where(n => n.EndsAt != null && n.EndsAt <= at);
+        else if (cutoff is { } before)
+            rows = rows.Where(n => n.PausedAt == null || n.PausedAt <= before);
+
+        return rows.ExecuteUpdateAsync(
+            s => s
+                .SetProperty(n => n.Status, to)
+                .SetProperty(n => n.Version, n => n.Version + 1)
+                .SetProperty(n => n.UpdatedAt, at),
+            cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<Guid>> EndedOfAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
+        => await _context.Negotiations
+            .AsNoTracking()
+            .Where(n => ids.Contains(n.Id)
+                        && (n.Status == NegotiationStatus.Expired || n.Status == NegotiationStatus.Closed)
+                        && n.DeletedAt == null)
+            .Select(n => n.Id)
+            .ToListAsync(cancellationToken);
+
     public Task<int> ClaimOpenAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();

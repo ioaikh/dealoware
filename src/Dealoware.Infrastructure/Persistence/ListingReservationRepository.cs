@@ -1,4 +1,5 @@
 using Dealoware.Domain.Negotiations;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
 
@@ -26,5 +27,13 @@ public sealed class ListingReservationRepository : IListingReservationRepository
         await _context.SaveChangesAsync(cancellationToken);
         _context.ListingReservations.Add(reservation);
         await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public Task<int> ReleaseHoldingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var at = now.ToUniversalTime();
+        return _context.ListingReservations
+            .Where(r => r.ArtifactId == artifactId && r.ReleasedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.ReleasedAt, at), cancellationToken);
     }
 }

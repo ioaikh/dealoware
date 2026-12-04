@@ -322,13 +322,13 @@ public sealed class Artifact
     public bool Reserve(DateTimeOffset now)
         => Status is (ListingStatus.Active or ListingStatus.Paused) && MoveTo(ListingStatus.Reserved, now);
 
-    /// <summary>T13 (spec §7.2): the owner completes a Reserved listing. Its route comes in T13b.</summary>
+    /// <summary>T13 (spec §7.2): the owner completes a Reserved listing (<c>POST /artifacts/{id}/complete</c>).</summary>
     public bool Complete(DateTimeOffset now)
         => Status == ListingStatus.Reserved && MoveTo(ListingStatus.Completed, now);
 
     /// <summary>
-    /// T13 (spec §7.3): the owner reopens a Reserved listing, back to Active. Its route comes
-    /// in T13b. Not the operator's release of a Held listing (T23), which is the same move
+    /// T13 (spec §7.3): the owner reopens a Reserved listing, back to Active
+    /// (<c>POST /artifacts/{id}/reopen</c>). Not the operator's release of a Held listing (T23), which is the same move
     /// from another status.
     /// </summary>
     public bool Reopen(DateTimeOffset now)
