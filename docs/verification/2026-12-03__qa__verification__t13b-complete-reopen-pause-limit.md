@@ -5,7 +5,7 @@
 | Scope | T13b of the T13 implementation plan (`docs/plans/2026-12-03__devplan__plan__t13-agreed-state.md` §4): spec §7, §9, §11.1, §11.2, §11.4, §12 rows 7, 8, 10 and 11, §16.3 (the browser tests' row), §17; tests T13-22 to T13-28, T13-32, T13-34 (the setting's and the edit's parts), and the parts of T13-04 and T13-06 that T13a left for complete and reopen. T13c follows: the callers outside the engine's code. |
 | Branch | `claude/t13b-complete-reopen-pause-limit` from `main` at `6ab7ac4`, pull request #121 |
 | Date | 2026-12-03 |
-| Review | Written separately, by a reviewer who did not write the code |
+| Review | One independent, adversarial reviewer, who did not write the code: **merge after fixes** at `773e218` (one should-fix, five nits), fixed in the commits up to `5d5b7a4`; the re-check at `5d5b7a4`: **merge**, no new finding. Section "The review" |
 
 ## What was built
 
@@ -64,6 +64,44 @@ Every assertion of every changed test stays.
 | `NegotiationDeal*` and every `Admin*` class, after S-E1 edits both rows and the claim skips soft-deleted negotiations | SQLite | 1,865: 1,812 passed, 51 skipped (PostgreSQL only), 2 failed, both of this machine (`AdminTotpTests.SecSc6`, `AdminAuditPostgres`) |
 | `NegotiationDeal*`, every `Admin*` and every `Listing*` class, after the review's fixes (`3aedc07` to `81836dd`) | SQLite | 2,717: 2,560 passed, 155 skipped (PostgreSQL only), 2 failed, both of this machine (`AdminTotpTests.SecSc6`, `AdminAuditPostgres`) |
 | CI on the pull request, head `df185ab` (runs 47248322900 and 47248322887) | GitHub | All 9 checks pass. Build & Test, SQLite (`test-results.trx`): 3,878: 3,700 passed, 178 skipped (PostgreSQL only), 0 failed. PostgreSQL Sec Tests (`postgres-sec-results.trx`): 1,549: 1,547 passed, 2 skipped, 0 failed. Admin UI headless, each of chromium, firefox and webkit: 228 passed, 0 failed, 0 flaky, 0 skipped (bootstrap 30, console 104, enrol 25, reset 28, sign-in 41). The two heads before it failed only in the browser jobs: a test title whose apostrophes ended its string (`4e22eb3` fixed it), then the single-record page's history entry gaining `dwRecord` (`df185ab` keeps it `{ dwEdit: true }`) |
+
+## The review
+
+One independent, adversarial reviewer read the spec, the plan, the architecture step, T13a's and the documents' records and this record, compared the whole diff with them, and ran the three new classes on SQLite (86: 64 passed, 22 skipped, PostgreSQL only). It changed nothing. CI on `773e218`: all 9 checks pass.
+
+### The plan's review list (§4), item by item
+
+| Item | Judgement |
+|------|-----------|
+| Complete and reopen take the listing first | Holds: the listing claim is the transaction's first statement |
+| They change only Paused negotiations and leave one ended meanwhile as it is | Holds for the status; finding 2 for the offers |
+| Reopen's three outcomes follow "end time wins", then the limit | Holds: expire, then close at or before the cutoff (or with no `PausedAt`), then resume; the limit read once |
+| A reopened deal stays Agreed with its grants | Holds (T13-23) |
+| The task never takes the listing row | Holds |
+| It ends each negotiation once against every other writer | Holds: every write is conditional on Paused, not deleted and still due; T13-27 on PostgreSQL, both orders |
+| It tries each due row at most once a pass and always ends | Holds: the keyset key is set before the rows are processed and grows strictly; the order and the comparison both run in the database |
+| At most two Error lines, the type only | Holds (findings 3 and 5) |
+| Off in the test run | Holds (`TestCollection.cs`, T13-28) |
+| The setting's range, audit and refusals follow the listing limit's | Holds: the same code; 1 to 90, the 400 under `fields.value`, 428, 409, one `entity_edit` row |
+| The operator cannot change an Agreed negotiation or a frozen offer | Holds |
+| The browser tests pass | Holds |
+
+It also found the lock order free of cycles, the PostgreSQL-only tests (T13-24, T13-27, T13-25's claim, T13-32) able to observe what they claim, no existing assertion weakened, the departures acceptable, and nothing private.
+
+### Findings
+
+| # | Severity | Finding | How it was closed |
+|---|----------|---------|-------------------|
+| 1 | Should fix | The console's edit script stopped when the page had no `#record`; with the listing-limit row missing, S-E1 still showed the pause limit, but its Edit stayed hidden | The script starts from `#record` if present, then every `[data-record-suffix]`, and stops only when neither exists; single-record pages keep exactly `{ dwEdit: true }` and `{ dwNote }`. A browser test removes the listing-limit row, edits the pause limit and restores the row |
+| 2 | Nit | Complete and reopen cancelled the open offers of a negotiation another writer had ended meanwhile (against §7.2 step 3), and a remark said the opposite | The listing's Paused, not-deleted negotiations are locked first, then read: only the ones these statements end are reported, and only their offers are cancelled. Two PostgreSQL tests, one for complete and one for reopen, in which another writer expires the negotiation first: its offer is left as it was |
+| 3 | Nit | A pass that ended some negotiations and then failed to read lost its Information line (§9.2.5) | The pass reports each ended negotiation as it goes; the service writes the line on a normal end, a cancellation and a fault. New test |
+| 4 | Nit | A row's `OperationCanceledException` not asked for by the pass ended the whole pass | Counted as that row's fault. New test |
+| 5 | Nit, older than this change | EF Core's own Error lines accompany a faulting row each pass (the search refill does the same) | Recorded under "Not done"; logging unchanged |
+| 6 | Nit, optional | A browser test closes the seeded Paused negotiation, so it cannot be re-run on the same seed | Left as it is |
+
+### The re-check
+
+At `5d5b7a4` the reviewer checked each fix in the code: findings 1 to 4 fixed, 5 recorded, 6 left by choice; nothing else changed or weakened (two test helpers gained optional parameters whose defaults keep the old behaviour); nothing private. On SQLite the two changed classes ran 51: 33 passed, 18 skipped, 0 failed. **Verdict: merge.** CI on `5d5b7a4`: all 9 checks pass.
 
 ## Departures, recorded
 
