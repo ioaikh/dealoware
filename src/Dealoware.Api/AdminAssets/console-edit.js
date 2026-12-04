@@ -57,8 +57,54 @@
  * back on reload or Back; the form also has autocomplete="off".
  *
  * Nothing is stored. Text goes into the page through textContent only.
+ *
+ * One record a page, #record, as a rule. A page may hold more (T13: S-E1's
+ * listing limit and pause limit): each further record's element carries
+ * data-record-suffix, and every id of its parts ends with that suffix
+ * (edit-button-pause, edit-value-error-pause). Each record has its own token,
+ * its own PATCH, its own errors and dialogs; one record is in edit mode at a
+ * time, and the others' Edit buttons are hidden meanwhile. The note after a
+ * save names the record, so the page says it, and takes the focus, there.
  */
-(function () {
+(function (startRecord) {
+  "use strict";
+
+  // #record when the page has it, then each further record. A further record can be the only one
+  // (S-E1 with its listing limit's row missing still edits the pause limit).
+  var root = document.getElementById("record");
+  var more = document.querySelectorAll("[data-record-suffix]");
+  if (!root && more.length === 0) return;
+  // A helper did not arrive: the page stays as the server wrote it, read-only.
+  if (typeof AdminRequest === "undefined" || typeof AdminDom === "undefined") return;
+
+  var shared = { instances: [], active: null };
+  if (root) startRecord(root, "", shared);
+  for (var i = 0; i < more.length; i += 1) {
+    var suffix = more[i].getAttribute("data-record-suffix") || "";
+    if (suffix !== "" && /^[-A-Za-z0-9]+$/.test(suffix)) startRecord(more[i], suffix, shared);
+  }
+  if (shared.instances.length === 0) return;
+
+  /* ---- What was just done, said once the page has loaded anew ---- */
+
+  var arrived = history.state && typeof history.state === "object" ? history.state : null;
+  if (arrived && arrived.dwEdit) {
+    // Loaded on edit mode's history entry (a reload in edit mode, or an engine that keeps the state
+    // when the same address is opened again): the page starts in view mode and the entry becomes a
+    // plain one. Nothing moves in history while the page loads; after a reload in edit mode the
+    // record's own entry is still behind this one, so it takes one more Back to leave.
+    history.replaceState(null, "", location.href);
+  } else if (arrived && typeof arrived.dwNote === "string") {
+    // Set by this script just before it loaded the page anew over a change it made; used once.
+    history.replaceState(null, "", location.pathname + location.search + location.hash);
+    var named = typeof arrived.dwRecord === "string" ? arrived.dwRecord : "";
+    var target = shared.instances[0];
+    for (var j = 0; j < shared.instances.length; j += 1) {
+      if (shared.instances[j].suffix === named) target = shared.instances[j];
+    }
+    target.arrive(arrived.dwNote);
+  }
+})(function (root, suffix, shared) {
   "use strict";
 
   var SESSION_ENDED = "/admin/sign-in#ended";
@@ -72,14 +118,13 @@
   var PAUSE_MS = 300;
   var MATCHES = 10;
 
-  var root = document.getElementById("record");
   var live = document.getElementById("console-status");
   var main = document.getElementById("main");
-  if (!root) return;
-  // A helper did not arrive: the page stays as the server wrote it, read-only.
-  if (typeof AdminRequest === "undefined" || typeof AdminDom === "undefined") return;
+  var me = { suffix: suffix };
+  shared.instances.push(me);
 
-  var el = AdminDom.el;
+  // This record's parts: their ids end with its suffix (none for #record).
+  var el = function (id) { return AdminDom.el(id + suffix); };
   var text = AdminRequest.text;
   var recordId = (root.getAttribute("data-id") || "").toLowerCase();
   var api = root.getAttribute("data-api") || "";
@@ -158,7 +203,9 @@
   function done(note) {
     guarded = false;
     leaveEditEntry(function () {
-      history.replaceState({ dwNote: note }, "", location.pathname + location.search);
+      // The first record keeps the single-record page's state exactly; a further record names itself.
+      if (suffix === "") history.replaceState({ dwNote: note }, "", location.pathname + location.search);
+      else history.replaceState({ dwNote: note, dwRecord: suffix }, "", location.pathname + location.search);
       location.reload();
     });
   }
@@ -310,6 +357,11 @@
 
   if (actions && actions.querySelector("button")) AdminDom.show(actions, true);
 
+  /** Shown or hidden by another record of the page entering or leaving edit mode. */
+  me.showActions = function (on) {
+    if (actions && actions.querySelector("button")) AdminDom.show(actions, on);
+  };
+
   if (form && editButton) {
     var saveButton = el("edit-save");
     var cancelButton = el("edit-cancel");
@@ -423,6 +475,12 @@
 
     var setMode = function (on) {
       editing = on;
+      // One record in edit mode at a time: the others' actions go while this one edits.
+      if (on) shared.active = me;
+      else if (shared.active === me) shared.active = null;
+      for (var o = 0; o < shared.instances.length; o += 1) {
+        if (shared.instances[o] !== me && shared.instances[o].showActions) shared.instances[o].showActions(!on);
+      }
       for (var i = 0; i < views.length; i += 1) AdminDom.show(views[i], !on);
       for (var j = 0; j < edits.length; j += 1) AdminDom.show(edits[j], on);
       AdminDom.show(buttonsBox, on);
@@ -446,7 +504,8 @@
 
     var pushEditEntry = function () {
       try {
-        history.pushState({ dwEdit: true }, "", location.href);
+        if (suffix === "") history.pushState({ dwEdit: true }, "", location.href);
+        else history.pushState({ dwEdit: true, dwRecord: suffix }, "", location.href);
         editEntry = true;
       } catch (e) {
         editEntry = false;
@@ -480,6 +539,8 @@
       }
       var state = history.state;
       if (state && state.dwEdit) {
+        // Another record's entry: not this one's to change.
+        if ((typeof state.dwRecord === "string" ? state.dwRecord : "") !== suffix) return;
         // Forward onto edit mode's entry again: after Keep editing it is edit mode's again; in view
         // mode (Forward after Back) it becomes a plain entry, so the next Edit's entry is the only one.
         if (editing) editEntry = true;
@@ -893,7 +954,7 @@
       var link = event.target.closest ? event.target.closest("a[data-field]") : null;
       if (!link) return;
       event.preventDefault();
-      var target = el(link.getAttribute("data-field"));
+      var target = AdminDom.el(link.getAttribute("data-field"));
       if (target) target.focus();
     });
 
@@ -942,7 +1003,7 @@
     });
 
     editButton.addEventListener("click", function () {
-      if (busy || editing) return;
+      if (busy || editing || (shared.active && shared.active !== me)) return;
       setMode(true);
       pushEditEntry();
       var first = form.querySelector(".edit input:not([type=hidden]), .edit select, .edit textarea");
@@ -1017,7 +1078,7 @@
     var buttons = root.querySelectorAll("button.record-action");
     for (var b = 0; b < buttons.length; b += 1) {
       buttons[b].addEventListener("click", function (event) {
-        if (busy || editing) return;
+        if (busy || editing || shared.active) return;
         openAction(event.currentTarget);
       });
     }
@@ -1065,19 +1126,9 @@
     });
   }
 
-  /* ---- What was just done, said once the page has loaded anew ---- */
+  /* ---- What was just done, said once the page has loaded anew (for this record) ---- */
 
-  var arrived = history.state && typeof history.state === "object" ? history.state : null;
-  if (arrived && arrived.dwEdit) {
-    // Loaded on edit mode's history entry (a reload in edit mode, or an engine that keeps the state
-    // when the same address is opened again): the page starts in view mode and the entry becomes a
-    // plain one. Nothing moves in history while the page loads; after a reload in edit mode the
-    // record's own entry is still behind this one, so it takes one more Back to leave.
-    history.replaceState(null, "", location.href);
-  } else if (arrived && typeof arrived.dwNote === "string") {
-    // Set by this script just before it loaded the page anew over a change it made; used once.
-    var note = arrived.dwNote;
-    history.replaceState(null, "", location.pathname + location.search + location.hash);
+  me.arrive = function (note) {
     var sentence = NOTES.indexOf(note) >= 0 ? root.getAttribute("data-note-" + note) : null;
     if (sentence) {
       var target = note === "saved" && editButton && !editButton.hidden ? editButton : main;
@@ -1085,5 +1136,5 @@
       // A moment after load, so that screen readers hear the change.
       setTimeout(function () { say(sentence); }, 100);
     }
-  }
-})();
+  };
+});

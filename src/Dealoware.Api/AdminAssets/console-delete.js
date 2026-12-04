@@ -477,6 +477,8 @@
     var negotiations = number(cascade.negotiations) - (type === "negotiations" ? 1 : 0);
     var offers = number(cascade.offers) - (type === "offers" ? 1 : 0);
     var isOpen = type === "negotiations" && identity.isOpen === true;
+    // T13: a Paused negotiation is live too, and is named as paused.
+    var isPaused = isOpen && identity.isPaused === true;
     var typed = null;
     if (type === "participants" && (negotiations > 0 || offers > 0)) typed = name;
     if (isOpen) typed = id;
@@ -508,7 +510,11 @@
       content.appendChild(paragraph(words("none")));
     }
     if (isOpen) {
-      content.appendChild(paragraph(offers === 0 ? words("openNone") : counted(offers, "openOne", "openMany"), "delete-warning"));
+      content.appendChild(paragraph(
+        isPaused
+          ? (offers === 0 ? words("pausedNone") : counted(offers, "pausedOne", "pausedMany"))
+          : (offers === 0 ? words("openNone") : counted(offers, "openOne", "openMany")),
+        "delete-warning"));
     }
     var openAmong = type === "participants" ? number(cascade.openNegotiations) : 0;
     if (openAmong > 0) {

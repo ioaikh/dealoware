@@ -32,6 +32,24 @@ internal static class ListingClaims
     }
 
     /// <summary>
+    /// T13 (spec §7.2, §7.3): claims the listing for the owner's complete or reopen, while it is
+    /// the owner's, not removed, Reserved and at the version read. A claim that matches nothing
+    /// (another write moved the version, or the listing was removed meanwhile) throws
+    /// <see cref="DbUpdateConcurrencyException"/>: the transaction rolls back with nothing
+    /// written, and <see cref="EngineWriteConflictMiddleware"/> answers 409.
+    /// </summary>
+    public static async Task ForOwnerReservedMoveAsync(
+        IArtifactRepository listings,
+        Guid artifactId,
+        string ownerParticipantId,
+        uint version,
+        CancellationToken cancellationToken)
+    {
+        if (await listings.ClaimReservedForOwnerAsync(artifactId, ownerParticipantId, version, cancellationToken) != 1)
+            throw new DbUpdateConcurrencyException("The listing changed before the move.");
+    }
+
+    /// <summary>
     /// Claims the listing while it is not removed and still at the content
     /// version read before the transaction. A claim that matches nothing
     /// (a material edit got in first, or the listing was removed) throws

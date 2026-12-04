@@ -545,6 +545,30 @@ test('offer: no field to change, only Cancel offer; Keep offer has the focus, Es
   await expect(page.locator('main').getByRole('button')).toHaveText(['Delete']);
 });
 
+test('T13: a Paused negotiation offers Close only, which cancels its frozen offer; an Agreed one offers nothing; a frozen offer no Cancel offer', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/offers/${seeded.offers.frozen}`);
+  await expect(page.locator('main').getByRole('button')).toHaveText(['Delete']);
+  await open(page, `/admin/negotiations/${seeded.negotiations.agreed}`);
+  await expect(page.locator('main').getByRole('button')).toHaveText(['Delete']);
+
+  const id = seeded.negotiations.paused;
+  await open(page, `/admin/negotiations/${id}`);
+  await expect(editButton(page)).toHaveCount(0);
+  await expect(page.locator('main').getByRole('button')).toHaveText(['Close negotiation', 'Delete']);
+  const patches = patchesOf(page);
+  await page.getByRole('button', { name: 'Close negotiation', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveAccessibleName(`Close negotiation ${id}?`);
+  await expect(dialog.locator('#action-dialog-body')).toHaveText('1 open offer will be cancelled.');
+  await dialog.getByRole('button', { name: 'Close negotiation', exact: true }).click();
+  await expect(live(page)).toHaveText(`Negotiation ${id} closed.`);
+  await expect(page.locator('.details .badge')).toHaveText(['Closed']);
+  expect(patches.map((p) => p.postDataJSON())).toEqual([{ status: 'Closed' }]);
+  await open(page, `/admin/offers/${seeded.offers.frozen}`);
+  await expect(page.locator('.details .badge')).toHaveText(['Cancelled']);
+});
+
 test('unsaved changes: nothing asked with nothing changed; a link, Back and Sign out ask "Discard your changes?"; Keep editing keeps them, Discard leaves; Cancel puts them back; axe', async ({ page }) => {
   await signIn(page);
   const alex = seeded.participants['Alex Rivera'];

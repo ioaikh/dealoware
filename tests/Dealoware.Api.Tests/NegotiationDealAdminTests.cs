@@ -22,7 +22,7 @@ namespace Dealoware.Api.Tests;
 /// row is made when it is refused. T13-33.
 /// </summary>
 [Collection("WebAppTests")]
-public class NegotiationDealAdminTests
+public partial class NegotiationDealAdminTests
 {
     private const int Rounds = 10;
 

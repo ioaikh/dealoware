@@ -449,7 +449,7 @@ public class AdminDeletePageTests
             var copy = AdminDeletePage.Copy(kind);
             foreach (var key in new[] { "title", "id", "typed", "note" })
                 Assert.Single(Regex.Matches(copy[key], Regex.Escape(AdminDeleteCopy.NamePlaceholder)));
-            foreach (var key in new[] { "negotiationsMany", "offersMany", "openMany", "openAmongMany", "blockedMore" })
+            foreach (var key in new[] { "negotiationsMany", "offersMany", "openMany", "pausedMany", "openAmongMany", "blockedMore" })
                 Assert.Single(Regex.Matches(copy[key], Regex.Escape(AdminDeleteCopy.CountPlaceholder)));
             Assert.All(copy.Values, v => Assert.False(string.IsNullOrWhiteSpace(v)));
         }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Settings;
@@ -11,7 +12,8 @@ namespace Dealoware.Api.Admin;
 /// <summary>
 /// T10 (spec §8.3, A6 for the listing limit only): the engine's listing-limit
 /// setting, read and changed by the Core owner at
-/// <see cref="ListingLimitPath"/>. Behind the signed-in session, and, as every
+/// <see cref="ListingLimitPath"/>; T13 (spec §11.4): the pause limit, built
+/// exactly as it, at <see cref="PauseLimitPath"/>. Behind the signed-in session, and, as every
 /// PATCH under /admin, behind the Origin gate and the anti-forgery token of
 /// <see cref="AdminSessionMiddleware"/>. The page is
 /// <see cref="AdminEngineSettingsPage"/> (screen S-E1).
@@ -36,14 +38,39 @@ public static class AdminEngineSettingsEndpoints
     public const string BasePath = "/admin/api/settings/engine";
     public const string ListingLimitPath = BasePath + "/listing-limit";
 
+    /// <summary>T13 (spec §11.4): the pause limit's read and change.</summary>
+    public const string PauseLimitPath = BasePath + "/pause-limit";
+
     /// <summary>The audit row's record type, as the audit viewer offers it.</summary>
     public const string AuditEntityType = "EngineSetting";
 
     /// <summary>The one key a change may name: the value.</summary>
-    private static readonly Dictionary<string, AdminEditEndpoints.Key> ListingLimitKeys = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, AdminEditEndpoints.Key> ValueKeys = new(StringComparer.Ordinal)
     {
         ["value"] = new(FieldClass.EngineSettingValue, HasEditPath: true)
     };
+
+    /// <summary>One setting of S-E1: its key, its rule, its refusal and its projection.</summary>
+    private sealed record Kind(
+        string Key,
+        Func<JsonElement, int?> Parse,
+        string Invalid,
+        Func<int, string> Text,
+        Func<EngineSetting, IFieldPolicy, FieldPrincipal, Dictionary<string, object?>> Project);
+
+    private static readonly Kind ListingLimit = new(
+        EngineSetting.ListingLimitKey,
+        value => AdminEditEndpoints.TryListingLimit(value, out var limit) ? limit : null,
+        AdminEditCopy.ListingLimitInvalid,
+        EngineSetting.ListingLimitText,
+        AdminReadProjection.ListingLimitSetting);
+
+    private static readonly Kind PauseLimit = new(
+        EngineSetting.PauseLimitKey,
+        value => AdminEditEndpoints.TryPauseLimit(value, out var days) ? days : null,
+        AdminEditCopy.PauseLimitInvalid,
+        EngineSetting.PauseLimitText,
+        AdminReadProjection.PauseLimitSetting);
 
     public static void MapAdminEngineSettings(this WebApplication app)
     {
@@ -53,9 +80,18 @@ public static class AdminEngineSettingsEndpoints
 
         api.MapGet("/listing-limit", GetListingLimit).WithName("AdminGetListingLimit");
         api.MapPatch("/listing-limit", PatchListingLimit).WithName("AdminPatchListingLimit");
+        api.MapGet("/pause-limit", GetPauseLimit).WithName("AdminGetPauseLimit");
+        api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
     }
 
-    private static async Task<IResult> GetListingLimit(
+    private static Task<IResult> GetListingLimit(HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
+        => GetAsync(ListingLimit, context, db, fieldPolicy, cancellationToken);
+
+    private static Task<IResult> GetPauseLimit(HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
+        => GetAsync(PauseLimit, context, db, fieldPolicy, cancellationToken);
+
+    private static async Task<IResult> GetAsync(
+        Kind kind,
         HttpContext context,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
@@ -68,7 +104,7 @@ public static class AdminEngineSettingsEndpoints
             return AdminDeny.UnauthorizedResult();
 
         return AdminReadEndpoints.DetailResult(
-            context, await ReadListingLimitAsync(db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), cancellationToken));
+            context, await ReadAsync(kind, db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), cancellationToken));
     }
 
     /// <summary>
@@ -77,23 +113,60 @@ public static class AdminEngineSettingsEndpoints
     /// is missing; the engine then uses the default (spec §8.2). Found by its
     /// key, as the engine finds it.
     /// </summary>
-    internal static async Task<AdminReadEndpoints.Detail?> ReadListingLimitAsync(
+    internal static Task<AdminReadEndpoints.Detail?> ReadListingLimitAsync(
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        FieldPrincipal principal,
+        CancellationToken cancellationToken)
+        => ReadAsync(ListingLimit, db, fieldPolicy, principal, cancellationToken);
+
+    /// <summary>T13 (spec §11.4): the pause limit, as <see cref="ReadListingLimitAsync"/>.</summary>
+    internal static Task<AdminReadEndpoints.Detail?> ReadPauseLimitAsync(
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        FieldPrincipal principal,
+        CancellationToken cancellationToken)
+        => ReadAsync(PauseLimit, db, fieldPolicy, principal, cancellationToken);
+
+    private static async Task<AdminReadEndpoints.Detail?> ReadAsync(
+        Kind kind,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
         FieldPrincipal principal,
         CancellationToken cancellationToken)
     {
         var setting = await db.EngineSettings.AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Key == EngineSetting.ListingLimitKey, cancellationToken);
+            .FirstOrDefaultAsync(s => s.Key == kind.Key, cancellationToken);
         if (setting is null)
             return null;
 
         return new AdminReadEndpoints.Detail(
-            AdminReadProjection.ListingLimitSetting(setting, fieldPolicy, principal),
+            kind.Project(setting, fieldPolicy, principal),
             AdminReadProjection.CanReadEditToken(fieldPolicy, principal) ? AdminEditToken.For(setting) : null);
     }
 
-    private static async Task<IResult> PatchListingLimit(
+    private static Task<IResult> PatchListingLimit(
+        HttpContext context,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        IAdminAuditUnitOfWork unitOfWork,
+        IAdminAuditRecorder recorder,
+        IAdminClock clock,
+        CancellationToken cancellationToken)
+        => PatchAsync(ListingLimit, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken);
+
+    private static Task<IResult> PatchPauseLimit(
+        HttpContext context,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        IAdminAuditUnitOfWork unitOfWork,
+        IAdminAuditRecorder recorder,
+        IAdminClock clock,
+        CancellationToken cancellationToken)
+        => PatchAsync(PauseLimit, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken);
+
+    private static async Task<IResult> PatchAsync(
+        Kind kind,
         HttpContext context,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
@@ -102,20 +175,20 @@ public static class AdminEngineSettingsEndpoints
         IAdminClock clock,
         CancellationToken cancellationToken)
     {
-        var (request, refusal) = await AdminEditEndpoints.ReadRequestAsync(context, fieldPolicy, ListingLimitKeys, cancellationToken);
+        var (request, refusal) = await AdminEditEndpoints.ReadRequestAsync(context, fieldPolicy, ValueKeys, cancellationToken);
         if (request is null)
             return refusal!;
 
-        if (!AdminEditEndpoints.TryListingLimit(request.Fields["value"], out var limit))
+        if (kind.Parse(request.Fields["value"]) is not { } parsed)
         {
             return AdminDeny.ValidationResult(new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["value"] = AdminEditCopy.ListingLimitInvalid
+                ["value"] = kind.Invalid
             });
         }
 
         var setting = await db.EngineSettings
-            .FirstOrDefaultAsync(s => s.Key == EngineSetting.ListingLimitKey, cancellationToken);
+            .FirstOrDefaultAsync(s => s.Key == kind.Key, cancellationToken);
         if (setting is null)
             return AdminDeny.NotFoundResult();
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
@@ -127,12 +200,12 @@ public static class AdminEngineSettingsEndpoints
         var hadValue = setting.Value;
         var wasUpdatedAt = setting.UpdatedAt;
 
-        var value = EngineSetting.ListingLimitText(limit);
+        var value = kind.Text(parsed);
         if (string.Equals(value, hadValue, StringComparison.Ordinal))
             return AdminEditEndpoints.NoChanges(db);
 
-        // Before and after as stored: a value written by hand that is not a limit shows as it
-        // was, and saving 100 over it is a change, not "No changes".
+        // Before and after as stored: a value written by hand that is not in the rule shows as
+        // it was, and saving the default over it is a change, not "No changes".
         var now = AdminEditEndpoints.EditTime(clock);
         setting.Edit(value, now);
         var audit = AdminEditEndpoints.Audit(
@@ -156,7 +229,7 @@ public static class AdminEngineSettingsEndpoints
                                 && s.Value == hadValue
                                 && s.UpdatedAt == wasUpdatedAt)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.Version, x => x.Version), ct)),
-            () => ReadListingLimitAsync(db, fieldPolicy, request.Principal, cancellationToken),
+            () => ReadAsync(kind, db, fieldPolicy, request.Principal, cancellationToken),
             cancellationToken);
     }
 }

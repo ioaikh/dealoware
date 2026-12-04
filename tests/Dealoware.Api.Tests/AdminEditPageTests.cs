@@ -441,6 +441,10 @@ public class AdminEditPageTests
         // What the page announces after it loaded itself anew comes from its history entry's state, never the address.
         Assert.DoesNotContain("location.hash.indexOf", script, StringComparison.Ordinal);
         Assert.Contains("history.replaceState({ dwNote: note }", script, StringComparison.Ordinal);
+        // T13: a further record on a page with more than one (S-E1) names itself in its entries; the first keeps the state above.
+        Assert.Contains("history.replaceState({ dwNote: note, dwRecord: suffix }", script, StringComparison.Ordinal);
+        Assert.Contains("history.pushState({ dwEdit: true }", script, StringComparison.Ordinal);
+        Assert.Contains("history.pushState({ dwEdit: true, dwRecord: suffix }", script, StringComparison.Ordinal);
         Assert.Contains("}, true);", script, StringComparison.Ordinal);
     }
 

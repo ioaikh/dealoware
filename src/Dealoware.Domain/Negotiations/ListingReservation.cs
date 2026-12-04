@@ -2,7 +2,7 @@ namespace Dealoware.Domain.Negotiations;
 
 /// <summary>
 /// T13 (spec §5, HLS E3.13): one reservation of a listing by an agreed deal. Inserted by the
-/// accept, in its transaction; released by the owner's reopen (T13b); kept by complete, by the
+/// accept, in its transaction; released by the owner's reopen; kept by complete, by the
 /// owner's removal and by the operator's soft delete of the negotiation. A row is never
 /// deleted. The database holds at most one holding row per listing (<see cref="ReleasedAt"/>
 /// null): the filtered unique index named <see cref="HoldingIndexName"/>. No answer shows it.

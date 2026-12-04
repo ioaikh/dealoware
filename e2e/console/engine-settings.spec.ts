@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { test, expect, type Page, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
 import { seedEntities, type Seeded } from './entities';
@@ -23,10 +25,15 @@ const SIGN_IN = '/admin/sign-in';
 const CODE = '/admin/sign-in/code';
 const PAGE = '/admin/settings/engine';
 const API = '/admin/api/settings/engine/listing-limit';
+const PAUSE_API = '/admin/api/settings/engine/pause-limit';
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
 const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
+const DB = process.env.SIGN_IN_E2E_DB ?? '';
+const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 
 const LIMIT_RULE = 'The listing limit must be a whole number from 1 to 10,000.';
+const PAUSE_RULE = 'The pause limit must be a whole number of days from 1 to 90.';
+const PAUSE_HINT = 'How many days a negotiation may stay paused after another negotiation agreed the item, before it is closed. A whole number from 1 to 90.';
 const OVERRIDE_RULE = 'Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000.';
 const CONFLICT = 'This record changed after you opened it. Reload it and try again.';
 
@@ -84,16 +91,27 @@ function patchesOf(page: Page): Request[] {
 }
 
 /** The setting back at 100, through the page's own API with its tokens, if it is not there already. */
-async function putTheSettingBack(page: Page): Promise<void> {
-  const read = await page.request.get(API);
+async function putTheSettingBack(page: Page, api: string = API, value: number = 100): Promise<void> {
+  const read = await page.request.get(api);
   expect(read.status()).toBe(200);
-  if ((await read.json()).value === 100) return;
+  if ((await read.json()).value === value) return;
   const csrf = await page.locator('meta[name="dw-csrf"]').getAttribute('content');
-  const reset = await page.request.patch(API, {
+  const reset = await page.request.patch(api, {
     headers: { 'Content-Type': 'application/json', 'If-Match': read.headers()['etag'], 'X-CSRF-TOKEN': csrf ?? '', Origin: ORIGIN },
-    data: { value: 100 },
+    data: { value },
   });
   expect(reset.status()).toBe(200);
+}
+
+/** Takes a setting's row away, or puts it back as it was, behind the page's back (setting_rows.py, which refuses any other database). */
+function settingRows(request: { take?: string; put?: unknown }): string {
+  const run = spawnSync(PYTHON, [path.join(__dirname, 'setting_rows.py')], {
+    input: JSON.stringify({ db: DB, ...request }),
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  if (run.status !== 0) throw new Error(`setting_rows.py failed: ${run.stderr}`);
+  return run.stdout;
 }
 
 const live = (page: Page) => page.locator('#console-status');
@@ -133,13 +151,15 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
   await expect(page.locator('h1')).toHaveText('Engine settings');
   await expect(nav.locator('[aria-current="page"]')).toHaveText('Engine settings');
   try {
-    await expect(page.locator('.details .view')).toHaveText('100');
+    await expect(page.locator('#record .details .view')).toHaveText('100');
     await expect(editButton(page)).toBeVisible();
     await expect(limitBox(page)).toBeHidden();
     await expectNoSeriousAxeFindings(page, 'engine_settings_view');
 
     await editButton(page).click();
     await expect(limitBox(page)).toBeFocused();
+    // T13: S-E1 now has two records; the first one's edit-mode entry is the single-record page's, unchanged.
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true });
     await expect(limitBox(page)).toHaveValue('100');
     await expect(saveButton(page)).toBeDisabled();
     await expectNoSeriousAxeFindings(page, 'engine_settings_edit');
@@ -168,7 +188,7 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
     await limitBox(page).fill('150');
     await saveButton(page).click();
     await expect(live(page)).toHaveText('Changes saved.');
-    await expect(page.locator('.details .view')).toHaveText('150');
+    await expect(page.locator('#record .details .view')).toHaveText('150');
     await expect(limitBox(page)).toBeHidden();
     expect(patches[2].postDataJSON()).toEqual({ value: 150 });
     expect(patches).toHaveLength(3);
@@ -177,6 +197,89 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
   } finally {
     await putTheSettingBack(page);
   }
+});
+
+test(`T13, S-E1's second row: the pause limit, a record of its own; Edit hides the listing limit's Edit; 0 refused under its field; 14 saved as a number; "Changes saved."; axe`, async ({ page }) => {
+  await signIn(page);
+  await open(page, PAGE);
+  const record = page.locator('#record-pause');
+  const pauseEdit = page.getByRole('button', { name: 'Edit pause limit', exact: true });
+  const daysBox = page.getByRole('textbox', { name: 'Pause limit', exact: true });
+  try {
+    await expect(record.locator('dt')).toHaveText('Pause limit');
+    await expect(record.locator('.details .view')).toHaveText('7 days');
+    await expect(page.locator('#record .details .view')).toHaveText('100');
+    await expect(pauseEdit).toBeVisible();
+    await expect(editButton(page)).toBeVisible();
+    await expect(daysBox).toBeHidden();
+
+    await pauseEdit.click();
+    await expect(daysBox).toBeFocused();
+    // Two records on the page: this one's edit-mode entry names it; the first record's entries carry no name.
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true, dwRecord: '-pause' });
+    await expect(daysBox).toHaveValue('7');
+    await expect(page.locator('#edit-value-hint-pause')).toHaveText(PAUSE_HINT);
+    // One record in edit mode at a time: the listing limit's Edit is gone meanwhile.
+    await expect(editButton(page)).toBeHidden();
+    await expect(limitBox(page)).toBeHidden();
+    await expectNoSeriousAxeFindings(page, 'pause_limit_edit');
+
+    const patches = patchesOf(page);
+    await daysBox.fill('0');
+    await saveButton(page).click();
+    await expect(page.locator('#edit-value-error-pause')).toHaveText(PAUSE_RULE);
+    await expect(page.locator('#edit-summary-pause')).toBeFocused();
+    await expect(page.locator('#edit-summary-list-pause')).toHaveText(PAUSE_RULE);
+    await expect(daysBox).toHaveAttribute('aria-invalid', 'true');
+    await expectNoSeriousAxeFindings(page, 'pause_limit_error');
+    expect(patches[0].postDataJSON()).toEqual({ value: 0 });
+    expect(new URL(patches[0].url()).pathname).toBe(PAUSE_API);
+
+    await daysBox.fill('14');
+    await saveButton(page).click();
+    await expect(live(page)).toHaveText('Changes saved.');
+    await expect(record.locator('.details .view')).toHaveText('14 days');
+    await expect(pauseEdit).toBeFocused();
+    await expect(editButton(page)).toBeVisible();
+    expect(patches[1].postDataJSON()).toEqual({ value: 14 });
+    expect(patches).toHaveLength(2);
+    expect((await (await page.request.get(PAUSE_API)).json()).value).toBe(14);
+    expect((await (await page.request.get(API)).json()).value).toBe(100);
+    await shot(page, 'engine_settings_pause_limit_desktop');
+  } finally {
+    await putTheSettingBack(page, PAUSE_API, 7);
+  }
+});
+
+test(`T13, S-E1 with the listing limit's row missing: no #record, and the pause limit is still edited and saved in the browser`, async ({ page }) => {
+  await signIn(page);
+  const row = JSON.parse(settingRows({ take: 'listing-limit' }));
+  const pauseEdit = page.getByRole('button', { name: 'Edit pause limit', exact: true });
+  const daysBox = page.getByRole('textbox', { name: 'Pause limit', exact: true });
+  try {
+    await open(page, PAGE);
+    await expect(page.locator('#listing-limit-missing')).toBeVisible();
+    await expect(page.locator('#record')).toHaveCount(0);
+    await expect(editButton(page)).toHaveCount(0);
+    await expect(pauseEdit).toBeVisible();
+
+    await pauseEdit.click();
+    await expect(daysBox).toBeFocused();
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true, dwRecord: '-pause' });
+    const patches = patchesOf(page);
+    await daysBox.fill('9');
+    await saveButton(page).click();
+    await expect(live(page)).toHaveText('Changes saved.');
+    await expect(page.locator('#record-pause .details .view')).toHaveText('9 days');
+    await expect(pauseEdit).toBeFocused();
+    expect(patches[0].postDataJSON()).toEqual({ value: 9 });
+    expect(patches).toHaveLength(1);
+    expect((await (await page.request.get(PAUSE_API)).json()).value).toBe(9);
+  } finally {
+    await putTheSettingBack(page, PAUSE_API, 7);
+    settingRows({ put: row });
+  }
+  expect((await page.request.get(API)).status()).toBe(200);
 });
 
 test('S-E1: a change made elsewhere after the page was opened is a 409 with Reload; nothing is saved over it', async ({ page }) => {
@@ -200,7 +303,7 @@ test('S-E1: a change made elsewhere after the page was opened is a 409 with Relo
     expect((await (await page.request.get(API)).json()).value).toBe(120);
 
     await page.getByRole('button', { name: 'Reload', exact: true }).click();
-    await expect(page.locator('.details .view')).toHaveText('120');
+    await expect(page.locator('#record .details .view')).toHaveText('120');
   } finally {
     await putTheSettingBack(page);
   }

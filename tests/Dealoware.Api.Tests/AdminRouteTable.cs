@@ -163,6 +163,8 @@ public static class AdminRouteTable
         Api(Post, AdminRecoveryNotice.DismissPath),
         Api(Get, AdminEngineSettingsEndpoints.ListingLimitPath),
         Api(Patch, AdminEngineSettingsEndpoints.ListingLimitPath),
+        Api(Get, AdminEngineSettingsEndpoints.PauseLimitPath),
+        Api(Patch, AdminEngineSettingsEndpoints.PauseLimitPath),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),

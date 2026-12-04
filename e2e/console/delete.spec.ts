@@ -293,7 +293,7 @@ test('TD-ADM-UI-del-01: each type names itself, its ID, what goes with it as the
   await expect(dialog(page).locator('.delete-id')).toHaveText(`ID: ${casey.id}`);
   await expect(dialog(page).locator('.delete-list li')).toHaveText(['1 negotiation', `${offers.toLocaleString('en-US')} offers`]);
   await expect(dialog(page).locator('.delete-warning')).toHaveText(
-    '1 of these negotiations is open. It and its offers will no longer show in the lists unless “Show deleted” is on.');
+    '1 of these negotiations is open or paused. It and its offers will no longer show in the lists unless “Show deleted” is on.');
   expect(await buttonsOf(page)).toEqual(['Delete participant', 'Cancel']);
   await shot(page, 'delete_participant_dialog_desktop');
   await cancelIn(page).click();

@@ -130,6 +130,20 @@ public static class AdminReadProjection
         EngineSetting setting,
         IFieldPolicy policy,
         FieldPrincipal principal)
+        => NumberSetting(setting, EngineSetting.ListingLimitFrom(setting.Value), policy, principal);
+
+    /// <summary>T13 (spec §11.4): the pause limit, in days, as the listing limit is shown (7 for a bad value).</summary>
+    public static Dictionary<string, object?> PauseLimitSetting(
+        EngineSetting setting,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+        => NumberSetting(setting, EngineSetting.PauseLimitDaysFrom(setting.Value), policy, principal);
+
+    private static Dictionary<string, object?> NumberSetting(
+        EngineSetting setting,
+        int value,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
     {
         var ctx = FieldResourceContext.ForSelfProfile(string.Empty);
         var dto = new Dictionary<string, object?>
@@ -139,7 +153,7 @@ public static class AdminReadProjection
         };
 
         if (Can(policy, principal, FieldClass.EngineSettingValue, FieldAction.Read, ctx))
-            dto["value"] = EngineSetting.ListingLimitFrom(setting.Value);
+            dto["value"] = value;
         // The policy has one class for an entity's timestamps.
         if (Can(policy, principal, FieldClass.EntityCreatedAt, FieldAction.Read, ctx))
             dto["updatedAt"] = setting.UpdatedAt;

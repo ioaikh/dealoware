@@ -103,12 +103,25 @@ public static class AdminDeleteCopy
     public static string OpenNegotiationOffers(string count)
         => "This negotiation is open and has " + count + " offers. They will no longer show in the lists unless “Show deleted” is on.";
 
-    /// <summary>A participant's delete takes open negotiations with it (Spec §11.3). New copy.</summary>
+    /// <summary>T13 (spec §11.2): a Paused negotiation is named as paused, as an open one is named as open. New copy.</summary>
+    public const string PausedNegotiationNoOffers =
+        "This negotiation is paused. It will no longer show in the lists unless “Show deleted” is on.";
+
+    public const string PausedNegotiationOneOffer =
+        "This negotiation is paused and has 1 offer. They will no longer show in the lists unless “Show deleted” is on.";
+
+    public static string PausedNegotiationOffers(string count)
+        => "This negotiation is paused and has " + count + " offers. They will no longer show in the lists unless “Show deleted” is on.";
+
+    /// <summary>
+    /// A participant's delete takes open negotiations with it (Spec §11.3). New copy. T13 (spec
+    /// §11.2): the Paused ones count with them, and the words say so.
+    /// </summary>
     public const string OneOpenNegotiation =
-        "1 of these negotiations is open. It and its offers will no longer show in the lists unless “Show deleted” is on.";
+        "1 of these negotiations is open or paused. It and its offers will no longer show in the lists unless “Show deleted” is on.";
 
     public static string OpenNegotiations(string count)
-        => count + " of these negotiations are open. They and their offers will no longer show in the lists unless “Show deleted” is on.";
+        => count + " of these negotiations are open or paused. They and their offers will no longer show in the lists unless “Show deleted” is on.";
 
     /// <summary>UXR-C06: the typed confirmation's label; the value is the participant's name or the negotiation's ID.</summary>
     public static string TypeToConfirm(string value) => "Type " + value + " to confirm";
