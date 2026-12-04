@@ -142,6 +142,21 @@ Every limit the four reviews left, and the one question T13b's record left for t
 - **The plan's closing list**, item 2, names T13-01 to T13-40, not T13-38: the documents' review added T13-39 and T13-40 (its finding 5). Marked "corrected at T13's close".
 - **The QA guide** (`docs/qa/2026-09-20__qa__guide__poc-test-suite.md`): the run starts with `00-Health` and `01-Auth`, not `01-Bootstrap`, which the negotiations collection does not have; its scenario table's Postman column names the collection's real folders (`01-Auth` to `10-Other-Intents`), where it named folders from an older layout.
 
+## 5. The review
+
+One independent, adversarial reviewer, who wrote none of T13, read this pull request only. It checked the record against GitHub (the four merges and their times), main's CI run 47270805834 (both results files downloaded and parsed: 158 `T13_nn_` methods, every row of section 2.1 matching the code; SQLite 3,883: 3,703 passed, 180 skipped; PostgreSQL 1,553: 1,551 passed, 2 skipped; nothing failed), the browser run on `7d2e842` (229 per browser), the rehearsal's step 4b log, every cited line, the errata against the code (`LostRaceAnswerAsync` and the pre-check for T13-11; the removal's claim at the version it read), and each row of the QA guide's remapped table against the collection's folders. **Merge after fixes** at `90a2d22`:
+
+| # | Severity | Finding | How it was closed |
+|---|----------|---------|-------------------|
+| 1 | Should fix | Item 3 and section 2.2 said T13c had no re-review; its reviewer re-checked the fixes at `7d2e842` and said merge, after T13c's record was written | Item 3 and section 2.2's T13c row now record that re-check |
+| 2 | Nit | "the three piece records": there are four | "their four records" |
+| 3 | Nit | Limit 6's list of writers was loose (the inbound connector missing; the list read's loading of offers not shown) | Every writer traced, `NegotiationRepository.cs:36-41` cited; and an Open offer on an Expired negotiation is what every expiry cancels |
+| 4 | Nit | Plan §7 item 3 asks for the known limits before the closing pull request | Item 3 says they go with it, and it does not merge until the owner has answered them |
+| 5 | Nit | The errata's "one on a repeatable listing, waits" holds only while the after-deal rule leaves the listing repeatable | "a repeatable listing that the after-deal rule does not treat as single" |
+| 6 | Nit | The pause limit's off-switch was in prose only | "the release check confirms it is unset on the live engine" |
+
+It also answered two questions put to it: T13c's re-review did take place (finding 1); and limit 6 has no effect, because every writer that can expire an Open negotiation meanwhile loads its offers and cancels them in the same save. It found no known limit missing from section 3, and nothing private. **The re-check at `ad1cef1`: merge**, all six fixed, nothing else changed.
+
 ## 5. What T13 leaves, and where it is tracked
 
 - **The release.** Not part of closing. It needs the owner's recorded OK, the infrastructure change of section 3, item 1, shipped first, and the checks of the plan's section 8 in the private release note. T14 depends on T13 and may go out with it.
