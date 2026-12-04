@@ -200,7 +200,9 @@
   function done(note) {
     guarded = false;
     leaveEditEntry(function () {
-      history.replaceState({ dwNote: note, dwRecord: suffix }, "", location.pathname + location.search);
+      // The first record keeps the single-record page's state exactly; a further record names itself.
+      if (suffix === "") history.replaceState({ dwNote: note }, "", location.pathname + location.search);
+      else history.replaceState({ dwNote: note, dwRecord: suffix }, "", location.pathname + location.search);
       location.reload();
     });
   }
@@ -499,7 +501,8 @@
 
     var pushEditEntry = function () {
       try {
-        history.pushState({ dwEdit: true, dwRecord: suffix }, "", location.href);
+        if (suffix === "") history.pushState({ dwEdit: true }, "", location.href);
+        else history.pushState({ dwEdit: true, dwRecord: suffix }, "", location.href);
         editEntry = true;
       } catch (e) {
         editEntry = false;

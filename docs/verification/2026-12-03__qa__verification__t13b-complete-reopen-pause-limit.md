@@ -47,9 +47,9 @@ Every assertion of every changed test stays.
 | `AdminRouteDenialTests` (`Checks.cs`) | `TdAdm005_TdAdm141_AWriteWithBadOrForbiddenValues_…` | The write to either setting gets that setting's real edit token (it named the listing limit's only) |
 | `AdminEngineSettingsTests` | `S_E1_TheEngineSettingsPage_ShowsTheLimit_…` | The one hidden edit part and the one `data-key` are checked on the listing limit's part of the page (`ListingLimitPart`), since the pause limit's record follows it |
 | `AdminEngineSettingsTests` | `S_E1_WithTheSettingRowMissing_…` | No `edit-button` and no `console-edit.js` in the listing limit's part, and no `id="edit-button"` anywhere: the pause limit's record, still editable, has its own Edit and loads the script |
-| `AdminEditPageTests` | `EditScript_KeepsToTheHouseRules` | The note's history state is `{ dwNote: note, dwRecord: suffix }`: it names the record |
+| `AdminEditPageTests` | `EditScript_KeepsToTheHouseRules` | Assertions added, none changed: a further record's history entries name it (`{ dwNote: note, dwRecord: suffix }`, `{ dwEdit: true, dwRecord: suffix }`); the first record's stay `{ dwNote: note }` and `{ dwEdit: true }`, so a single-record page's entries are as before (`edit.spec.ts` checks `{ dwEdit: true }` exactly) |
 | `AdminDeletePageTests` | the copy's placeholders | The new `pausedMany` key has its one count placeholder |
-| `e2e/console/engine-settings.spec.ts` | the listing limit's three tests | `.details .view` is `#record .details .view`: S-E1 has two values now |
+| `e2e/console/engine-settings.spec.ts` | the listing limit's three tests | `.details .view` is `#record .details .view`: S-E1 has two values now. The first test also checks that the listing limit's edit-mode entry is `{ dwEdit: true }` (added) |
 | `e2e/console/delete.spec.ts` | the participant's delete (`:296`) | The warning reads "1 of these negotiations is open or paused." (spec §11.2: "the confirm's wording is brought in line") |
 | `NegotiationDealHelper`, `NegotiationDealAdminTests` | the class declarations | `partial`, for the new files beside them |
 

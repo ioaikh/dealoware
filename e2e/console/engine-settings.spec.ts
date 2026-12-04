@@ -143,6 +143,8 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
 
     await editButton(page).click();
     await expect(limitBox(page)).toBeFocused();
+    // T13: S-E1 now has two records; the first one's edit-mode entry is the single-record page's, unchanged.
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true });
     await expect(limitBox(page)).toHaveValue('100');
     await expect(saveButton(page)).toBeDisabled();
     await expectNoSeriousAxeFindings(page, 'engine_settings_edit');
@@ -198,6 +200,8 @@ test(`T13, S-E1's second row: the pause limit, a record of its own; Edit hides t
 
     await pauseEdit.click();
     await expect(daysBox).toBeFocused();
+    // Two records on the page: this one's edit-mode entry names it; the first record's entries carry no name.
+    await expect.poll(() => page.evaluate(() => history.state)).toEqual({ dwEdit: true, dwRecord: '-pause' });
     await expect(daysBox).toHaveValue('7');
     await expect(page.locator('#edit-value-hint-pause')).toHaveText(PAUSE_HINT);
     // One record in edit mode at a time: the listing limit's Edit is gone meanwhile.
