@@ -640,7 +640,9 @@ public static partial class AdminDeleteEndpoints
             Negotiations => new Dictionary<string, object?>
             {
                 ["status"] = Read(FieldClass.NegotiationStatus, plan.Negotiations[0].Status.ToString()),
-                ["isOpen"] = plan.Negotiations[0].Status == NegotiationStatus.Open
+                // T13 (spec §11.2): a Paused negotiation is live, as an Open one is.
+                ["isOpen"] = plan.Negotiations[0].Status is NegotiationStatus.Open or NegotiationStatus.Paused,
+                ["isPaused"] = plan.Negotiations[0].Status == NegotiationStatus.Paused
             },
             _ => new Dictionary<string, object?>
             {
@@ -661,11 +663,14 @@ public static partial class AdminDeleteEndpoints
         ["offers"] = plan.Offers.Count
     };
 
-    /// <summary>The counts, and the open ones among them (Spec §11.3: the confirm warns of an open negotiation).</summary>
+    /// <summary>
+    /// The counts, and the open ones among them (Spec §11.3: the confirm warns of an open
+    /// negotiation). T13 (spec §11.2): a Paused negotiation counts as open, being live.
+    /// </summary>
     private static Dictionary<string, int> Summary(Plan plan)
     {
         var summary = Counts(plan);
-        summary["openNegotiations"] = plan.Negotiations.Count(n => n.Status == NegotiationStatus.Open);
+        summary["openNegotiations"] = plan.Negotiations.Count(n => n.Status is NegotiationStatus.Open or NegotiationStatus.Paused);
         summary["openOffers"] = plan.Offers.Count(o => o.Status == OfferStatus.Open);
         return summary;
     }

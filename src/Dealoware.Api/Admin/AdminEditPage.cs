@@ -55,9 +55,10 @@ public static class AdminEditPage
         bool Close,
         bool Expire,
         bool CancelOffer,
-        bool ListingLimit = false)
+        bool ListingLimit = false,
+        bool PauseLimit = false)
     {
-        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit;
+        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit;
 
         public bool Any => Fields || Close || Expire || CancelOffer;
     }
@@ -80,7 +81,8 @@ public static class AdminEditPage
         string? token,
         IFieldPolicy policy,
         FieldPrincipal principal,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool frozenOffer = false)
     {
         if (token is null || record.TryGetValue("deletedAt", out var deleted) && deleted is DateTimeOffset)
             return null;
@@ -106,19 +108,22 @@ public static class AdminEditPage
                     false, false, false, false);
                 break;
             case AdminListKind.Negotiations:
+                // T13 (spec §11.2): Close on Open or Paused, not lapsed; Expire and the end time
+                // on Open only; nothing on Agreed.
                 var open = status == "Open";
+                var paused = status == "Paused";
                 var lapsed = record.TryGetValue("endsAt", out var e) && e is DateTimeOffset endsAt && now >= endsAt;
                 var statusWrite = record.ContainsKey("openOfferCount") && W(FieldClass.NegotiationStatus)
                                   && (Count(record) == 0 || W(FieldClass.OfferStatus));
                 plan = new Plan(token, false, false, false, false, false,
                     EndsAt: open && !lapsed && record.ContainsKey("endsAt") && W(FieldClass.NegotiationEndsAt),
-                    Close: open && !lapsed && statusWrite,
+                    Close: (open || paused) && !lapsed && statusWrite,
                     Expire: open && statusWrite,
                     false);
                 break;
             default:
                 plan = new Plan(token, false, false, false, false, false, false, false, false,
-                    CancelOffer: status == "Open" && W(FieldClass.OfferStatus));
+                    CancelOffer: status == "Open" && !frozenOffer && W(FieldClass.OfferStatus));
                 break;
         }
 
@@ -431,8 +436,8 @@ public static class AdminEditPage
     /// The script sends the digits as a number and an empty box as null, and
     /// anything else as typed, which the server answers with its rule.
     /// </summary>
-    private static string LimitInput(string key, string hint, string? value)
-        => $"<label for=\"edit-{key}\">{E(AdminConsoleCopy.ListingLimit)}</label>"
+    private static string LimitInput(string key, string hint, string? value, string label = AdminConsoleCopy.ListingLimit)
+        => $"<label for=\"edit-{key}\">{E(label)}</label>"
            + $"<p id=\"edit-{key}-hint\" class=\"hint\">{E(hint)}</p>"
            + $"<input type=\"text\" id=\"edit-{key}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"5\""
            + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-{key}-hint edit-{key}-error\" value=\"{E(value)}\">"
@@ -453,6 +458,12 @@ public static class AdminEditPage
     internal static string? ListingLimitSetting(Plan plan, int value)
         => plan.ListingLimit
             ? Edit(LimitInput("value", AdminConsoleCopy.ListingLimitHint, value.ToString(CultureInfo.InvariantCulture)))
+            : null;
+
+    /// <summary>T13 (spec §11.4): the pause-limit setting, in days, on its own page.</summary>
+    internal static string? PauseLimitSetting(Plan plan, int days)
+        => plan.PauseLimit
+            ? Edit(LimitInput("value", AdminConsoleCopy.PauseLimitHint, days.ToString(CultureInfo.InvariantCulture), AdminConsoleCopy.PauseLimit))
             : null;
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>

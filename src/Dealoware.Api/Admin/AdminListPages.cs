@@ -1032,7 +1032,13 @@ public static class AdminListPages
             return AdminConsolePages.NotFound(http, antiforgery);
 
         var record = detail.Dto;
-        var edit = AdminEditPage.For(list.Kind, record, detail.EditToken, policy, principal, DateTimeOffset.UtcNow);
+        // T13 (spec §11.2): an open offer in a Paused negotiation is frozen; the page offers no cancel.
+        var frozen = list.Kind == AdminListKind.Offers
+                     && await db.Offers.AsNoTracking()
+                         .Where(o => o.Id == id)
+                         .Join(db.Negotiations, o => o.NegotiationId, n => n.Id, (o, n) => n.Status)
+                         .AnyAsync(s => s == Domain.Negotiations.NegotiationStatus.Paused, ct);
+        var edit = AdminEditPage.For(list.Kind, record, detail.EditToken, policy, principal, DateTimeOffset.UtcNow, frozen);
         var deletable = AdminDeletePage.Deletable(record);
         var scripts = new List<string>();
         if (edit is not null || deletable)

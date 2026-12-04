@@ -53,6 +53,10 @@ public class AdminReturnPathTests
     [InlineData("/admin/settings", "/admin/")]
     [InlineData("/admin/settings/engine/", "/admin/")]
     [InlineData("/admin/api/settings/engine/listing-limit", "/admin/")]
+    // T13: the pause limit's page under it, exactly as S-E1 is.
+    [InlineData("/admin/settings/engine/pause-limit", "/admin/settings/engine/pause-limit")]
+    [InlineData("/admin/settings/engine/pause-limit?value=1", "/admin/settings/engine/pause-limit")]
+    [InlineData("/admin/api/settings/engine/pause-limit", "/admin/")]
     public void T10_TheEngineSettingsPage_IsOnTheList_AsOneExactPath(string input, string expected)
         => Assert.Equal(expected, AdminReturnPath.Resolve(input));
 

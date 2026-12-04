@@ -386,8 +386,8 @@ public partial class AdminRouteDenialTests
         // only come from the body (the listing-limit setting is such a write, with no id).
         var etag = TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers"
             ? await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session)
-            : row.Pattern == AdminEngineSettingsEndpoints.ListingLimitPath
-                ? await ETagAsync(AdminEngineSettingsEndpoints.ListingLimitPath, session)
+            : row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
+                ? await ETagAsync(row.Pattern, session)
                 : "\"0\"";
 
         // Editable fields with values that break their rules, and every field the owner may not write.

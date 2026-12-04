@@ -15,7 +15,7 @@ namespace Dealoware.Api.Admin;
 /// counted says so with Retry while the others stay;</item>
 /// <item>the four lists and their detail pages (<see cref="AdminListPages"/>);</item>
 /// <item>S-A12 Security settings (<see cref="AdminSecuritySettingsPage"/>);</item>
-/// <item>S-E1 Engine settings (<see cref="AdminEngineSettingsPage"/>, T10);</item>
+/// <item>S-E1 Engine settings (<see cref="AdminEngineSettingsPage"/>, T10), and the pause limit's own page (T13);</item>
 /// <item>S-D3 for any other page path under /admin/ that no route answers:
 /// "We can't find that page." with a 404 (<see cref="UseAdminPageNotFound"/>).</item>
 /// </list>
@@ -33,6 +33,7 @@ public static class AdminConsolePages
         Page(app.MapGet(AdminSignedInPage.Stats, GetStats));
         Page(app.MapGet(AdminSignedInPage.SecuritySettings, AdminSecuritySettingsPage.Render));
         Page(app.MapGet(AdminSignedInPage.EngineSettings, AdminEngineSettingsPage.RenderAsync));
+        Page(app.MapGet(AdminSignedInPage.PauseLimitSetting, AdminEngineSettingsPage.RenderPauseLimitAsync));
         app.MapAdminListPages();
     }
 

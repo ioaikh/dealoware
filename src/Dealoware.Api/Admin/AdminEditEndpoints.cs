@@ -458,7 +458,7 @@ public static partial class AdminEditEndpoints
             cancellationToken);
     }
 
-    // ---- Negotiation: E6 endsAt, E7 Open to Closed, E8 Open to Expired ------
+    // ---- Negotiation: E6 endsAt, E7 Open or Paused to Closed, E8 Open to Expired ------
 
     private static async Task<IResult> PatchNegotiation(
         HttpContext context,
@@ -575,10 +575,14 @@ public static partial class AdminEditEndpoints
                 return Refuse(db);
             }
 
-            // T13a: the operator closes an Open negotiation only, as built. The domain's close
-            // now also takes a Paused one (a party's close); the operator's close of a Paused
-            // negotiation comes in T13b (plan §2). Agreed is refused as Closed and Expired are.
-            if (negotiation.Status != NegotiationStatus.Open)
+            // T13 (spec §11.2): the operator closes an Open or a Paused negotiation, not lapsed
+            // (refused above), and expires an Open one only. Agreed is refused as Closed and
+            // Expired are. A Paused one's close cancels its frozen offers, loaded above with
+            // the open ones, and keeps its PausedAt; the claim below holds its status as read.
+            var allowed = wanted == NegotiationStatus.Closed
+                ? negotiation.Status is NegotiationStatus.Open or NegotiationStatus.Paused
+                : negotiation.Status == NegotiationStatus.Open;
+            if (!allowed)
                 return Refuse(db);
 
             // Both cancel the open offers loaded above. Closed and Expired are final.
@@ -697,6 +701,16 @@ public static partial class AdminEditEndpoints
         var wasStatus = offer.Status;
         var wasUpdatedAt = offer.UpdatedAt;
 
+        // T13 (spec §11.2): a frozen offer, in a Paused negotiation, is not cancelled one by
+        // one: the negotiation's close cancels it, or a reopen thaws it.
+        var negotiationId = offer.NegotiationId;
+        var negotiationStatus = await db.Negotiations.AsNoTracking()
+            .Where(n => n.Id == negotiationId)
+            .Select(n => (NegotiationStatus?)n.Status)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (negotiationStatus == NegotiationStatus.Paused)
+            return Refuse(db);
+
         // Only from Open. Every other status is final.
         if (!offer.Cancel())
             return Refuse(db);
@@ -713,14 +727,23 @@ public static partial class AdminEditEndpoints
             db,
             unitOfWork,
             [audit],
-            ct => ClaimAsync(
-                db.Offers
-                    .Where(o => o.Id == id
-                                && o.DeletedAt == null
-                                && o.Version == version
-                                && o.Status == wasStatus
-                                && o.UpdatedAt == wasUpdatedAt)
-                    .ExecuteUpdateAsync(s => s.SetProperty(o => o.Version, o => o.Version), ct)),
+            async ct =>
+            {
+                // T13 (spec §11.2): its negotiation first, while Open, then the offer (R6), so a
+                // pause that lands between the read and this write makes the cancel lose (409).
+                await ClaimAsync(
+                    db.Negotiations
+                        .Where(n => n.Id == negotiationId && n.Status == NegotiationStatus.Open)
+                        .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), ct));
+                await ClaimAsync(
+                    db.Offers
+                        .Where(o => o.Id == id
+                                    && o.DeletedAt == null
+                                    && o.Version == version
+                                    && o.Status == wasStatus
+                                    && o.UpdatedAt == wasUpdatedAt)
+                        .ExecuteUpdateAsync(s => s.SetProperty(o => o.Version, o => o.Version), ct));
+            },
             () => AdminReadEndpoints.ReadOfferAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
@@ -893,6 +916,15 @@ public static partial class AdminEditEndpoints
         return value.ValueKind == JsonValueKind.Number
                && value.TryGetInt32(out limit)
                && Domain.Settings.EngineSetting.IsListingLimit(limit);
+    }
+
+    /// <summary>T13 (spec §11.4): the pause limit, a whole number of days from 1 to 90, sent as a JSON number.</summary>
+    internal static bool TryPauseLimit(JsonElement value, out int days)
+    {
+        days = 0;
+        return value.ValueKind == JsonValueKind.Number
+               && value.TryGetInt32(out days)
+               && Domain.Settings.EngineSetting.IsPauseLimit(days);
     }
 
     /// <summary>A participant's override: null (the setting applies), or a listing limit.</summary>

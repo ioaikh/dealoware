@@ -98,6 +98,9 @@ public sealed class EngineSetting
     /// <summary>Whether a whole number is a pause limit: 1 to 90 days (spec §9.1).</summary>
     public static bool IsPauseLimit(int days) => days is >= PauseLimitMinDays and <= PauseLimitMaxDays;
 
+    /// <summary>A pause limit as the setting's value stores it: plain digits.</summary>
+    public static string PauseLimitText(int days) => days.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>
     /// The pause limit a stored value gives, in days (spec §9.1): the value when it is a whole
     /// number from 1 to 90, otherwise (and with no row) the default, 7.
