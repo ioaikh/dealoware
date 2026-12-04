@@ -36,6 +36,9 @@ public static class AdminEngineSettingsEndpoints
     public const string BasePath = "/admin/api/settings/engine";
     public const string ListingLimitPath = BasePath + "/listing-limit";
 
+    /// <summary>T13 (spec §11.4): the pause limit's read and change.</summary>
+    public const string PauseLimitPath = BasePath + "/pause-limit";
+
     /// <summary>The audit row's record type, as the audit viewer offers it.</summary>
     public const string AuditEntityType = "EngineSetting";
 

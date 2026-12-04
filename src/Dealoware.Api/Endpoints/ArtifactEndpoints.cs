@@ -55,6 +55,12 @@ public static class ArtifactEndpoints
     /// <summary>T10 (spec §9.4): a resume of a listing that is not Paused, 409. Only ever said to the owner.</summary>
     public static string NotResumable(ListingStatus status) => $"Only a Paused listing can be resumed. This listing is {status}.";
 
+    /// <summary>T13 (spec §12, row 7): a complete of a listing that is not Reserved, 409. Only ever said to the owner.</summary>
+    public static string NotCompletable(ListingStatus status) => $"Only a Reserved listing can be completed. This listing is {status}.";
+
+    /// <summary>T13 (spec §12, row 8): a reopen of a listing that is not Reserved, 409. Only ever said to the owner.</summary>
+    public static string NotReopenable(ListingStatus status) => $"Only a Reserved listing can be reopened. This listing is {status}.";
+
     /// <summary>The create's refusal at the limit (spec §9.4). It names the limit in force.</summary>
     internal static string ListingLimitReached(int limit)
         => "You have reached your limit of " + limit.ToString(System.Globalization.CultureInfo.InvariantCulture)

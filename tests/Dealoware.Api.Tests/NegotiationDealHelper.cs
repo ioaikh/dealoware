@@ -12,7 +12,7 @@ namespace Dealoware.Api.Tests;
 /// T13's shared steps for the <c>NegotiationDeal...</c> classes: the refusals of spec §12 word
 /// for word, a listing with its owner and its buyers, and the rows a deal writes, as stored.
 /// </summary>
-internal static class NegotiationDealHelper
+internal static partial class NegotiationDealHelper
 {
     /// <summary>Spec §12, row 3: place, counter, accept or decline in a Paused negotiation.</summary>
     public const string PausedRefusal =

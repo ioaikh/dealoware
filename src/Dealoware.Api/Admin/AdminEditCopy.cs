@@ -45,6 +45,9 @@ public static class AdminEditCopy
     /// <summary>The listing-limit setting's rule (T10 spec §8.3).</summary>
     public const string ListingLimitInvalid = "The listing limit must be a whole number from 1 to 10,000.";
 
+    /// <summary>The pause-limit setting's rule (T13 spec §11.4, §12 row 10).</summary>
+    public const string PauseLimitInvalid = "The pause limit must be a whole number of days from 1 to 90.";
+
     /// <summary>A participant's own listing limit's rule (T10 spec §8.4).</summary>
     public const string ListingLimitOverrideInvalid =
         "Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000.";
