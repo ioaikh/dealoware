@@ -62,7 +62,7 @@ Every assertion of every changed test stays.
 | The whole suite (`a122c73`) | SQLite | 3,885: 3,699 passed, 178 skipped (PostgreSQL only), 8 failed: the 6 of this machine that fail the same way without this change (the 4 Postman bash tests, `/bin/chmod`; `AdminAuditPostgres`, needs `DB_HOST`; `AdminTotpTests.SecSc6_NewServiceInstanceKeepsFactorLock`), and 2 route-table checks that the new page had not been added to (S-E1's address count, the signed-out walk's list), fixed in the next commit |
 | `AdminRouteDenialTests`, after that fix | SQLite | 235 passed |
 | `NegotiationDeal*` and every `Admin*` class, after S-E1 edits both rows and the claim skips soft-deleted negotiations | SQLite | 1,865: 1,812 passed, 51 skipped (PostgreSQL only), 2 failed, both of this machine (`AdminTotpTests.SecSc6`, `AdminAuditPostgres`) |
-| CI on the pull request | GitHub | CI_RESULT |
+| CI on the pull request, head `df185ab` (runs 47248322900 and 47248322887) | GitHub | All 9 checks pass. Build & Test, SQLite (`test-results.trx`): 3,878: 3,700 passed, 178 skipped (PostgreSQL only), 0 failed. PostgreSQL Sec Tests (`postgres-sec-results.trx`): 1,549: 1,547 passed, 2 skipped, 0 failed. Admin UI headless, each of chromium, firefox and webkit: 228 passed, 0 failed, 0 flaky, 0 skipped (bootstrap 30, console 104, enrol 25, reset 28, sign-in 41). The two heads before it failed only in the browser jobs: a test title whose apostrophes ended its string (`4e22eb3` fixed it), then the single-record page's history entry gaining `dwRecord` (`df185ab` keeps it `{ dwEdit: true }`) |
 
 ## Departures, recorded
 
