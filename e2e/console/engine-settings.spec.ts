@@ -182,7 +182,7 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
   }
 });
 
-test('T13, S-E1's second row: the pause limit, a record of its own; Edit hides the listing limit's Edit; 0 refused under its field; 14 saved as a number; "Changes saved."; axe', async ({ page }) => {
+test(`T13, S-E1's second row: the pause limit, a record of its own; Edit hides the listing limit's Edit; 0 refused under its field; 14 saved as a number; "Changes saved."; axe`, async ({ page }) => {
   await signIn(page);
   await open(page, PAGE);
   const record = page.locator('#record-pause');
