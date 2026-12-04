@@ -194,7 +194,7 @@ The **closing pull request** (`claude/t13-close`) holds any wording fix found on
 | Item | How T13 meets it |
 |------|------------------|
 | 1. Merged, automated tests pass | T13a, T13b, T13c and the closing pull request are merged, and CI is green on `main` |
-| 2. The spec's tests pass; each HLS item has one | T13-01 to T13-38. Spec §17.1 maps every rule of E3.5, E3.6, E3.11, E3.13 and T13's parts of E1.3, E1.4, A1 and A6 to its tests. |
+| 2. The spec's tests pass; each HLS item has one | T13-01 to T13-40 *(corrected at T13's close: this said T13-38; the documents' review added T13-39 and T13-40)*. Spec §17.1 maps every rule of E3.5, E3.6, E3.11, E3.13 and T13's parts of E1.3, E1.4, A1 and A6 to its tests. |
 | 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Any known limit a review leaves goes to Ivan before the closing pull request, as a plain question with a recommended answer. |
 | 4. Existing data survives; the previous release still runs | T13-35, T13-36; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched: the Platform is not built. The accept, complete and reopen are part of the API the Platform will call (T25 onward). |
