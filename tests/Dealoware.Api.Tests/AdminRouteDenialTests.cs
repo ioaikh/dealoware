@@ -117,9 +117,10 @@ public partial class AdminRouteDenialTests : IClassFixture<DenialWebApplicationF
                 Assert.True(rows == 0, $"Spec screen {screen} says it has no route of its own, but has one.");
         }
 
-        // S-B6 is the four detail pages; every other screen is one address.
+        // S-B6 is the four detail pages; S-E1 is the engine settings and the pause limit's page
+        // under it (T13); every other screen is one address.
         foreach (var group in AdminRouteTable.Routes.Where(r => r.Screen is not null).GroupBy(r => r.Screen))
-            Assert.Equal(group.Key == "S-B6" ? 4 : 1, group.Count());
+            Assert.Equal(group.Key switch { "S-B6" => 4, "S-E1" => 2, _ => 1 }, group.Count());
     }
 
     // The signed-out and sign-in-in-progress rows are exactly the gate's exemption list, and nothing skips the anti-forgery check.

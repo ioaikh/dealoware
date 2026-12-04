@@ -49,6 +49,7 @@ const SIGNED_IN_PAGES = [
   '/admin/audit/{id:guid}',
   '/admin/settings/security',
   '/admin/settings/engine',
+  '/admin/settings/engine/pause-limit',
 ];
 
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
