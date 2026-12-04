@@ -172,7 +172,7 @@ The Participant `sub` claim is OIDC-shaped and maps directly to `Artifact.OwnerP
 
 ### Artifact API (PoC)
 
-The Artifact API provides create/get/list-own operations for the core Artifact model (D1-D5).
+The Artifact API provides create/get/list-own operations for the core Artifact model (D1-D5). The owner's complete and reopen of a listing reserved by a deal are described with the negotiations: [Complete or Reopen a Reserved Listing](#complete-or-reopen-a-reserved-listing-t13).
 
 **Authentication:** All artifact endpoints require a valid `Authorization` header (fail-closed). The authenticated principal's `sub` claim becomes the artifact owner.
 
@@ -205,7 +205,10 @@ curl -X POST http://localhost:5287/artifacts \
   }'
 # Returns 201 with artifact including server-generated id
 # OwnerParticipantId = authenticated principal's sub claim
+# status "Active"; kind "single" (left out above)
 ```
+
+`kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
 
 #### Get Artifact
 
@@ -246,6 +249,21 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 - **Complementary Intents**: The caller's intent must be a partner of the listing's intent (buy↔sell, consume↔provide, rent↔rent out); a listing whose intent is not in the table takes the caller's own intent
 - **Offers**: Each party can place offers; one open offer per side at a time
 - **Accept/Decline/Counter**: Only the offer recipient (toParticipantId) can accept, decline, or counter
+- **The deal**: An accept makes the deal: the negotiation becomes **Agreed**, which is final. On a `single` listing it also reserves the listing and pauses the other negotiations on it, until the owner completes or reopens the listing; on a `repeatable` one nothing else changes
+
+**Negotiation statuses:**
+
+| Status | Meaning | What a party can do |
+|--------|---------|---------------------|
+| `Open` | Taking offers | Place, counter, accept, decline, close |
+| `Paused` | Another negotiation agreed the same single item. Its open offers are kept, frozen | Read and close; place, counter, accept and decline are refused with 409 |
+| `Agreed` | The deal is made. Final | Read; place, counter, accept, decline and close are refused with 409 |
+| `Closed` | Closed by a party, the operator, or the owner's removal of the listing; when Paused, also by the owner's complete, a reopen after the pause limit, or the pause limit. Final | Read |
+| `Expired` | Its `endsAt` passed while it was Open or Paused, or the operator expired it. Final | Read |
+
+A Paused negotiation leaves that status when the owner completes or reopens the listing (see [Complete or Reopen a Reserved Listing](#complete-or-reopen-a-reserved-listing-t13)), or when the engine ends it: Closed once it has been paused for the pause limit (7 days by default; the operator can set 1 to 90), or Expired when its `endsAt` passes first. Its parties see the status only: nothing says who made the deal.
+
+**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held`, `Reserved` (a single item with an agreed deal), `Completed`.
 
 **Authentication:** All negotiation/offer endpoints require a valid `Authorization` header (fail-closed). Non-party requests return 404 (no information leak).
 
@@ -313,7 +331,7 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 # Returns 201 with offer status "Open"
 # Caller = fromParticipantId, other party = toParticipantId
 # 400 if caller already has an open offer (one-open-per-side)
-# 409 if negotiation is Closed or Expired
+# 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
 #### Accept Offer (D8)
@@ -321,11 +339,31 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 ```bash
 curl -X POST http://localhost:5287/offers/{offer-id}/accept \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
-# Returns 200 with offer status "Accepted"
-# All other open offers in negotiation → Cancelled
+# Returns 200 with offer status "Accepted", and the counterparty's contact
+#   (counterpartyContactEmail, counterpartyDisplayName, includesContactEmail)
+# The negotiation → "Agreed"; its other open offers → Cancelled
 # Caller must be offer's toParticipantId (recipient)
-# NO contact/PII in response — see #7 for contact exchange
 ```
+
+The accept makes the deal, in one transaction. What else it does depends on the listing's `kind`:
+
+- **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused` (or `Expired`, if it is past its `endsAt`), its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
+- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one.
+
+Refusals (409, `{ "error": "..." }`):
+
+| When | `error` |
+|------|---------|
+| The negotiation is Paused | `This negotiation is paused: the item was agreed in another negotiation. It can only be closed, until the owner reopens the listing.` |
+| The negotiation is Agreed | `This negotiation is Agreed: the deal is made. Nothing more can be offered, accepted, declined, countered or closed in it.` |
+| The single item was just agreed in another negotiation (the listing is Reserved, or another accept got there first) | `This item has just been agreed in another negotiation.` |
+| The single item cannot be reserved: the listing is `Held` or `Completed`, or its owner is not a party | `This listing cannot be reserved now, so the offer cannot be accepted.` |
+| The negotiation is Expired, or has just passed its `endsAt` (it is expired now) | `Negotiation has expired` |
+| The negotiation is Closed | `Negotiation is Closed, cannot accept offer` |
+| The offer is not Open | `Offer is {status}, cannot accept` |
+| Another request changed the negotiation or the offer first | `The record was changed by another request. Read it again and retry.` |
+
+When two buyers accept on the same single item at once, one deal is made; the other accept gets 409 with `This item has just been agreed in another negotiation.` or, if its negotiation was already Paused when it was read, the Paused message.
 
 #### Decline Offer (D8)
 
@@ -334,6 +372,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/decline \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
 # Returns 200 with offer status "Declined"
 # Caller must be offer's toParticipantId (recipient)
+# 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
 #### Counter Offer (D8)
@@ -351,6 +390,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/counter \
 # Prior offer → "Superseded"
 # Caller must be offer's toParticipantId (recipient)
 # 400 if caller already has another open offer
+# 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
 #### Close Negotiation (D9)
@@ -359,16 +399,18 @@ curl -X POST http://localhost:5287/offers/{offer-id}/counter \
 curl -X POST http://localhost:5287/negotiations/{negotiation-id}/close \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
 # Returns 200 with negotiation status "Closed"
-# ALL open offers → Cancelled
+# ALL open offers → Cancelled (in a Paused negotiation, its frozen offers too)
 # Post-close mutations → 409 Conflict
 ```
 
+Either party can close an Open or a Paused negotiation. **Closing after a deal is refused:** an Agreed negotiation answers 409 with `This negotiation is Agreed: the deal is made. Nothing more can be offered, accepted, declined, countered or closed in it.` and nothing changes. A Closed one answers 409 `Cannot close negotiation in status Closed`, an Expired one 409 `Negotiation has expired`.
+
 #### Negotiation Expiration (D10)
 
-If `endsAt` is set on a negotiation and the current time exceeds it, the negotiation automatically becomes **Expired** on any mutating operation (or GET):
+If `endsAt` is set on a negotiation and the current time exceeds it, an Open or Paused negotiation automatically becomes **Expired** on any mutating operation (or GET). An Agreed negotiation never expires: its `endsAt` no longer matters.
 
 - **Expired negotiations**: All open offers → Cancelled
-- **Post-expiry mutations**: place/accept/decline/counter/close → 409 Conflict
+- **Post-expiry mutations**: place/accept/decline/counter/close → 409 Conflict, `Negotiation has expired`
 - **GET still works**: Party can still view the expired negotiation
 
 ```bash
@@ -382,6 +424,31 @@ curl -X POST http://localhost:5287/negotiations \
     "endsAt": "2026-09-25T23:59:59Z"
   }'
 ```
+
+#### Complete or Reopen a Reserved Listing (T13)
+
+After a deal on a single item, the listing is `Reserved` until its owner settles it, one way or the other. Owner only; no body and no `If-Match`.
+
+```bash
+# The deal went through: complete the listing
+curl -X POST http://localhost:5287/artifacts/{artifact-id}/complete \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with the artifact, status "Completed", and its version in the ETag header
+# Every Paused negotiation on it → Closed (Expired if past its endsAt); their open offers → Cancelled
+# A Completed listing no longer counts toward the owner's listing limit
+
+# The deal fell through: reopen the listing
+curl -X POST http://localhost:5287/artifacts/{artifact-id}/reopen \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with the artifact, status "Active", and its version in the ETag header
+# Every Paused negotiation on it → Open again, its frozen offers still Open;
+#   but → Expired if past its endsAt, or → Closed if paused for the pause limit or longer
+#   (7 days by default), their open offers → Cancelled
+```
+
+Either way the Agreed negotiation stays Agreed, its offer Accepted, and the deal's contact grants stay. A reopened listing is back in search, takes new negotiations, and can be reserved again by a new deal. A reopen always makes the listing `Active`, even if its owner had paused it before the deal.
+
+Refusals: 401 without a valid `Authorization` header; 404 when the listing is not the caller's or was removed; 409 when it is not Reserved, with `{ "error": "Only a Reserved listing can be completed. This listing is {status}." }` or `{ "error": "Only a Reserved listing can be reopened. This listing is {status}." }` (for example `This listing is Active.`); 409 `The record was changed by another request. Read it again and retry.` when another request changed the listing first.
 
 #### Exercise Full Negotiation Flow
 
@@ -397,7 +464,7 @@ PARTICIPANT_B=$(curl -s -X POST http://localhost:5287/auth/register \
   -d '{"displayName": "Buyer"}')
 API_KEY_B=$(echo $PARTICIPANT_B | jq -r '.apiKey')
 
-# 2. Create an artifact (seller)
+# 2. Create an artifact (seller): one item, so "kind" is left at "single"
 ARTIFACT=$(curl -s -X POST http://localhost:5287/artifacts \
   -H "Content-Type: application/json" \
   -H "Authorization: ApiKey $API_KEY_A" \
@@ -433,13 +500,22 @@ COUNTER=$(curl -s -X POST http://localhost:5287/offers/$OFFER_A_ID/counter \
   -d '{"amount": 18000, "currency": "USD", "terms": "Financing available"}')
 COUNTER_ID=$(echo $COUNTER | jq -r '.id')
 
-# 6. Seller accepts the counter
+# 6. Seller accepts the counter: the deal is made
+#    (the offer "Accepted"; the buyer's display name, and contact email if any, in the answer)
 curl -X POST http://localhost:5287/offers/$COUNTER_ID/accept \
   -H "Authorization: ApiKey $API_KEY_A"
 
-# 7. View final negotiation state
+# 7. View final negotiation state: status "Agreed"
 curl http://localhost:5287/negotiations/$NEGOTIATION_ID \
   -H "Authorization: ApiKey $API_KEY_A" | jq
+
+# 8. The listing, a single item, is now "Reserved"
+curl http://localhost:5287/artifacts/$ARTIFACT_ID \
+  -H "Authorization: ApiKey $API_KEY_A" | jq '.status'
+
+# 9. The seller completes it ("Completed"), or would reopen it instead ("Active")
+curl -X POST http://localhost:5287/artifacts/$ARTIFACT_ID/complete \
+  -H "Authorization: ApiKey $API_KEY_A"
 ```
 
 #### PoC Playbook
@@ -452,14 +528,14 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke`.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed.
 
 #### Negotiation Error Responses
 
 - **401 Unauthorized**: Missing or invalid `Authorization` header
 - **400 Bad Request**: Non-complementary intents, a retired start field (`counterpartyParticipantId`, `counterpartyIntent`), a blank or too long `callerIntent`, already has open offer
 - **404 Not Found**: Negotiation/Offer not found OR caller is not a party (no information leak); the listing of a start not found
-- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition; a start on a listing that is not taking negotiations, on the caller's own listing, or while the caller has an open negotiation on it
+- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition; a start on a listing that is not taking negotiations (a `Reserved` listing among them), on the caller's own listing, or while the caller has an open negotiation on it; place, counter, accept or decline in a `Paused` negotiation; any of them, or a close, in an `Agreed` one; an accept on a single item just agreed in another negotiation, or one that cannot be reserved (see [Accept Offer](#accept-offer-d8)); a complete or reopen of a listing that is not `Reserved`; a request that lost a race with another (`The record was changed by another request. Read it again and retry.`)
 
 ### Identity Seal (PoC Stub)
 
@@ -468,8 +544,8 @@ The identity-seal feature protects counterparty contact information until a deal
 #### Current Behavior (PoC)
 
 - **Opaque IDs only**: All Negotiation/Offer responses expose participant identifiers in opaque format (`participant:{uuid}`) — no email, phone, address, or other contact PII
-- **`identitySealed: true`**: All Negotiation and Offer responses include this flag, indicating contact is protected
-- **State-only responses**: Accept/Decline/Counter/Close return offer/negotiation state only — no contact release event, no PII enrichment
+- **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true`, indicating contact is protected; the accept's answer, which shares the counterparty's contact, carries `false`
+- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release event, no PII enrichment. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`
 - **Leak-proof design**: DTOs are designed without contact fields; tests verify no PII leaks on any happy-path flow
 
 #### Example Response
