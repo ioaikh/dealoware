@@ -162,17 +162,19 @@ public class NegotiationRepository : INegotiationRepository
     }
 
     /// <remarks>
-    /// As <see cref="ExpireLapsedOthersOnListingAsync"/>: the Paused ones are read first, then
-    /// ended by ID with <c>Status = Paused</c> in the conditions, one statement per outcome, and
-    /// the IDs returned are those of the read now Expired or Closed and not deleted, read again,
-    /// so a negotiation the statements skipped is not reported. The complete holds the listing
-    /// row, so no accept pauses another one meanwhile; a party's or the operator's close, or the
-    /// task, that gets in first is skipped (spec §13).
+    /// The listing's Paused rows are held first (<see cref="HoldPausedOfListingAsync"/>), then
+    /// ended by ID with <c>Status = Paused</c> in the conditions, one statement per outcome. The
+    /// IDs returned are those of the held rows now Expired or Closed: each was Paused when this
+    /// transaction took its row, and no other writer changes it until this one ends, so every ID
+    /// returned is one these statements ended. A row another writer ended first (a party's close,
+    /// a list read's expiry, the operator, the task) is not held, not reported, and its offers are
+    /// left as they are (spec §7.2, step 3). The complete holds the listing row, so no accept
+    /// pauses another one meanwhile (spec §13).
     /// </remarks>
     public async Task<IReadOnlyList<Guid>> EndPausedOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
-        var paused = await PausedOfListingAsync(artifactId, cancellationToken);
+        var paused = await HoldPausedOfListingAsync(artifactId, cancellationToken);
         if (paused.Count == 0)
             return paused;
 
@@ -182,14 +184,15 @@ public class NegotiationRepository : INegotiationRepository
     }
 
     /// <remarks>
-    /// Three statements on the IDs read, each on <c>Status = Paused</c>: the lapsed ones
-    /// expired, then those paused past the limit (or with no time) closed, then the rest
-    /// resumed. The limit is the caller's, read once (spec §7.3, step 3).
+    /// Three statements on the held rows (as <see cref="EndPausedOfListingAsync"/>), each on
+    /// <c>Status = Paused</c>: the lapsed ones expired, then those paused past the limit (or with
+    /// no time) closed, then the rest resumed. The IDs returned are those these statements ended.
+    /// The limit is the caller's, read once (spec §7.3, step 3).
     /// </remarks>
     public async Task<IReadOnlyList<Guid>> ResumePausedOfListingAsync(Guid artifactId, DateTimeOffset now, int pauseLimitDays, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
-        var paused = await PausedOfListingAsync(artifactId, cancellationToken);
+        var paused = await HoldPausedOfListingAsync(artifactId, cancellationToken);
         if (paused.Count == 0)
             return paused;
 
@@ -213,14 +216,28 @@ public class NegotiationRepository : INegotiationRepository
         return await EndedOfAsync(paused, cancellationToken);
     }
 
-    private async Task<IReadOnlyList<Guid>> PausedOfListingAsync(Guid artifactId, CancellationToken cancellationToken)
-        => await _context.Negotiations
+    /// <summary>
+    /// Takes the listing's Paused, not deleted rows (a claim: <c>Version</c> set to itself), then
+    /// reads their IDs. On PostgreSQL the claim waits for a writer already on a row and then skips
+    /// it if that writer moved it on from Paused; on SQLite the caller's transaction already holds
+    /// the database's write lock. The caller holds the listing row, so no row becomes Paused
+    /// meanwhile; the IDs read are of rows held, still Paused, until the transaction ends.
+    /// </summary>
+    private async Task<IReadOnlyList<Guid>> HoldPausedOfListingAsync(Guid artifactId, CancellationToken cancellationToken)
+    {
+        await _context.Negotiations
+            .Where(n => n.ArtifactId == artifactId
+                        && n.Status == NegotiationStatus.Paused
+                        && n.DeletedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+        return await _context.Negotiations
             .AsNoTracking()
             .Where(n => n.ArtifactId == artifactId
                         && n.Status == NegotiationStatus.Paused
                         && n.DeletedAt == null)
             .Select(n => n.Id)
             .ToListAsync(cancellationToken);
+    }
 
     /// <summary>
     /// Ends the Paused, not deleted rows among <paramref name="ids"/>: with
