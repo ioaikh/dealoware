@@ -7,7 +7,7 @@
 | Branch | `claude/t13-close` from `main` at `c64efa7` (T13c, pull request #122, merged); this pull request |
 | Date | 2026-12-04 |
 | The owner's decisions | PRD version 15, decisions 91 to 96 (3 December 2026, by 09:26 ET), with GA version 14, HLS version 14 and GP version 13, accepted by 10:26 ET the same day. No question was open when the pieces were built. Times are ET |
-| Result | **T13 closes** when this pull request merges with CI green on `main`, and the owner has answered the known limits of section 3 |
+| Result | **T13 closes** when this pull request merges with CI green on `main`. The owner answered the known limits of section 3 on 4 December (section 3, "The owner's answers") |
 
 ## 1. What was merged
 
@@ -135,6 +135,15 @@ Every limit the four reviews left, and the one question T13b's record left for t
 | 5 | **A browser test cannot be re-run on the same seed.** The test that closes the seeded Paused negotiation leaves it Closed. | T13b's review, finding 6 | Test | Accept: every run of the browser tests' harness makes a new database in a new folder (`e2e/signed-out/harness.sh:90-91`), so CI is not affected. |
 | 6 | **The accept's expiry of lapsed others reports what it read again, not only what it ended.** `ExpireLapsedOthersOnListingAsync` returns the IDs now Expired, which on PostgreSQL could include a negotiation another writer expired first; the accept then cancels that negotiation's open offers. | T13b's record, "Not done" | Code note, no effect | Accept, unchanged: the other writers that can expire an Open negotiation meanwhile (a party's move, a single or list read, the inbound connector, each of which loads the negotiation's offers, the list read included at `NegotiationRepository.cs:36-41`; and the operator's expire) cancel its open offers in the same save. The removal waits on the listing row the accept holds; the pause-limit task, complete and reopen touch only Paused negotiations. So the accept finds nothing left to cancel. If it ever did, an Open offer on an Expired negotiation is what every expiry cancels, so no wrong state results. Tidy it when that code is next changed. |
 | 7 | **Older lines name a person as the one who approves a live Postman run**: `README.md:530`, the collection's description, `scripts/run-newman.sh:28`. | T13c's record, "Not done" | Wording, in a public repository | Change them to "the owner" in a small follow-up pull request; it touches a script and the collection, so it is not in this documents-only pull request. |
+
+### The owner's answers (4 December 2026, by 06:34 ET)
+
+| Limits | Answer |
+|--------|--------|
+| 1 | Already decided on 3 December: build the infrastructure change that skips the migrate step on a rollback; it ships, with its own OK, before T13's release |
+| 2 and 3 | **Accept both**, as built; the spec is corrected to say so |
+| 4, 5 and 6 | **Accept, tidy later**: quieting EF Core's lines and tidying the accept's expiry go into a later logging or maintenance change |
+| 7 | **Yes, a small follow-up pull request** after T13 closes, with its own review, changing the three lines to "the owner" |
 
 ## 4. What this pull request changes
 
