@@ -157,7 +157,7 @@ One independent, adversarial reviewer, who wrote none of T13, read this pull req
 
 It also answered two questions put to it: T13c's re-review did take place (finding 1); and limit 6 has no effect, because every writer that can expire an Open negotiation meanwhile loads its offers and cancels them in the same save. It found no known limit missing from section 3, and nothing private. **The re-check at `ad1cef1`: merge**, all six fixed, nothing else changed.
 
-## 5. What T13 leaves, and where it is tracked
+## 6. What T13 leaves, and where it is tracked
 
 - **The release.** Not part of closing. It needs the owner's recorded OK, the infrastructure change of section 3, item 1, shipped first, and the checks of the plan's section 8 in the private release note. T14 depends on T13 and may go out with it.
 - **Later steps named by the documents** (architecture step, section 6), among them: the events (T17), the unalterable history (T16), withdraw and the end-time task (T15), whose strategy counts for "treat as single" (T21), suspension and the paused buyers (T24), speed limits on complete and reopen (T18).
