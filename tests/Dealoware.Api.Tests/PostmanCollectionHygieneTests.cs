@@ -191,6 +191,31 @@ public class PostmanCollectionHygieneTests
         Assert.DoesNotContain(failures, f => f.Contains("New start", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// T13-38 (T13 spec §16.3): the seller's listing of the negotiations collection is
+    /// repeatable, so the folders after the deal can start on it again: an accept on a single
+    /// item reserves it, and a Reserved listing takes no new negotiation.
+    /// </summary>
+    [Fact]
+    public void T13_38_TheNegotiationsCollection_CreatesTheSellListingRepeatable()
+    {
+        var file = Path.Combine(RepoRoot(), "postman", "Dealoware-PoC-Negotiations.postman_collection.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(file));
+
+        var folder = doc.RootElement.GetProperty("item").EnumerateArray()
+            .Single(f => f.GetProperty("name").GetString() == "02-Artifact");
+        var create = folder.GetProperty("item").EnumerateArray()
+            .Single(i => i.GetProperty("name").GetString() == "Create Sell Artifact (Seller)");
+        var request = create.GetProperty("request");
+        Assert.Equal("POST", request.GetProperty("method").GetString());
+        Assert.Equal("{{baseUrl}}/artifacts", request.GetProperty("url").GetProperty("raw").GetString());
+
+        using var body = JsonDocument.Parse(request.GetProperty("body").GetProperty("raw").GetString()!);
+        Assert.Equal("sell", body.RootElement.GetProperty("intent").GetString());
+        Assert.True(body.RootElement.TryGetProperty("kind", out var kind), "the sell listing's create body must send kind");
+        Assert.Equal("repeatable", kind.GetString());
+    }
+
     [Theory]
     [InlineData("https://api.core.dealoware.com")]
     [InlineData("http://localhost:5287@api.core.dealoware.com")]
