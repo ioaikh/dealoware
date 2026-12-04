@@ -69,7 +69,10 @@ public static class NegotiationPauseLimitPass
                         negotiationEnded?.Invoke();
                     }
                 }
-                catch (Exception ex) when (negotiationFault is not null && ex is not OperationCanceledException)
+                // A cancellation is the pass's only when its own token asked for it; any other is
+                // this negotiation's fault, and the pass goes on.
+                catch (Exception ex) when (negotiationFault is not null
+                                           && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
                 {
                     failed++;
                     negotiationFault(ex);

@@ -273,6 +273,33 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
         }
     }
 
+    // A cancellation that is not the pass's own (its token never asked) is that row's fault: the
+    // pass goes on and ends the others, and counts it failed.
+    [Fact]
+    public async Task T13_26_ARowsOwnCancellation_IsThatRowsFault_ThePassGoesOn()
+    {
+        await CleanSlateAsync();
+        var now = Now();
+        var good = await SeedAsync(NegotiationStatus.Paused, pausedAt: now.AddDays(-8));
+        var cancelled = await SeedAsync(NegotiationStatus.Paused, pausedAt: now.AddDays(-8));
+        var fault = new FaultOnIds([cancelled], () => new OperationCanceledException("not the pass's token"));
+        await using var host = WithInterceptor(fault);
+        var (service, logs, loggers) = ServiceOn(host);
+        using (loggers)
+        {
+            Assert.Equal(new NegotiationPauseLimitResult(1, 1), await service.RunOnceAsync(CancellationToken.None, now));
+            Assert.Equal(
+                [
+                    $"{Category}|Error|Pause limit failed: OperationCanceledException||",
+                    $"{Category}|Error|Pause limit: 1 negotiations failed (OperationCanceledException)||",
+                    $"{Category}|Information|Pause limit: 1 negotiations ended||"
+                ],
+                logs.Lines);
+        }
+        Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, good)).Status);
+        Assert.Equal(NegotiationStatus.Paused, (await NegotiationAsync(_factory, cancelled)).Status);
+    }
+
     // The first read's rows are ended, then the next read fails: the Error line, and still the
     // Information line naming what the pass ended (spec §9.2, point 5).
     [Fact]
@@ -767,7 +794,7 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
     }
 
     /// <summary>Makes every write naming one of these negotiations fail, with a message that must never be logged.</summary>
-    private sealed class FaultOnIds(IReadOnlyCollection<Guid> ids) : DbCommandInterceptor
+    private sealed class FaultOnIds(IReadOnlyCollection<Guid> ids, Func<Exception>? fault = null) : DbCommandInterceptor
     {
         public const string Marker = "secret-marker-of-a-row";
 
@@ -787,7 +814,7 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
                     if (command.Parameters.Cast<DbParameter>().Any(p => Names(p.Value, id)))
                     {
                         _seen.AddOrUpdate(id, 1, (_, n) => n + 1);
-                        throw new InvalidOperationException($"{Marker}: the test made the write fail.");
+                        throw fault?.Invoke() ?? new InvalidOperationException($"{Marker}: the test made the write fail.");
                     }
                 }
             }
