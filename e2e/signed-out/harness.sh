@@ -240,6 +240,10 @@ start_app_behind_proxy() {
   export Admin__Turnstile__SiteKey="e2e-site-key"
   export Admin__Turnstile__VerifyUrl="http://127.0.0.1:${VERIFY_PORT}/siteverify"
   unset DB_HOST DB_PORT DB_NAME DB_USERNAME DB_PASSWORD || true
+  # T13: the pause-limit task stays off. The console suite seeds its rows at fixed times
+  # (seed_entities.py), so the task would close the seeded Paused negotiation at any
+  # moment of the run; the .NET tests prove the task.
+  export DEALOWARE_PAUSE_LIMIT_DISABLED=true
 
   # Stand-in for Cloudflare siteverify. Loopback only. Success needs the
   # run-time secret and the run-time pass token; anything else is a failure.

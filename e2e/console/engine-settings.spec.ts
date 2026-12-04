@@ -23,10 +23,13 @@ const SIGN_IN = '/admin/sign-in';
 const CODE = '/admin/sign-in/code';
 const PAGE = '/admin/settings/engine';
 const API = '/admin/api/settings/engine/listing-limit';
+const PAUSE_PAGE = '/admin/settings/engine/pause-limit';
+const PAUSE_API = '/admin/api/settings/engine/pause-limit';
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
 const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 
 const LIMIT_RULE = 'The listing limit must be a whole number from 1 to 10,000.';
+const PAUSE_RULE = 'The pause limit must be a whole number of days from 1 to 90.';
 const OVERRIDE_RULE = 'Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000.';
 const CONFLICT = 'This record changed after you opened it. Reload it and try again.';
 
@@ -84,14 +87,14 @@ function patchesOf(page: Page): Request[] {
 }
 
 /** The setting back at 100, through the page's own API with its tokens, if it is not there already. */
-async function putTheSettingBack(page: Page): Promise<void> {
-  const read = await page.request.get(API);
+async function putTheSettingBack(page: Page, api: string = API, value: number = 100): Promise<void> {
+  const read = await page.request.get(api);
   expect(read.status()).toBe(200);
-  if ((await read.json()).value === 100) return;
+  if ((await read.json()).value === value) return;
   const csrf = await page.locator('meta[name="dw-csrf"]').getAttribute('content');
-  const reset = await page.request.patch(API, {
+  const reset = await page.request.patch(api, {
     headers: { 'Content-Type': 'application/json', 'If-Match': read.headers()['etag'], 'X-CSRF-TOKEN': csrf ?? '', Origin: ORIGIN },
-    data: { value: 100 },
+    data: { value },
   });
   expect(reset.status()).toBe(200);
 }
@@ -176,6 +179,50 @@ test('S-E1 from the nav: the limit as text; Edit, a value out of the rule is ref
     expect((await read.json()).value).toBe(150);
   } finally {
     await putTheSettingBack(page);
+  }
+});
+
+test('T13, the pause limit: S-E1 shows it read only with its link; its own page edits it, 0 refused under the field, 14 saved as a number; axe', async ({ page }) => {
+  await signIn(page);
+  await open(page, PAGE);
+  const row = page.locator('#pause-limit-details');
+  await expect(row.locator('dt')).toHaveText('Pause limit');
+  await expect(row.locator('dd')).toContainText('7 days');
+  await row.getByRole('link', { name: 'Change the pause limit', exact: true }).click();
+  await expect(page).toHaveURL(ORIGIN + PAUSE_PAGE);
+  await expectStyled(page);
+  await expect(page).toHaveTitle('Pause limit · Dealoware admin');
+  await expect(page.locator('h1')).toHaveText('Pause limit');
+  const nav = page.getByRole('navigation', { name: 'Admin' });
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Engine settings');
+  const daysBox = page.getByRole('textbox', { name: 'Pause limit', exact: true });
+  try {
+    await expect(page.locator('.details .view')).toHaveText('7 days');
+    await expectNoSeriousAxeFindings(page, 'pause_limit_view');
+
+    await editButton(page).click();
+    await expect(daysBox).toBeFocused();
+    await expect(daysBox).toHaveValue('7');
+
+    const patches = patchesOf(page);
+    await daysBox.fill('0');
+    await saveButton(page).click();
+    await expect(page.locator('#edit-value-error')).toHaveText(PAUSE_RULE);
+    await expect(page.locator('#edit-summary')).toBeFocused();
+    await expectNoSeriousAxeFindings(page, 'pause_limit_error');
+    expect(patches[0].postDataJSON()).toEqual({ value: 0 });
+    expect(new URL(patches[0].url()).pathname).toBe(PAUSE_API);
+
+    await daysBox.fill('14');
+    await saveButton(page).click();
+    await expect(live(page)).toHaveText('Changes saved.');
+    await expect(page.locator('.details .view')).toHaveText('14 days');
+    expect(patches[1].postDataJSON()).toEqual({ value: 14 });
+    expect(patches).toHaveLength(2);
+    expect((await (await page.request.get(PAUSE_API)).json()).value).toBe(14);
+    await shot(page, 'pause_limit_desktop');
+  } finally {
+    await putTheSettingBack(page, PAUSE_API, 7);
   }
 });
 
