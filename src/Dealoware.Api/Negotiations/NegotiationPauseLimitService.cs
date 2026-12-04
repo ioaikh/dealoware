@@ -72,6 +72,8 @@ public sealed class NegotiationPauseLimitService : BackgroundService
     /// </summary>
     public async Task<NegotiationPauseLimitResult?> RunOnceAsync(CancellationToken cancellationToken, DateTimeOffset? now = null)
     {
+        // Counted here, not only in the result, so a pass whose later read fails still says what it ended.
+        var ended = 0;
         var faults = 0;
         var types = new SortedSet<string>(StringComparer.Ordinal);
         void NegotiationFault(Exception ex)
@@ -89,15 +91,16 @@ public sealed class NegotiationPauseLimitService : BackgroundService
                 db,
                 now ?? DateTimeOffset.UtcNow,
                 NegotiationFault,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                () => ended++).ConfigureAwait(false);
             if (faults != 0)
                 LogSummary(faults, types);
-            if (result.Ended != 0)
-                _logger.LogInformation("Pause limit: {Ended} negotiations ended", result.Ended);
+            LogEnded(ended);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            LogEnded(ended);
             return null;
         }
         catch (Exception ex)
@@ -112,8 +115,16 @@ public sealed class NegotiationPauseLimitService : BackgroundService
                 LogSummary(faults, types);
             }
 
+            LogEnded(ended);
             return null;
         }
+    }
+
+    /// <summary>Spec §9.2, point 5: one Information line when the pass ended any.</summary>
+    private void LogEnded(int ended)
+    {
+        if (ended != 0)
+            _logger.LogInformation("Pause limit: {Ended} negotiations ended", ended);
     }
 
     private void LogSummary(int faults, IEnumerable<string> types)

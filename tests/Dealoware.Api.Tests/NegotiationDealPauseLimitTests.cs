@@ -273,6 +273,35 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
         }
     }
 
+    // The first read's rows are ended, then the next read fails: the Error line, and still the
+    // Information line naming what the pass ended (spec §9.2, point 5).
+    [Fact]
+    public async Task T13_26_AReadFailsAfterSomeWereEnded_TheErrorLine_AndTheInformationLineStillNamesTheCount()
+    {
+        await CleanSlateAsync();
+        var now = Now();
+        var ids = new[]
+        {
+            await SeedAsync(NegotiationStatus.Paused, pausedAt: now.AddDays(-8)),
+            await SeedAsync(NegotiationStatus.Paused, pausedAt: now.AddDays(-9))
+        };
+        var fault = new FaultOnText("FROM \"Negotiations\"", letThrough: 1);
+        await using var host = WithInterceptor(fault);
+        var (service, logs, loggers) = ServiceOn(host);
+        using (loggers)
+        {
+            Assert.Null(await service.RunOnceAsync(CancellationToken.None, now));
+            Assert.Equal(
+                [
+                    $"{Category}|Error|Pause limit failed: InvalidOperationException||",
+                    $"{Category}|Information|Pause limit: 2 negotiations ended||"
+                ],
+                logs.Lines);
+        }
+        foreach (var id in ids)
+            Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, id)).Status);
+    }
+
     // ---- T13-27: the pass against the other writers, on PostgreSQL ------------------------------
 
     // The reopen holds the rows and has resumed the negotiation: the pass, which read it Paused and
@@ -770,12 +799,14 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
             => value is Guid g ? g == id : value is string s && string.Equals(s, id.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Makes every read whose text holds <paramref name="text"/> fail.</summary>
-    private sealed class FaultOnText(string text) : DbCommandInterceptor
+    /// <summary>Fails every read whose text holds <paramref name="text"/>, after the first <paramref name="letThrough"/> of them.</summary>
+    private sealed class FaultOnText(string text, int letThrough = 0) : DbCommandInterceptor
     {
+        private int _seen;
+
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
-            => command.CommandText.Contains(text, StringComparison.Ordinal)
+            => command.CommandText.Contains(text, StringComparison.Ordinal) && Interlocked.Increment(ref _seen) > letThrough
                 ? throw new InvalidOperationException("secret-marker-of-a-read: the test made the read fail.")
                 : base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
     }

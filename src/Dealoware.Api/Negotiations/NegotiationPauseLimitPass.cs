@@ -32,13 +32,16 @@ public static class NegotiationPauseLimitPass
     /// <summary>
     /// Runs the pass on <paramref name="db"/> at <paramref name="now"/>. A fault in one
     /// negotiation goes to <paramref name="negotiationFault"/> and the pass goes on; with none
-    /// given, it is thrown. A fault in a read is always thrown.
+    /// given, it is thrown. A fault in a read is always thrown. <paramref name="negotiationEnded"/>
+    /// is called as each negotiation is ended, so a caller knows the count even when a later read
+    /// throws.
     /// </summary>
     public static async Task<NegotiationPauseLimitResult> RunAsync(
         DealowareDbContext db,
         DateTimeOffset now,
         Action<Exception>? negotiationFault = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? negotiationEnded = null)
     {
         ArgumentNullException.ThrowIfNull(db);
         var at = now.ToUniversalTime();
@@ -61,7 +64,10 @@ public static class NegotiationPauseLimitPass
                 try
                 {
                     if (await EndOneAsync(db, id, at, cutoff, cancellationToken).ConfigureAwait(false))
+                    {
                         ended++;
+                        negotiationEnded?.Invoke();
+                    }
                 }
                 catch (Exception ex) when (negotiationFault is not null && ex is not OperationCanceledException)
                 {
