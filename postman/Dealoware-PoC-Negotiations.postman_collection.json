@@ -596,12 +596,13 @@
 									"",
 									"if (pm.response.code !== 200) { return; }",
 									"",
-									"pm.test(\"NegotiationResponse array (includeOffers false)\", function () {",
+									"pm.test(\"NegotiationResponse page (includeOffers false)\", function () {",
 									"    var jsonData = pm.response.json();",
-									"    pm.expect(jsonData).to.be.an('array');",
-									"    pm.expect(jsonData.length).to.be.at.least(1);",
+									"    pm.expect(jsonData.items).to.be.an('array');",
+									"    pm.expect(jsonData).to.have.property('nextCursor');",
+									"    pm.expect(jsonData.items.length).to.be.at.least(1);",
 									"    var id = pm.collectionVariables.get('negotiationId');",
-									"    var found = jsonData.find(function (n) { return n.id === id; });",
+									"    var found = jsonData.items.find(function (n) { return n.id === id; });",
 									"    pm.expect(found).to.not.be.undefined;",
 									"    pm.expect(found).to.have.property('artifactId');",
 									"    pm.expect(found).to.have.property('status');",
@@ -631,7 +632,7 @@
 								""
 							]
 						},
-						"description": "GET /negotiations/ — list negotiations for the caller (offers not embedded). Auth: Bearer {{accessToken}} from POST /auth/token. Response: NegotiationResponse array."
+						"description": "GET /negotiations/ — one page of the caller's negotiations, newest first (offers not embedded). Auth: Bearer {{accessToken}} from POST /auth/token. Query: limit (1 to 100, default 50), status, cursor. Response: { items: NegotiationResponse[], nextCursor }."
 					},
 					"response": []
 				},
@@ -764,12 +765,13 @@
 									"",
 									"if (pm.response.code !== 200) { return; }",
 									"",
-									"pm.test(\"OfferResponse array contains placed offer\", function () {",
+									"pm.test(\"OfferResponse page contains placed offer\", function () {",
 									"    var jsonData = pm.response.json();",
-									"    pm.expect(jsonData).to.be.an('array');",
-									"    pm.expect(jsonData.length).to.be.at.least(1);",
+									"    pm.expect(jsonData.items).to.be.an('array');",
+									"    pm.expect(jsonData).to.have.property('nextCursor');",
+									"    pm.expect(jsonData.items.length).to.be.at.least(1);",
 									"    var id = pm.collectionVariables.get('offerId');",
-									"    var found = jsonData.find(function (o) { return o.id === id; });",
+									"    var found = jsonData.items.find(function (o) { return o.id === id; });",
 									"    pm.expect(found).to.not.be.undefined;",
 									"    pm.expect(found).to.have.property('negotiationId');",
 									"    pm.expect(found.status).to.eql('Open');",
@@ -798,7 +800,7 @@
 								""
 							]
 						},
-						"description": "GET /offers/ — list offers for the caller. Auth: ApiKey {{sellerApiKey}}. Response: OfferResponse array."
+						"description": "GET /offers/ — one page of the caller's offers, newest first. Auth: ApiKey {{sellerApiKey}}. Query: limit (1 to 100, default 50), status, cursor. Response: { items: OfferResponse[], nextCursor }."
 					},
 					"response": []
 				},
