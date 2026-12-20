@@ -22,6 +22,14 @@ public interface INegotiationRepository
     /// </summary>
     Task<IReadOnlyList<Negotiation>> GetByParticipantAsync(string participantId, CancellationToken cancellationToken = default);
 
+    /// <summary>T15 (E3.10): one page of the party's negotiations, newest first, optional status.</summary>
+    Task<(IReadOnlyList<Negotiation> Items, string? NextCursor)> PageForPartyAsync(
+        string participantId,
+        NegotiationStatus? status,
+        int limit,
+        PartyListCursor.Place? after,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// T10 (spec §6.3, §11.2, R3 and R4), widened by T13 (spec §8): ends the live negotiations
     /// of a listing, Open and Paused, for the owner's removal, inside its transaction and after
@@ -116,6 +124,12 @@ public interface INegotiationRepository
     /// Adds a new negotiation.
     /// </summary>
     Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default);
+
+    /// <summary>T17: stages an event on the current transaction.</summary>
+    void StageEvent(string type, DateTimeOffset now, string actor, Guid? negotiationId = null, Guid? offerId = null, Guid? artifactId = null);
+
+    /// <summary>T17: stages the signed deal on the current transaction.</summary>
+    void StageDeal(Dealoware.Domain.Events.DealRecord record);
 
     /// <summary>
     /// Updates an existing negotiation.

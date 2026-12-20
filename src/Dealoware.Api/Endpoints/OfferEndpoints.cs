@@ -5,6 +5,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
@@ -77,6 +78,13 @@ public static class OfferEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
+        group.MapPost("/{id:guid}/withdraw", WithdrawOffer)
+            .WithName("WithdrawOffer")
+            .Produces<OfferResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
         group.MapPost("/{id:guid}/decline", DeclineOffer)
             .WithName("DeclineOffer")
             .Produces<OfferResponse>(StatusCodes.Status200OK)
@@ -107,17 +115,35 @@ public static class OfferEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var offers = await offerRepository.GetByParticipantAsync(sub, cancellationToken);
-        var response = offers.Select(NegotiationMapper.ToOfferResponse).ToList();
-        return Results.Ok(response);
+        if (!PartyList.TryRead(context.Request, out var limit, out var statusText, out var after, out var error))
+            return Results.BadRequest(new { error });
+
+        OfferStatus? status = null;
+        if (statusText is not null)
+        {
+            if (!Enum.TryParse<OfferStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return Results.BadRequest(new { error = "status is not an offer status." });
+            status = parsed;
+        }
+
+        var page = await offerRepository.PageForPartyAsync(sub, status, limit, after, cancellationToken);
+        return Results.Ok(new PartyListResponse<OfferResponse>
+        {
+            Items = page.Items.Select(NegotiationMapper.ToOfferResponse).ToList(),
+            NextCursor = page.NextCursor
+        });
     }
 
     private static async Task<IResult> GetOffer(
         HttpContext context,
         Guid id,
         IOfferRepository offerRepository,
+        IAcceptGrantRepository acceptGrantRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IFieldPolicy fieldPolicy,
+        IEngineSettingRepository settings,
+        IConfiguration configuration,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
@@ -132,6 +158,16 @@ public static class OfferEndpoints
             return Results.NotFound();
 
         var response = NegotiationMapper.ToOfferResponse(offer);
+        if (offer.Status == OfferStatus.Accepted)
+        {
+            var requireVerified = !await OpenSignUp.IsOnAsync(
+                configuration[OpenSignUp.ConfigKey], ct => settings.GetValueAsync(OpenSignUp.Key, ct), cancellationToken);
+            var released = await ContactRelease.ForAcceptedOfferAsync(
+                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, requireVerified, cancellationToken);
+            if (released.Allowed)
+                NegotiationMapper.ReleaseContact(response, released.ContactEmail);
+        }
+
         return Results.Ok(response);
     }
 
@@ -161,8 +197,11 @@ public static class OfferEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
+        IEngineSettingRepository settings,
+        IConfiguration configuration,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IRequestReceiptRepository receipts,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -170,6 +209,13 @@ public static class OfferEndpoints
 
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
+
+        var requireVerified = !await OpenSignUp.IsOnAsync(
+            configuration[OpenSignUp.ConfigKey], ct => settings.GetValueAsync(OpenSignUp.Key, ct), cancellationToken);
+
+        var (key, stop) = await DealIdempotency.BeginAsync(context, sub, receipts, cancellationToken);
+        if (stop is not null)
+            return stop;
 
         var offer = await offerRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
         if (offer is null)
@@ -205,29 +251,85 @@ public static class OfferEndpoints
         var partyA = negotiation.PartyAParticipantId;
         var partyB = negotiation.PartyBParticipantId;
         var offeror = offer.FromParticipantId;
-        string? refusal = null;
 
-        bool agreed;
+        var (agreed, refusal) = await RunAcceptTransactionAsync(
+            sub, negotiationId, negotiationVersion, offerId, offerVersion, artifactId, partyA, partyB, offeror,
+            offer.Amount, offer.Currency, offer.Terms, requireVerified,
+            artifactRepository, negotiationRepository, offerRepository, reservationRepository,
+            acceptGrantRepository, participantRepository, afterDealRule, unitOfWork, cancellationToken);
+
+        if (!agreed)
+            return Results.Conflict(new { error = refusal ?? await LostRaceAnswerAsync(negotiationRepository, negotiationId, AgreedElsewhere, cancellationToken) });
+
+        // The answer, as built: the read copy shows the offer accepted. Nothing saves it again.
+        offer.Accept(sub);
+
+        var counterparty = await participantRepository.GetBySubAsync(offer.FromParticipantId, cancellationToken);
+        if (counterparty is null)
+        {
+            var fallbackResponse = NegotiationMapper.ToOfferResponse(offer);
+            return await DealIdempotency.FinishAsync(
+                receipts, sub, key, context.Request.Path, StatusCodes.Status200OK, fallbackResponse, null, DateTimeOffset.UtcNow, cancellationToken);
+        }
+
+        var response = NegotiationMapper.ToAcceptOfferResponse(
+            offer,
+            counterparty,
+            fieldPolicy,
+            hasAcceptGrant: true);
+        if (requireVerified && counterparty.ContactEmailVerified != true)
+        {
+            response.CounterpartyContactEmail = null;
+            response.IncludesContactEmail = false;
+            response.IdentitySealed = true;
+        }
+
+        return await DealIdempotency.FinishAsync(
+            receipts, sub, key, context.Request.Path, StatusCodes.Status200OK, response, null, DateTimeOffset.UtcNow, cancellationToken);
+    }
+
+    /// <summary>
+    /// T22: the accept transaction, shared by the public accept and the owner's approval of a waiting accept.
+    /// </summary>
+    internal static async Task<(bool Agreed, string? Refusal)> RunAcceptTransactionAsync(
+        string sub,
+        Guid negotiationId,
+        uint negotiationVersion,
+        Guid offerId,
+        uint offerVersion,
+        Guid artifactId,
+        string partyA,
+        string partyB,
+        string offeror,
+        decimal? amount,
+        string? currency,
+        string? terms,
+        bool requireVerified,
+        IArtifactRepository artifactRepository,
+        INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
+        IListingReservationRepository reservationRepository,
+        IAcceptGrantRepository acceptGrantRepository,
+        IParticipantRepository participantRepository,
+        IAfterDealRule afterDealRule,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        string? refusal = null;
         try
         {
-            agreed = await unitOfWork.ExecuteAsync(
+            var agreed = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
                     var now = DateTimeOffset.UtcNow;
-
-                    // 1 and 2: the listing row, claimed in any status while not removed, then
-                    // its status, kind and owner, from the claimed row.
                     if (await artifactRepository.ClaimForAcceptAsync(artifactId, ct) != 1)
                         return false;
                     var listing = await artifactRepository.GetClaimedForAcceptAsync(artifactId, ct);
                     if (listing is null)
                         return false;
-
-                    // 3: the negotiation to Agreed, at the version read, Open, not lapsed.
                     if (await negotiationRepository.AgreeAsync(negotiationId, negotiationVersion, now, ct) != 1)
                         return false;
 
-                    // 4: single by its kind; a repeatable one only when the after-deal rule says so.
                     var single = listing.Kind == ListingKind.Single;
                     var reason = ReservationReason.ListingKind;
                     if (!single)
@@ -237,7 +339,6 @@ public static class OfferEndpoints
                         reason = ReservationReason.AfterDealRule;
                     }
 
-                    // 5: the single path.
                     if (single)
                     {
                         if (listing.Status == ListingStatus.Reserved)
@@ -260,44 +361,26 @@ public static class OfferEndpoints
                         await offerRepository.CancelOpenOffersOfNegotiationsAsync(expired, null, now, ct);
                     }
 
-                    // 6 and 7: the offer to Accepted; the negotiation's other open offers cancelled.
-                    if (await offerRepository.MoveOpenOfferAsync(offerId, offerVersion, OfferStatus.Accepted, now, ct) != 1)
+                    if (await offerRepository.MoveOpenOfferAsync(offerId, offerVersion, OfferStatus.Accepted, now, ct, sub) != 1)
                         return false;
                     await offerRepository.CancelOpenOffersOfNegotiationsAsync([negotiationId], offerId, now, ct);
 
-                    // 8: the two contact grants, saved by the unit of work before it commits.
                     var (acceptorToOfferor, offerorToAcceptor) = AcceptGrant.CreatePair(offerId, negotiationId, sub, offeror);
                     await acceptGrantRepository.AddRangeAsync(new[] { acceptorToOfferor, offerorToAcceptor }, ct);
+                    await StageDealAsync(
+                        artifactRepository, participantRepository, negotiationRepository,
+                        partyA, partyB, negotiationId, offerId, artifactId, amount, currency, terms, now, sub, requireVerified, ct);
+                    if (single)
+                        negotiationRepository.StageEvent("listing-reserved", now, sub, negotiationId, offerId, artifactId);
                     return true;
                 },
                 cancellationToken);
+            return (agreed, refusal);
         }
         catch (Exception ex) when (DatabaseErrors.IsUniqueViolationOfIndex(ex, ListingReservation.HoldingIndexName, HoldingIndexColumns))
         {
-            // Another accept reserved the item first (spec §4.3, "The unique violation").
-            return Results.Conflict(new { error = AgreedElsewhere });
+            return (false, AgreedElsewhere);
         }
-
-        if (!agreed)
-            return Results.Conflict(new { error = refusal ?? await LostRaceAnswerAsync(negotiationRepository, negotiationId, AgreedElsewhere, cancellationToken) });
-
-        // The answer, as built: the read copy shows the offer accepted. Nothing saves it again.
-        offer.Accept(sub);
-
-        var counterparty = await participantRepository.GetBySubAsync(offer.FromParticipantId, cancellationToken);
-        if (counterparty is null)
-        {
-            var fallbackResponse = NegotiationMapper.ToOfferResponse(offer);
-            return Results.Ok(fallbackResponse);
-        }
-
-        var response = NegotiationMapper.ToAcceptOfferResponse(
-            offer, 
-            counterparty, 
-            fieldPolicy, 
-            hasAcceptGrant: true);
-        
-        return Results.Ok(response);
     }
 
     /// <summary>
@@ -388,7 +471,7 @@ public static class OfferEndpoints
             {
                 var now = DateTimeOffset.UtcNow;
                 return await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) == 1
-                       && await offerRepository.MoveOpenOfferAsync(id, offerVersion, OfferStatus.Declined, now, ct) == 1;
+                       && await offerRepository.MoveOpenOfferAsync(id, offerVersion, OfferStatus.Declined, now, ct, sub) == 1;
             },
             cancellationToken);
         if (!declined)
@@ -412,6 +495,7 @@ public static class OfferEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        Dealoware.Domain.FieldChecks.IFieldCheck fieldCheck,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -459,6 +543,10 @@ public static class OfferEndpoints
         // against, and that version is what its transaction claims on the listing row.
         var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
 
+        var termsCheck = await fieldCheck.JudgeAsync(Dealoware.Domain.FieldChecks.FieldCheck.Terms, request.Terms, cancellationToken);
+        if (!termsCheck.IsAllowed)
+            return Results.BadRequest(new { error = termsCheck.Reason });
+
         var (counterOffer, errors) = Offer.Create(
             negotiation.Id,
             sub,
@@ -484,25 +572,167 @@ public static class OfferEndpoints
         // from the negotiation (§6.2).
         var negotiationId = negotiation.Id;
         var originalVersion = offer.Version;
-        var countered = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
-                var now = DateTimeOffset.UtcNow;
-                if (await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) != 1
-                    || await offerRepository.MoveOpenOfferAsync(id, originalVersion, OfferStatus.Superseded, now, ct) != 1)
+        bool countered;
+        try
+        {
+            countered = await unitOfWork.ExecuteAsync(
+                async ct =>
                 {
-                    return false;
-                }
+                    await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                    var now = DateTimeOffset.UtcNow;
+                    if (await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) != 1
+                        || await offerRepository.MoveOpenOfferAsync(id, originalVersion, OfferStatus.Superseded, now, ct, sub) != 1)
+                    {
+                        return false;
+                    }
 
-                await offerRepository.AddAsync(counterOffer!, ct);
-                return true;
-            },
-            cancellationToken);
+                    await offerRepository.AddAsync(counterOffer!, ct);
+                    offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(
+                        counterOffer!.NegotiationId, counterOffer.FromParticipantId, counterOffer.Id, now));
+                    offerRepository.StageHistory(counterOffer, "countered", sub, now);
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (IsOpenSlotTaken(ex))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                { "errors", new[] { "You already have an open offer. Cancel or have it declined/countered first." } }
+            });
+        }
+
         if (!countered)
             return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
 
         var response = NegotiationMapper.ToOfferResponse(counterOffer!);
         return Results.Created($"/offers/{counterOffer!.Id}", response);
     }
+
+    /// <summary>T15 (E3.3): the maker withdraws their own open offer.</summary>
+    private static async Task<IResult> WithdrawOffer(
+        HttpContext context,
+        Guid id,
+        IOfferRepository offerRepository,
+        INegotiationRepository negotiationRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        IRequestReceiptRepository receipts,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        var (key, stop) = await DealIdempotency.BeginAsync(context, sub, receipts, cancellationToken);
+        if (stop is not null)
+            return stop;
+
+        var offer = await offerRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
+        if (offer is null || offer.FromParticipantId != sub)
+            return Results.NotFound();
+
+        var negotiation = await negotiationRepository.GetByIdForPartyAsync(offer.NegotiationId, sub, cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound();
+
+        if (negotiation.CheckAndApplyExpiration())
+        {
+            await negotiationRepository.SaveChangesAsync(cancellationToken);
+            return Results.Conflict(new { error = "Negotiation has expired" });
+        }
+
+        if (StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
+        if (negotiation.Status != NegotiationStatus.Open)
+            return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot withdraw offer" });
+
+        if (offer.Status != OfferStatus.Open)
+            return Results.Conflict(new { error = $"Offer is {offer.Status}, cannot withdraw" });
+
+        var negotiationId = negotiation.Id;
+        var offerVersion = offer.Version;
+        var withdrawn = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                return await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) == 1
+                       && await offerRepository.MoveOpenOfferAsync(id, offerVersion, OfferStatus.Withdrawn, now, ct, sub) == 1;
+            },
+            cancellationToken);
+        if (!withdrawn)
+            return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
+
+        offer.Withdraw(sub);
+        return await DealIdempotency.FinishAsync(
+            receipts, sub, key, context.Request.Path, StatusCodes.Status200OK,
+            NegotiationMapper.ToOfferResponse(offer), null, DateTimeOffset.UtcNow, cancellationToken);
+    }
+
+    private static async Task StageDealAsync(
+        IArtifactRepository artifacts,
+        IParticipantRepository participants,
+        INegotiationRepository negotiations,
+        string partyA,
+        string partyB,
+        Guid negotiationId,
+        Guid offerId,
+        Guid artifactId,
+        decimal? amount,
+        string? currency,
+        string? terms,
+        DateTimeOffset now,
+        string actor,
+        bool requireVerified,
+        CancellationToken cancellationToken)
+    {
+        var a = await participants.GetBySubAsync(partyA, cancellationToken);
+        var b = await participants.GetBySubAsync(partyB, cancellationToken);
+        var listing = await artifacts.GetForDealCopyAsync(artifactId, cancellationToken);
+        var body = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            negotiationId,
+            offerId,
+            artifactId,
+            amount,
+            currency,
+            terms,
+            partyA,
+            partyB,
+            partyAContactEmail = requireVerified && a?.ContactEmailVerified != true ? null : a?.ContactEmail,
+            partyBContactEmail = requireVerified && b?.ContactEmailVerified != true ? null : b?.ContactEmail,
+            agreedAt = now,
+            listing = listing is null ? null : new
+            {
+                id = listing.Id,
+                intent = listing.Intent,
+                kind = listing.Kind.ToString(),
+                category = listing.Category,
+                locationState = listing.LocationState,
+                locationCity = listing.LocationCity,
+                locationZip = listing.LocationZip,
+                locations = listing.Locations,
+                entities = listing.Entities.Select(e => new
+                {
+                    name = e.Name,
+                    description = e.Description,
+                    facts = e.Facts,
+                    properties = e.Properties.Select(p => new { name = p.Name, type = p.Type, value = p.Value })
+                }),
+                values = listing.Values.Select(v => new { amount = v.Amount, currency = v.Currency })
+            }
+        });
+        negotiations.StageDeal(Dealoware.Domain.Events.DealRecord.Create(
+            negotiationId, offerId, body, Dealoware.Infrastructure.Events.DealSignatures.Sign(body),
+            Dealoware.Infrastructure.Events.DealSignatures.KeyId, now));
+        negotiations.StageEvent("deal", now, actor, negotiationId, offerId, artifactId);
+    }
+
+    internal static bool IsOpenSlotTaken(Exception exception)
+        => DatabaseErrors.IsUniqueViolationOfIndex(exception, OfferOpenSlot.HoldingIndexName, OfferOpenSlot.SqliteColumns);
 }

@@ -97,6 +97,12 @@ public sealed class FieldClass
 
     /// <summary>A participant's own listing limit (T10 spec §8.5). CoreOwner R/W; every other caller Deny.</summary>
     public static readonly FieldClass ParticipantListingLimit = new("ParticipantListingLimit");
+
+    /// <summary>T47 (E9.2): public knowledge. Anyone who can see the entity may read it. Only the owner writes it.</summary>
+    public static readonly FieldClass KnowledgePublic = new("KnowledgePublic");
+
+    /// <summary>T47 (E9.2): private knowledge. Only the owner and the owner's own keys read it. Only the owner writes it.</summary>
+    public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

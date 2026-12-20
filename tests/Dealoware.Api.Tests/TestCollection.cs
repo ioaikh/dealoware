@@ -42,6 +42,8 @@ internal static class SearchTextRefillOffForTests
         Environment.SetEnvironmentVariable(Dealoware.Api.Search.ListingSearchWarmUpService.DisabledSetting, "true");
         // T13 (spec §9.2, point 2): the pause-limit task, likewise; tests call its pass with the time they choose.
         Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationPauseLimitService.DisabledSetting, "true");
+        Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationExpiryService.DisabledSetting, "true");
+        Environment.SetEnvironmentVariable(Dealoware.Api.Events.EventDeliveryService.DisabledSetting, "true");
     }
 }
 

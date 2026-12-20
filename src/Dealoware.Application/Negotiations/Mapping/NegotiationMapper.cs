@@ -39,6 +39,33 @@ public static class NegotiationMapper
         return response;
     }
 
+    /// <summary>
+    /// Puts the other party's contact email on a negotiation read, and on the
+    /// accepted offer embedded in it. Other offers in the same read stay sealed.
+    /// </summary>
+    public static void ReleaseContact(NegotiationResponse response, string? contactEmail)
+    {
+        response.IdentitySealed = false;
+        response.IncludesContactEmail = true;
+        response.CounterpartyContactEmail = contactEmail;
+        if (response.Offers is null)
+            return;
+
+        foreach (var offer in response.Offers)
+        {
+            if (offer.Status == nameof(OfferStatus.Accepted))
+                ReleaseContact(offer, contactEmail);
+        }
+    }
+
+    /// <summary>Puts the other party's contact email on a read of an accepted offer.</summary>
+    public static void ReleaseContact(OfferResponse response, string? contactEmail)
+    {
+        response.IdentitySealed = false;
+        response.IncludesContactEmail = true;
+        response.CounterpartyContactEmail = contactEmail;
+    }
+
     public static OfferResponse ToOfferResponse(Offer offer)
     {
         return new OfferResponse

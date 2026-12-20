@@ -26,49 +26,49 @@ public sealed class ToolAllowlist : IToolAllowlist
 
     private void RegisterMvpTools()
     {
-        Register(AgentTool.Create(
-            "get_profile",
-            "Get participant profile (DisplayName, ContactEmail). LoginEmail excluded.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName),
-            FieldClassDeclaration.ForRead(FieldClass.ContactEmail)
-        ));
-
-        Register(AgentTool.Create(
-            "get_negotiation",
-            "Get negotiation details. Identity sealed pre-Accept.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
-        ));
-
+        Register(ReadTool("get_profile", "The caller's own opaque id. No name and no email."));
+        Register(ReadTool("get_negotiation", "Read one negotiation. No name and no email."));
+        Register(ReadTool("get_listing", "Read one listing. No owner name and no email."));
+        Register(ReadTool("search", "Search Active listings. No owner and no email."));
         Register(AgentTool.Create(
             "get_strategy",
-            "Get strategy body (owner/OwnAgent only).",
-            FieldClassDeclaration.ForRead(FieldClass.StrategyBody)
-        ));
-
+            "Read the owner's strategy and its guardrails.",
+            FieldClassDeclaration.ForRead(FieldClass.StrategyBody),
+            FieldClassDeclaration.ForRead(FieldClass.OfferAmount)));
+        Register(ReadTool("list_artifacts", "Search Active listings. No owner and no email."));
+        Register(ReadTool("create_offer", "Place an offer. Checked against the guardrails first."));
+        Register(ReadTool("counter_offer", "Counter an offer. Checked against the guardrails first."));
+        Register(ReadTool("decline_offer", "Decline an offer."));
+        Register(ReadTool("accept_offer", "Accept an offer, or record it as waiting for the owner."));
+        Register(ReadTool("close_negotiation", "Close a negotiation."));
         Register(AgentTool.Create(
-            "share_contact_email",
-            "Share ContactEmail with counterparty. Requires AcceptGrant server-side.",
-            FieldClassDeclaration.ForShareOutbound(FieldClass.ContactEmail)
-        ));
-
+            "read_knowledge",
+            "Read the caller's public and private files, and the other side's public file.",
+            FieldClassDeclaration.ForRead(FieldClass.KnowledgePublic),
+            FieldClassDeclaration.ForRead(FieldClass.KnowledgePrivate)));
         Register(AgentTool.Create(
-            "list_artifacts",
-            "List discoverable artifacts.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
-        ));
-
-        Register(AgentTool.Create(
-            "create_offer",
-            "Create an offer on a negotiation.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
-        ));
-
-        Register(AgentTool.Create(
-            "accept_offer",
-            "Accept an offer. Triggers ContactEmail ShareOutbound if AcceptGrant conditions met.",
-            FieldClassDeclaration.ForShareOutbound(FieldClass.ContactEmail)
-        ));
+            "suggest_knowledge",
+            "Suggest an addition. Public additions wait for the owner. The text is filtered first.",
+            FieldClassDeclaration.ForRead(FieldClass.KnowledgePublic),
+            FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
+            FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus)));
     }
+
+    private static AgentTool ReadTool(string name, string description) => AgentTool.Create(
+        name,
+        description,
+        FieldClassDeclaration.ForRead(FieldClass.ArtifactName),
+        FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationEndsAt),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationPartyA),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationPartyB),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationArtifactId),
+        FieldClassDeclaration.ForRead(FieldClass.OfferAmount),
+        FieldClassDeclaration.ForRead(FieldClass.OfferCurrency),
+        FieldClassDeclaration.ForRead(FieldClass.OfferTerms),
+        FieldClassDeclaration.ForRead(FieldClass.OfferStatus),
+        FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId));
 
     private void Register(AgentTool tool)
     {

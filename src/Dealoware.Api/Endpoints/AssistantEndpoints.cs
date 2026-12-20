@@ -1,10 +1,16 @@
 using Dealoware.Api.Auth;
+using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Assistant.Dtos;
 using Dealoware.Application.Assistant.Mapping;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Assistant;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Endpoints;
 
@@ -40,6 +46,12 @@ public static class AssistantEndpoints
             .WithName("GetAssistantCapabilities")
             .Produces<AssistantCapabilitiesResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapPost("/waiting/{id:guid}/approve", ApproveWaiting)
+            .WithName("ApproveWaitingAccept");
+
+        group.MapPost("/waiting/{id:guid}/reject", RejectWaiting)
+            .WithName("RejectWaitingAccept");
     }
 
     /// <summary>
@@ -115,5 +127,100 @@ public static class AssistantEndpoints
         var response = AssistantMapper.ToResponse(capabilities);
 
         return Results.Ok(response);
+    }
+
+    /// <summary>
+    /// T22 (E5.5): the owner approves a waiting accept. An assistant key cannot approve.
+    /// The accept itself is the public accept's transaction. The answer carries no name and no email.
+    /// </summary>
+    private static async Task<IResult> ApproveWaiting(
+        HttpContext context,
+        Guid id,
+        DealowareDbContext db,
+        IOfferRepository offerRepository,
+        INegotiationRepository negotiationRepository,
+        IArtifactRepository artifactRepository,
+        IListingReservationRepository reservationRepository,
+        IAcceptGrantRepository acceptGrantRepository,
+        IAfterDealRule afterDealRule,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        IEngineSettingRepository settings,
+        IConfiguration configuration,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+        if (IsAssistantKey(context))
+            return Results.Json(new { error = "The owner approves with their own key." }, statusCode: StatusCodes.Status403Forbidden);
+
+        var waiting = await db.WaitingAccepts.FirstOrDefaultAsync(w => w.Id == id && w.OwnerSub == sub, cancellationToken);
+        if (waiting is null || waiting.Status != "pending")
+            return Results.NotFound();
+
+        var offer = await offerRepository.GetByIdForPartyAsync(waiting.OfferId, sub, cancellationToken);
+        var negotiation = offer is null ? null : await negotiationRepository.GetByIdForPartyAsync(offer.NegotiationId, sub, cancellationToken);
+        if (offer is null || negotiation is null || offer.Status != OfferStatus.Open || negotiation.Status != NegotiationStatus.Open)
+        {
+            waiting.Reject(DateTimeOffset.UtcNow);
+            negotiationRepository.StageEvent("approval-answered", DateTimeOffset.UtcNow, sub, waiting.NegotiationId, waiting.OfferId);
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Conflict(new { error = "The offer is no longer open." });
+        }
+
+        var requireVerified = !await OpenSignUp.IsOnAsync(
+            configuration[OpenSignUp.ConfigKey], ct => settings.GetValueAsync(OpenSignUp.Key, ct), cancellationToken);
+        var (agreed, refusal) = await OfferEndpoints.RunAcceptTransactionAsync(
+            sub, negotiation.Id, negotiation.Version, offer.Id, offer.Version, negotiation.ArtifactId,
+            negotiation.PartyAParticipantId, negotiation.PartyBParticipantId, offer.FromParticipantId,
+            offer.Amount, offer.Currency, offer.Terms, requireVerified,
+            artifactRepository, negotiationRepository, offerRepository, reservationRepository,
+            acceptGrantRepository, participantRepository, afterDealRule, unitOfWork, cancellationToken);
+        if (!agreed)
+            return Results.Conflict(new { error = refusal ?? "The offer was not accepted." });
+
+        waiting.Approve(DateTimeOffset.UtcNow);
+        negotiationRepository.StageEvent("approval-answered", DateTimeOffset.UtcNow, sub, negotiation.Id, offer.Id, negotiation.ArtifactId);
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Ok(new { status = "accepted" });
+    }
+
+    private static async Task<IResult> RejectWaiting(
+        HttpContext context,
+        Guid id,
+        DealowareDbContext db,
+        INegotiationRepository negotiationRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+        if (IsAssistantKey(context))
+            return Results.Json(new { error = "The owner approves with their own key." }, statusCode: StatusCodes.Status403Forbidden);
+
+        var waiting = await db.WaitingAccepts.FirstOrDefaultAsync(w => w.Id == id && w.OwnerSub == sub, cancellationToken);
+        if (waiting is null || waiting.Status != "pending")
+            return Results.NotFound();
+
+        waiting.Reject(DateTimeOffset.UtcNow);
+        negotiationRepository.StageEvent("approval-answered", DateTimeOffset.UtcNow, sub, waiting.NegotiationId, waiting.OfferId);
+        await db.SaveChangesAsync(cancellationToken);
+        return Results.Ok(new { status = "rejected" });
+    }
+
+    private static bool IsAssistantKey(HttpContext context)
+    {
+        var credential = SpeedLimitMiddleware.ReadCredential(context);
+        return credential is not null
+            && CallerCheck.TryGetCaller(credential, out var hit)
+            && hit.Scope == ApiKeyCredential.AssistantScope;
     }
 }

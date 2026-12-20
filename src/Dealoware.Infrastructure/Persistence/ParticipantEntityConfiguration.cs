@@ -27,6 +27,8 @@ public class ParticipantEntityConfiguration : IEntityTypeConfiguration<Participa
         
         builder.Property(p => p.ContactEmail)
             .HasMaxLength(256);
+
+        builder.Property(p => p.ContactEmailVerified);
         
         builder.Property(p => p.CreatedAt)
             .IsRequired();
@@ -35,6 +37,9 @@ public class ParticipantEntityConfiguration : IEntityTypeConfiguration<Participa
         
         builder.Property(p => p.IsActive)
             .IsRequired();
+
+        builder.Property(p => p.SuspensionReason)
+            .HasMaxLength(500);
         
         builder.Property(p => p.DeletedAt);
         
@@ -74,6 +79,11 @@ public class ApiKeyCredentialEntityConfiguration : IEntityTypeConfiguration<ApiK
             .IsRequired();
         
         builder.Property(c => c.RevokedAt);
+
+        builder.Property(c => c.BotId);
+
+        builder.Property(c => c.Scope)
+            .HasMaxLength(16);
     }
 }
 

@@ -28,20 +28,38 @@ public static class DatabaseTableGrants
     [
         // Engine
         "AcceptGrants",
+        "CallbackAddresses",
+        "EngineEvents",
+        "KnowledgeFiles",
+        "KnowledgeSuggestions",
         "ApiKeyCredentials",
+        "Blocks",
+        "Bots",
         "Artifacts",
         "ArtifactValues",
         "EngineSettings",
+        "FieldCheckChains",
+        "FieldCheckProposals",
+        "FieldTerms",
         "EntityProperties",
+        "ListingPhotos",
         "ListingReservations",
         "Negotiations",
+        "OfferOpenSlots",
         "Offers",
         "ParticipantBudgets",
         "Participants",
+        "ProhibitedEntries",
+        "Reports",
         "RevokedTokens",
         "Strategies",
+        "StrategyAttachments",
+        "SpeedWindows",
+        "Standings",
         "SubjectEntities",
         "TimePeriods",
+        "UserPasses",
+        "WaitingAccepts",
 
         // Admin console
         "AdminAuthFailureEvents",
@@ -64,5 +82,14 @@ public static class DatabaseTableGrants
     public static readonly IReadOnlyList<string> ReadAndAddOnly =
     [
         AuditTable,
+        "DealFeedbacks",
+        "DealRecords",
+        "DeliveryAttempts",
+        "DoorwayMoves",
+        "StandingChanges",
+        "KnowledgeRevisions",
+        "OfferHistory",
+        "PlatformActions",
+        "RequestReceipts",
     ];
 }

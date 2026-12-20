@@ -68,8 +68,8 @@ public sealed class FieldPrincipal
     /// </summary>
     public PrincipalType GetTypeForContext(FieldResourceContext context)
     {
-        if (Type == PrincipalType.CoreOwner)
-            return PrincipalType.CoreOwner;
+        if (Type is PrincipalType.CoreOwner or PrincipalType.Platform)
+            return Type;
 
         if (Type == PrincipalType.Unauthenticated)
             return PrincipalType.Unauthenticated;

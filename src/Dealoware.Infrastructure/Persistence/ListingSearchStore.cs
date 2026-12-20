@@ -141,6 +141,10 @@ public sealed class ListingSearchStore
 
         var parameters = new List<KeyValuePair<string, object>> { new("caller", query.CallerParticipantId) };
         var where = new StringBuilder(WhoIsShownSql);
+        // T24 (E6.7): a suspended participant's listings leave search.
+        where.Append(postgres
+            ? " AND NOT EXISTS (SELECT 1 FROM \"Participants\" p WHERE p.\"Sub\" = a.\"OwnerParticipantId\" AND p.\"IsActive\" = FALSE)"
+            : " AND NOT EXISTS (SELECT 1 FROM \"Participants\" p WHERE p.\"Sub\" = a.\"OwnerParticipantId\" AND p.\"IsActive\" = 0)");
         if (postgres)
             AppendPostgresWords(where, parameters, query.Words, query.LastWord);
         else
@@ -736,10 +740,15 @@ public sealed class ListingSearchStore
             return [];
 
         var wanted = ids.ToList();
+        var suspended = await _db.Participants.AsNoTracking()
+            .Where(p => !p.IsActive)
+            .Select(p => p.Sub)
+            .ToListAsync(cancellationToken);
         return await _db.Artifacts
             .AsNoTracking()
             .Where(a => wanted.Contains(a.Id))
             .Where(WhoIsShown(callerParticipantId))
+            .Where(a => !suspended.Contains(a.OwnerParticipantId))
             .Include(a => a.Entities)
                 .ThenInclude(e => e.Properties)
             .Include(a => a.Values)

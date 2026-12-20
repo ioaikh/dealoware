@@ -47,6 +47,12 @@ public sealed class Participant
     public string? ContactEmail { get; private set; }
 
     /// <summary>
+    /// T20 (E4.1): set only by the Platform. Null or false is not verified.
+    /// A change of the contact email clears it.
+    /// </summary>
+    public bool? ContactEmailVerified { get; private set; }
+
+    /// <summary>
     /// When this participant was registered.
     /// </summary>
     public DateTimeOffset CreatedAt { get; private set; }
@@ -61,6 +67,9 @@ public sealed class Participant
     /// Whether this participant is active (can authenticate).
     /// </summary>
     public bool IsActive { get; private set; } = true;
+
+    /// <summary>T24 (E6.7, ADM-2): why the account is suspended. Shown to that participant. Cleared on reinstate.</summary>
+    public string? SuspensionReason { get; private set; }
 
     /// <summary>
     /// Soft-delete marker. When non-null, indicates the entity is soft-deleted.
@@ -105,12 +114,29 @@ public sealed class Participant
         IsActive = false;
     }
 
+    /// <summary>T24: suspend with the reason the participant is shown.</summary>
+    public void Suspend(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        IsActive = false;
+        SuspensionReason = reason.Trim();
+        MarkEdited(now);
+    }
+
     /// <summary>
     /// Reactivates a suspended participant (admin edit path E1). Active stays Active.
     /// </summary>
     public void Activate()
     {
         IsActive = true;
+        SuspensionReason = null;
+    }
+
+    /// <summary>T24: reinstate and clear the reason.</summary>
+    public void Reinstate(DateTimeOffset now)
+    {
+        Activate();
+        MarkEdited(now);
     }
 
     /// <summary>
@@ -168,6 +194,17 @@ public sealed class Participant
     public void UpdateContactEmail(string? contactEmail)
     {
         ContactEmail = contactEmail;
+        ContactEmailVerified = false;
+    }
+
+    /// <summary>T20 (E4.1): the Platform sets the contact email and its verified mark together.</summary>
+    public void MarkContactVerified(string contactEmail, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(contactEmail);
+        ContactEmail = contactEmail.Trim();
+        ContactEmailVerified = true;
+        UpdatedAt = now.ToUniversalTime();
+        Version++;
     }
 
     /// <summary>

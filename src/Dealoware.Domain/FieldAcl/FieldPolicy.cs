@@ -44,7 +44,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.EntityVersion.Name,
         FieldClass.EntityCreatedAt.Name,
         FieldClass.EngineSettingValue.Name,
-        FieldClass.ParticipantListingLimit.Name
+        FieldClass.ParticipantListingLimit.Name,
+        FieldClass.KnowledgePublic.Name,
+        FieldClass.KnowledgePrivate.Name
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -54,7 +56,7 @@ public sealed class FieldPolicy : IFieldPolicy
 
     public bool Evaluate(FieldPrincipal principal, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
     {
-        if (principal.Type == PrincipalType.Unauthenticated)
+        if (principal.Type is PrincipalType.Unauthenticated or PrincipalType.Platform)
             return false;
 
         if (!IsRegistered(fieldClass))
@@ -130,6 +132,9 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.EngineSettingValue || fieldClass == FieldClass.ParticipantListingLimit)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
+        if (fieldClass == FieldClass.KnowledgePublic || fieldClass == FieldClass.KnowledgePrivate)
+            return action is FieldAction.Read or FieldAction.List;
+
         return false;
     }
     
@@ -164,7 +169,39 @@ public sealed class FieldPolicy : IFieldPolicy
         
         if (fieldClass == FieldClass.StrategyBody)
             return EvaluateStrategyBody(principalType, action);
-        
+
+        // T22 (E5.3, E5.6): an assistant may read the deal's facts, not a person's name or email.
+        if (principalType == PrincipalType.OwnAgent && action == FieldAction.Read
+            && fieldClass is { } read
+            && (read == FieldClass.ArtifactName
+                || read == FieldClass.ArtifactDescription
+                || read == FieldClass.NegotiationStatus
+                || read == FieldClass.NegotiationEndsAt
+                || read == FieldClass.NegotiationPartyA
+                || read == FieldClass.NegotiationPartyB
+                || read == FieldClass.NegotiationArtifactId
+                || read == FieldClass.OfferAmount
+                || read == FieldClass.OfferCurrency
+                || read == FieldClass.OfferTerms
+                || read == FieldClass.OfferStatus
+                || read == FieldClass.OfferNegotiationId
+                || read == FieldClass.KnowledgePublic
+                || read == FieldClass.KnowledgePrivate))
+            return true;
+
+        if (principalType == PrincipalType.User && action == FieldAction.Read
+            && fieldClass is FieldClass knowledge
+            && (knowledge == FieldClass.KnowledgePublic || knowledge == FieldClass.KnowledgePrivate))
+            return true;
+
+        if (action == FieldAction.Read && fieldClass == FieldClass.KnowledgePublic
+            && principalType is PrincipalType.Counterparty or PrincipalType.Stranger or PrincipalType.User or PrincipalType.OwnAgent)
+            return true;
+
+        if (action == FieldAction.Write && fieldClass is FieldClass written
+            && (written == FieldClass.KnowledgePublic || written == FieldClass.KnowledgePrivate))
+            return principalType == PrincipalType.User;
+
         return false;
     }
 

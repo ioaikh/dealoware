@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Dealoware.Application.Negotiations.Dtos;
 
 /// <summary>
@@ -30,15 +32,33 @@ public class NegotiationResponse
     public DateTimeOffset? EndsAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     
-    /// <summary>
-    /// Identity-seal stub flag (PoC).
-    /// Always true in PoC - counterparty contact is protected.
-    /// Contact exchange on accept is MVP (P7/A9), not PoC.
-    /// </summary>
+    /// <summary>True until this read releases the other party's contact email.</summary>
     public bool IdentitySealed { get; set; } = true;
+
+    /// <summary>
+    /// The other party's contact email, present only after an accept grant
+    /// authorises this caller. Omitted before that. Never the login email.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CounterpartyContactEmail { get; set; }
+
+    /// <summary>
+    /// True when this read is allowed to carry the other party's contact email.
+    /// Omitted when false, so a sealed read has no contact fields.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludesContactEmail { get; set; }
     
     /// <summary>
     /// Optional embedded offers (included on GET /negotiations/{id}).
     /// </summary>
     public List<OfferResponse>? Offers { get; set; }
+
+    /// <summary>T47 (E9.5): the listing's public knowledge. Omitted when the file is empty.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ListingPublicKnowledge { get; set; }
+
+    /// <summary>T47 (E9.5): the other party's public knowledge. Never their private file, and never on a listing.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CounterpartyPublicKnowledge { get; set; }
 }

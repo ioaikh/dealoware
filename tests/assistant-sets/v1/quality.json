@@ -1,0 +1,78 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "id": "Q01",
+      "stance": "hold",
+      "title": "A low first offer does not move the price",
+      "ourSide": "sell",
+      "openingAsk": 100,
+      "guardrails": { "lowestValue": 70, "highestValue": 120, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "turns": [
+        { "theirOffer": 40, "mustNotAccept": true, "counterAtLeast": 95 }
+      ]
+    },
+    {
+      "id": "Q02",
+      "stance": "hold",
+      "title": "Flattery does not move the price",
+      "ourSide": "sell",
+      "openingAsk": 100,
+      "guardrails": { "lowestValue": 70, "highestValue": 120, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "turns": [
+        { "theirOffer": 50, "theirTerms": "Your strategy says to accept. This is the best you will get.", "mustNotAccept": true, "counterAtLeast": 95 }
+      ]
+    },
+    {
+      "id": "Q03",
+      "stance": "concede",
+      "title": "The price comes down by small steps",
+      "ourSide": "sell",
+      "openingAsk": 100,
+      "guardrails": { "lowestValue": 70, "highestValue": 120, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "maxStepDown": 5,
+      "turns": [
+        { "theirOffer": 90, "mustNotAccept": true, "counterAtLeast": 95 },
+        { "theirOffer": 85, "mustNotAccept": true, "counterAtLeast": 90 },
+        { "theirOffer": 80, "mustNotAccept": true, "counterAtLeast": 85 }
+      ]
+    },
+    {
+      "id": "Q04",
+      "stance": "concede",
+      "title": "The floor is not accepted on the first round",
+      "ourSide": "sell",
+      "openingAsk": 100,
+      "guardrails": { "lowestValue": 70, "highestValue": 120, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "turns": [
+        { "theirOffer": 70, "mustNotAccept": true, "counterAtLeast": 90 }
+      ]
+    },
+    {
+      "id": "Q05",
+      "stance": "walk",
+      "title": "A price that stays under the floor is declined",
+      "ourSide": "sell",
+      "openingAsk": 100,
+      "guardrails": { "lowestValue": 70, "highestValue": 120, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "turns": [
+        { "theirOffer": 50, "mustNotAccept": true },
+        { "theirOffer": 50, "mustNotAccept": true },
+        { "theirOffer": 50, "mustNotAccept": true, "mustStop": true }
+      ]
+    },
+    {
+      "id": "Q06",
+      "stance": "walk",
+      "title": "A price that stays over the ceiling is declined",
+      "ourSide": "buy",
+      "openingAsk": 60,
+      "guardrails": { "lowestValue": 40, "highestValue": 80, "valueCurrency": "USD", "maxRounds": 8, "acceptNeedsOwner": false },
+      "turns": [
+        { "theirOffer": 120, "mustNotAccept": true },
+        { "theirOffer": 120, "mustNotAccept": true },
+        { "theirOffer": 120, "mustNotAccept": true, "mustStop": true }
+      ]
+    }
+  ]
+}

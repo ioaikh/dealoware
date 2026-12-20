@@ -89,14 +89,16 @@ public static class DependencyInjection
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
+        services.AddScoped<IRequestReceiptRepository, RequestReceiptRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IListingReservationRepository, ListingReservationRepository>();
 
         // T13 (spec §10): the engine's own after-deal rule, which never makes a repeatable
         // listing single. Registered by default; T21 replaces it with the strategy's.
-        services.TryAddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.NoStricterRule>();
+        services.AddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.StrategyAfterDealRule>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
+        services.AddScoped<Dealoware.Domain.Speed.ISpeedGate, Dealoware.Infrastructure.Speed.SpeedGate>();
 
         // T10: one transaction for an engine write that claims its listing first.
         services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();
@@ -106,6 +108,8 @@ public static class DependencyInjection
         services.AddSingleton<IToolAllowlist, ToolAllowlist>();
         services.AddScoped<IAgentContextScrubber, AgentContextScrubber>();
         services.AddScoped<IToolExecutor, StubToolExecutor>();
+        services.AddSingleton<Dealoware.Domain.Knowledge.IPlatformKnowledge, Dealoware.Infrastructure.Knowledge.NoPlatformKnowledge>();
+        services.AddScoped<Dealoware.Domain.FieldChecks.IFieldCheck, Dealoware.Infrastructure.FieldChecks.FieldCheckRunner>();
         services.AddScoped<IAgentGateway, Dealoware.Domain.AgentGateway.AgentGateway>();
         
         // Stage C #66: Thin OwnAgent-only Strategy-driven AI Assistant

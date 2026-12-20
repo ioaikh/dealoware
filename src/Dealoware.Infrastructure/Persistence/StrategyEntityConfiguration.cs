@@ -36,10 +36,40 @@ public class StrategyEntityConfiguration : IEntityTypeConfiguration<Strategy>
             .IsRequired()
             .HasDefaultValue(true);
 
+        builder.Property(s => s.LowestValue).HasPrecision(18, 2);
+        builder.Property(s => s.HighestValue).HasPrecision(18, 2);
+        builder.Property(s => s.ValueCurrency).HasMaxLength(8);
+        builder.Property(s => s.MaxRounds);
+        builder.Property(s => s.LatestEndAt);
+        builder.Property(s => s.AcceptNeedsOwner);
+        builder.Property(s => s.AcceptedTerms).HasMaxLength(Strategy.AcceptedTermsMax);
+        builder.Property(s => s.StricterAfterDeal);
+
         builder.HasIndex(s => s.OwnerParticipantId)
             .HasDatabaseName("IX_Strategies_OwnerParticipantId");
 
         builder.HasIndex(s => new { s.OwnerParticipantId, s.IsActive })
             .HasDatabaseName("IX_Strategies_OwnerParticipantId_IsActive");
+    }
+}
+
+public class StrategyAttachmentEntityConfiguration : IEntityTypeConfiguration<StrategyAttachment>
+{
+    public void Configure(EntityTypeBuilder<StrategyAttachment> builder)
+    {
+        builder.ToTable(StrategyAttachment.TableName);
+        builder.HasKey(a => a.Id);
+        builder.Property(a => a.StrategyId).IsRequired();
+        builder.Property(a => a.OwnerSub).IsRequired().HasMaxLength(256);
+        builder.Property(a => a.CreatedAt).IsRequired();
+        builder.Property(a => a.DetachedAt);
+        builder.HasIndex(a => new { a.OwnerSub, a.ArtifactId })
+            .HasDatabaseName(StrategyAttachment.ListingIndex)
+            .IsUnique()
+            .HasFilter("\"DetachedAt\" IS NULL AND \"ArtifactId\" IS NOT NULL");
+        builder.HasIndex(a => new { a.OwnerSub, a.NegotiationId })
+            .HasDatabaseName(StrategyAttachment.NegotiationIndex)
+            .IsUnique()
+            .HasFilter("\"DetachedAt\" IS NULL AND \"NegotiationId\" IS NOT NULL");
     }
 }

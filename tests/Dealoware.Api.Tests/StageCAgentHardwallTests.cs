@@ -48,7 +48,7 @@ public class StageCAgentHardwallTests
         Assert.True(_toolAllowlist.IsAllowed("get_profile"));
         Assert.True(_toolAllowlist.IsAllowed("get_negotiation"));
         Assert.True(_toolAllowlist.IsAllowed("get_strategy"));
-        Assert.True(_toolAllowlist.IsAllowed("share_contact_email"));
+        Assert.False(_toolAllowlist.IsAllowed("share_contact_email"));
     }
 
     [Fact]
@@ -83,9 +83,10 @@ public class StageCAgentHardwallTests
 
         Assert.NotNull(tool);
         Assert.Equal("get_profile", tool.Name);
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
+        Assert.True(tool.DeclaresAccess(FieldClass.ArtifactName, FieldAction.Read));
     }
 
     [Fact]
@@ -431,9 +432,10 @@ public class StageCAgentHardwallTests
     {
         var tool = _toolAllowlist.GetTool("get_profile")!;
         
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
+        Assert.True(tool.DeclaresAccess(FieldClass.ArtifactName, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.StrategyBody, FieldAction.Read));
     }
 
@@ -443,8 +445,7 @@ public class StageCAgentHardwallTests
         var tool = _toolAllowlist.GetTool("get_profile")!;
         
         var validResponse = ToolResponse.Ok("get_profile",
-            AgentContextField.ForDisplayName("User"),
-            AgentContextField.ForContactEmail("contact@example.com")
+            AgentContextField.Create("name", FieldClass.ArtifactName, "Item")
         );
 
         var invalidResponse = ToolResponse.Ok("get_profile",
@@ -527,9 +528,10 @@ public class StageCAgentHardwallTests
     {
         var tool = _toolAllowlist.GetTool("get_profile")!;
         
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
+        Assert.True(tool.DeclaresAccess(FieldClass.ArtifactName, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.StrategyBody, FieldAction.Read));
     }
 
@@ -544,13 +546,10 @@ public class StageCAgentHardwallTests
     }
 
     [Fact]
-    public void ShareContactEmail_DeclaresShareOutboundOnly()
+    public void ShareContactEmail_IsNotADoorwayTool()
     {
-        var tool = _toolAllowlist.GetTool("share_contact_email")!;
-        
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.ShareOutbound));
-        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
-        Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.ShareOutbound));
+        Assert.False(_toolAllowlist.IsAllowed("share_contact_email"));
+        Assert.Null(_toolAllowlist.GetTool("share_contact_email"));
     }
 
     #endregion
@@ -647,8 +646,7 @@ public class StageCAgentHardwallTests
         public Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
         {
             return Task.FromResult(ToolResponse.Ok(tool.Name,
-                AgentContextField.ForDisplayName("Test User"),
-                AgentContextField.ForContactEmail("contact@example.com")
+                AgentContextField.Create("name", FieldClass.ArtifactName, "Item")
             ));
         }
     }

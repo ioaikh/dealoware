@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Dealoware.Application.Negotiations.Dtos;
 
 /// <summary>
@@ -34,10 +36,20 @@ public class OfferResponse
     
     public DateTimeOffset CreatedAt { get; set; }
     
-    /// <summary>
-    /// Identity-seal stub flag (PoC).
-    /// Always true in PoC - counterparty contact is protected.
-    /// Contact exchange on accept is MVP (P7/A9), not PoC.
-    /// </summary>
+    /// <summary>True until this read releases the other party's contact email.</summary>
     public bool IdentitySealed { get; set; } = true;
+
+    /// <summary>
+    /// The other party's contact email. Set only on a read of an accepted
+    /// offer by a party who holds the accept grant. Omitted otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CounterpartyContactEmail { get; set; }
+
+    /// <summary>
+    /// True when this read is allowed to carry the other party's contact email.
+    /// Omitted when false.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludesContactEmail { get; set; }
 }

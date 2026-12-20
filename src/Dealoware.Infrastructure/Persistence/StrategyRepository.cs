@@ -53,4 +53,19 @@ public class StrategyRepository : IStrategyRepository
     {
         await _context.SaveChangesAsync(cancellationToken);
     }
+
+    public void AddAttachment(StrategyAttachment attachment) => _context.StrategyAttachments.Add(attachment);
+
+    public async Task<IReadOnlyList<StrategyAttachment>> LiveAttachmentsAsync(
+        Guid strategyId, string ownerSub, CancellationToken cancellationToken = default)
+        => await _context.StrategyAttachments.AsNoTracking()
+            .Where(a => a.StrategyId == strategyId && a.OwnerSub == ownerSub && a.DetachedAt == null)
+            .OrderBy(a => a.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+    public Task<StrategyAttachment?> GetLiveAttachmentAsync(
+        Guid id, Guid strategyId, string ownerSub, CancellationToken cancellationToken = default)
+        => _context.StrategyAttachments.FirstOrDefaultAsync(
+            a => a.Id == id && a.StrategyId == strategyId && a.OwnerSub == ownerSub && a.DetachedAt == null,
+            cancellationToken);
 }

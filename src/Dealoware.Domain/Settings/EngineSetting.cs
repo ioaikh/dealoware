@@ -50,6 +50,12 @@ public sealed class EngineSetting
     /// <summary>The longest pause limit, in days (spec §9.1).</summary>
     public const int PauseLimitMaxDays = 90;
 
+    /// <summary>T17 (S3): the delivery lease's key. One row, written by the delivery pass.</summary>
+    public const string EventDeliveryLeaseKey = "event-delivery-lease";
+
+    /// <summary>T17 (S3): the delivery lease's row, the same in every database.</summary>
+    public static readonly Guid EventDeliveryLeaseId = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100300");
+
     public Guid Id { get; private set; }
 
     public string Key { get; private set; } = string.Empty;
@@ -63,6 +69,14 @@ public sealed class EngineSetting
     public DateTimeOffset? UpdatedAt { get; private set; }
 
     private EngineSetting() { }
+
+    /// <summary>T17 (S3): the lease row, created the first time a delivery pass runs.</summary>
+    public static EngineSetting Create(Guid id, string key, string value, DateTimeOffset now)
+    {
+        var row = new EngineSetting { Id = id, Key = key, Value = value };
+        row.Edit(value, now);
+        return row;
+    }
 
     /// <summary>
     /// The admin edit: the new value, the next <see cref="Version"/> and the

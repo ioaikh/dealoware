@@ -3,6 +3,7 @@ using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Auth.Dtos;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -60,9 +61,16 @@ public static class AuthEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IBudgetService budgetService,
+        IEngineSettingRepository settings,
+        IConfiguration configuration,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
+        if (!await OpenSignUp.IsOnAsync(
+                configuration[OpenSignUp.ConfigKey],
+                ct => settings.GetValueAsync(OpenSignUp.Key, ct),
+                cancellationToken))
+            return Results.Json(new { error = "Sign-up is closed. A participant is created through the Platform." }, statusCode: StatusCodes.Status403Forbidden);
         var logger = loggerFactory.CreateLogger("Dealoware.Api.Auth.Register");
         var partitionKey = AuthRateLimiting.GetPartitionKey(httpContext);
         var xff = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
@@ -122,16 +130,19 @@ public static class AuthEndpoints
             return Results.Unauthorized();
         }
 
-        var participant = await ValidateApiKeyAndGetParticipant(
-            request.ApiKey, 
-            participantRepository, 
-            apiKeyRepository, 
+        var (participant, scope) = await ValidateApiKeyAndGetParticipant(
+            request.ApiKey,
+            participantRepository,
+            apiKeyRepository,
             cancellationToken);
 
         if (participant is null)
         {
             return Results.Unauthorized();
         }
+
+        if (scope == ApiKeyCredential.AssistantScope)
+            return Results.Json(new { error = "An assistant key works only at the assistant doorway." }, statusCode: StatusCodes.Status403Forbidden);
 
         var (token, _, expiresAt) = jwtService.IssueToken(participant);
         var expiresIn = (int)(expiresAt - DateTimeOffset.UtcNow).TotalSeconds;
@@ -196,6 +207,7 @@ public static class AuthEndpoints
 
             credential.Revoke();
             await apiKeyRepository.SaveChangesAsync(cancellationToken);
+            CallerCheck.Forget(request.ApiKey);
             return Results.NoContent();
         }
 
@@ -261,6 +273,7 @@ public static class AuthEndpoints
                 {
                     oldCredential.Revoke();
                     revokedPrefix = oldCredential.KeyPrefix;
+                    CallerCheck.Forget(apiKeyUsed);
                 }
             }
         }
@@ -277,22 +290,22 @@ public static class AuthEndpoints
         });
     }
 
-    private static async Task<Participant?> ValidateApiKeyAndGetParticipant(
+    private static async Task<(Participant? Participant, string? Scope)> ValidateApiKeyAndGetParticipant(
         string apiKey,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         CancellationToken cancellationToken)
     {
         var keyPrefix = ExtractKeyPrefix(apiKey);
-        if (keyPrefix is null) return null;
+        if (keyPrefix is null) return (null, null);
 
         var credential = await apiKeyRepository.GetByKeyPrefixAsync(keyPrefix, cancellationToken);
-        if (credential is null || !credential.VerifyKey(apiKey)) return null;
+        if (credential is null || !credential.VerifyKey(apiKey)) return (null, null);
 
         var participant = await participantRepository.GetByIdAsync(credential.ParticipantId, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return null;
+        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return (null, null);
 
-        return participant;
+        return (participant, credential.Scope);
     }
 
     private static string? ExtractKeyPrefix(string apiKey)

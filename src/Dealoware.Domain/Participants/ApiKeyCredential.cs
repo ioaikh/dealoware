@@ -39,6 +39,16 @@ public sealed class ApiKeyCredential
     /// </summary>
     public DateTimeOffset? RevokedAt { get; private set; }
 
+    /// <summary>T20 (E6.3): the bot this key belongs to. Null for the participant's own key.</summary>
+    public Guid? BotId { get; private set; }
+
+    /// <summary>T20 (S6): <c>full</c> or <c>assistant</c>. Null is the participant's own key, which acts as the owner.</summary>
+    public string? Scope { get; private set; }
+
+    public const string FullScope = "full";
+
+    public const string AssistantScope = "assistant";
+
     /// <summary>
     /// Whether this credential is currently valid for authentication.
     /// </summary>
@@ -51,7 +61,7 @@ public sealed class ApiKeyCredential
     /// Returns the raw API key - this is the only time it's available.
     /// Format: "dlw_{prefix}_{random}" where prefix is 8 chars for identification.
     /// </summary>
-    public static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId)
+    public static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId, Guid? botId = null, string? scope = null)
     {
         var randomBytes = RandomNumberGenerator.GetBytes(32);
         var randomPart = Convert.ToBase64String(randomBytes)
@@ -68,7 +78,9 @@ public sealed class ApiKeyCredential
             ParticipantId = participantId,
             KeyPrefix = prefix,
             KeyHash = HashKey(rawKey),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            BotId = botId,
+            Scope = scope
         };
 
         return (credential, rawKey);

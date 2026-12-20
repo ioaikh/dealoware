@@ -1,9 +1,16 @@
 using Dealoware.Domain.Admin;
+using Dealoware.Domain.Events;
+using Dealoware.Domain.Assistant;
+using Dealoware.Domain.FieldChecks;
+using Dealoware.Domain.Ratings;
+using Dealoware.Domain.Reports;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
+using Dealoware.Domain.Speed;
 using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -20,6 +27,9 @@ public class DealowareDbContext : DbContext
     
     public DbSet<Participant> Participants => Set<Participant>();
     public DbSet<ApiKeyCredential> ApiKeyCredentials => Set<ApiKeyCredential>();
+    public DbSet<Bot> Bots => Set<Bot>();
+    public DbSet<UserPass> UserPasses => Set<UserPass>();
+    public DbSet<PlatformAction> PlatformActions => Set<PlatformAction>();
     public DbSet<RevokedToken> RevokedTokens => Set<RevokedToken>();
 
     public DbSet<Negotiation> Negotiations => Set<Negotiation>();
@@ -27,6 +37,25 @@ public class DealowareDbContext : DbContext
     public DbSet<AcceptGrant> AcceptGrants => Set<AcceptGrant>();
 
     public DbSet<Strategy> Strategies => Set<Strategy>();
+    public DbSet<StrategyAttachment> StrategyAttachments => Set<StrategyAttachment>();
+    public DbSet<WaitingAccept> WaitingAccepts => Set<WaitingAccept>();
+    public DbSet<DoorwayMove> DoorwayMoves => Set<DoorwayMove>();
+    public DbSet<KnowledgeFile> KnowledgeFiles => Set<KnowledgeFile>();
+    public DbSet<KnowledgeRevision> KnowledgeRevisions => Set<KnowledgeRevision>();
+    public DbSet<KnowledgeSuggestion> KnowledgeSuggestions => Set<KnowledgeSuggestion>();
+    public DbSet<FieldTerm> FieldTerms => Set<FieldTerm>();
+    public DbSet<FieldCheckChain> FieldCheckChains => Set<FieldCheckChain>();
+    public DbSet<FieldCheckProposal> FieldCheckProposals => Set<FieldCheckProposal>();
+    public DbSet<Report> Reports => Set<Report>();
+    public DbSet<Block> Blocks => Set<Block>();
+    public DbSet<Standing> Standings => Set<Standing>();
+    public DbSet<StandingChange> StandingChanges => Set<StandingChange>();
+    public DbSet<DealFeedback> DealFeedbacks => Set<DealFeedback>();
+    public DbSet<ListingPhoto> ListingPhotos => Set<ListingPhoto>();
+    public DbSet<ProhibitedEntry> ProhibitedEntries => Set<ProhibitedEntry>();
+
+    /// <summary>T18: the shared speed-limit counters.</summary>
+    public DbSet<SpeedWindow> SpeedWindows => Set<SpeedWindow>();
 
     /// <summary>
     /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
@@ -110,6 +139,20 @@ public class DealowareDbContext : DbContext
     /// </summary>
     public DbSet<ListingReservation> ListingReservations => Set<ListingReservation>();
 
+    public DbSet<OfferOpenSlot> OfferOpenSlots => Set<OfferOpenSlot>();
+
+    public DbSet<OfferHistoryEntry> OfferHistory => Set<OfferHistoryEntry>();
+
+    public DbSet<RequestReceipt> RequestReceipts => Set<RequestReceipt>();
+
+    public DbSet<EngineEvent> EngineEvents => Set<EngineEvent>();
+
+    public DbSet<CallbackAddress> CallbackAddresses => Set<CallbackAddress>();
+
+    public DbSet<DealRecord> DealRecords => Set<DealRecord>();
+
+    public DbSet<DeliveryAttempt> DeliveryAttempts => Set<DeliveryAttempt>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -164,6 +207,9 @@ public class DealowareDbContext : DbContext
         
         modelBuilder.ApplyConfiguration(new ParticipantEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ApiKeyCredentialEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new BotEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new UserPassEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformActionEntityConfiguration());
         modelBuilder.ApplyConfiguration(new RevokedTokenEntityConfiguration());
 
         modelBuilder.ApplyConfiguration(new NegotiationEntityConfiguration());
@@ -171,6 +217,23 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AcceptGrantEntityConfiguration());
         
         modelBuilder.ApplyConfiguration(new StrategyEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new StrategyAttachmentEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DoorwayMoveEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeFileEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeRevisionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeSuggestionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldTermEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldCheckChainEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldCheckProposalEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ReportEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new BlockEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new StandingEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new StandingChangeEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DealFeedbackEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ListingPhotoEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ProhibitedEntryEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new SpeedWindowEntityConfiguration());
         
         // Stage C #68: Per-Participant budgets
         modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());
@@ -197,6 +260,13 @@ public class DealowareDbContext : DbContext
 
         // T13: the reservations of listings by agreed deals
         modelBuilder.ApplyConfiguration(new ListingReservationEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new OfferOpenSlotEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new OfferHistoryEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new RequestReceiptEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new EngineEventEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CallbackAddressEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DealRecordEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DeliveryAttemptEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

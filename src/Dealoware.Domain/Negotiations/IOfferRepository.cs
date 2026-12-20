@@ -52,7 +52,36 @@ public interface IOfferRepository
     /// at <paramref name="version"/>, not soft-deleted. Sets the next version and
     /// <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
     /// </summary>
-    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// T15: moves one open offer, including to Withdrawn. When the move matches,
+    /// the party's open-offer slot for that offer is released in the same call.
+    /// </summary>
+    Task<int> MoveOpenOfferAsync(
+        Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default, string actor = "engine");
+
+    /// <summary>T16: adds one history row for an offer that was just created. Saved with the offer.</summary>
+    void StageHistory(Offer offer, string action, string actor, DateTimeOffset now);
+
+    /// <summary>T16: the history of one negotiation, oldest first. Party-scoped by the caller.</summary>
+    Task<IReadOnlyList<OfferHistoryEntry>> ListHistoryForPartyAsync(
+        Guid negotiationId, string participantId, CancellationToken cancellationToken = default);
+
+    /// <summary>T16: the history of one negotiation for the operator.</summary>
+    Task<IReadOnlyList<OfferHistoryEntry>> ListHistoryAsync(Guid negotiationId, CancellationToken cancellationToken = default);
+
+    /// <summary>T15: records the party's open-offer slot. Saved with the offer.</summary>
+    void HoldOpenSlot(OfferOpenSlot slot);
+
+    /// <summary>T15: releases the open-offer slots of these offers.</summary>
+    Task ReleaseOpenSlotsOfOffersAsync(IReadOnlyCollection<Guid> offerIds, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>T15 (E3.10): one page of the party's offers, newest first, optional status.</summary>
+    Task<(IReadOnlyList<Offer> Items, string? NextCursor)> PageForPartyAsync(
+        string participantId,
+        OfferStatus? status,
+        int limit,
+        PartyListCursor.Place? after,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, steps 5.5 and 7; §6.1): cancels the open, not soft-deleted offers of the
@@ -63,7 +92,8 @@ public interface IOfferRepository
         IReadOnlyCollection<Guid> negotiationIds,
         Guid? exceptOfferId,
         DateTimeOffset now,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string actor = "engine");
 
     /// <summary>
     /// Adds a new offer.

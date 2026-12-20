@@ -17,4 +17,7 @@ public class UpdateStrategyRequest
     /// FieldClass: StrategyBody - owner-only access.
     /// </summary>
     public string? StrategyBody { get; set; }
+
+    /// <summary>T21 (E5.1). Null means the guardrails are left as they are.</summary>
+    public StrategyGuardrailsRequest? Guardrails { get; set; }
 }

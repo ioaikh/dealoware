@@ -22,6 +22,9 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
             .IsRequired()
             .HasMaxLength(256);
         
+        builder.Property(e => e.OperatorReason)
+            .HasMaxLength(500);
+
         builder.Property(e => e.Intent)
             .IsRequired()
             .HasMaxLength(256);

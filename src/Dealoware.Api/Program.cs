@@ -1,4 +1,5 @@
 using Dealoware.Api;
+using Dealoware.Api.Auth;
 using Dealoware.Api.Admin;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Observability;
@@ -76,6 +77,7 @@ try
         connectionString,
         Environment.GetEnvironmentVariable,
         strictNonDevelopment: !builder.Environment.IsDevelopment());
+    builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Assistant.DoorwayToolExecutor>();
 }
 catch (InvalidOperationException ex)
 {
@@ -94,6 +96,14 @@ builder.Services.AddHostedService<Dealoware.Api.Search.SearchTextRefillService>(
 
 // T13 (spec §9.2): the pause-limit task, once at start and then every 60 seconds.
 builder.Services.AddHostedService<Dealoware.Api.Negotiations.NegotiationPauseLimitService>();
+
+// T15 (E3.9): negotiations past their end time, once at start and then every 60 seconds.
+builder.Services.AddHostedService<Dealoware.Api.Negotiations.NegotiationExpiryService>();
+
+// T17 (E7.2): signed event delivery to proved callback addresses.
+builder.Services.AddHttpClient<Dealoware.Domain.Events.ICallbackProbe, Dealoware.Infrastructure.Events.CallbackProbe>()
+    .ConfigurePrimaryHttpMessageHandler(Dealoware.Infrastructure.Events.CallbackProbe.Handler);
+builder.Services.AddHostedService<Dealoware.Api.Events.EventDeliveryService>();
 
 // T11 (spec §10.2): the search's first-call work, done once at start.
 builder.Services.AddHostedService<Dealoware.Api.Search.ListingSearchWarmUpService>();
@@ -306,6 +316,24 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
+var platformKey = app.Configuration["Platform:Key"] ?? Environment.GetEnvironmentVariable("DEALOWARE_PLATFORM_KEY");
+if (!string.IsNullOrWhiteSpace(platformKey))
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var settings = scope.ServiceProvider.GetRequiredService<Dealoware.Domain.Settings.IEngineSettingRepository>();
+    var open = await Dealoware.Domain.Settings.OpenSignUp.IsOnAsync(
+        app.Configuration[Dealoware.Domain.Settings.OpenSignUp.ConfigKey],
+        ct => settings.GetValueAsync(Dealoware.Domain.Settings.OpenSignUp.Key, ct));
+    if (open)
+    {
+        Console.Error.WriteLine("The engine will not start: a Platform identity is set and open sign-up is on.");
+        var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+        if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+            Environment.Exit(1);
+        throw new InvalidOperationException("The engine will not start: a Platform identity is set and open sign-up is on.");
+    }
+}
+
 // The rate limits, said once at start-up (a JSON log line like every other).
 app.Logger.LogInformation(
     "[RateLimiting] AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s",
@@ -346,6 +374,7 @@ if (CoreOwnerOptions.MissingEmailWarning(
 }
 
 // The request ID first: every answer carries it, even one refused by a later gate.
+app.UseMiddleware<Dealoware.Api.Auth.SuspensionMiddleware>();
 app.UseMiddleware<RequestIdMiddleware>();
 
 // Before everything else that reads the client: RemoteIpAddress is the client IP before rate
@@ -383,6 +412,10 @@ app.UseWhen(
     });
 
 app.UseRateLimiter();
+
+// T18: per key and per address, counted in the database so every copy agrees.
+app.UseMiddleware<SpeedLimitMiddleware>();
+app.UseMiddleware<AssistantKeyGate>();
 
 // An engine request whose row another write changed first: 409, not 500.
 app.UseMiddleware<EngineWriteConflictMiddleware>();
@@ -444,13 +477,19 @@ using (var scope = app.Services.CreateScope())
 app.MapHealthEndpoints();
 
 app.MapAuthEndpoints();
+app.MapPlatformEndpoints();
 app.MapArtifactEndpoints();
 app.MapSearchEndpoints();
 app.MapNegotiationEndpoints();
 app.MapOfferEndpoints();
+app.MapCallbackEndpoints();
 app.MapProfileEndpoints();
 app.MapStrategyEndpoints();
 app.MapAssistantEndpoints();
+    app.MapKnowledgeEndpoints();
+    app.MapReportEndpoints();
+    app.MapStandingEndpoints();
+    app.MapPhotoEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();
 app.MapAdminMeEndpoints();
@@ -466,6 +505,7 @@ app.MapAdminPasswordReset();
 app.MapAdminBootstrap();
 app.MapAdminSecuritySettings();
 app.MapAdminEngineSettings();
+    app.MapFieldCheckAdmin();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

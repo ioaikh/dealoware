@@ -42,4 +42,32 @@ public class StrategyResponse
     /// When this strategy was last updated.
     /// </summary>
     public DateTimeOffset UpdatedAt { get; set; }
+
+    public decimal? LowestValue { get; set; }
+
+    public decimal? HighestValue { get; set; }
+
+    public string? ValueCurrency { get; set; }
+
+    public int? MaxRounds { get; set; }
+
+    public DateTimeOffset? LatestEndAt { get; set; }
+
+    /// <summary>True unless the owner has said an accept does not need them.</summary>
+    public bool AcceptNeedsOwner { get; set; } = true;
+
+    public string? AcceptedTerms { get; set; }
+
+    public bool StricterAfterDeal { get; set; }
+
+    public List<StrategyAttachmentResponse> Attachments { get; set; } = [];
+}
+
+public class StrategyAttachmentResponse
+{
+    public Guid Id { get; set; }
+
+    public Guid? ArtifactId { get; set; }
+
+    public Guid? NegotiationId { get; set; }
 }

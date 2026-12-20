@@ -110,6 +110,9 @@ public sealed class Artifact
     /// <summary>T10 (spec §3.3): one of <see cref="ListingCategories.All"/>.</summary>
     public string Category { get; private set; } = ListingCategories.Default;
 
+    /// <summary>T23 (A2): the reason the operator gives when a held listing is removed. The owner can read it.</summary>
+    public string? OperatorReason { get; private set; }
+
     /// <summary>
     /// T10 (spec §3.4): the structured US location, apart from the free-text
     /// <see cref="Locations"/>. The state is one of <see cref="UsStates.Codes"/>,
@@ -319,6 +322,16 @@ public sealed class Artifact
     /// T13 (spec §4.3, step 5.2): a single-item accept reserves the listing, from Active or
     /// from Paused (decision 92). False, with nothing changed, from any other status.
     /// </summary>
+    /// <summary>T61 (E1.6, E1.8): a doubtful listing field holds the listing for the operator.</summary>
+    public bool Hold(DateTimeOffset now)
+        => Status == ListingStatus.Active && MoveTo(ListingStatus.Held, now);
+
+    /// <summary>T23 (A2): the operator releases a held listing back to Active.</summary>
+    public bool ReleaseHold(DateTimeOffset now)
+        => Status == ListingStatus.Held && MoveTo(ListingStatus.Active, now);
+
+    public void Note(string reason) => OperatorReason = reason.Trim();
+
     public bool Reserve(DateTimeOffset now)
         => Status is (ListingStatus.Active or ListingStatus.Paused) && MoveTo(ListingStatus.Reserved, now);
 

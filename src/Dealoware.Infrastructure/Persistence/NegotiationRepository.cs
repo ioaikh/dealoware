@@ -1,4 +1,5 @@
 using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Events;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -80,6 +81,7 @@ public class NegotiationRepository : INegotiationRepository
                     .SetProperty(n => n.Version, n => n.Version + 1)
                     .SetProperty(n => n.UpdatedAt, at),
                 cancellationToken);
+        await StageMovedOnListingAsync(artifactId, at, cancellationToken);
         return expired + closed;
     }
 
@@ -100,10 +102,10 @@ public class NegotiationRepository : INegotiationRepository
                 cancellationToken);
     }
 
-    public Task<int> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public async Task<int> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
-        return _context.Negotiations
+        var changed = await _context.Negotiations
             .Where(n => n.ArtifactId == artifactId
                         && n.Id != agreedId
                         && n.Status == NegotiationStatus.Open
@@ -116,6 +118,16 @@ public class NegotiationRepository : INegotiationRepository
                     .SetProperty(n => n.Version, n => n.Version + 1)
                     .SetProperty(n => n.UpdatedAt, at),
                 cancellationToken);
+        if (changed == 0)
+            return 0;
+
+        var paused = await _context.Negotiations.AsNoTracking()
+            .Where(n => n.ArtifactId == artifactId && n.Id != agreedId && n.Status == NegotiationStatus.Paused && n.PausedAt == at)
+            .Select(n => n.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var id in paused)
+            EngineEventLog.Add(_context, "negotiation-paused", at, "engine", id, artifactId: artifactId);
+        return changed;
     }
 
     /// <remarks>
@@ -154,11 +166,13 @@ public class NegotiationRepository : INegotiationRepository
                     .SetProperty(n => n.Version, n => n.Version + 1)
                     .SetProperty(n => n.UpdatedAt, at),
                 cancellationToken);
-        return await _context.Negotiations
+        var expired = await _context.Negotiations
             .AsNoTracking()
             .Where(n => lapsed.Contains(n.Id) && n.Status == NegotiationStatus.Expired && n.DeletedAt == null)
             .Select(n => n.Id)
             .ToListAsync(cancellationToken);
+        await StageMovedAsync(expired, at, cancellationToken);
+        return expired;
     }
 
     /// <remarks>
@@ -180,6 +194,7 @@ public class NegotiationRepository : INegotiationRepository
 
         await EndPausedAsync(paused, at, NegotiationStatus.Expired, lapsedOnly: true, cutoff: null, cancellationToken);
         await EndPausedAsync(paused, at, NegotiationStatus.Closed, lapsedOnly: false, cutoff: null, cancellationToken);
+        await StageMovedAsync(paused, at, cancellationToken);
         return await EndedOfAsync(paused, cancellationToken);
     }
 
@@ -213,6 +228,7 @@ public class NegotiationRepository : INegotiationRepository
                     .SetProperty(n => n.Version, n => n.Version + 1)
                     .SetProperty(n => n.UpdatedAt, at),
                 cancellationToken);
+        await StageMovedAsync(paused, at, cancellationToken);
         return await EndedOfAsync(paused, cancellationToken);
     }
 
@@ -335,6 +351,86 @@ public class NegotiationRepository : INegotiationRepository
             .Select(n => (Guid?)n.Id)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<(IReadOnlyList<Negotiation> Items, string? NextCursor)> PageForPartyAsync(
+        string participantId,
+        NegotiationStatus? status,
+        int limit,
+        PartyListCursor.Place? after,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Negotiations.AsNoTracking()
+            .Where(n => n.DeletedAt == null
+                        && (n.PartyAParticipantId == participantId || n.PartyBParticipantId == participantId));
+        if (status is { } wanted)
+            query = query.Where(n => n.Status == wanted);
+        if (after is { } place)
+        {
+            query = query.Where(n => n.CreatedAt < place.CreatedAt
+                                     || (n.CreatedAt == place.CreatedAt && n.Id.CompareTo(place.Id) < 0));
+        }
+
+        var rows = await query
+            .OrderByDescending(n => n.CreatedAt)
+            .ThenByDescending(n => n.Id)
+            .Take(limit + 1)
+            .ToListAsync(cancellationToken);
+
+        string? next = null;
+        if (rows.Count > limit)
+        {
+            rows.RemoveAt(rows.Count - 1);
+            var last = rows[^1];
+            next = PartyListCursor.Encode(last.CreatedAt, last.Id);
+        }
+
+        return (rows, next);
+    }
+
+    public void StageEvent(string type, DateTimeOffset now, string actor, Guid? negotiationId = null, Guid? offerId = null, Guid? artifactId = null)
+        => EngineEventLog.Add(_context, type, now, actor, negotiationId, offerId, artifactId);
+
+    /// <summary>
+    /// T17 (E7.1): one event for each negotiation this call just moved. A row another
+    /// writer moved at a different time is left out, so the event is not written twice.
+    /// </summary>
+    private async Task StageMovedAsync(IReadOnlyList<Guid> ids, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+            return;
+
+        var rows = await _context.Negotiations.AsNoTracking()
+            .Where(n => ids.Contains(n.Id) && n.UpdatedAt == at && n.DeletedAt == null)
+            .Select(n => new { n.Id, n.ArtifactId, n.Status })
+            .ToListAsync(cancellationToken);
+        foreach (var n in rows)
+            StageStatus(n.Id, n.ArtifactId, n.Status, at);
+    }
+
+    private async Task StageMovedOnListingAsync(Guid artifactId, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        var rows = await _context.Negotiations.AsNoTracking()
+            .Where(n => n.ArtifactId == artifactId && n.UpdatedAt == at && n.DeletedAt == null)
+            .Select(n => new { n.Id, n.Status })
+            .ToListAsync(cancellationToken);
+        foreach (var n in rows)
+            StageStatus(n.Id, artifactId, n.Status, at);
+    }
+
+    private void StageStatus(Guid id, Guid artifactId, NegotiationStatus status, DateTimeOffset at)
+    {
+        var type = status switch
+        {
+            NegotiationStatus.Open => "negotiation-resumed",
+            NegotiationStatus.Expired => "negotiation-expired",
+            NegotiationStatus.Closed => "negotiation-closed",
+            _ => null
+        };
+        if (type is not null)
+            EngineEventLog.Add(_context, type, at, "engine", id, artifactId: artifactId);
+    }
+
+    public void StageDeal(Dealoware.Domain.Events.DealRecord record) => _context.DealRecords.Add(record);
 
     public async Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default)
     {

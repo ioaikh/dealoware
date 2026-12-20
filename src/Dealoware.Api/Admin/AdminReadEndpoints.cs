@@ -39,6 +39,8 @@ public static class AdminReadEndpoints
         group.MapGet("/artifacts/{id:guid}", GetArtifact).WithName("AdminGetArtifact");
         group.MapGet("/negotiations", ListNegotiations).WithName("AdminListNegotiations");
         group.MapGet("/negotiations/{id:guid}", GetNegotiation).WithName("AdminGetNegotiation");
+        group.MapGet("/negotiations/{id:guid}/history", GetNegotiationHistory).WithName("AdminGetNegotiationHistory");
+        group.MapGet("/events/undelivered", ListUndeliveredEvents).WithName("AdminListUndeliveredEvents");
         group.MapGet("/offers", ListOffers).WithName("AdminListOffers");
         group.MapGet("/offers/{id:guid}", GetOffer).WithName("AdminGetOffer");
         group.MapGet("/stats", GetStats).WithName("AdminGetStats");
@@ -925,5 +927,37 @@ public static class AdminReadEndpoints
                 : rows.OrderBy(o => o.CreatedAt)
         };
         return query.Descending ? ordered.ThenByDescending(o => o.Id) : ordered.ThenBy(o => o.Id);
+    }
+
+    private static async Task<IResult> GetNegotiationHistory(
+        HttpContext context, Guid id, DealowareDbContext db, CancellationToken cancellationToken)
+    {
+        if (!TryCoreOwner(context, out var deny))
+            return deny!;
+
+        var rows = await db.OfferHistory.AsNoTracking()
+            .Where(e => e.NegotiationId == id)
+            .OrderBy(e => e.CreatedAt)
+            .ThenBy(e => e.Id)
+            .Select(e => new { e.Id, e.OfferId, e.Action, e.Actor, e.Amount, e.Currency, e.Terms, e.CreatedAt })
+            .ToListAsync(cancellationToken);
+        return Results.Ok(rows);
+    }
+
+    /// <summary>T17 (E7.2): events kept after 24 hours of failed delivery, for the operator.</summary>
+    private static async Task<IResult> ListUndeliveredEvents(
+        HttpContext context, DealowareDbContext db, CancellationToken cancellationToken)
+    {
+        if (!TryCoreOwner(context, out var deny))
+            return deny!;
+
+        var rows = await db.EngineEvents.AsNoTracking()
+            .Where(e => e.ExhaustedAt != null && e.DeliveredAt == null)
+            .OrderBy(e => e.CreatedAt)
+            .ThenBy(e => e.Id)
+            .Select(e => new { e.Id, e.Type, e.CreatedAt, e.NegotiationId, e.OfferId, e.ArtifactId, e.AttemptCount, e.ExhaustedAt })
+            .Take(200)
+            .ToListAsync(cancellationToken);
+        return Results.Ok(rows);
     }
 }

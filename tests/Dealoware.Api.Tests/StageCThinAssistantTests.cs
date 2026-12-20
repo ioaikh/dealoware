@@ -580,6 +580,11 @@ public class StageCThinAssistantTests
 
         public void Update(Strategy strategy) { }
         public Task SaveChangesAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public void AddAttachment(StrategyAttachment attachment) { }
+        public Task<IReadOnlyList<StrategyAttachment>> LiveAttachmentsAsync(Guid strategyId, string ownerSub, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<StrategyAttachment>>([]);
+        public Task<StrategyAttachment?> GetLiveAttachmentAsync(Guid id, Guid strategyId, string ownerSub, CancellationToken cancellationToken = default)
+            => Task.FromResult<StrategyAttachment?>(null);
     }
 
     #endregion

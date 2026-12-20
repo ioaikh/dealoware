@@ -716,6 +716,9 @@ public static partial class AdminEditEndpoints
             return Refuse(db);
 
         var now = EditTime(clock);
+        db.OfferHistory.Add(OfferHistoryEntry.Record(
+            offer.NegotiationId, offer.Id, "operator-correction", "operator",
+            offer.Amount, offer.Currency, offer.Terms, now));
         offer.MarkEdited(now);
         var audit = Audit(
             context, request, recorder, fieldPolicy, "Offer", offer.Id,

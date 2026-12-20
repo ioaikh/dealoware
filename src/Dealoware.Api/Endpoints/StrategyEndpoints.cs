@@ -3,8 +3,11 @@ using Dealoware.Application.Strategies.Dtos;
 using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -66,6 +69,14 @@ public static class StrategyEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPost("/{id:guid}/attachments", AttachStrategy)
+            .WithName("AttachStrategy")
+            .Produces<StrategyResponse>(StatusCodes.Status200OK);
+
+        group.MapDelete("/{id:guid}/attachments/{attachmentId:guid}", DetachStrategy)
+            .WithName("DetachStrategy")
+            .Produces(StatusCodes.Status204NoContent);
     }
 
     /// <summary>
@@ -118,6 +129,12 @@ public static class StrategyEndpoints
 
         var (strategy, errors) = Strategy.Create(sub, request.Name, request.StrategyBody);
 
+        if (errors.Count == 0 && strategy is not null)
+            errors = strategy.SetGuardrails(
+                request.Guardrails?.LowestValue, request.Guardrails?.HighestValue, request.Guardrails?.ValueCurrency,
+                request.Guardrails?.MaxRounds, request.Guardrails?.LatestEndAt, request.Guardrails?.AcceptNeedsOwner,
+                request.Guardrails?.AcceptedTerms, request.Guardrails?.StricterAfterDeal);
+
         if (errors.Count > 0)
             return Results.ValidationProblem(
                 new Dictionary<string, string[]>
@@ -129,7 +146,7 @@ public static class StrategyEndpoints
         await strategyRepository.SaveChangesAsync(cancellationToken);
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy!, principal, fieldPolicy);
+        var response = await Respond(strategy!, sub, principal, fieldPolicy, strategyRepository, cancellationToken);
 
         return Results.Created($"/strategies/{strategy!.Id}", response);
     }
@@ -159,7 +176,7 @@ public static class StrategyEndpoints
             return Results.NotFound();
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy);
+        var response = await Respond(strategy, sub, principal, fieldPolicy, strategyRepository, cancellationToken);
 
         return Results.Ok(response);
     }
@@ -191,11 +208,13 @@ public static class StrategyEndpoints
 
         strategy.UpdateName(request.Name);
         strategy.UpdateStrategyBody(request.StrategyBody);
+        if (GuardrailErrors(strategy, request.Guardrails) is { Count: > 0 } guardErrors)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { { "errors", guardErrors.ToArray() } });
 
         await strategyRepository.SaveChangesAsync(cancellationToken);
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy);
+        var response = await Respond(strategy, sub, principal, fieldPolicy, strategyRepository, cancellationToken);
 
         return Results.Ok(response);
     }
@@ -232,10 +251,13 @@ public static class StrategyEndpoints
         if (request.StrategyBody is not null)
             strategy.UpdateStrategyBody(request.StrategyBody);
 
+        if (request.Guardrails is not null && GuardrailErrors(strategy, request.Guardrails) is { Count: > 0 } guardErrors)
+            return Results.ValidationProblem(new Dictionary<string, string[]> { { "errors", guardErrors.ToArray() } });
+
         await strategyRepository.SaveChangesAsync(cancellationToken);
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy);
+        var response = await Respond(strategy, sub, principal, fieldPolicy, strategyRepository, cancellationToken);
 
         return Results.Ok(response);
     }
@@ -268,4 +290,105 @@ public static class StrategyEndpoints
 
         return Results.NoContent();
     }
+
+    private static async Task<IResult> AttachStrategy(
+        HttpContext context,
+        Guid id,
+        StrategyAttachmentRequest request,
+        IStrategyRepository strategies,
+        IArtifactRepository artifacts,
+        INegotiationRepository negotiations,
+        IParticipantRepository participants,
+        IApiKeyRepository keys,
+        IFieldPolicy fieldPolicy,
+        JwtService jwt,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(context, participants, keys, jwt, cancellationToken);
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        var hasListing = request.ArtifactId is not null;
+        var hasNegotiation = request.NegotiationId is not null;
+        if (hasListing == hasNegotiation)
+            return Results.BadRequest(new { error = "Send a listing or a negotiation, not both." });
+
+        var strategy = await strategies.GetByIdForOwnerAsync(id, sub, cancellationToken);
+        if (strategy is null)
+            return Results.NotFound();
+
+        if (hasListing)
+        {
+            var listing = await artifacts.GetByIdForOwnerAsync(request.ArtifactId!.Value, sub, cancellationToken);
+            if (listing is null)
+                return Results.NotFound();
+        }
+        else
+        {
+            var negotiation = await negotiations.GetByIdForPartyAsync(request.NegotiationId!.Value, sub, cancellationToken);
+            if (negotiation is null)
+                return Results.NotFound();
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var attachment = hasListing
+            ? StrategyAttachment.ToListing(strategy.Id, sub, request.ArtifactId!.Value, now)
+            : StrategyAttachment.ToNegotiation(strategy.Id, sub, request.NegotiationId!.Value, now);
+        strategies.AddAttachment(attachment);
+        try
+        {
+            await strategies.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex) when (DatabaseErrors.IsUniqueViolationOfIndex(ex, StrategyAttachment.ListingIndex, StrategyAttachment.ListingSqliteColumns)
+                                   || DatabaseErrors.IsUniqueViolationOfIndex(ex, StrategyAttachment.NegotiationIndex, StrategyAttachment.NegotiationSqliteColumns))
+        {
+            return Results.Conflict(new { error = "A strategy is already attached there." });
+        }
+
+        var principal = FieldPrincipal.User(sub);
+        return Results.Ok(await Respond(strategy, sub, principal, fieldPolicy, strategies, cancellationToken));
+    }
+
+    private static async Task<IResult> DetachStrategy(
+        HttpContext context,
+        Guid id,
+        Guid attachmentId,
+        IStrategyRepository strategies,
+        IParticipantRepository participants,
+        IApiKeyRepository keys,
+        JwtService jwt,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(context, participants, keys, jwt, cancellationToken);
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        var attachment = await strategies.GetLiveAttachmentAsync(attachmentId, id, sub, cancellationToken);
+        if (attachment is null)
+            return Results.NotFound();
+
+        attachment.Detach(DateTimeOffset.UtcNow);
+        await strategies.SaveChangesAsync(cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static IList<string> GuardrailErrors(Strategy strategy, StrategyGuardrailsRequest? guardrails)
+    {
+        if (guardrails is null)
+            return [];
+        return strategy.SetGuardrails(
+            guardrails.LowestValue, guardrails.HighestValue, guardrails.ValueCurrency,
+            guardrails.MaxRounds, guardrails.LatestEndAt, guardrails.AcceptNeedsOwner,
+            guardrails.AcceptedTerms, guardrails.StricterAfterDeal);
+    }
+
+    private static async Task<StrategyResponse> Respond(
+        Strategy strategy, string sub, FieldPrincipal principal, IFieldPolicy fieldPolicy, IStrategyRepository strategies, CancellationToken cancellationToken)
+    {
+        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy);
+        var attachments = await strategies.LiveAttachmentsAsync(strategy.Id, sub, cancellationToken);
+        return StrategyMapper.WithAttachments(response, attachments);
+    }
+
+    private sealed record StrategyAttachmentRequest(Guid? ArtifactId, Guid? NegotiationId);
 }

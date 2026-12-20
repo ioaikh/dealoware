@@ -54,6 +54,11 @@ public sealed record ArtifactResponse
     /// <summary>T10: the structured US location, or null.</summary>
     [JsonPropertyName("location")]
     public LocationDto? Location { get; init; }
+
+    /// <summary>T47 (E9.5): the listing's public knowledge. Omitted when the file is empty.</summary>
+    [JsonPropertyName("publicKnowledge")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublicKnowledge { get; set; }
 }
 
 /// <summary>T10: a US location in three parts; city and ZIP may be null.</summary>

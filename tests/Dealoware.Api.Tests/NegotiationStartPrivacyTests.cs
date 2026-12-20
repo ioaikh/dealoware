@@ -128,19 +128,19 @@ public class NegotiationStartPrivacyTests
         // The owner, who was never given the searcher's ID, sees the negotiation in their list.
         using var mine = await owner.Client.GetAsync("/negotiations");
         Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
-        var listed = Assert.Single((await JsonAsync(mine)).EnumerateArray(), n => n.GetProperty("artifactId").GetGuid() == listing);
+        var listed = Assert.Single((await JsonAsync(mine)).GetProperty("items").EnumerateArray(), n => n.GetProperty("artifactId").GetGuid() == listing);
         Assert.Equal(searcher.Sub, listed.GetProperty("partyAParticipantId").GetString());
     }
 
     // ---- T12-17: the one door ----
 
     [Fact]
-    public void T12_17_TheAssistantsAllowlist_IsExactlyTheSevenTools_NoneOfWhichStartsANegotiation()
+    public void T12_17_TheAssistantsAllowlist_IsTheDoorwayTools_NoneOfWhichStartsANegotiation()
     {
         var allowlist = new ToolAllowlist();
 
         Assert.Equal(
-            ["accept_offer", "create_offer", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "share_contact_email"],
+            ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "read_knowledge", "search", "suggest_knowledge"],
             allowlist.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.False(allowlist.IsAllowed("create_negotiation"));
         Assert.False(allowlist.IsAllowed("start_negotiation"));

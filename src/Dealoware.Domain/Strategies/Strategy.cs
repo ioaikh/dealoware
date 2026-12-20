@@ -52,6 +52,39 @@ public sealed class Strategy
     /// </summary>
     public bool IsActive { get; private set; } = true;
 
+    /// <summary>T21 (E5.1): the lowest value the owner will accept, in <see cref="ValueCurrency"/>.</summary>
+    public decimal? LowestValue { get; private set; }
+
+    /// <summary>T21 (E5.1): the highest value the owner will accept, in <see cref="ValueCurrency"/>.</summary>
+    public decimal? HighestValue { get; private set; }
+
+    /// <summary>T21 (E5.1): the unit of the two bounds. Required when either bound is set.</summary>
+    public string? ValueCurrency { get; private set; }
+
+    /// <summary>T21 (E5.1): the most rounds the owner will allow.</summary>
+    public int? MaxRounds { get; private set; }
+
+    /// <summary>T21 (E5.1): the latest time the owner will let the negotiation run.</summary>
+    public DateTimeOffset? LatestEndAt { get; private set; }
+
+    /// <summary>
+    /// T21 (E5.1): an accept needs the owner unless this is false.
+    /// Null on a row from before T21 means it does.
+    /// </summary>
+    public bool? AcceptNeedsOwner { get; private set; }
+
+    /// <summary>T21 (E5.1): the terms the owner accepts, one per line.</summary>
+    public string? AcceptedTerms { get; private set; }
+
+    /// <summary>T21 (E5.1, E3.6): when true, a repeatable listing is treated as a single item. Never the other way.</summary>
+    public bool? StricterAfterDeal { get; private set; }
+
+    public bool NeedsOwnerToAccept => AcceptNeedsOwner != false;
+
+    public const int AcceptedTermsMax = 2000;
+
+    public const int MaxRoundsLimit = 100;
+
     private Strategy() { }
 
     /// <summary>
@@ -118,5 +151,56 @@ public sealed class Strategy
     {
         IsActive = false;
         UpdatedAt = DateTimeOffset.UtcNow;
+    }
+
+    /// <summary>
+    /// T21 (E5.1): replaces the guardrails. An omitted accept-needs-owner is true.
+    /// An omitted stricter after-deal rule is false.
+    /// </summary>
+    public IList<string> SetGuardrails(
+        decimal? lowest,
+        decimal? highest,
+        string? currency,
+        int? maxRounds,
+        DateTimeOffset? latestEndAt,
+        bool? acceptNeedsOwner,
+        string? acceptedTerms,
+        bool? stricterAfterDeal)
+    {
+        var errors = new List<string>();
+        var unit = string.IsNullOrWhiteSpace(currency) ? null : currency.Trim().ToUpperInvariant();
+        if (lowest is not null || highest is not null)
+        {
+            if (unit is null || unit.Length is < 1 or > 8)
+                errors.Add("valueCurrency is required when a value bound is set.");
+        }
+        else if (unit is not null)
+        {
+            errors.Add("valueCurrency is set only with a value bound.");
+        }
+
+        if (lowest is { } low && highest is { } high && low > high)
+            errors.Add("lowestValue cannot be above highestValue.");
+
+        if (maxRounds is < 1 or > MaxRoundsLimit)
+            errors.Add($"maxRounds is a whole number from 1 to {MaxRoundsLimit}.");
+
+        var terms = string.IsNullOrWhiteSpace(acceptedTerms) ? null : acceptedTerms.Trim();
+        if (terms is { Length: > AcceptedTermsMax })
+            errors.Add($"acceptedTerms is at most {AcceptedTermsMax} characters.");
+
+        if (errors.Count > 0)
+            return errors;
+
+        LowestValue = lowest;
+        HighestValue = highest;
+        ValueCurrency = unit;
+        MaxRounds = maxRounds;
+        LatestEndAt = latestEndAt?.ToUniversalTime();
+        AcceptNeedsOwner = acceptNeedsOwner ?? true;
+        AcceptedTerms = terms;
+        StricterAfterDeal = stricterAfterDeal ?? false;
+        UpdatedAt = DateTimeOffset.UtcNow;
+        return errors;
     }
 }

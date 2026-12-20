@@ -147,6 +147,8 @@ public static class ArtifactEndpoints
         IEngineSettingRepository settings,
         IEngineUnitOfWork unitOfWork,
         JwtService jwtService,
+        Dealoware.Domain.FieldChecks.IFieldCheck fieldCheck,
+        Dealoware.Infrastructure.Persistence.DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -167,7 +169,16 @@ public static class ArtifactEndpoints
                 });
         }
 
+        var verdict = await FieldChecks.ListingFieldCheck.Run(fieldCheck, request, cancellationToken);
+        if (verdict.Outcome == Dealoware.Domain.FieldChecks.FieldCheck.Deny)
+            return Results.BadRequest(new { error = verdict.Reason });
+        var prohibited = await PhotoEndpoints.JudgeAsync(db, PhotoEndpoints.ListingText(request), cancellationToken);
+        if (prohibited == "block")
+            return Results.BadRequest(new { error = "The prohibited list refuses this listing." });
+
         var artifact = ArtifactMapper.ToDomain(request, sub);
+        if (verdict.Outcome == Dealoware.Domain.FieldChecks.FieldCheck.Hold || prohibited == "hold")
+            artifact.Hold(DateTimeOffset.UtcNow);
 
         // T10 (spec §7, §11.3): one transaction whose first statement claims the owner's
         // participant row while it is active and not deleted. The claim holds the row, so a
@@ -238,6 +249,8 @@ public static class ArtifactEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        Dealoware.Domain.FieldChecks.IFieldCheck fieldCheck,
+        Dealoware.Infrastructure.Persistence.DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -265,6 +278,13 @@ public static class ArtifactEndpoints
                     { "errors", validation.Errors.ToArray() }
                 });
         }
+
+        var verdict = await FieldChecks.ListingFieldCheck.Run(fieldCheck, request, cancellationToken);
+        if (!verdict.IsAllowed)
+            return Results.BadRequest(new { error = verdict.Reason });
+        var prohibited = await PhotoEndpoints.JudgeAsync(db, PhotoEndpoints.ListingText(request), cancellationToken);
+        if (prohibited == "block")
+            return Results.BadRequest(new { error = "The prohibited list refuses this listing." });
 
         var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
         if (artifact is null)
@@ -303,6 +323,8 @@ public static class ArtifactEndpoints
                         await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
 
                     await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
+                    if (prohibited == "hold")
+                        artifact.Hold(now);
                     return true;
                 },
                 cancellationToken);
@@ -439,7 +461,10 @@ public static class ArtifactEndpoints
             {
                 var ended = await negotiationRepository.EndPausedOfListingAsync(artifact.Id, now, ct);
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
-                return artifact.Complete(now);
+                var completed = artifact.Complete(now);
+                if (completed)
+                    negotiationRepository.StageEvent("listing-completed", now, "owner", artifactId: artifact.Id);
+                return completed;
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
@@ -472,7 +497,10 @@ public static class ArtifactEndpoints
                     await settings.GetValueAsync(EngineSetting.PauseLimitKey, ct));
                 var ended = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
-                return artifact.Reopen(now);
+                var reopened = artifact.Reopen(now);
+                if (reopened)
+                    negotiationRepository.StageEvent("listing-reopened", now, "owner", artifactId: artifact.Id);
+                return reopened;
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
@@ -592,7 +620,10 @@ public static class ArtifactEndpoints
                 var now = DateTimeOffset.UtcNow;
                 await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
                 await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
-                return artifact.MarkRemoved(now);
+                var removed = artifact.MarkRemoved(now);
+                if (removed)
+                    negotiationRepository.StageEvent("listing-removed", now, "owner", artifactId: id);
+                return removed;
             },
             cancellationToken);
 
@@ -606,6 +637,7 @@ public static class ArtifactEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        Dealoware.Infrastructure.Persistence.DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -624,6 +656,8 @@ public static class ArtifactEndpoints
         }
 
         var response = ArtifactMapper.ToResponse(artifact);
+        response.PublicKnowledge = await KnowledgeEndpoints.PublicBodyAsync(
+            db, Dealoware.Domain.Knowledge.KnowledgeFile.Listing, artifact.Id.ToString(), cancellationToken);
         context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Ok(response);
     }

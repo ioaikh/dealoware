@@ -28,7 +28,26 @@ public static class StrategyMapper
             StrategyBody = canReadStrategyBody ? strategy.StrategyBody : null,
             IncludesStrategyBody = canReadStrategyBody,
             CreatedAt = strategy.CreatedAt,
-            UpdatedAt = strategy.UpdatedAt
+            UpdatedAt = strategy.UpdatedAt,
+            LowestValue = strategy.LowestValue,
+            HighestValue = strategy.HighestValue,
+            ValueCurrency = strategy.ValueCurrency,
+            MaxRounds = strategy.MaxRounds,
+            LatestEndAt = strategy.LatestEndAt,
+            AcceptNeedsOwner = strategy.NeedsOwnerToAccept,
+            AcceptedTerms = strategy.AcceptedTerms,
+            StricterAfterDeal = strategy.StricterAfterDeal == true
         };
+    }
+
+    public static StrategyResponse WithAttachments(StrategyResponse response, IEnumerable<StrategyAttachment> attachments)
+    {
+        response.Attachments = attachments.Select(a => new StrategyAttachmentResponse
+        {
+            Id = a.Id,
+            ArtifactId = a.ArtifactId,
+            NegotiationId = a.NegotiationId
+        }).ToList();
+        return response;
     }
 }

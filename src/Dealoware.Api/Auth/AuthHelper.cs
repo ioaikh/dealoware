@@ -1,5 +1,8 @@
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Net.Http.Headers;
 
 namespace Dealoware.Api.Auth;
@@ -18,6 +21,8 @@ namespace Dealoware.Api.Auth;
 /// </summary>
 public static class AuthHelper
 {
+    public const string AssistantRefusedItem = "dealoware.assistant-key-refused";
+
     private const string BearerScheme = "Bearer";
     private const string ApiKeyScheme = "ApiKey";
 
@@ -46,31 +51,44 @@ public static class AuthHelper
         if (authValue.StartsWith(BearerScheme + " ", StringComparison.OrdinalIgnoreCase))
         {
             var token = authValue[(BearerScheme.Length + 1)..].Trim();
-            return await ValidateCredential(token, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+            return await ValidateCredential(context, token, participantRepository, apiKeyRepository, jwtService, cancellationToken);
         }
 
         if (authValue.StartsWith(ApiKeyScheme + " ", StringComparison.OrdinalIgnoreCase))
         {
             var apiKey = authValue[(ApiKeyScheme.Length + 1)..].Trim();
-            var sub = await ValidateApiKey(apiKey, participantRepository, apiKeyRepository, cancellationToken);
-            return (sub, sub is not null ? apiKey : null);
+            if (apiKey.StartsWith(UserPass.Prefix, StringComparison.Ordinal))
+                return await ValidatePass(context, apiKey, participantRepository, cancellationToken);
+            var hit = await ValidateApiKey(apiKey, participantRepository, apiKeyRepository, cancellationToken);
+            if (BlockAssistant(context, hit.Scope))
+                return (null, null);
+            return (hit.Sub, hit.Sub is not null ? apiKey : null);
         }
 
         return (null, null);
     }
 
     private static async Task<(string? Sub, string? ApiKeyUsed)> ValidateCredential(
+        HttpContext context,
         string credential,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
+        if (credential.StartsWith(UserPass.Prefix, StringComparison.Ordinal))
+            return await ValidatePass(context, credential, participantRepository, cancellationToken);
+
         if (credential.StartsWith("dlw_"))
         {
-            var sub = await ValidateApiKey(credential, participantRepository, apiKeyRepository, cancellationToken);
-            return (sub, sub is not null ? credential : null);
+            var hit = await ValidateApiKey(credential, participantRepository, apiKeyRepository, cancellationToken);
+            if (BlockAssistant(context, hit.Scope))
+                return (null, null);
+            return (hit.Sub, hit.Sub is not null ? credential : null);
         }
+
+        if (CallerCheck.TryGet(credential, out var cachedSub))
+            return (cachedSub, null);
 
         var (isValid, principal, _) = await jwtService.ValidateTokenAsync(credential, cancellationToken);
         if (!isValid || principal is null)
@@ -87,31 +105,95 @@ public static class AuthHelper
         // A soft-deleted participant is refused exactly like an inactive one
         // (the repository already leaves it out; this keeps the rule here too).
         var participant = await participantRepository.GetBySubAsync(sub2, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
+        if (participant is null || participant.DeletedAt is not null)
         {
+            CallerCheck.Remember(credential, null);
             return (null, null);
         }
+        if (!participant.IsActive)
+            throw new AccountSuspendedException(ReasonOf(participant));
 
+        CallerCheck.Remember(credential, sub2);
         return (sub2, null);
     }
 
-    private static async Task<string?> ValidateApiKey(
+    private static async Task<CallerCheck.CallerHit> ValidateApiKey(
         string apiKey,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         CancellationToken cancellationToken)
     {
+        if (CallerCheck.TryGetCaller(apiKey, out var cached))
+            return cached;
+
         var keyPrefix = ExtractKeyPrefix(apiKey);
-        if (keyPrefix is null) return null;
+        if (keyPrefix is null)
+        {
+            CallerCheck.Remember(apiKey, null);
+            return default;
+        }
 
         var credential = await apiKeyRepository.GetByKeyPrefixAsync(keyPrefix, cancellationToken);
-        if (credential is null || !credential.VerifyKey(apiKey)) return null;
+        if (credential is null || !credential.VerifyKey(apiKey))
+        {
+            CallerCheck.Remember(apiKey, null);
+            return default;
+        }
 
         var participant = await participantRepository.GetByIdAsync(credential.ParticipantId, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return null;
+        if (participant is null || participant.DeletedAt is not null)
+        {
+            CallerCheck.Remember(apiKey, null);
+            return default;
+        }
+        if (!participant.IsActive)
+            throw new AccountSuspendedException(ReasonOf(participant));
 
-        return participant.Sub;
+        CallerCheck.Remember(apiKey, participant.Sub, credential.Scope);
+        return new CallerCheck.CallerHit(participant.Sub, credential.Scope);
     }
+
+    private static async Task<(string? Sub, string? ApiKeyUsed)> ValidatePass(
+        HttpContext context,
+        string token,
+        IParticipantRepository participantRepository,
+        CancellationToken cancellationToken)
+    {
+        if (CallerCheck.TryGet(token, out var cached))
+            return (cached, null);
+
+        var db = context.RequestServices.GetRequiredService<DealowareDbContext>();
+        var hash = ApiKeyCredential.HashKey(token);
+        var pass = await db.UserPasses.AsNoTracking().FirstOrDefaultAsync(p => p.TokenHash == hash, cancellationToken);
+        if (pass is null || !pass.IsCurrent(DateTimeOffset.UtcNow))
+        {
+            CallerCheck.Remember(token, null);
+            return (null, null);
+        }
+
+        var participant = await participantRepository.GetBySubAsync(pass.ParticipantSub, cancellationToken);
+        if (participant is null || participant.DeletedAt is not null)
+        {
+            CallerCheck.Remember(token, null);
+            return (null, null);
+        }
+        if (!participant.IsActive)
+            throw new AccountSuspendedException(ReasonOf(participant));
+
+        CallerCheck.Remember(token, participant.Sub);
+        return (participant.Sub, null);
+    }
+
+    private static bool BlockAssistant(HttpContext context, string? scope)
+    {
+        if (scope != ApiKeyCredential.AssistantScope || context.Request.Path.StartsWithSegments("/assistant"))
+            return false;
+        context.Items[AssistantRefusedItem] = true;
+        return true;
+    }
+
+    private static string ReasonOf(Participant participant)
+        => string.IsNullOrWhiteSpace(participant.SuspensionReason) ? "Suspended." : participant.SuspensionReason;
 
     private static string? ExtractKeyPrefix(string apiKey)
     {

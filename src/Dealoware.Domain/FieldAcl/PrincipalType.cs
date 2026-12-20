@@ -38,5 +38,11 @@ public enum PrincipalType
     /// Single Core system superadmin. Distinct from Participant User.
     /// Bound to the configured CoreOwner email; not remapped by resource ownership.
     /// </summary>
-    CoreOwner
+    CoreOwner,
+
+    /// <summary>
+    /// T20 (E6.1): the Platform. It has its four powers and no field access.
+    /// Not remapped by resource ownership.
+    /// </summary>
+    Platform
 }

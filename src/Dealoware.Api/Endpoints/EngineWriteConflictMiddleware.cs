@@ -1,4 +1,5 @@
 using Dealoware.Api.Admin;
+using Dealoware.Api.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 

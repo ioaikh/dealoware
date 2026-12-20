@@ -33,4 +33,10 @@ public interface IStrategyRepository
     /// Saves changes to the database.
     /// </summary>
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    void AddAttachment(StrategyAttachment attachment);
+
+    Task<IReadOnlyList<StrategyAttachment>> LiveAttachmentsAsync(Guid strategyId, string ownerSub, CancellationToken cancellationToken = default);
+
+    Task<StrategyAttachment?> GetLiveAttachmentAsync(Guid id, Guid strategyId, string ownerSub, CancellationToken cancellationToken = default);
 }
