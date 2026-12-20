@@ -5,6 +5,8 @@ using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Auth.Dtos;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Profile.Dtos;
+using Microsoft.EntityFrameworkCore;
+using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
 
@@ -53,10 +55,88 @@ public class ContactRereadTests
         Assert.True(supersededOffer!.IdentitySealed);
         Assert.False(supersededOffer.IncludesContactEmail);
 
-        var list = await buyer.GetAsync("/negotiations");
-        var listJson = await list.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("seller@contact.example", listJson);
-        Assert.DoesNotContain("buyer@contact.example", listJson);
+        foreach (var client in new[] { seller, buyer })
+        {
+            foreach (var path in new[] { "/negotiations", "/offers" })
+            {
+                var listJson = await client.GetStringAsync(path);
+                Assert.DoesNotContain("seller@contact.example", listJson);
+                Assert.DoesNotContain("buyer@contact.example", listJson);
+                Assert.DoesNotContain("counterpartyContactEmail", listJson, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AfterAccept_ARivalNegotiationOnTheSameSingleItem_PausedByTheAccept_StaysSealed()
+    {
+        var (seller, _, _) = await RegisterAsync("seller-rival");
+        var (buyer, _, _) = await RegisterAsync("buyer-rival");
+        var (rival, _, _) = await RegisterAsync("rival");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+        await SetContactAsync(rival, "rival@contact.example", "rival@login.secret");
+
+        var listing = await CreateListingAsync(seller);
+        var deal = await StartOnAsync(buyer, listing);
+        var rivalNegotiation = await StartOnAsync(rival, listing);
+        var rivalOffer = await PlaceAsync(seller, rivalNegotiation, 900m);
+        var dealOffer = await PlaceAsync(seller, deal, 1000m);
+        var accept = await buyer.PostAsync($"/offers/{dealOffer}/accept", null);
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+
+        var paused = await ReadNegotiationAsync(rival, rivalNegotiation);
+        Assert.Equal("Paused", paused.Status);
+
+        // The rival and the seller both read the rival's negotiation and offer:
+        // neither holds a grant on it, so nothing is released to either.
+        foreach (var client in new[] { rival, seller })
+        {
+            var negotiationJson = await client.GetStringAsync($"/negotiations/{rivalNegotiation}");
+            var offerJson = await client.GetStringAsync($"/offers/{rivalOffer}");
+            foreach (var json in new[] { negotiationJson, offerJson })
+            {
+                Assert.DoesNotContain("contact.example", json);
+                Assert.DoesNotContain("login.secret", json);
+                Assert.DoesNotContain("counterpartyContactEmail", json, StringComparison.OrdinalIgnoreCase);
+            }
+            Assert.True(JsonSerializer.Deserialize<NegotiationResponse>(negotiationJson, Json)!.IdentitySealed);
+            Assert.True(JsonSerializer.Deserialize<OfferResponse>(offerJson, Json)!.IdentitySealed);
+        }
+
+        // The rival is not a party to the deal: it cannot read it at all.
+        Assert.Equal(HttpStatusCode.NotFound, (await rival.GetAsync($"/negotiations/{deal}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await rival.GetAsync($"/offers/{dealOffer}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task AfterAccept_ADeletedOtherParty_LeavesTheReadSealed_AsTheAcceptAnswerDoes()
+    {
+        var (seller, sellerSub, _) = await RegisterAsync("seller-deleted");
+        var (buyer, _, _) = await RegisterAsync("buyer-deleted");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+
+        var negotiationId = await StartAsync(seller, buyer);
+        var offerId = await PlaceAsync(seller, negotiationId, 700m);
+        var accept = await buyer.PostAsync($"/offers/{offerId}/accept", null);
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+        Assert.Equal("seller@contact.example", (await ReadNegotiationAsync(buyer, negotiationId)).CounterpartyContactEmail);
+
+        await ReadAsync(_factory, db => db.Participants.Where(p => p.Sub == sellerSub)
+            .ExecuteUpdateAsync(u => u.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)));
+
+        var negotiationJson = await buyer.GetStringAsync($"/negotiations/{negotiationId}");
+        var offerJson = await buyer.GetStringAsync($"/offers/{offerId}");
+        foreach (var json in new[] { negotiationJson, offerJson })
+        {
+            Assert.DoesNotContain("seller@contact.example", json);
+            Assert.DoesNotContain("counterpartyContactEmail", json, StringComparison.OrdinalIgnoreCase);
+        }
+        var negotiation = JsonSerializer.Deserialize<NegotiationResponse>(negotiationJson, Json)!;
+        Assert.True(negotiation.IdentitySealed);
+        Assert.False(negotiation.IncludesContactEmail);
+        Assert.True(JsonSerializer.Deserialize<OfferResponse>(offerJson, Json)!.IdentitySealed);
     }
 
     [Fact]
@@ -168,14 +248,23 @@ public class ContactRereadTests
     }
 
     private static async Task<Guid> StartAsync(HttpClient seller, HttpClient buyer)
+        => await StartOnAsync(buyer, await CreateListingAsync(seller));
+
+    private static async Task<Guid> CreateListingAsync(HttpClient seller)
     {
         var artifactResponse = await seller.PostAsJsonAsync("/artifacts", new CreateArtifactRequest
         {
             Entities = [new CreateSubjectEntityDto { Name = "Test Item", Description = "A negotiable item" }],
             Intent = "sell"
         });
+        Assert.Equal(HttpStatusCode.Created, artifactResponse.StatusCode);
         var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
-        var start = await NegotiationStartHelper.StartAsync(buyer, artifact!.Id, "buy");
+        return artifact!.Id;
+    }
+
+    private static async Task<Guid> StartOnAsync(HttpClient buyer, Guid listing)
+    {
+        var start = await NegotiationStartHelper.StartAsync(buyer, listing, "buy");
         Assert.Equal(HttpStatusCode.Created, start.StatusCode);
         var negotiation = await start.Content.ReadFromJsonAsync<NegotiationResponse>();
         return negotiation!.Id;

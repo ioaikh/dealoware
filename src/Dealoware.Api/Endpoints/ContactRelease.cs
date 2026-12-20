@@ -59,7 +59,14 @@ internal static class ContactRelease
         if (!allowed)
             return default;
 
+        // A deleted grantor is not found; the read stays sealed, as the accept's
+        // answer does for a deleted counterparty. A grantor with no contact email
+        // set is released with no address (includesContactEmail true, the email
+        // absent), as the accept's answer releases it; T20 makes it a verified one.
         var grantor = await participants.GetBySubAsync(grantorSub, cancellationToken);
-        return new Released(true, grantor?.ContactEmail);
+        if (grantor is null)
+            return default;
+
+        return new Released(true, grantor.ContactEmail);
     }
 }

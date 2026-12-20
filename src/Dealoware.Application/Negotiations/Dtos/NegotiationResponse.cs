@@ -45,6 +45,7 @@ public class NegotiationResponse
 
     /// <summary>
     /// True when this read is allowed to carry the other party's contact email.
+    /// The email itself is absent when the other party has none set.
     /// Omitted when false, so a sealed read has no contact fields.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
