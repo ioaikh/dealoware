@@ -1016,6 +1016,17 @@
 									"    pm.expect(acceptedOffer).to.not.be.undefined;",
 									"    var openOffer = jsonData.offers.find(function (o) { return o.status === 'Open'; });",
 									"    pm.expect(openOffer).to.be.undefined;",
+									"});",
+									"",
+									"pm.test(\"Either party can read the other's contact after accept\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.identitySealed).to.be.false;",
+									"    pm.expect(jsonData.includesContactEmail).to.be.true;",
+									"    var raw = pm.response.text();",
+									"    pm.expect(raw.toLowerCase()).to.not.include('loginemail');",
+									"    var acceptedOffer = jsonData.offers.find(function (o) { return o.status === 'Accepted'; });",
+									"    pm.expect(acceptedOffer.identitySealed).to.be.false;",
+									"    pm.expect(acceptedOffer.includesContactEmail).to.be.true;",
 									"});"
 								],
 								"type": "text/javascript"
@@ -1040,7 +1051,7 @@
 								"{{negotiationId}}"
 							]
 						},
-						"description": "GET /negotiations/{id} after accept. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Agreed (T13) and offers[] including the Accepted offer and no Open one. Contact fields stay on AcceptOfferResponse only."
+						"description": "GET /negotiations/{id} after accept. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Agreed (T13) and offers[] including the Accepted offer and no Open one. T14: this read, and a read of the accepted offer, carry the other party's contact email (counterpartyContactEmail, includesContactEmail, identitySealed false). The login email is never included. Offers that were not accepted stay sealed."
 					},
 					"response": []
 				},

@@ -251,11 +251,12 @@ public class IdentitySealTests
     }
 
     /// <summary>
-    /// Stage B (#42): Subsequent GET after Accept still seals identity in OfferResponse.
-    /// Accept response (AcceptOfferResponse) is the only place contact is shared.
+    /// T14 (E4.3): a later read of the agreed negotiation releases contact to both
+    /// parties. With no contact email stored, the read is unsealed and carries no
+    /// address. Login email is never included.
     /// </summary>
     [Fact]
-    public async Task AcceptOffer_SubsequentGet_StillSealed_NormalOfferResponse()
+    public async Task AcceptOffer_SubsequentGet_ReleasesContact_NoLoginEmail()
     {
         var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-accept-get-a-{Guid.NewGuid()}");
         var (clientB, subB, _) = await CreateAuthenticatedClientAsync($"seal-accept-get-b-{Guid.NewGuid()}");
@@ -273,15 +274,18 @@ public class IdentitySealTests
 
         await clientB.PostAsync($"/offers/{offer!.Id}/accept", null);
 
-        var getResponseA = await clientA.GetAsync($"/negotiations/{negotiation.Id}");
-        var jsonA = await getResponseA.Content.ReadAsStringAsync();
-        AssertNoContactPiiInJson(jsonA, "GET after accept as PartyA");
-        AssertIdentitySealedFlag(jsonA, "GET after accept as PartyA");
-
-        var getResponseB = await clientB.GetAsync($"/negotiations/{negotiation.Id}");
-        var jsonB = await getResponseB.Content.ReadAsStringAsync();
-        AssertNoContactPiiInJson(jsonB, "GET after accept as PartyB");
-        AssertIdentitySealedFlag(jsonB, "GET after accept as PartyB");
+        foreach (var client in new[] { clientA, clientB })
+        {
+            var getResponse = await client.GetAsync($"/negotiations/{negotiation.Id}");
+            var json = await getResponse.Content.ReadAsStringAsync();
+            AssertNoContactPiiInJson(json, "GET after accept");
+            Assert.DoesNotContain("loginEmail", json, StringComparison.OrdinalIgnoreCase);
+            var read = JsonSerializer.Deserialize<NegotiationResponse>(json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            Assert.False(read!.IdentitySealed);
+            Assert.True(read.IncludesContactEmail);
+            Assert.Null(read.CounterpartyContactEmail);
+        }
     }
 
     #endregion
@@ -398,7 +402,7 @@ public class IdentitySealTests
     /// Stage B (#42): Full negotiation flow with contact on accept.
     /// Pre-Accept: No contact PII; IdentitySealed = true
     /// Accept response: ContactEmail shared; IdentitySealed = false; LoginEmail never
-    /// Post-Accept GET: Still sealed (normal OfferResponse)
+    /// Post-Accept GET: contact released to both parties; login email never
     /// </summary>
     [Fact]
     public async Task FullNegotiationFlow_ContactOnAccept_Stage42()
@@ -446,19 +450,20 @@ public class IdentitySealTests
         var finalGetA = await clientA.GetAsync($"/negotiations/{negotiation.Id}");
         var json5a = await finalGetA.Content.ReadAsStringAsync();
         AssertNoContactPiiInJson(json5a, "Step 5a: Final GET as PartyA");
-        AssertIdentitySealedFlag(json5a, "Step 5a: Final GET as PartyA");
+        Assert.DoesNotContain("loginEmail", json5a, StringComparison.OrdinalIgnoreCase);
 
         var finalGetB = await clientB.GetAsync($"/negotiations/{negotiation.Id}");
         var json5b = await finalGetB.Content.ReadAsStringAsync();
         AssertNoContactPiiInJson(json5b, "Step 5b: Final GET as PartyB");
-        AssertIdentitySealedFlag(json5b, "Step 5b: Final GET as PartyB");
+        Assert.DoesNotContain("loginEmail", json5b, StringComparison.OrdinalIgnoreCase);
 
         var finalNeg = JsonSerializer.Deserialize<NegotiationResponse>(json5a,
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        Assert.True(finalNeg!.IdentitySealed);
+        Assert.False(finalNeg!.IdentitySealed);
+        Assert.True(finalNeg.IncludesContactEmail);
         Assert.NotNull(finalNeg.Offers);
-        Assert.Contains(finalNeg.Offers, o => o.Status == "Accepted");
-        Assert.All(finalNeg.Offers, o => Assert.True(o.IdentitySealed));
+        Assert.Contains(finalNeg.Offers, o => o.Status == "Accepted" && !o.IdentitySealed && o.IncludesContactEmail);
+        Assert.Contains(finalNeg.Offers, o => o.Status != "Accepted" && o.IdentitySealed && !o.IncludesContactEmail);
     }
 
     #endregion

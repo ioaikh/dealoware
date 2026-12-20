@@ -24,7 +24,8 @@ namespace Dealoware.Api.Endpoints;
 /// - Counter: Prior → Superseded, new Offer created from counterparty
 /// 
 /// Caller must be the Offer's ToParticipantId (recipient) for accept/decline/counter.
-/// NO contact/PII in any response.
+/// No contact or PII in any response, except the accept's answer and a later
+/// read of the accepted offer by one of its two parties (T14, E4.3).
 ///
 /// T10 (spec §5.8, §11.3): countering claims the listing at the content
 /// version the counter records; 409 when the listing changed during the
@@ -116,8 +117,10 @@ public static class OfferEndpoints
         HttpContext context,
         Guid id,
         IOfferRepository offerRepository,
+        IAcceptGrantRepository acceptGrantRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IFieldPolicy fieldPolicy,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
@@ -132,6 +135,14 @@ public static class OfferEndpoints
             return Results.NotFound();
 
         var response = NegotiationMapper.ToOfferResponse(offer);
+        if (offer.Status == OfferStatus.Accepted)
+        {
+            var released = await ContactRelease.ForAcceptedOfferAsync(
+                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, cancellationToken);
+            if (released.Allowed)
+                NegotiationMapper.ReleaseContact(response, released.ContactEmail);
+        }
+
         return Results.Ok(response);
     }
 
