@@ -81,7 +81,7 @@ Indexes: `IX_OfferOpenSlots_Negotiation_From_Open`, unique on (`NegotiationId`, 
 | Query | Rule | Refusal (400, `{"error": ...}`) |
 |-------|------|---------------------------------|
 | `limit` | 1 to 100; default 50 | `limit must be from 1 to 100.` |
-| `status` | a status name, any case. Negotiations: Open, Closed, Expired, Paused, Agreed. Offers: Open, Accepted, Declined, Superseded, Cancelled, Withdrawn | `status is not a negotiation status.` / `status is not an offer status.` |
+| `status` | a status name, any case and padding; a defined status number (`0` to `5`) is also accepted, as `Enum.TryParse` reads it. Negotiations: Open, Closed, Expired, Paused, Agreed. Offers: Open, Accepted, Declined, Superseded, Cancelled, Withdrawn | `status is not a negotiation status.` / `status is not an offer status.` |
 | `cursor` | the `nextCursor` of the page before | `The cursor is not valid.` |
 
 - Answer: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is always present, null on the last page. Negotiation items carry no offers, as before.
@@ -115,7 +115,7 @@ Kept as built. Withdraw is refused in Paused and Agreed, as T13's architecture s
 | One filter text on both databases | `"ReleasedAt" IS NULL` is valid on SQLite and PostgreSQL, so one migration serves both. The broken index is recognised by its name on PostgreSQL and by `OfferOpenSlots.NegotiationId, OfferOpenSlots.FromParticipantId` in SQLite's message (`DatabaseErrors.IsUniqueViolationOfIndex`), as T13 does. | Separate migrations per database. |
 | Keep the check before the transaction | It answers the ordinary case at no cost; the index only settles races. | Index only, which would turn every ordinary refusal into a rolled-back insert. |
 | No foreign keys on the slot table | The rows are written only beside their offer; the owner's answer to Q5. | Restricting foreign keys, as T13's reservations have. |
-| Keyset pages, not offset | A page stays correct while new rows arrive, and a deep page costs the same as the first. | `offset`, which skips or repeats rows under inserts. |
+| Keyset pages, not offset | A page stays correct while new rows arrive, and a deep page is read in order without counting skipped rows. Only single-column party indexes exist, so a party with very many rows pays for a sort; a (party, `CreatedAt`, `Id`) index is left to the growth steps. | `offset`, which skips or repeats rows under inserts. |
 | T11's `PageCursor` | It was written for T15's lists and refuses malformed cursors in ten ways (question Q2). | The 13 Dec code's own cursor type, `PartyListCursor`. |
 | Each instance runs the task; no lock | Each negotiation is one conditional write in its own transaction. A second instance's write matches nothing and rolls back, so nothing is ended twice and no offer is cancelled twice. | A lease row or a leader. More parts, for no gain at this volume. |
 | Its own task, beside T13's pause-limit task | As built. Both end rows with the same "end time wins" rule, so they cannot disagree. | Merging the two, which T13's architecture step allowed. |
@@ -165,18 +165,20 @@ Tests named here are in `tests/Dealoware.Api.Tests/PartyListTermsWithdrawTests.c
 
 **Limits, as built:**
 
-- The single read `GET /negotiations/{id}` and the party writes still expire a negotiation on read (`CheckAndApplyExpiration`) and save it. HLS E3.9 names lists only. Offers cancelled that way, and by the operator's negotiation edit, keep their slots; harmless, as the negotiation is then final, and the repair of 2.2 frees such a slot at the party's next place or counter.
+- The single read `GET /negotiations/{id}`, the party writes, and the inbound connector's reads (`InboundConnectorEndpoints.cs`, including its `list_offers` operation) still expire a negotiation on read (`CheckAndApplyExpiration`) and save it. HLS E3.9 names lists only. Offers cancelled that way, and by the operator's negotiation edit, keep their slots; harmless, as the negotiation is then final, and the repair of 2.2 frees such a slot at the party's next place or counter.
 - Offers open before this release have no slot. The check before the transaction still refuses a second offer, so the rule holds; the index covers only offers made after.
-- The contact rules are simple. They refuse some honest terms: a date with a time (`2026-12-20 10:30`) and amounts of 10 digits or more read as phone numbers. They miss spelled-out addresses, bare domains (`example.com`) and handles.
+- The contact rules are simple. The phone rule counts digits across any run of numbers separated by spaces, dots, hyphens or brackets, so it refuses some honest terms: a date with a time (`2026-12-20 10:30`), amounts of 10 digits or more, sizes such as `10 12 14 16 18`, two ZIP codes in a row (`10001 10002`), a model number such as `12345 67890`. They miss spelled-out addresses, bare domains (`example.com`) and handles.
 - The 60-second interval, the page limits and the 2000-character limit are constants, not engine settings.
 - T13's paused and agreed texts do not name withdraw among the refused moves.
+- A maker cannot withdraw an offer frozen in a Paused negotiation; it comes back to life if the owner reopens the listing. This is T13's decision, kept; noted for the owner.
+- Once T61 lands, contact details in terms meet two checks: T61's field check (`{"error":"This field cannot contain contact details."}`) runs before `Offer.Create`, so its answer wins over T15's validation answer. The 13 Dec Terms test passed on T61's check; this port's Terms test checks T15's own sentences. Which answer callers get is settled when T61 is ported.
 
-**Questions for the owner** (each with the recommended answer). The owner's answers of 20 December 2026: Q1 yes; Q2 yes; Q3 yes, for now; Q4 yes; Q5 no; Q6 no, only the tests that come with a fix.
+**Questions for the owner** (each with the recommended answer). The owner's answers of 20 December 2026: Q1 yes; Q2 yes; Q3 yes, for now; Q4 yes; Q5 no; Q6 no, only the tests that come with a fix. The independent review of this document then found two defects in the 13 Dec code; the owner decided on 20 December 2026 to fix both in T15: the self-repairing slot hold (a slot left held by the previous release, or after a rollback, is released before a new hold) and the end-time task's fault handling (each negotiation on its own, as T13's pause-limit task).
 
 - **Q1.** Gap 1: release the slot in the operator's offer cancel, as part of T15? *Recommended: yes.*
 - **Q2.** Use T11's `PageCursor` for the lists instead of the 13 Dec cursor? The answer shape stays the same. *Recommended: yes.*
 - **Q3.** Accept the simple contact rules now, knowing their misses and false refusals, and leave the wider check to T61? *Recommended: yes.*
-- **Q4.** Accept that `GET /negotiations` and `GET /offers` change from an array to `{items, nextCursor}`, with no old form kept? *Recommended: yes; the Postman collection is updated with it.*
+- **Q4.** Accept that `GET /negotiations` and `GET /offers` change from an array to `{items, nextCursor}`, with no old form kept? Today's callers are the Postman collection, the tests and the basic web page; the Platform is not built. A caller that only adapts to the new shape sees the first 50 rows. *Recommended: yes; the Postman collection is updated with it.*
 - **Q5.** Add restricting foreign keys from the slot table to `Negotiations` and `Offers`, as T13's reservations have? *Recommended: yes.*
 - **Q6.** Add the missing tests of section 4 before T15 is closed: at least T15-04, T15-06 (also on PostgreSQL), T15-08, T15-10 and T15-16? *Recommended: yes.*
 
