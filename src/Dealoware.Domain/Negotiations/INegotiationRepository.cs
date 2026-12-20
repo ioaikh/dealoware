@@ -23,6 +23,19 @@ public interface INegotiationRepository
     Task<IReadOnlyList<Negotiation>> GetByParticipantAsync(string participantId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T15 (E3.10): up to <paramref name="take"/> of the party's negotiations, as party A or B,
+    /// not soft-deleted; newest first (creation time, then ID, both descending), only
+    /// <paramref name="status"/> when given, strictly after <paramref name="after"/> when given.
+    /// A read only: it expires nothing (E3.9).
+    /// </summary>
+    Task<IReadOnlyList<Negotiation>> PageForPartyAsync(
+        string participantId,
+        NegotiationStatus? status,
+        int take,
+        PartyListPlace? after,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §6.3, §11.2, R3 and R4), widened by T13 (spec §8): ends the live negotiations
     /// of a listing, Open and Paused, for the owner's removal, inside its transaction and after
     /// its claim on the listing. Conditional updates in the database: they change only
