@@ -544,8 +544,8 @@ The identity-seal feature protects counterparty contact information until a deal
 #### Current Behavior (PoC)
 
 - **Opaque IDs only**: All Negotiation/Offer responses expose participant identifiers in opaque format (`participant:{uuid}`) — no email, phone, address, or other contact PII
-- **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true`, indicating contact is protected; the accept's answer, which shares the counterparty's contact, carries `false`
-- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release event, no PII enrichment. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`
+- **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true` until an accept. The accept's answer, and a later read of that negotiation or of the accepted offer, carry `false` and the other party's contact email
+- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release, no PII. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`. Afterwards either party can read the other's contact email on `GET /negotiations/{id}` and on `GET /offers/{id}` for the accepted offer. The login email is never included. A list, and any offer that was not accepted, stay sealed
 - **Leak-proof design**: DTOs are designed without contact fields; tests verify no PII leaks on any happy-path flow
 
 #### Example Response

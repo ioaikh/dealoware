@@ -116,8 +116,10 @@ public static class OfferEndpoints
         HttpContext context,
         Guid id,
         IOfferRepository offerRepository,
+        IAcceptGrantRepository acceptGrantRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IFieldPolicy fieldPolicy,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
@@ -132,6 +134,14 @@ public static class OfferEndpoints
             return Results.NotFound();
 
         var response = NegotiationMapper.ToOfferResponse(offer);
+        if (offer.Status == OfferStatus.Accepted)
+        {
+            var released = await ContactRelease.ForAcceptedOfferAsync(
+                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, cancellationToken);
+            if (released.Allowed)
+                NegotiationMapper.ReleaseContact(response, released.ContactEmail);
+        }
+
         return Results.Ok(response);
     }
 

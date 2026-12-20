@@ -1,12 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace Dealoware.Application.Negotiations.Dtos;
 
 /// <summary>
 /// Response representing a negotiation.
-/// 
-/// Identity-seal invariant (PoC stub - precursor to MVP P7/A9):
-/// - PartyAParticipantId and PartyBParticipantId are opaque identifiers only
-/// - No contact PII (email, phone, address) is exposed in this DTO
-/// - IdentitySealed flag indicates contact is protected; contact release is MVP (P7/A9)
+///
+/// Before an accept, party ids stay opaque and contact is absent.
+/// After an accept, a party reading this negotiation receives the other
+/// party's contact email (T14, E4.3). Login email is never included.
 /// </summary>
 public class NegotiationResponse
 {
@@ -31,12 +32,24 @@ public class NegotiationResponse
     public DateTimeOffset CreatedAt { get; set; }
     
     /// <summary>
-    /// Identity-seal stub flag (PoC).
-    /// Always true in PoC - counterparty contact is protected.
-    /// Contact exchange on accept is MVP (P7/A9), not PoC.
+    /// True until this read releases the other party's contact email.
     /// </summary>
     public bool IdentitySealed { get; set; } = true;
-    
+
+    /// <summary>
+    /// The other party's contact email, present only after an accept grant
+    /// authorises this caller. Omitted before that. Never the login email.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CounterpartyContactEmail { get; set; }
+
+    /// <summary>
+    /// True when this read is allowed to carry the other party's contact email.
+    /// Omitted when false, so a sealed read has no contact fields.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IncludesContactEmail { get; set; }
+
     /// <summary>
     /// Optional embedded offers (included on GET /negotiations/{id}).
     /// </summary>

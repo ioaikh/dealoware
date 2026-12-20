@@ -3,6 +3,7 @@ using Dealoware.Api.Auth;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -342,8 +343,10 @@ public static class NegotiationEndpoints
         HttpContext context,
         Guid id,
         INegotiationRepository negotiationRepository,
+        IAcceptGrantRepository acceptGrantRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IFieldPolicy fieldPolicy,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
@@ -361,6 +364,10 @@ public static class NegotiationEndpoints
         await negotiationRepository.SaveChangesAsync(cancellationToken);
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
+        var released = await ContactRelease.ForNegotiationAsync(
+            acceptGrantRepository, participantRepository, fieldPolicy, negotiation.Id, sub, cancellationToken);
+        if (released.Allowed)
+            NegotiationMapper.ReleaseContact(response, released.ContactEmail);
         return Results.Ok(response);
     }
 
