@@ -221,6 +221,15 @@ public static partial class AdminDeleteEndpoints
                     await ClaimRowsAsync(db, plan, ct);
                     await CheckNothingJoinedAsync(db, plan, ct);
                     plan.SoftDeleteAll(at);
+
+                    // T15 (E3.8): a removed offer gives back its open-offer slot.
+                    var removedOffers = plan.Offers.Select(o => o.Id).ToList();
+                    if (removedOffers.Count > 0)
+                    {
+                        await db.OfferOpenSlots
+                            .Where(s => s.ReleasedAt == null && removedOffers.Contains(s.OfferId))
+                            .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, at), ct);
+                    }
                 },
                 audits,
                 cancellationToken);

@@ -744,6 +744,12 @@ public static partial class AdminEditEndpoints
                                     && o.Status == wasStatus
                                     && o.UpdatedAt == wasUpdatedAt)
                         .ExecuteUpdateAsync(s => s.SetProperty(o => o.Version, o => o.Version), ct));
+
+                // T15 (E3.8): the cancelled offer gives back its maker's open-offer slot, in the
+                // same transaction, so the maker can place a new offer in the negotiation.
+                await db.OfferOpenSlots
+                    .Where(s => s.ReleasedAt == null && s.OfferId == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, now), ct);
             },
             () => AdminReadEndpoints.ReadOfferAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),

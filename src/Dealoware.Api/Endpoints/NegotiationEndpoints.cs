@@ -80,7 +80,8 @@ public static class NegotiationEndpoints
 
         group.MapGet("/", ListNegotiations)
             .WithName("ListNegotiations")
-            .Produces<List<NegotiationResponse>>(StatusCodes.Status200OK)
+            .Produces<PartyListResponse<NegotiationResponse>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized);
 
         group.MapPost("/", CreateNegotiation)
@@ -127,16 +128,25 @@ public static class NegotiationEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var negotiations = await negotiationRepository.GetByParticipantAsync(sub, cancellationToken);
-        
-        foreach (var negotiation in negotiations)
-        {
-            negotiation.CheckAndApplyExpiration();
-        }
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // T15 (E3.10): one page, newest first. A read only: the end-time task expires
+        // negotiations past their end time (E3.9), not this list.
+        if (!PartyList.TryRead(context.Request, out var limit, out var statusText, out var after, out var error))
+            return Results.BadRequest(new { error });
 
-        var response = negotiations.Select(n => NegotiationMapper.ToResponse(n, includeOffers: false)).ToList();
-        return Results.Ok(response);
+        NegotiationStatus? status = null;
+        if (statusText is not null)
+        {
+            if (!Enum.TryParse<NegotiationStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return Results.BadRequest(new { error = "status is not a negotiation status." });
+            status = parsed;
+        }
+
+        var rows = await negotiationRepository.PageForPartyAsync(sub, status, limit + 1, after, cancellationToken);
+        return Results.Ok(PartyList.Page(
+            rows,
+            limit,
+            n => new PartyListPlace(n.CreatedAt, n.Id),
+            n => NegotiationMapper.ToResponse(n, includeOffers: false)));
     }
 
     private static async Task<IResult> CreateNegotiation(
@@ -441,17 +451,36 @@ public static class NegotiationEndpoints
         // commit, and its cancel then sees this offer. T13 (spec §6.1): then the negotiation is
         // claimed while Open and not lapsed, so no offer gets into a negotiation that has just
         // become Agreed or Paused; matching nothing, it rolls back and the answer is read again
-        // from the negotiation (§6.2).
-        var placed = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
-                if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, DateTimeOffset.UtcNow, ct) != 1)
-                    return false;
-                await offerRepository.AddAsync(offer!, ct);
-                return true;
-            },
-            cancellationToken);
+        // from the negotiation (§6.2). T15 (E3.8): the offer holds the party's open-offer slot in
+        // the same transaction, after freeing a slot the previous release left held for an offer
+        // no longer Open; a second offer that passed the check above at the same time breaks the
+        // slot's unique index and gets the check's answer.
+        bool placed;
+        try
+        {
+            placed = await unitOfWork.ExecuteAsync(
+                async ct =>
+                {
+                    await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                    var now = DateTimeOffset.UtcNow;
+                    if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, now, ct) != 1)
+                        return false;
+                    await offerRepository.AddAsync(offer!, ct);
+                    await offerRepository.ReleaseStaleOpenSlotAsync(offer!.NegotiationId, offer.FromParticipantId, now, ct);
+                    offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(offer.NegotiationId, offer.FromParticipantId, offer.Id, now));
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (OfferEndpoints.IsOpenSlotTaken(ex))
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    { "errors", new[] { "You already have an open offer in this negotiation" } }
+                });
+        }
+
         if (!placed)
             return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, negotiation.Id, OfferEndpoints.PausedRefusal, cancellationToken) });
 

@@ -190,12 +190,12 @@ public class StageAFailClosedTests
         await NegotiationStartHelper.StartIdAsync(clientB, artifact2!.Id, "buy");
 
         var response = await clientA.GetAsync("/negotiations");
-        var negotiations = await response.Content.ReadFromJsonAsync<List<NegotiationResponse>>();
+        var negotiations = await response.Content.ReadFromJsonAsync<PartyListResponse<NegotiationResponse>>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(negotiations);
-        Assert.Single(negotiations);
-        Assert.True(negotiations[0].PartyAParticipantId == subA || negotiations[0].PartyBParticipantId == subA);
+        Assert.Single(negotiations.Items);
+        Assert.True(negotiations.Items[0].PartyAParticipantId == subA || negotiations.Items[0].PartyBParticipantId == subA);
     }
 
     [Fact]
@@ -211,11 +211,11 @@ public class StageAFailClosedTests
         await NegotiationStartHelper.StartIdAsync(clientB, artifact!.Id, "buy");
 
         var response = await strangerClient.GetAsync("/negotiations");
-        var negotiations = await response.Content.ReadFromJsonAsync<List<NegotiationResponse>>();
+        var negotiations = await response.Content.ReadFromJsonAsync<PartyListResponse<NegotiationResponse>>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(negotiations);
-        Assert.Empty(negotiations);
+        Assert.Empty(negotiations.Items);
     }
 
     [Fact]
@@ -332,12 +332,12 @@ public class StageAFailClosedTests
             new CreateOfferRequest { Amount = 200m, Currency = "USD" });
 
         var response = await clientA.GetAsync("/offers");
-        var offers = await response.Content.ReadFromJsonAsync<List<OfferResponse>>();
+        var offers = await response.Content.ReadFromJsonAsync<PartyListResponse<OfferResponse>>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(offers);
-        Assert.Single(offers);
-        Assert.True(offers[0].FromParticipantId == subA || offers[0].ToParticipantId == subA);
+        Assert.Single(offers.Items);
+        Assert.True(offers.Items[0].FromParticipantId == subA || offers.Items[0].ToParticipantId == subA);
     }
 
     [Fact]
@@ -358,11 +358,11 @@ public class StageAFailClosedTests
             new CreateOfferRequest { Amount = 100m, Currency = "USD" });
 
         var response = await strangerClient.GetAsync("/offers");
-        var offers = await response.Content.ReadFromJsonAsync<List<OfferResponse>>();
+        var offers = await response.Content.ReadFromJsonAsync<PartyListResponse<OfferResponse>>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(offers);
-        Assert.Empty(offers);
+        Assert.Empty(offers.Items);
     }
 
     [Fact]
