@@ -33,8 +33,8 @@ public class ContactRereadTests
     {
         var (seller, _, _) = await RegisterAsync("seller");
         var (buyer, _, _) = await RegisterAsync("buyer");
-        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
-        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.example");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.example");
 
         var negotiationId = await StartAsync(seller, buyer);
         var first = await PlaceAsync(seller, negotiationId, 1000m);
@@ -42,8 +42,8 @@ public class ContactRereadTests
         var accept = await seller.PostAsync($"/offers/{counter}/accept", null);
         Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
 
-        await AssertReads(seller, negotiationId, counter, "buyer@contact.example", "seller@contact.example", "seller@login.secret", "buyer@login.secret");
-        await AssertReads(buyer, negotiationId, counter, "seller@contact.example", "buyer@contact.example", "seller@login.secret", "buyer@login.secret");
+        await AssertReads(seller, negotiationId, counter, "buyer@contact.example", "seller@contact.example", "seller@login.example", "buyer@login.example");
+        await AssertReads(buyer, negotiationId, counter, "seller@contact.example", "buyer@contact.example", "seller@login.example", "buyer@login.example");
 
         var superseded = await seller.GetAsync($"/offers/{first}");
         var supersededJson = await superseded.Content.ReadAsStringAsync();
@@ -73,9 +73,9 @@ public class ContactRereadTests
         var (seller, _, _) = await RegisterAsync("seller-rival");
         var (buyer, _, _) = await RegisterAsync("buyer-rival");
         var (rival, _, _) = await RegisterAsync("rival");
-        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
-        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
-        await SetContactAsync(rival, "rival@contact.example", "rival@login.secret");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.example");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.example");
+        await SetContactAsync(rival, "rival@contact.example", "rival@login.example");
 
         var listing = await CreateListingAsync(seller);
         var deal = await StartOnAsync(buyer, listing);
@@ -97,7 +97,7 @@ public class ContactRereadTests
             foreach (var json in new[] { negotiationJson, offerJson })
             {
                 Assert.DoesNotContain("contact.example", json);
-                Assert.DoesNotContain("login.secret", json);
+                Assert.DoesNotContain("login.example", json);
                 Assert.DoesNotContain("counterpartyContactEmail", json, StringComparison.OrdinalIgnoreCase);
             }
             Assert.True(JsonSerializer.Deserialize<NegotiationResponse>(negotiationJson, Json)!.IdentitySealed);
@@ -114,8 +114,8 @@ public class ContactRereadTests
     {
         var (seller, sellerSub, _) = await RegisterAsync("seller-deleted");
         var (buyer, _, _) = await RegisterAsync("buyer-deleted");
-        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
-        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.example");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.example");
 
         var negotiationId = await StartAsync(seller, buyer);
         var offerId = await PlaceAsync(seller, negotiationId, 700m);
@@ -144,19 +144,19 @@ public class ContactRereadTests
     {
         var (seller, _, _) = await RegisterAsync("seller-later");
         var (buyer, _, _) = await RegisterAsync("buyer-later");
-        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
-        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.example");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.example");
 
         var negotiationId = await StartAsync(seller, buyer);
         var offerId = await PlaceAsync(seller, negotiationId, 500m);
         var accept = await buyer.PostAsync($"/offers/{offerId}/accept", null);
         Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
 
-        await SetContactAsync(seller, "seller-new@contact.example", "seller@login.secret");
+        await SetContactAsync(seller, "seller-new@contact.example", "seller@login.example");
 
         var read = await ReadNegotiationAsync(buyer, negotiationId);
         Assert.Equal("seller-new@contact.example", read.CounterpartyContactEmail);
-        Assert.DoesNotContain("seller@login.secret", read.CounterpartyContactEmail);
+        Assert.DoesNotContain("seller@login.example", read.CounterpartyContactEmail);
     }
 
     [Fact]
@@ -164,8 +164,8 @@ public class ContactRereadTests
     {
         var (seller, _, _) = await RegisterAsync("seller-before");
         var (buyer, _, _) = await RegisterAsync("buyer-before");
-        await SetContactAsync(seller, "seller@contact.example", "seller@login.secret");
-        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.secret");
+        await SetContactAsync(seller, "seller@contact.example", "seller@login.example");
+        await SetContactAsync(buyer, "buyer@contact.example", "buyer@login.example");
 
         var negotiationId = await StartAsync(seller, buyer);
         var offerId = await PlaceAsync(seller, negotiationId, 100m);
@@ -175,7 +175,7 @@ public class ContactRereadTests
             var negotiationJson = await client.GetStringAsync($"/negotiations/{negotiationId}");
             var offerJson = await client.GetStringAsync($"/offers/{offerId}");
             Assert.DoesNotContain("contact.example", negotiationJson);
-            Assert.DoesNotContain("login.secret", negotiationJson);
+            Assert.DoesNotContain("login.example", negotiationJson);
             Assert.DoesNotContain("counterpartyContactEmail", negotiationJson, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("contact.example", offerJson);
             Assert.DoesNotContain("counterpartyContactEmail", offerJson, StringComparison.OrdinalIgnoreCase);
@@ -222,7 +222,7 @@ public class ContactRereadTests
     private static async Task<NegotiationResponse> ReadNegotiationAsync(HttpClient client, Guid negotiationId)
     {
         var json = await client.GetStringAsync($"/negotiations/{negotiationId}");
-        Assert.DoesNotContain("login.secret", json);
+        Assert.DoesNotContain("login.example", json);
         Assert.DoesNotContain("loginEmail", json, StringComparison.OrdinalIgnoreCase);
         return JsonSerializer.Deserialize<NegotiationResponse>(json, Json)!;
     }

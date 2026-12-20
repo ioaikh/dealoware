@@ -10,7 +10,8 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T13 spec §12, "What no refusal holds" (T13-37): with marker values in every participant's
 /// names and emails, no answer and no refusal of T13 holds them, beyond the counterparty's
-/// contact the accept's answer gives as built (spec §4.1); and the refusals of rows 3 to 6 hold
+/// contact the accept's answer gives as built (spec §4.1), and the same contact on a party's later
+/// read of the Agreed negotiation (T14, HLS E4.3); and the refusals of rows 3 to 6 hold
 /// no participant ID and no reservation ID. Rows 7 and 8 are T13b's.
 /// </summary>
 [Collection("WebAppTests")]
@@ -79,11 +80,18 @@ public class NegotiationDealPrivacyTests
         await SendAsync("row 6", AcceptAsync(other.Client, heldSide.Offer), HttpStatusCode.Conflict);
 
         // The reads of the new statuses.
-        await SendAsync("read Agreed", owner.Client.GetAsync($"/negotiations/{deal.Negotiation}"), HttpStatusCode.OK);
+        // T14 (E4.3): the owner's read of the Agreed negotiation carries the buyer's contact
+        // email, and no other marker. The Paused read and the list stay under the strict check.
+        var readAgreed = await SendAsync("read Agreed", owner.Client.GetAsync($"/negotiations/{deal.Negotiation}"), HttpStatusCode.OK);
+        Assert.Contains($"contact-buyer-{marker}", readAgreed, StringComparison.OrdinalIgnoreCase);
+        foreach (var m in markers.Where(m => m != $"contact-buyer-{marker}" && m != marker))
+            Assert.DoesNotContain(m, readAgreed, StringComparison.OrdinalIgnoreCase);
+        answers.RemoveAt(answers.Count - 1);
         await SendAsync("read Paused", paused.Client.GetAsync($"/negotiations/{pausedSide.Negotiation}"), HttpStatusCode.OK);
         await SendAsync("list", owner.Client.GetAsync("/negotiations"), HttpStatusCode.OK);
 
         var reservation = Assert.Single(await ReservationsAsync(_factory, listing));
+        Assert.DoesNotContain(reservation.Id.ToString(), readAgreed, StringComparison.OrdinalIgnoreCase);
         foreach (var (row, body) in answers)
         {
             foreach (var m in markers)
@@ -98,7 +106,7 @@ public class NegotiationDealPrivacyTests
             }
         }
 
-        Assert.Equal(9, answers.Count);
+        Assert.Equal(8, answers.Count);
     }
 
     // ---- Support ----
