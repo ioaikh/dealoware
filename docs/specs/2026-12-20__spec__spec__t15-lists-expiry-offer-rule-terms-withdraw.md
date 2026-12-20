@@ -8,7 +8,7 @@
 | Depends on | T12, T13 and T14, all on `main` (`c423a11`) |
 | Form | One short document in place of the architecture step, the specification and the plan, by the owner's answer of 20 December 2026 |
 | Source | The T15 part of the 13 December build: branch `claude/t15-lists-expiry-terms`, commit `2e21a4f`, migration `20261213144343_T15OfferOpenSlots` |
-| Status | Written from the 13 Dec code; for review |
+| Status | Written from the 13 Dec code, then built on `claude/t15-lists-offers` with the owner's answers of 20 December 2026 to section 5; the changes the answers and the review made are in sections 2 to 5 |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14. **GP** is the General Plan, version 13. **The 13 Dec code** is commit `2e21a4f`. **Slot** is a row of the new table `OfferOpenSlots`. **Holding slot** is a slot whose `ReleasedAt` is null.
@@ -62,7 +62,8 @@ New table `OfferOpenSlots`:
 Indexes: `IX_OfferOpenSlots_Negotiation_From_Open`, unique on (`NegotiationId`, `FromParticipantId`) with the filter `"ReleasedAt" IS NULL`; and `IX_OfferOpenSlots_OfferId`. No foreign keys.
 
 - **Hold.** Placing an offer (`POST /negotiations/{id}/offers`) and countering (`POST /offers/{id}/counter`) add a slot for the new offer in the same transaction as the offer.
-- **Release.** `ReleasedAt` is set to the time of the move, in the same transaction, wherever the repository moves an offer out of Open: `MoveOpenOfferAsync` (accept, decline, the countered offer, withdraw); `CancelOpenOffersOfNegotiationsAsync` (a party's close, the other offers at an accept, T13's pause-limit task, the end-time task, the listing moves that end negotiations); `CancelOpenOffersOfListingAsync` (a material listing edit and the listing's removal); and the operator's delete of offers (`AdminDeleteEndpoints`). Released rows stay.
+- **Release.** `ReleasedAt` is set to the time of the move, in the same transaction, wherever the repository moves an offer out of Open: `MoveOpenOfferAsync` (accept, decline, the countered offer, withdraw); `CancelOpenOffersOfNegotiationsAsync` (a party's close, the other offers at an accept, T13's pause-limit task, the end-time task, the listing moves that end negotiations); `CancelOpenOffersOfListingAsync` (a material listing edit and the listing's removal); the operator's delete of offers (`AdminDeleteEndpoints`); and the operator's cancel of one offer (`AdminEditEndpoints`, question Q1). Released rows stay.
+- **Repair.** The previous release writes offers without their slots, so during a deploy, or after a roll back, an offer can leave Open while its slot stays held. In the place and counter transactions, just before the new slot is added, `ReleaseStaleOpenSlotAsync` releases the party's holding slot in the negotiation whose offer is not Open, or is soft-deleted. The slot of an Open offer is never released there, so the race below still breaks the index.
 - **Refusal.** The check that was already built (`Negotiation.HasOpenOfferFrom`) still answers the ordinary case before the transaction. When two requests pass it at once, the second insert breaks the unique index; the engine catches that and answers 400 with the same text as the check: on a place, `You already have an open offer in this negotiation`; on a counter, `You already have an open offer. Cancel or have it declined/countered first.` Both are `ValidationProblem` bodies, the text under `errors.errors`.
 - **Two moves on one offer.** Accept, decline, counter and withdraw each move the offer only from Open at the version read. One matches; the other matches nothing, rolls back and gets 409 (2.1, last row). No new code was needed for this beyond adding withdraw to the pattern.
 
@@ -70,7 +71,7 @@ Indexes: `IX_OfferOpenSlots_Negotiation_From_Open`, unique on (`NegotiationId`, 
 
 - `NegotiationExpiryService`, a hosted service registered in `Program.cs`. One pass at start, then one every 60 seconds (`Interval`, a constant). Setting `DEALOWARE_EXPIRY_DISABLED` to `true` turns it off; the tests do, and call the pass themselves.
 - `NegotiationExpiryPass.RunAsync(db, now)`: reads, 100 at a time in order of ID, the negotiations that are Open or Paused, not soft-deleted, with `EndsAt` at or before now. For each, in its own transaction: one conditional `UPDATE` to Expired (same conditions again, `Version + 1`, `UpdatedAt` = now); if it changed one row, the negotiation's open offers are cancelled and their slots released, then commit; if not, roll back. It returns the number ended.
-- A failed pass logs `Expiry pass failed: {FaultType}` (the type name only) and the next pass runs a minute later. A pass that ended any logs `Expiry: {Ended} negotiations ended`.
+- A fault in one negotiation rolls that negotiation back, clears the change tracker, goes to the caller's handler and the pass goes on with the next, as T13's pause-limit pass does; the next pass tries it again. The service logs the first fault as `Expiry pass failed: {FaultType}` and, at the end of a pass with faults, `Expiry: {Failed} negotiations failed ({FaultTypes})`, type names only. A fault in a read ends the pass with the same first line, and the next pass runs a minute later. A pass that ended any logs `Expiry: {Ended} negotiations ended`. When the setting turns it off, it logs `The end-time task is off: DEALOWARE_EXPIRY_DISABLED is true` once at start, at Warning.
 - `GET /negotiations` no longer calls `CheckAndApplyExpiration` and saves nothing.
 
 ### 2.4 Lists in pages (E3.10)
@@ -84,9 +85,9 @@ Indexes: `IX_OfferOpenSlots_Negotiation_From_Open`, unique on (`NegotiationId`, 
 | `cursor` | the `nextCursor` of the page before | `The cursor is not valid.` |
 
 - Answer: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is always present, null on the last page. Negotiation items carry no offers, as before.
-- Order: newest first, by `CreatedAt`, then `Id`, both descending. The cursor is the last item's `CreatedAt` (round-trip text, UTC) and `Id` (32 hex digits), joined by a line break and coded as base64 (`PartyListCursor`). The next page is the rows strictly after that place. One extra row is read to know whether a next page exists.
+- Order: newest first, by `CreatedAt`, then `Id`, both descending. The cursor is T11's `PageCursor` (question Q2) with one order, `n`: the last item's `CreatedAt` as 100-nanosecond steps since year 1 (UTC), and its `Id`, coded as base64url. Its ten refusals apply; a cursor of another format, the search's best-match order among them, is refused. The next page is the rows strictly after that place. One extra row is read to know whether a next page exists.
 - Who sees what, unchanged: negotiations where the caller is party A or B, not soft-deleted; offers in those negotiations, sent or received, not soft-deleted.
-- **Change for callers:** both answers were a bare JSON array and are now this object.
+- **Change for callers:** both answers were a bare JSON array and are now this object (question Q4). The routes declare `PartyListResponse<...>` and the 400. The Postman collection's two list tests and the basic web page (`wwwroot/app.js`) read the new shape.
 
 ### 2.5 Checks on offer terms (E3.12)
 
@@ -113,9 +114,9 @@ Kept as built. Withdraw is refused in Paused and Agreed, as T13's architecture s
 | A new slot table with a filtered unique index | A unique index on `Offers` is refused by the release check, because the previous release writes that table (T13 architecture step, section 6). A new table is the new code's alone. The same form as T13's `ListingReservations`. | A filtered unique index on `Offers`; a lock read (`SELECT ... FOR UPDATE`), which SQLite does not have and which is not a rule the database keeps. |
 | One filter text on both databases | `"ReleasedAt" IS NULL` is valid on SQLite and PostgreSQL, so one migration serves both. The broken index is recognised by its name on PostgreSQL and by `OfferOpenSlots.NegotiationId, OfferOpenSlots.FromParticipantId` in SQLite's message (`DatabaseErrors.IsUniqueViolationOfIndex`), as T13 does. | Separate migrations per database. |
 | Keep the check before the transaction | It answers the ordinary case at no cost; the index only settles races. | Index only, which would turn every ordinary refusal into a rolled-back insert. |
-| No foreign keys on the slot table | As built; the rows are written only beside their offer. | T13's reservations have restricting foreign keys. See question Q5. |
+| No foreign keys on the slot table | The rows are written only beside their offer; the owner's answer to Q5. | Restricting foreign keys, as T13's reservations have. |
 | Keyset pages, not offset | A page stays correct while new rows arrive, and a deep page costs the same as the first. | `offset`, which skips or repeats rows under inserts. |
-| A new cursor type, `PartyListCursor` | As built. | T11's `PageCursor` was written for T15's lists and refuses malformed cursors in ten ways; the 13 Dec code did not use it. See question Q2. |
+| T11's `PageCursor` | It was written for T15's lists and refuses malformed cursors in ten ways (question Q2). | The 13 Dec code's own cursor type, `PartyListCursor`. |
 | Each instance runs the task; no lock | Each negotiation is one conditional write in its own transaction. A second instance's write matches nothing and rolls back, so nothing is ended twice and no offer is cancelled twice. | A lease row or a leader. More parts, for no gain at this volume. |
 | Its own task, beside T13's pause-limit task | As built. Both end rows with the same "end time wins" rule, so they cannot disagree. | Merging the two, which T13's architecture step allowed. |
 | The contact check in the domain (`OfferTerms.HasContactDetails`) | `main` has no listing check yet: E1.6 is T23's, the per-field check E1.8 is T61's. A domain rule can be called by both later. In the 13 Dec build, T61's field check and T23's image check do call it. | Waiting for T23. |
@@ -124,7 +125,7 @@ Kept as built. Withdraw is refused in Paused and Agreed, as T13's architecture s
 
 ## 4. Tests
 
-Tests named here are in `tests/Dealoware.Api.Tests/PartyListTermsWithdrawTests.cs` at `2e21a4f`: **Terms** (`Terms_OverTheLengthOrWithContact_AreRefused_AndOrdinaryTermsAreKept`), **Withdraw** (`Withdraw_IsTheMakers_AndFreesThePlaceForAnotherOffer`), **Lists** (`Lists_ArePages_FilteredByStatus_AndAReadDoesNotExpire`). Four tests in `StageAFailClosedTests` were changed to read the new list shape. None of these runs on PostgreSQL in CI.
+Tests named here are in `tests/Dealoware.Api.Tests/PartyListTermsWithdrawTests.cs`: **Terms** (`Terms_OverTheLengthOrWithContact_AreRefused_AndOrdinaryTermsAreKept`, which checks each refusal's sentence), **Withdraw** (`Withdraw_IsTheMakers_AndFreesThePlaceForAnotherOffer`), **Lists** (`Lists_ArePages_FilteredByStatus_AndAReadDoesNotExpire`), and the three that come with a fix: **Cancel** (`OperatorsCancelOfAnOffer_ReleasesItsSlot_AndTheMakerMayPlaceAgain`), **Repair** (`ASlotLeftHeldForAnOfferNoLongerOpen_DoesNotBlockThePartysNextOffer`), **Fault** (`ExpiryPass_ANegotiationThatFaults_TheNextOneStillExpires`). Four tests in `StageAFailClosedTests`, one in `NegotiationDealAcceptTests` and one in `NegotiationStartPrivacyTests` read the new list shape. None of these runs on PostgreSQL in CI. By the owner's answer to Q6, the other missing tests are not added.
 
 | No. | Requirement | Proved by |
 |-----|-------------|-----------|
@@ -135,7 +136,7 @@ Tests named here are in `tests/Dealoware.Api.Tests/PartyListTermsWithdrawTests.c
 | T15-05 | Withdraw frees the place: the maker's next offer is 201 | Withdraw |
 | T15-06 | Two offers by one party in one negotiation at once: one 201, one 400, one holding slot | **No test.** The Terms test's second offer is refused by the check before the transaction, not by the index. |
 | T15-07 | Two moves on one offer at once, withdraw among them: one wins, the other 409 | **No test** for withdraw. T13's race tests (`NegotiationDealRaceTests`) cover accept, decline and counter. |
-| T15-08 | Every path out of Open releases the slot | Only withdraw, through T15-05. **No test** for accept, decline, counter, close, the tasks, the listing paths or the operator's delete. |
+| T15-08 | Every path out of Open releases the slot | Withdraw (T15-05) and the operator's cancel: Cancel. **No test** for accept, decline, counter, close, the tasks, the listing paths or the operator's delete. |
 | T15-09 | The pass ends an Open negotiation past its end time | Lists (status Expired). That its open offers are cancelled: **no test**. |
 | T15-10 | The pass ends a Paused one past its end time; leaves Agreed and not-yet-due ones | **No test** |
 | T15-11 | The service runs at start and every 60 seconds, so within 5 minutes | **No test** (off in tests) |
@@ -148,27 +149,29 @@ Tests named here are in `tests/Dealoware.Api.Tests/PartyListTermsWithdrawTests.c
 | T15-18 | Terms with an email address, a link or a phone number refused | Terms |
 | T15-19 | Ordinary terms kept as sent | Terms |
 | T15-20 | A counter's terms are checked too | **No test** |
-| T15-21 | The migration passes the release check and leaves no pending model change | The existing `ReleaseMigrationRulesTests` and `DatabasePendingModelChangesTests`. The four tests that pin the migration list (`DatabaseMigrationBaselineTests`, `ListingSearchSchemaTests`, `ListingSearchWordStatisticsTests`, `DatabaseCheckPostgresTests`) were **not** updated in the 13 Dec build, so it fails them as built. |
+| T15-21 | The migration passes the release check and leaves no pending model change | The existing `ReleaseMigrationRulesTests` and `DatabasePendingModelChangesTests`. The tests that pin the migration list (`DatabaseMigrationBaselineTests`, `ListingSearchSchemaTests`, `ListingSearchWordStatisticsTests`, `DatabaseCheckPostgresTests`, and T13's `NegotiationDealMigrationTests`) now name it last. |
+| T15-22 | The operator's cancel of one offer releases its slot; its maker can place again | Cancel |
+| T15-23 | A slot left held for an offer no longer Open does not block the party's next offer; an Open offer's slot is kept | Repair |
+| T15-24 | A negotiation whose write faults does not stop the pass; the next one is ended, and the next pass ends the first | Fault |
 
 ## 5. Known limits and open questions
 
 **Gaps found against the HLS items, in the 13 Dec code:**
 
-1. **The operator's cancel of one offer keeps its slot** (E3.8). `AdminEditEndpoints` cancels an offer through the domain and does not release the slot. The negotiation stays Open, the party has no open offer, and every new offer they place is refused with `You already have an open offer in this negotiation`. Ends only when the negotiation ends.
+1. **Fixed (Q1).** ~~The operator's cancel of one offer keeps its slot~~ (E3.8). `AdminEditEndpoints` cancels an offer through the domain and does not release the slot. The negotiation stays Open, the party has no open offer, and every new offer they place is refused with `You already have an open offer in this negotiation`. Ends only when the negotiation ends.
 2. **"The same check used on listings"** (E3.12, E1.6). No listing check exists on `main`. Until T23 and T61 call `OfferTerms.HasContactDetails`, the rule is shared in code but used on offers only.
 3. **Races and PostgreSQL are untested** (E3.8): T15-06, T15-07, T15-12, and nothing of T15 in the PostgreSQL run.
 4. **Pages are barely tested** (E3.10): T15-15, T15-16.
 
 **Limits, as built:**
 
-- The single read `GET /negotiations/{id}` and the party writes still expire a negotiation on read (`CheckAndApplyExpiration`) and save it. HLS E3.9 names lists only. Offers cancelled that way, and by the operator's negotiation edit, keep their slots; harmless, as the negotiation is then final.
+- The single read `GET /negotiations/{id}` and the party writes still expire a negotiation on read (`CheckAndApplyExpiration`) and save it. HLS E3.9 names lists only. Offers cancelled that way, and by the operator's negotiation edit, keep their slots; harmless, as the negotiation is then final, and the repair of 2.2 frees such a slot at the party's next place or counter.
 - Offers open before this release have no slot. The check before the transaction still refuses a second offer, so the rule holds; the index covers only offers made after.
 - The contact rules are simple. They refuse some honest terms: a date with a time (`2026-12-20 10:30`) and amounts of 10 digits or more read as phone numbers. They miss spelled-out addresses, bare domains (`example.com`) and handles.
 - The 60-second interval, the page limits and the 2000-character limit are constants, not engine settings.
-- The list routes still declare an array answer and no 400 in their metadata.
 - T13's paused and agreed texts do not name withdraw among the refused moves.
 
-**Questions for the owner** (each with the recommended answer):
+**Questions for the owner** (each with the recommended answer). The owner's answers of 20 December 2026: Q1 yes; Q2 yes; Q3 yes, for now; Q4 yes; Q5 no; Q6 no, only the tests that come with a fix.
 
 - **Q1.** Gap 1: release the slot in the operator's offer cancel, as part of T15? *Recommended: yes.*
 - **Q2.** Use T11's `PageCursor` for the lists instead of the 13 Dec cursor? The answer shape stays the same. *Recommended: yes.*
