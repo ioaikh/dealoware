@@ -327,6 +327,7 @@ Deviations of the build from this document, each the safest reading found agains
 - **Clock skew.** The full token check keeps `main`'s one minute of skew. A kept entry never outlives the token's own expiry, so in that last minute every request with the token is checked in full and no kept result serves it (2.8).
 - **Parts.** Facts and locations are items of a stored JSON list, not rows; each is counted as a part, as 2.11 and review S4 count them.
 - **The sizes on a page.** The stored sizes are read in a separate statement only when the find returned more than one listing (one listing is always kept). A listing that is gone between the find and that read weighs nothing.
+- **The refill's round.** The pass reads the rows stale for the texts and the rows stale for the sizes as two reads in ID order, each through its own partial index, merged and cut to the round's 500; the same rows as one read with `OR`, for which PostgreSQL walked the whole primary key. T11-54's plan test now inserts rows that carry their sizes' mark, as every row written after T18 does, and checks that both indexes serve the round.
 - **An amount's text** counts without trailing zeros (`10`, `10.0` and `10.00` are all two bytes), so the size written at an edit and the size the refill computes from the stored row agree on both databases.
 - **Body sizes.** A body sent in chunks, with no `Content-Length`, is cut at the same 1,048,576 bytes; when the endpoint's own reading of the body fails because of the cut (the binding wraps the error), the answer is still 413 with the body of 2.7, not 400.
 - **T11-55.** Its largest listing no longer fits the 1 MB cap. The test now makes the largest listing that fits under the cap with each text at its own cap, checks create and edit, and checks that one byte over the cap is 413 on both.
@@ -338,17 +339,17 @@ Deviations of the build from this document, each the safest reading found agains
 
 | Page | Local PostgreSQL 16 | CI (PostgreSQL job) |
 |------|---------------------|---------------------|
-| 1 many-row listing (7,670 parts) | 23 ms | CI_1 |
-| 2 (15,340 parts) | 38 ms | CI_2 |
-| 4 (30,680 parts) | 94 ms | CI_4 |
-| 6 (46,020 parts) | 221 ms | CI_6 |
-| 8 (61,360 parts) | 202 ms | CI_8 |
-| 12 (92,040 parts) | 301 ms | CI_12 |
-| 1 listing of 1 MB | 18 ms | CI_B1 |
-| 2 of 1 MB | 27 ms | CI_B2 |
-| 4 of 1 MB | 57 ms | CI_B4 |
+| 1 many-row listing (7,670 parts) | 23 ms | 9 ms |
+| 2 (15,340 parts) | 38 ms | 14 ms |
+| 4 (30,680 parts) | 94 ms | 39 ms |
+| 6 (46,020 parts) | 221 ms | 50 ms |
+| 8 (61,360 parts) | 202 ms | 68 ms |
+| 12 (92,040 parts) | 301 ms | 114 ms |
+| 1 listing of 1 MB | 18 ms | 9 ms |
+| 2 of 1 MB | 27 ms | 15 ms |
+| 4 of 1 MB | 57 ms | 18 ms |
 
-The load grows about linearly with the parts, some 25 ms per 7,670 parts on a local machine. The numbers chosen: **40,000 parts** (five many-row listings, about 0.15 s locally) and **4 MiB** (four listings at the cap, about 0.06 s locally). Both leave a margin of more than five times for a slower production database and its network before a page nears 1 second, and keep a page of the old largest listings' kind (some 26 MB each, 1.1 to 2.1 seconds) impossible for any listing made or edited after the release. The byte budget did not need lowering.
+The CI column is from CI run 50901615315. The load grows about linearly with the parts: some 25 ms per 7,670 parts on a local machine, some 10 ms in CI. The numbers chosen: **40,000 parts** (five many-row listings, about 0.15 s locally, under 0.05 s in CI) and **4 MiB** (four listings at the cap, about 0.06 s locally, 0.02 s in CI). Both leave a margin of more than five times for a slower production database and its network before a page nears 1 second, and keep a page of the old largest listings' kind (some 26 MB each, 1.1 to 2.1 seconds) impossible for any listing made or edited after the release. The byte budget did not need lowering.
 
 ## 6. What T18 does not include
 
