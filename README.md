@@ -582,9 +582,11 @@ curl -X POST http://localhost:5287/callbacks \
 # Returns 201 { id, url, status: "pending", createdAt }, Location /callbacks/{id}
 # 400 { "error": "A callback address must be an https address with a host name." } for the form,
 # 400 { "error": "This address cannot be used." } for every other refusal (a name that does not resolve too)
-# 409 for the same address twice, or a sixth; 429 with Retry-After over 10 adds per participant per hour
-#   (removed addresses counted); these are checked before any name lookup
-# Every callback route: 401 without a valid sign-in or for a suspended participant; 413 for a body over 4096 bytes
+# 409 for the same address twice, or a sixth (checked before any name lookup); 429 with Retry-After over
+#   10 add attempts per participant per hour that reach the name lookup (refused ones counted);
+#   503 with Retry-After: 5 when the engine is busy with other adds
+# Every callback route: 401 without a valid sign-in or for a suspended participant; 413 for a body over 4096 bytes;
+#   400 for a body that is not JSON of the route's form
 
 # Prove it: the engine sends the address one signed message with a fresh code ...
 curl -X POST http://localhost:5287/callbacks/<id>/challenge -H "Authorization: ApiKey <apiKey>"
