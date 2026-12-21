@@ -39,12 +39,17 @@ public sealed class SpeedSettings
     private SpeedLimits _current;
     private DateTimeOffset _readAt = DateTimeOffset.MinValue;
 
-    public SpeedSettings(ISpeedCounter counter, TimeProvider clock, IConfiguration configuration, ILogger<SpeedSettings> logger)
+    /// <param name="configuredDefaults">
+    /// Whether <see cref="SpeedLimit.DefaultsSection"/> is read: only outside strict mode
+    /// (Development and tests), so in production a limit changes only through the audited
+    /// settings page (review fix).
+    /// </param>
+    public SpeedSettings(ISpeedCounter counter, TimeProvider clock, IConfiguration configuration, ILogger<SpeedSettings> logger, bool configuredDefaults = true)
     {
         _counter = counter;
         _clock = clock;
         _logger = logger;
-        _defaults = DefaultsFrom(configuration);
+        _defaults = configuredDefaults ? DefaultsFrom(configuration) : DefaultsFrom(null);
         _current = _defaults;
     }
 
@@ -55,9 +60,9 @@ public sealed class SpeedSettings
     public int DefaultOf(string key) => _defaults.Of(key);
 
     /// <summary>The engine's defaults, each replaced by a valid value the configuration names.</summary>
-    public static SpeedLimits DefaultsFrom(IConfiguration configuration)
+    public static SpeedLimits DefaultsFrom(IConfiguration? configuration)
     {
-        int Read(string key) => SpeedLimit.Parse(configuration[$"{SpeedLimit.DefaultsSection}:{key}"]) ?? SpeedLimit.DefaultOf(key);
+        int Read(string key) => SpeedLimit.Parse(configuration?[$"{SpeedLimit.DefaultsSection}:{key}"]) ?? SpeedLimit.DefaultOf(key);
         return new SpeedLimits(
             Read(SpeedLimit.KeyPerMinuteKey),
             Read(SpeedLimit.AddressPerMinuteKey),
@@ -85,7 +90,10 @@ public sealed class SpeedSettings
             }
             catch (SpeedCounterUnavailableException ex)
             {
-                _logger.LogWarning(ex, "[SpeedLimits] The speed settings could not be read; the copy keeps the limits it holds.");
+                // Review fix N4: the fault's type only, as the counter's own warning.
+                _logger.LogWarning(
+                    "[SpeedLimits] The speed settings could not be read ({FaultType}); the copy keeps the limits it holds.",
+                    (ex.InnerException ?? ex).GetType().Name);
             }
 
             _readAt = now;
@@ -103,11 +111,11 @@ public sealed class SpeedSettings
         {
             if (!rows.TryGetValue(key, out var text))
                 return _defaults.Of(key);
-            if (SpeedLimit.Parse(text) is { } value)
+            if (SpeedLimit.Parse(key, text) is { } value)
                 return value;
             _logger.LogWarning(
                 "[SpeedLimits] The engine setting {Setting} is not a whole number from {Min} to {Max}; the default {Default} is used.",
-                key, SpeedLimit.Min, SpeedLimit.Max, _defaults.Of(key));
+                key, SpeedLimit.MinOf(key), SpeedLimit.Max, _defaults.Of(key));
             return _defaults.Of(key);
         }
 

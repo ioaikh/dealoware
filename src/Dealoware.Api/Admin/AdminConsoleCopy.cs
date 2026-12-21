@@ -375,13 +375,13 @@ public static class AdminConsoleCopy
     public static string SpeedLimitHint(string key) => key switch
     {
         Dealoware.Domain.Speed.SpeedLimit.KeyPerMinuteKey =>
-            "The most calls one API key (or its tokens) can make in a clock minute. A whole number from 1 to 1,000,000. A change applies within a minute.",
+            "The most calls one API key (or its tokens) can make in a clock minute. A whole number from 60 to 1,000,000. A change applies within a minute.",
         Dealoware.Domain.Speed.SpeedLimit.ParticipantChangesPerMinuteKey =>
-            "The most changing calls (POST, PUT, PATCH, DELETE) one participant can make in a clock minute, across all its keys. A whole number from 1 to 1,000,000. A change applies within a minute.",
+            "The most changing calls (POST, PUT, PATCH, DELETE) one participant can make in a clock minute, across all its keys. A whole number from 10 to 1,000,000. A change applies within a minute.",
         Dealoware.Domain.Speed.SpeedLimit.ParticipantSearchesPerMinuteKey =>
-            "The most searches one participant can make in a clock minute, across all its keys. A whole number from 1 to 1,000,000. A change applies within a minute.",
+            "The most searches one participant can make in a clock minute, across all its keys. A whole number from 5 to 1,000,000. A change applies within a minute.",
         Dealoware.Domain.Speed.SpeedLimit.AddressPerMinuteKey =>
-            "The most calls from one network address in a clock minute, signed in or not, the admin console included. A whole number from 1 to 1,000,000. A change applies within a minute.",
+            "The most calls from one network address in a clock minute, signed in or not, the admin console included. A whole number from 300 to 1,000,000. A change applies within a minute.",
         Dealoware.Domain.Speed.SpeedLimit.StartsPerDayKey =>
             "The most negotiations one participant can start in any 24 hours. A whole number from 1 to 1,000,000. A change applies within a minute.",
         _ => string.Empty,

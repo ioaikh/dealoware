@@ -34,7 +34,7 @@ namespace Dealoware.Api.Admin;
 /// </para>
 /// <para>
 /// T18 (task document §2.12): the five speed limits at <c>BasePath/{key}</c>
-/// (<see cref="SpeedPaths"/>), built as the two above, each a whole number from 1 to 1,000,000.
+/// (<see cref="SpeedPaths"/>), built as the two above, each a whole number from its minimum (<c>SpeedLimit.MinOf</c>) to 1,000,000.
 /// No row is seeded: while there is none, the read gives the default the engine uses, with the
 /// edit token of a row at version 0, and the first change stores the row (version 1) with its
 /// audit row; a second first change at once finds the row stored and is 409.
@@ -93,12 +93,12 @@ public static class AdminEngineSettingsEndpoints
         key => key,
         key => new Kind(
             key,
-            value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && Dealoware.Domain.Speed.SpeedLimit.IsLimit(limit) ? limit : null,
-            AdminEditCopy.SpeedLimitInvalid,
+            value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && Dealoware.Domain.Speed.SpeedLimit.IsLimit(key, limit) ? limit : null,
+            AdminEditCopy.SpeedLimitInvalid(key),
             Dealoware.Domain.Speed.SpeedLimit.Text,
             (setting, policy, principal, services) => AdminReadProjection.SpeedSetting(
                 setting,
-                Dealoware.Domain.Speed.SpeedLimit.Parse(setting.Value)
+                Dealoware.Domain.Speed.SpeedLimit.Parse(key, setting.Value)
                     ?? services.GetRequiredService<Dealoware.Infrastructure.Speed.SpeedSettings>().DefaultOf(key),
                 policy,
                 principal),

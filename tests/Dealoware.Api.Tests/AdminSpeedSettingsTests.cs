@@ -122,20 +122,58 @@ public sealed class AdminSpeedSettingsTests
         }
     }
 
-    [Theory]
-    [InlineData("0")]
-    [InlineData("1000001")]
-    [InlineData("-5")]
-    [InlineData("1.5")]
-    [InlineData("\"60\"")]
-    [InlineData("null")]
-    public async Task T18_24_AValueOutOfRange_Is400WithTheMessage_NothingStored(string value)
+    /// <summary>Review fix (N8): two first changes at once, both with the version-0 token: one is stored, the other is 409.</summary>
+    [Fact]
+    public async Task T18_24_TwoFirstChangesAtOnce_OneIsStored_TheOtherIs409()
     {
         await using var host = await HostAsync();
         try
         {
             var session = await AdminSessionAsync(host);
-            var key = SpeedLimit.KeyPerMinuteKey;
+            var key = SpeedLimit.ParticipantChangesPerMinuteKey;
+            var (_, etag) = await ReadOkAsync(host, session, key);
+
+            var answers = await Task.WhenAll(
+                PatchAsync(host, session, key, "70", etag),
+                PatchAsync(host, session, key, "80", etag));
+            try
+            {
+                Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }, answers.Select(a => a.StatusCode).OrderBy(c => (int)c).ToArray());
+                var row = await host.ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key));
+                Assert.Equal(1u, row.Version);
+                Assert.Contains(row.Value, new[] { "70", "80" });
+            }
+            finally
+            {
+                foreach (var answer in answers)
+                    answer.Dispose();
+            }
+        }
+        finally
+        {
+            await ClearSpeedSettingsAsync(host);
+        }
+    }
+
+    [Theory]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "0")]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "1000001")]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "-5")]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "1.5")]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "\"60\"")]
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "null")]
+    // Review fix (security S2): below each setting's minimum, so no setting locks every caller out.
+    [InlineData(SpeedLimit.KeyPerMinuteKey, "59")]
+    [InlineData(SpeedLimit.AddressPerMinuteKey, "299")]
+    [InlineData(SpeedLimit.ParticipantChangesPerMinuteKey, "9")]
+    [InlineData(SpeedLimit.ParticipantSearchesPerMinuteKey, "4")]
+    [InlineData(SpeedLimit.StartsPerDayKey, "0")]
+    public async Task T18_24_AValueOutOfRange_Is400WithTheMessage_NothingStored(string key, string value)
+    {
+        await using var host = await HostAsync();
+        try
+        {
+            var session = await AdminSessionAsync(host);
             var (_, etag) = await ReadOkAsync(host, session, key);
             var started = DateTimeOffset.UtcNow.AddSeconds(-5);
 
@@ -144,7 +182,7 @@ public sealed class AdminSpeedSettingsTests
             Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{(int)refused.StatusCode}: {text}");
             var body = JsonDocument.Parse(text).RootElement;
             var field = Assert.Single(body.GetProperty("fields").EnumerateObject());
-            Assert.Equal(("value", AdminEditCopy.SpeedLimitInvalid), (field.Name, field.Value.GetString()));
+            Assert.Equal(("value", AdminEditCopy.SpeedLimitInvalid(key)), (field.Name, field.Value.GetString()));
             Assert.False(await host.ReadAsync(db => db.EngineSettings.AnyAsync(s => s.Key == key)));
             Assert.False(await host.ReadAsync(db => db.AdminAuditLog.AnyAsync(a => a.EntityId == SpeedLimit.RowIds[key] && a.Timestamp >= started)));
         }
@@ -157,7 +195,7 @@ public sealed class AdminSpeedSettingsTests
     [Fact]
     public async Task T18_24_AChangeAppliesWithinAMinute_AndABadRowIsReadAsTheDefault_WithOneWarningLine()
     {
-        await using var host = await HostAsync(Limits(key: 50, changes: 40));
+        await using var host = await HostAsync(Limits(key: 500, changes: 40));
         try
         {
             var party = await RegisterAsync(host);
@@ -166,13 +204,19 @@ public sealed class AdminSpeedSettingsTests
             for (var i = 0; i < 3; i++)
                 Assert.Equal(HttpStatusCode.OK, (await party.Client.GetAsync("/negotiations")).StatusCode);
 
-            // The operator lowers the per-key limit to 2: the copy holds its limits for up to a minute.
+            // The operator lowers the per-key limit to its minimum, 60: the copy holds its limits
+            // for up to a minute (a fourth call passes), then the 61st call of a minute is refused.
             var (_, etag) = await ReadOkAsync(host, session, SpeedLimit.KeyPerMinuteKey);
-            using (var saved = await PatchAsync(host, session, SpeedLimit.KeyPerMinuteKey, "2", etag))
+            using (var saved = await PatchAsync(host, session, SpeedLimit.KeyPerMinuteKey, "60", etag))
                 Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await party.Client.GetAsync("/negotiations")).StatusCode);
             host.Clock.Move(TimeSpan.FromSeconds(61));
-            await AssertRateLimitedAsync(await party.Client.GetAsync("/negotiations"));
+            // A key with no calls yet in the database's current window.
+            var fresh = await RegisterAsync(host, peer: "198.51.100.121");
+            await AwayFromWindowEdgeAsync(host);
+            for (var i = 0; i < 60; i++)
+                Assert.Equal(HttpStatusCode.OK, (await fresh.Client.GetAsync("/negotiations")).StatusCode);
+            await AssertRateLimitedAsync(await fresh.Client.GetAsync("/negotiations"));
 
             // A row that is not a limit (written by hand): the default, and one Warning line a read.
             await host.ReadAsync(db => db.EngineSettings.Where(s => s.Key == SpeedLimit.KeyPerMinuteKey)
@@ -186,7 +230,7 @@ public sealed class AdminSpeedSettingsTests
             var warnings = host.LogCollector.Lines.Where(l => l.Contains("|Warning|", StringComparison.Ordinal)
                                                               && l.Contains(SpeedLimit.KeyPerMinuteKey, StringComparison.Ordinal)).ToList();
             Assert.Single(warnings);
-            Assert.Contains("the default 50 is used", warnings[0], StringComparison.Ordinal);
+            Assert.Contains("the default 500 is used", warnings[0], StringComparison.Ordinal);
         }
         finally
         {

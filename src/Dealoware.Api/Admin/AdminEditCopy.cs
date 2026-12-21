@@ -48,8 +48,9 @@ public static class AdminEditCopy
     /// <summary>The pause-limit setting's rule (T13 spec §11.4, §12 row 10).</summary>
     public const string PauseLimitInvalid = "The pause limit must be a whole number of days from 1 to 90.";
 
-    /// <summary>T18 (task document §2.12): the rule of each of the five speed limits.</summary>
-    public const string SpeedLimitInvalid = "A speed limit must be a whole number from 1 to 1,000,000.";
+    /// <summary>T18 (task document §2.12): the rule of each of the five speed limits, with its minimum (review fix S2).</summary>
+    public static string SpeedLimitInvalid(string key)
+        => $"This speed limit must be a whole number from {Dealoware.Domain.Speed.SpeedLimit.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} to 1,000,000.";
 
     /// <summary>A participant's own listing limit's rule (T10 spec §8.4).</summary>
     public const string ListingLimitOverrideInvalid =

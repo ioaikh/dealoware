@@ -6,8 +6,9 @@ namespace Dealoware.Domain.Speed;
 /// T18 (E6.5, task document §2.3): the five speed limits the operator sets, each a row of the
 /// engine settings table, read by its key. No row is seeded: a missing row uses the default here
 /// (or, in a development host, the default configuration names, <see cref="DefaultsSection"/>),
-/// with no log line. A row whose value is not a whole number from <see cref="Min"/> to
-/// <see cref="Max"/> uses the default too, and the engine says so once a minute.
+/// with no log line. A row whose value is not a whole number from the setting's minimum
+/// (<see cref="MinOf"/>) to <see cref="Max"/> uses the default too, and the engine says so once a
+/// minute.
 /// </summary>
 public static class SpeedLimit
 {
@@ -36,8 +37,22 @@ public static class SpeedLimit
 
     public const int StartsPerDayDefault = 100;
 
-    /// <summary>The smallest value a row may hold.</summary>
+    /// <summary>The smallest value any limit may hold (the configured development defaults).</summary>
     public const int Min = 1;
+
+    /// <summary>
+    /// Review fix (security S2): the smallest value the operator may set for each limit, so no
+    /// setting can lock every caller out, the admin console included (it is counted per address).
+    /// </summary>
+    public static int MinOf(string key) => key switch
+    {
+        KeyPerMinuteKey => 60,
+        AddressPerMinuteKey => 300,
+        ParticipantChangesPerMinuteKey => 10,
+        ParticipantSearchesPerMinuteKey => 5,
+        StartsPerDayKey => 1,
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Not a speed limit."),
+    };
 
     /// <summary>The largest value a row may hold.</summary>
     public const int Max = 1_000_000;
@@ -85,6 +100,9 @@ public static class SpeedLimit
     /// <summary>Whether a whole number is a speed limit: 1 to 1,000,000.</summary>
     public static bool IsLimit(int value) => value is >= Min and <= Max;
 
+    /// <summary>Whether a whole number may be set for <paramref name="key"/>: its minimum to 1,000,000.</summary>
+    public static bool IsLimit(string key, int value) => value >= MinOf(key) && value <= Max;
+
     /// <summary>A limit as the setting's value stores it: plain digits.</summary>
     public static string Text(int value) => value.ToString(CultureInfo.InvariantCulture);
 
@@ -93,4 +111,8 @@ public static class SpeedLimit
         => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && IsLimit(parsed)
             ? parsed
             : null;
+
+    /// <summary>The limit a stored row of <paramref name="key"/> gives, or null (plain digits, its minimum to 1,000,000).</summary>
+    public static int? Parse(string key, string? value)
+        => Parse(value) is { } parsed && IsLimit(key, parsed) ? parsed : null;
 }
