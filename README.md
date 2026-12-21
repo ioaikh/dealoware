@@ -162,7 +162,7 @@ curl -X POST http://localhost:5287/auth/revoke \
 # presenting, is revoked; any other jti changes nothing, and the answer does not say which.
 ```
 
-A token issued from a key stops working when that key is revoked or rotated away. A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
+A token issued from a key stops working when that key is revoked or rotated away. A token issued before the speed limits (T18) names no key: until it expires (at most 61 minutes after that release) it works on other routes, but not on the routes that always check in full. A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
 
 #### OIDC Principal Mapping
 
@@ -176,11 +176,11 @@ The Participant `sub` claim is OIDC-shaped and maps directly to `Artifact.OwnerP
 
 ### Speed Limits (T18)
 
-Every route except `GET /health` is counted. The limits hold across all copies of the engine (the counters are in the database). The operator can change the five numbers marked "setting" on the engine settings page, without a release; a change applies within a minute.
+Every route except `GET /health` is counted; static files (pages, scripts, styles) are not. The limits hold across all copies of the engine (the counters are in the database). The operator can change the five numbers marked "setting" on the engine settings page, without a release; a change applies within a minute. Each has a floor so no setting can shut every caller out: 60 calls per key, 10 changing calls and 5 searches per participant, 300 calls per address, 1 start.
 
 | Limit | Counted per | Applies to | Window | Default |
 |-------|-------------|------------|--------|---------|
-| Calls (setting) | API key (a token counts against the key it was issued from) | Every signed-in request | 1 minute | 600 |
+| Calls (setting) | API key (a token counts against the key it was issued from; `POST /auth/token` against the key it sends) | Every signed-in request | 1 minute | 600 |
 | Changing calls (setting) | Participant | `POST`, `PUT`, `PATCH`, `DELETE` with a valid credential | 1 minute | 120 |
 | Searches (setting) | Participant | `GET /search/artifacts` | 1 minute | 30 |
 | Calls (setting) | Address | Every counted request, signed in or not (the admin console too) | 1 minute | 3,000 |
