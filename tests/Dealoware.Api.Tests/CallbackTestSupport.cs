@@ -16,9 +16,10 @@ public sealed class CallbackEnvironment : IAsyncDisposable
 {
     private readonly List<WebApplicationFactory<Program>> _hosts = [];
 
-    private CallbackEnvironment(WebApplicationFactory<Program> factory)
+    private CallbackEnvironment(WebApplicationFactory<Program> factory, string? platformUrl)
     {
         Factory = factory;
+        PlatformUrl = platformUrl;
         Receiver = TestReceiver.Start();
         Resolver = TestHostResolver.ForReceiver();
         Host = NewHost();
@@ -26,18 +27,21 @@ public sealed class CallbackEnvironment : IAsyncDisposable
 
     public WebApplicationFactory<Program> Factory { get; }
 
+    /// <summary>The Platform's address on this environment's hosts; null when off.</summary>
+    public string? PlatformUrl { get; }
+
     public TestReceiver Receiver { get; }
 
     public TestHostResolver Resolver { get; }
 
     public WebApplicationFactory<Program> Host { get; }
 
-    public static CallbackEnvironment Start(WebApplicationFactory<Program> factory) => new(factory);
+    public static CallbackEnvironment Start(WebApplicationFactory<Program> factory, string? platformUrl = null) => new(factory, platformUrl);
 
     /// <summary>Another copy of the engine on the same database, with its own challenge gate.</summary>
     public WebApplicationFactory<Program> NewHost()
     {
-        var host = TestReceiver.HostWith(Factory, Resolver, Receiver);
+        var host = TestReceiver.HostWith(Factory, Resolver, Receiver, PlatformUrl);
         _hosts.Add(host);
         return host;
     }

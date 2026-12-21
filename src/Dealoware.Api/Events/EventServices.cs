@@ -11,7 +11,38 @@ public static class EventServices
         services.AddSingleton<IHostResolver, DnsHostResolver>();
         services.AddSingleton<IOutboundSender, PinnedHttpsSender>();
         services.AddSingleton<CallbackChallengeGate>();
+        services.AddSingleton<DeliveryLease>();
+        services.AddScoped<EventDeliveryPass>();
+        services.AddHostedService<EventDeliveryService>();
         return services;
+    }
+}
+
+/// <summary>
+/// T17 (task document 2.4, question 2): the Platform's address, a deployment setting. Empty
+/// means off: no Platform deliveries are written. At start only its form is checked (no name
+/// lookup on the start path), Dealoware's own names allowed; a bad form stops the start.
+/// </summary>
+public sealed record EventDeliverySettings(string? PlatformUrl, string? PlatformHost)
+{
+    public const string PlatformUrlSetting = "DEALOWARE_EVENTS_PLATFORM_URL";
+
+    public const string BadPlatformUrl =
+        "DEALOWARE_EVENTS_PLATFORM_URL must be empty or an https address on port 443 with a host name.";
+
+    public static readonly EventDeliverySettings Off = new(null, null);
+
+    /// <exception cref="InvalidOperationException">The address is set and of the wrong form.</exception>
+    public static EventDeliverySettings From(Func<string, string?> read, IReadOnlyCollection<string> refusedHosts)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        var url = read(PlatformUrlSetting);
+        if (string.IsNullOrWhiteSpace(url))
+            return Off;
+        var form = Dealoware.Domain.Events.AddressRule.CheckForm(url.Trim(), refusedHosts, ownNamesAllowed: true);
+        if (!form.IsAllowed)
+            throw new InvalidOperationException(BadPlatformUrl);
+        return new EventDeliverySettings(form.Url!.AbsoluteUri, form.Host);
     }
 }
 

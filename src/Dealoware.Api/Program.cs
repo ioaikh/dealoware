@@ -138,11 +138,17 @@ catch (InvalidOperationException ex)
 // real Dealoware.Api process; Development makes its own key when none is set. The one-shot
 // commands above return before this and need no key.
 Dealoware.Infrastructure.Events.EventSigningKeys eventSigningKeys;
+EventDeliverySettings eventDeliverySettings;
 try
 {
     eventSigningKeys = Dealoware.Infrastructure.Events.EventSigningKeyValidator.Load(
         key => builder.Configuration[key],
         builder.Environment.IsDevelopment());
+    // T17 (task document 2.4): the Platform's address, its form only, no lookup at start.
+    eventDeliverySettings = EventDeliverySettings.From(
+        key => builder.Configuration[key],
+        Dealoware.Domain.Events.AddressRule.RefusedHostsFrom(
+            builder.Configuration[Dealoware.Domain.Events.AddressRule.RefusedHostsSetting]));
 }
 catch (InvalidOperationException ex)
 {
@@ -157,6 +163,7 @@ catch (InvalidOperationException ex)
 }
 
 builder.Services.AddSingleton(eventSigningKeys);
+builder.Services.AddSingleton(eventDeliverySettings);
 builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
 builder.Services.AddEventServices(builder.Configuration);
 
@@ -342,6 +349,10 @@ if (eventSigningKeys.Generated)
     app.Logger.LogWarning("Events: no signing key is set; Development made key {KeyId} for this run", eventSigningKeys.CurrentKeyId);
 else
     app.Logger.LogInformation("Events: signing with key {KeyId}", eventSigningKeys.CurrentKeyId);
+if (eventDeliverySettings.PlatformHost is { } platformHost)
+    app.Logger.LogInformation("Events: the Platform is at host {Host}", platformHost);
+else
+    app.Logger.LogInformation("Events: no Platform address is set; no Platform deliveries are written");
 
 // The rate limits, said once at start-up (a JSON log line like every other).
 app.Logger.LogInformation(

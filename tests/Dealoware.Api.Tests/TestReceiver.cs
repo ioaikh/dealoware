@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Dealoware.Infrastructure.Events;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -95,14 +96,20 @@ public sealed class TestReceiver : IAsyncDisposable
     /// A host of <paramref name="factory"/> (same database) whose outbound calls go through
     /// <paramref name="resolver"/> and, when given, may reach <paramref name="receiver"/>.
     /// </summary>
+    /// <param name="platformUrl">The Platform's address for this host; null leaves it off.</param>
     public static WebApplicationFactory<Program> HostWith(
-        WebApplicationFactory<Program> factory, TestHostResolver resolver, TestReceiver? receiver)
-        => factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        WebApplicationFactory<Program> factory, TestHostResolver resolver, TestReceiver? receiver, string? platformUrl = null)
+        => factory.WithWebHostBuilder(builder =>
         {
-            services.AddSingleton<IHostResolver>(resolver);
-            if (receiver is not null)
-                services.AddSingleton(receiver.Hooks);
-        }));
+            if (platformUrl is not null)
+                builder.UseSetting(Dealoware.Api.Events.EventDeliverySettings.PlatformUrlSetting, platformUrl);
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IHostResolver>(resolver);
+                if (receiver is not null)
+                    services.AddSingleton(receiver.Hooks);
+            });
+        });
 
     public async ValueTask DisposeAsync()
     {

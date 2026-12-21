@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using Dealoware.Api.Events;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
@@ -11,7 +12,8 @@ namespace Dealoware.Api.Tests;
 /// T17-27 (task document 2.9): outside Development the API refuses to start with a missing
 /// signing key, a key that is not a P-256 private key, or no key ID, or with a retired key that
 /// repeats an ID; the one-shot commands run before the check; Development makes its own key
-/// when none is set, and checks one that is set. No message holds key material.
+/// when none is set, and checks one that is set. No message holds key material. And T17-11:
+/// the Platform's address, its form only, a bad form stopping the start.
 /// </summary>
 [Collection("AdminHostProcessTests")]
 public class EventStartupTests
@@ -128,6 +130,59 @@ public class EventStartupTests
 
         Assert.Equal(1, exitCode);
         Assert.Contains(EventSigningKeys.KeySetting, stderr);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void T17_11_AnEmptyPlatformAddress_TurnsThePlatformOff(string? url)
+    {
+        var settings = EventDeliverySettings.From(_ => url, []);
+
+        Assert.Null(settings.PlatformUrl);
+        Assert.Null(settings.PlatformHost);
+    }
+
+    [Theory]
+    [InlineData("https://platform.example.com/events", "platform.example.com")]
+    [InlineData("https://api.core.dealoware.com/platform/events", "api.core.dealoware.com")]
+    [InlineData(" https://Platform.Example.com:443/events ", "platform.example.com")]
+    public void T17_11_APlatformAddressOfTheRightForm_IsTaken_DealowaresOwnNamesIncluded(string url, string host)
+    {
+        var settings = EventDeliverySettings.From(_ => url, []);
+
+        Assert.Equal(host, settings.PlatformHost);
+        Assert.Equal($"https://{host}/" + url.Trim().Split('/', 4)[3], settings.PlatformUrl);
+    }
+
+    [Theory]
+    [InlineData("http://platform.example.com/events")]
+    [InlineData("https://10.0.0.5/events")]
+    [InlineData("https://platform.example.com:8443/events")]
+    [InlineData("https://platform/events")]
+    [InlineData("https://name.localhost/events")]
+    [InlineData("https://platform.refused.example/events")]
+    public void T17_11_APlatformAddressOfTheWrongForm_IsRefused(string url)
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => EventDeliverySettings.From(_ => url, ["refused.example"]));
+
+        Assert.Equal(EventDeliverySettings.BadPlatformUrl, error.Message);
+    }
+
+    [Fact]
+    public void T17_11_Process_Production_ABadPlatformAddress_ExitsWithCode1()
+    {
+        var (exitCode, stderr) = RunApiProcess(new Dictionary<string, string>
+        {
+            [EventSigningKeys.KeySetting] = EventSigningKeys.NewPrivateKeyPem(),
+            [EventSigningKeys.KeyIdSetting] = "2026-12",
+            [EventDeliverySettings.PlatformUrlSetting] = "http://platform.example.com/events"
+        });
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(EventDeliverySettings.PlatformUrlSetting, stderr);
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
     }
 

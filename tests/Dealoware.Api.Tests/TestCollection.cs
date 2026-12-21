@@ -44,6 +44,8 @@ internal static class SearchTextRefillOffForTests
         Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationPauseLimitService.DisabledSetting, "true");
         // T15 (E3.9): the end-time task, likewise; tests call its pass with the time they choose.
         Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationExpiryService.DisabledSetting, "true");
+        // T17 (task document 2.5): the delivery task, likewise; tests run its pass with the time they choose.
+        Environment.SetEnvironmentVariable(Dealoware.Api.Events.EventDeliveryService.DisabledSetting, "true");
         // T17 (task document 2.9): a signing key made for this test run (none is committed), so
         // every test host and every API process a test starts has one. The start-up tests that
         // check the refusal clear it for their own process.
