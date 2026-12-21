@@ -130,12 +130,19 @@
 			"type": "string"
 		},
 		{
+			"key": "requestRun",
+			"value": "",
+			"type": "string"
+		},
+		{
 			"key": "callbackUrl",
-			"value": "https://example.com/dealoware"
+			"value": "https://example.com/dealoware",
+			"type": "string"
 		},
 		{
 			"key": "callbackId",
-			"value": ""
+			"value": "",
+			"type": "string"
 		}
 	],
 	"item": [
@@ -3387,11 +3394,22 @@
 		},
 		{
 			"name": "13-Request-Keys-and-History",
-			"description": "Request keys and the offer history (T16). The seven deal actions (start, place, counter, accept, decline, withdraw, close) take an optional Idempotency-Key header: a repeat with the same key from the same caller returns the first answer and changes nothing more; the same key on another request is 409; a key over 200 characters is 400; a refused request is not stored, so its repeat is judged again. The buyer starts and the seller places and withdraws an offer, each repeated with its key; then the history as a party reads it, and a stranger's 404. Requires seller and buyer ApiKeys from 01-Auth and observerApiKey from 08-Negative-Cases. The keys are fixed values: they are unique per caller, and each run registers new participants.",
+			"description": "Request keys and the offer history (T16). The seven deal actions (start, place, counter, accept, decline, withdraw, close) take an optional Idempotency-Key header: a repeat with the same key from the same caller returns the first answer and changes nothing more; the same key on another request is 409; a key over 200 characters is 400; a refused request is not stored, so its repeat is judged again. The buyer starts and the seller places and withdraws an offer, each repeated with its key; then the history as a party reads it, and a stranger's 404. Requires seller and buyer ApiKeys from 01-Auth and observerApiKey from 08-Negative-Cases. Each key ends in {{requestRun}}, a fresh value the folder's first request sets, so a second run of this folder alone (with the same participants or a new listing) sends new requests, not repeats of the last run's.",
 			"item": [
 				{
 					"name": "Buyer Starts with a Request Key",
 					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"exec": [
+									"// A fresh run value for this folder's Idempotency-Key headers: the repeats below reuse it,",
+									"// and a second run of the folder gets new keys.",
+									"pm.collectionVariables.set(\"requestRun\", pm.variables.replaceIn(\"{{$guid}}\"));"
+								],
+								"type": "text/javascript"
+							}
+						},
 						{
 							"listen": "test",
 							"script": {
@@ -3431,7 +3449,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-start-1"
+								"value": "postman-start-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3488,7 +3506,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-start-1"
+								"value": "postman-start-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3550,7 +3568,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-place-1"
+								"value": "postman-place-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3608,7 +3626,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-place-1"
+								"value": "postman-place-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3665,7 +3683,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-place-1"
+								"value": "postman-place-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3719,7 +3737,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-withdraw-1"
+								"value": "postman-withdraw-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3769,7 +3787,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-withdraw-1"
+								"value": "postman-withdraw-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3920,7 +3938,7 @@
 							},
 							{
 								"key": "Idempotency-Key",
-								"value": "postman-close-1"
+								"value": "postman-close-{{requestRun}}"
 							}
 						],
 						"url": {
@@ -3942,7 +3960,7 @@
 		},
 		{
 			"name": "14-Callbacks-and-Event-Keys",
-			"description": "Callback addresses and the event signing keys (T17). The engine signs each event (ES256) and sends it to the participant's proved callback addresses; the public keys are at GET /events/keys. This folder reads the keys, then adds a callback address for the seller ({{callbackUrl}}, https://example.com/dealoware by default; the add looks the name up, so it needs DNS), shows the add's refusals, lists it, shows the 404 for another participant's address and the prove's 422 before any challenge, and removes it.\n\nThe folder never sends a challenge that reaches an address: a challenge posts a signed code to the address, and a run has no receiver to read it (the known limit T17 recorded). To prove an address by hand: set callbackUrl to an https receiver you control, send Add a Callback Address, then POST /callbacks/{{callbackId}}/challenge with Authorization: ApiKey {{sellerApiKey}} (200 { id, challengeSentAt }; 422 if the address is refused or does not answer 2xx within 10 seconds; 429 over 5 challenges per address or 10 per participant per hour; 409 once proved), read the code in the message your receiver got ({ kind: dealoware.challenge, id, time, formatVersion, callbackId, recipient, code }), and send it as { code } to POST /callbacks/{{callbackId}}/prove. Requires seller and buyer ApiKeys from 01-Auth.",
+			"description": "Callback addresses and the event signing keys (T17). The engine signs each event (ES256) and sends it to the participant's proved callback addresses; the public keys are at GET /events/keys. This folder reads the keys, then adds a callback address for the seller ({{callbackUrl}}, https://example.com/dealoware by default; the add looks the name up, so it needs DNS), shows the add's refusals, lists it, shows the 404 for another participant's address and the prove's 422 before any challenge, removes it, and shows the 404 for the removed address.\n\nThe folder never sends a challenge that reaches an address: a challenge posts a signed code to the address, and a run has no receiver to read it (the known limit T17 recorded). To prove an address by hand: set callbackUrl to an https receiver you control, send Add a Callback Address, then POST /callbacks/{{callbackId}}/challenge with Authorization: ApiKey {{sellerApiKey}} (200 { id, challengeSentAt }; 422 if the address is refused or does not answer 2xx within 10 seconds; 429 over 5 challenges per address or 10 per participant per hour; 409 once proved), read the code in the message your receiver got ({ kind: dealoware.challenge, id, time, formatVersion, callbackId, recipient, code }), and send it as { code } to POST /callbacks/{{callbackId}}/prove. Requires seller and buyer ApiKeys from 01-Auth.",
 			"item": [
 				{
 					"name": "Event Signing Keys (No Auth)",
@@ -4346,7 +4364,7 @@
 					"response": []
 				},
 				{
-					"name": "Challenge the Removed Address → 404",
+					"name": "Prove the Removed Address → 404",
 					"event": [
 						{
 							"listen": "test",
@@ -4358,7 +4376,7 @@
 									"",
 									"if (pm.response.code !== 404) { return; }",
 									"",
-									"console.log(\"Challenge of a removed address returned 404\");"
+									"console.log(\"Proof of a removed address returned 404\");"
 								],
 								"type": "text/javascript"
 							}
@@ -4368,22 +4386,30 @@
 						"method": "POST",
 						"header": [
 							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
 							}
 						],
 						"url": {
-							"raw": "{{baseUrl}}/callbacks/{{callbackId}}/challenge",
+							"raw": "{{baseUrl}}/callbacks/{{callbackId}}/prove",
 							"host": [
 								"{{baseUrl}}"
 							],
 							"path": [
 								"callbacks",
 								"{{callbackId}}",
-								"challenge"
+								"prove"
 							]
 						},
-						"description": "POST /callbacks/{id}/challenge on the address just removed, by its owner. Expect 404, no body, and no call."
+						"description": "POST /callbacks/{id}/prove on the address just removed, by its owner. Expect 404, no body. A proof sends nothing to the address, so this request cannot reach it even if the remove above failed.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"code\": \"0000\"\n}"
+						}
 					},
 					"response": []
 				}
