@@ -570,7 +570,7 @@ For comprehensive scenario coverage and interactive testing:
 
 ### Events and Callback Addresses (T17)
 
-Every change a party, the operator or the engine makes to a negotiation, an offer or a listing writes an event in the same transaction. A background task sends each event, signed, to the participant's proved callback addresses (and to the Platform, once its address is set). The task document is [docs/specs/2026-12-21__spec__spec__t17-events-callbacks-signed-deal-delivery.md](docs/specs/2026-12-21__spec__spec__t17-events-callbacks-signed-deal-delivery.md).
+Each change listed below (a party's, the operator's or the engine's, to a negotiation, an offer or a listing) writes an event in the same transaction. A background task sends each event, signed, to the participant's proved callback addresses (and to the Platform, once its address is set: only events recorded from the time the delivery task first sees the address go to it). The task document is [docs/specs/2026-12-21__spec__spec__t17-events-callbacks-signed-deal-delivery.md](docs/specs/2026-12-21__spec__spec__t17-events-callbacks-signed-deal-delivery.md).
 
 #### Callback Addresses
 
@@ -582,7 +582,9 @@ curl -X POST http://localhost:5287/callbacks \
 # Returns 201 { id, url, status: "pending", createdAt }, Location /callbacks/{id}
 # 400 { "error": "A callback address must be an https address with a host name." } for the form,
 # 400 { "error": "This address cannot be used." } for every other refusal (a name that does not resolve too)
-# 409 for the same address twice, or a sixth
+# 409 for the same address twice, or a sixth; 429 with Retry-After over 10 adds per participant per hour
+#   (removed addresses counted); these are checked before any name lookup
+# Every callback route: 401 without a valid sign-in or for a suspended participant; 413 for a body over 4096 bytes
 
 # Prove it: the engine sends the address one signed message with a fresh code ...
 curl -X POST http://localhost:5287/callbacks/<id>/challenge -H "Authorization: ApiKey <apiKey>"
@@ -595,7 +597,7 @@ curl -X POST http://localhost:5287/callbacks/<id>/challenge -H "Authorization: A
 # ... and the caller sends the code back (it lasts one hour; 5 wrong codes void it)
 curl -X POST http://localhost:5287/callbacks/<id>/prove \
   -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" -d '{"code": "<code>"}'
-# Returns 200 { id, url, status: "proved", provedAt }; 422 for a wrong or expired code
+# Returns 200 { id, url, status: "proved", provedAt }; 422 for a wrong or expired code, or one over 64 characters
 
 curl http://localhost:5287/callbacks -H "Authorization: ApiKey <apiKey>"       # 200, the caller's addresses
 curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <apiKey>"   # 204
@@ -604,10 +606,10 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 
 #### Messages
 
-- One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`).
-- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency`. Never the other party's identity, never text a user wrote.
+- One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
+- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount). Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
 - The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`.
-- `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own.
+- `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 
 ```bash
@@ -624,7 +626,7 @@ The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (t
 | `DEALOWARE_EVENT_SIGNING_KEY` | The current private key, PKCS#8 PEM, P-256 (`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`). Outside Development the API refuses to start without a valid key; Development makes one at each start when none is set |
 | `DEALOWARE_EVENT_SIGNING_KEY_ID` | Its ID (letters, digits, `.`, `_`, `-`; at most 40), for example `2026-12` |
 | `DEALOWARE_EVENT_RETIRED_KEYS` | Optional JSON list of `{kid, publicKeyPem}`, still published so old messages and deals check |
-| `DEALOWARE_EVENTS_PLATFORM_URL` | The Platform's address; empty (the default) means no Platform deliveries. A bad form stops the start |
+| `DEALOWARE_EVENTS_PLATFORM_URL` | The Platform's address; empty (the default) means no Platform deliveries. A bad form stops the start. The first delivery pass that sees it set records the database's time, once; only events recorded from then on go to the Platform |
 | `DEALOWARE_ADDRESS_RULE_REFUSED_HOSTS` | Extra host names the engine never calls, comma separated; empty by default |
 | `DEALOWARE_EVENT_DELIVERY_DISABLED` | `true` stops the delivery task (tests); events are still written |
 
