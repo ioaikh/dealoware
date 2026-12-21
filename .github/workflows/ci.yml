@@ -123,6 +123,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # T18: every test host now holds a speed-counter pool of up to 16 connections beside its
+      # main pool (Npgsql's default of 100 outside strict mode), and many hosts are alive at once
+      # across the test collections. PostgreSQL's default of 100 connections refused a burst
+      # ("sorry, too many clients already", run 50908093136), so the test server takes 300.
+      # Production's pools are bounded instead (task document 5.4, the release gate).
+      - name: Raise the test database's connection limit
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -U dealoware_ci -d dealoware_ci -c "ALTER SYSTEM SET max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          for i in $(seq 1 30); do
+            if docker exec ${{ job.services.postgres.id }} pg_isready -U dealoware_ci -d dealoware_ci >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec ${{ job.services.postgres.id }} psql -U dealoware_ci -d dealoware_ci -tAc "SHOW max_connections" | grep -qx 300
+
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
