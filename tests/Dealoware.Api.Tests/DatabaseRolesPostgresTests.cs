@@ -276,9 +276,10 @@ public class DatabaseRolesPostgresTests
                 Assert.IsType<PostgresException>(await Record.ExceptionAsync(() => RunAsync(app, sql)));
             }
 
+            var listingId = Guid.NewGuid();
             await RunAsync(app,
-                "INSERT INTO \"EngineEvents\" (\"Id\", \"Type\", \"FormatVersion\", \"CreatedAt\", \"ArtifactId\", \"ActorKind\") "
-                + $"VALUES ('{Guid.NewGuid()}', 'listing-removed', 1, now(), '{Guid.NewGuid()}', 'engine')");
+                "INSERT INTO \"EngineEvents\" (\"Id\", \"Type\", \"FormatVersion\", \"CreatedAt\", \"ArtifactId\", \"ActorKind\", \"OrderGroup\") "
+                + $"VALUES ('{Guid.NewGuid()}', 'listing-removed', 1, now(), '{listingId}', 'engine', 'l:{listingId}')");
             await RunAsync(app, "UPDATE \"EngineEvents\" SET \"ExpandedAt\" = now()");
             await RunAsync(app, "UPDATE \"EventDeliveryLease\" SET \"Holder\" = 'copy', \"LapsesAt\" = now() WHERE \"Id\" = 1");
         }
