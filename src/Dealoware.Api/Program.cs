@@ -506,6 +506,7 @@ app.MapInboundConnectorEndpoints();
 app.MapAdminMeEndpoints();
 app.MapAdminSessionEndpoints();
 app.MapAdminReadEndpoints();
+app.MapAdminEventEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminDeleteEndpoints();
 app.MapAdminAuthEndpoints();
