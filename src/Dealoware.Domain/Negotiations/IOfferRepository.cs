@@ -48,11 +48,40 @@ public interface IOfferRepository
 
     /// <summary>
     /// T13 (spec §4.3, step 6; §6.1): moves one offer from Open to <paramref name="to"/>
-    /// (Accepted, Declined, Superseded or Cancelled), one conditional statement: its ID, Open,
-    /// at <paramref name="version"/>, not soft-deleted. Sets the next version and
-    /// <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
+    /// (Accepted, Declined, Superseded, Cancelled or, since T15, Withdrawn), one conditional
+    /// statement: its ID, Open, at <paramref name="version"/>, not soft-deleted. Sets the next
+    /// version and <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
+    /// T15 (E3.8): when it changed the row, the offer's open-offer slot is released in the same call.
     /// </summary>
     Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>T15 (E3.8): records the party's open-offer slot for a new offer. Saved with the offer.</summary>
+    void HoldOpenSlot(OfferOpenSlot slot);
+
+    /// <summary>
+    /// T15 (E3.8): releases the party's holding slot in the negotiation when its offer is no
+    /// longer Open, or is soft-deleted: a slot the previous release, which writes offers without
+    /// their slots, left held. Called in the place and counter transactions just before
+    /// <see cref="HoldOpenSlot"/>. A slot of an Open offer is never released here, so a second
+    /// offer of the party still breaks the unique index.
+    /// </summary>
+    Task ReleaseStaleOpenSlotAsync(Guid negotiationId, string participantId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>T15 (E3.8): releases the holding open-offer slots of these offers.</summary>
+    Task ReleaseOpenSlotsOfOffersAsync(IReadOnlyCollection<Guid> offerIds, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T15 (E3.10): up to <paramref name="take"/> of the party's offers, sent or received, not
+    /// soft-deleted, in negotiations not soft-deleted; newest first (creation time, then ID, both
+    /// descending), only <paramref name="status"/> when given, strictly after <paramref name="after"/>
+    /// when given.
+    /// </summary>
+    Task<IReadOnlyList<Offer>> PageForPartyAsync(
+        string participantId,
+        OfferStatus? status,
+        int take,
+        PartyListPlace? after,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, steps 5.5 and 7; §6.1): cancels the open, not soft-deleted offers of the

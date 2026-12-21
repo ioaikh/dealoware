@@ -121,6 +121,9 @@ public sealed class Offer
         if (!string.IsNullOrWhiteSpace(currency) && currency.Trim().Length != 3)
             errors.Add("Currency must be a 3-letter ISO code");
 
+        if (OfferTerms.Refusal(terms) is { } termsRefusal)
+            errors.Add(termsRefusal);
+
         if (errors.Count > 0)
             return (null, errors);
 

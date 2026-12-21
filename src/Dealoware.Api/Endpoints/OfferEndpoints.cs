@@ -62,7 +62,8 @@ public static class OfferEndpoints
 
         group.MapGet("/", ListOffers)
             .WithName("ListOffers")
-            .Produces<List<OfferResponse>>(StatusCodes.Status200OK)
+            .Produces<PartyListResponse<OfferResponse>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized);
 
         group.MapGet("/{id:guid}", GetOffer)
@@ -74,6 +75,13 @@ public static class OfferEndpoints
         group.MapPost("/{id:guid}/accept", AcceptOffer)
             .WithName("AcceptOffer")
             .Produces<AcceptOfferResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPost("/{id:guid}/withdraw", WithdrawOffer)
+            .WithName("WithdrawOffer")
+            .Produces<OfferResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
@@ -108,9 +116,25 @@ public static class OfferEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var offers = await offerRepository.GetByParticipantAsync(sub, cancellationToken);
-        var response = offers.Select(NegotiationMapper.ToOfferResponse).ToList();
-        return Results.Ok(response);
+        // T15 (E3.10): one page, newest first, sent and received.
+        if (!PartyList.TryRead(context.Request, out var limit, out var statusText, out var after, out var error))
+            return Results.BadRequest(new { error });
+
+        OfferStatus? status = null;
+        if (statusText is not null)
+        {
+            // A comma list (or a repeated status=) would parse as the OR of two values: refused.
+            if (statusText.Contains(',') || !Enum.TryParse<OfferStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+                return Results.BadRequest(new { error = "status is not an offer status." });
+            status = parsed;
+        }
+
+        var rows = await offerRepository.PageForPartyAsync(sub, status, limit + 1, after, cancellationToken);
+        return Results.Ok(PartyList.Page(
+            rows,
+            limit,
+            o => new PartyListPlace(o.CreatedAt, o.Id),
+            NegotiationMapper.ToOfferResponse));
     }
 
     private static async Task<IResult> GetOffer(
@@ -492,28 +516,115 @@ public static class OfferEndpoints
         // 409. T13 (spec §6.1): then the negotiation is claimed while Open and not lapsed, and
         // the original is superseded by a conditional write at the version read (moved inside
         // the transaction); either matching nothing rolls back, and the answer is read again
-        // from the negotiation (§6.2).
+        // from the negotiation (§6.2). T15 (E3.8): the counter holds the counterer's open-offer
+        // slot in the same transaction, after freeing a slot the previous release left held for
+        // an offer no longer Open; the superseded offer's slot is released by its move.
         var negotiationId = negotiation.Id;
         var originalVersion = offer.Version;
-        var countered = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
-                var now = DateTimeOffset.UtcNow;
-                if (await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) != 1
-                    || await offerRepository.MoveOpenOfferAsync(id, originalVersion, OfferStatus.Superseded, now, ct) != 1)
+        bool countered;
+        try
+        {
+            countered = await unitOfWork.ExecuteAsync(
+                async ct =>
                 {
-                    return false;
-                }
+                    await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                    var now = DateTimeOffset.UtcNow;
+                    if (await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) != 1
+                        || await offerRepository.MoveOpenOfferAsync(id, originalVersion, OfferStatus.Superseded, now, ct) != 1)
+                    {
+                        return false;
+                    }
 
-                await offerRepository.AddAsync(counterOffer!, ct);
-                return true;
-            },
-            cancellationToken);
+                    await offerRepository.AddAsync(counterOffer!, ct);
+                    await offerRepository.ReleaseStaleOpenSlotAsync(counterOffer!.NegotiationId, counterOffer.FromParticipantId, now, ct);
+                    offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(
+                        counterOffer.NegotiationId, counterOffer.FromParticipantId, counterOffer.Id, now));
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (IsOpenSlotTaken(ex))
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    { "errors", new[] { "You already have an open offer. Cancel or have it declined/countered first." } }
+                });
+        }
+
         if (!countered)
             return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
 
         var response = NegotiationMapper.ToOfferResponse(counterOffer!);
         return Results.Created($"/offers/{counterOffer!.Id}", response);
     }
+
+    /// <summary>
+    /// T15 (E3.3): the maker withdraws their own open offer, only while it is Open. A receiver,
+    /// like a stranger, gets 404. The checks of decline, in its order; then one transaction: the
+    /// negotiation claimed while Open and not lapsed, and the offer moved from Open to Withdrawn
+    /// at the version read, which releases its open-offer slot (E3.8). A write that matches
+    /// nothing rolls back and is answered by reading the negotiation again (T13 spec §6.2).
+    /// </summary>
+    private static async Task<IResult> WithdrawOffer(
+        HttpContext context,
+        Guid id,
+        IOfferRepository offerRepository,
+        INegotiationRepository negotiationRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
+
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        var offer = await offerRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
+        if (offer is null || offer.FromParticipantId != sub)
+            return Results.NotFound();
+
+        var negotiation = await negotiationRepository.GetByIdForPartyAsync(offer.NegotiationId, sub, cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound();
+
+        if (negotiation.CheckAndApplyExpiration())
+        {
+            await negotiationRepository.SaveChangesAsync(cancellationToken);
+            return Results.Conflict(new { error = "Negotiation has expired" });
+        }
+
+        if (StatusRefusal(negotiation.Status) is { } statusRefusal)
+            return Results.Conflict(new { error = statusRefusal });
+
+        if (negotiation.Status != NegotiationStatus.Open)
+            return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot withdraw offer" });
+
+        if (offer.Status != OfferStatus.Open)
+            return Results.Conflict(new { error = $"Offer is {offer.Status}, cannot withdraw" });
+
+        var negotiationId = negotiation.Id;
+        var offerVersion = offer.Version;
+        var withdrawn = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                var now = DateTimeOffset.UtcNow;
+                return await negotiationRepository.ClaimOpenAsync(negotiationId, now, ct) == 1
+                       && await offerRepository.MoveOpenOfferAsync(id, offerVersion, OfferStatus.Withdrawn, now, ct) == 1;
+            },
+            cancellationToken);
+        if (!withdrawn)
+            return Results.Conflict(new { error = await LostRaceAnswerAsync(negotiationRepository, negotiationId, PausedRefusal, cancellationToken) });
+
+        // The answer, as built: the read copy shows the offer withdrawn. Nothing saves it again.
+        offer.Withdraw(sub);
+        return Results.Ok(NegotiationMapper.ToOfferResponse(offer));
+    }
+
+    /// <summary>T15 (E3.8): a second open offer by one party, refused by the slot's unique index.</summary>
+    internal static bool IsOpenSlotTaken(Exception exception)
+        => DatabaseErrors.IsUniqueViolationOfIndex(exception, OfferOpenSlot.HoldingIndexName, OfferOpenSlot.SqliteColumns);
 }

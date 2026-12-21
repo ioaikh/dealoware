@@ -1003,6 +1003,41 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("Offers", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Negotiations.OfferOpenSlot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FromParticipantId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("ReleasedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OfferId");
+
+                    b.HasIndex("NegotiationId", "FromParticipantId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_OfferOpenSlots_Negotiation_From_Open")
+                        .HasFilter("\"ReleasedAt\" IS NULL");
+
+                    b.ToTable("OfferOpenSlots", (string)null);
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Participants.ApiKeyCredential", b =>
                 {
                     b.Property<Guid>("Id")

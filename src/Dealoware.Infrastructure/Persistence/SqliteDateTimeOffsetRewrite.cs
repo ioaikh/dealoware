@@ -76,6 +76,8 @@ public static class SqliteDateTimeOffsetRewrite
         ("Negotiations", "PausedAt"),
         ("Negotiations", "StartsAt"),
         ("Negotiations", "UpdatedAt"),
+        ("OfferOpenSlots", "CreatedAt"),
+        ("OfferOpenSlots", "ReleasedAt"),
         ("Offers", "CreatedAt"),
         ("Offers", "DeletedAt"),
         ("Offers", "UpdatedAt"),

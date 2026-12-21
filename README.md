@@ -308,6 +308,23 @@ The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such
 
 See [Complementary Intent Pairs](docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md#complementary-intent-pairs) for the full catalog.
 
+#### List Negotiations and Offers (T15)
+
+```bash
+curl "http://localhost:5287/negotiations?status=Open&limit=20" \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+curl "http://localhost:5287/offers?cursor={nextCursor}" \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with one page: { "items": [...], "nextCursor": "..." }
+# nextCursor is always present, null on the last page; send it back as cursor for the next page
+# Newest first. Negotiations where the caller is a party; offers sent or received in them
+# limit: 1 to 100, default 50. status: any case; for negotiations Open, Closed, Expired,
+#   Paused, Agreed; for offers Open, Accepted, Declined, Superseded, Cancelled, Withdrawn
+# 400 { "error": "..." } for a bad limit, an unknown status or a cursor that is not valid
+```
+
+Both lists were a bare JSON array before T15. A list only reads: it never expires a negotiation. A background task ends Open and Paused negotiations past their `endsAt` about once a minute (see [Negotiation Expiration](#negotiation-expiration-d10)).
+
 #### Get Negotiation
 
 ```bash
@@ -331,8 +348,12 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 # Returns 201 with offer status "Open"
 # Caller = fromParticipantId, other party = toParticipantId
 # 400 if caller already has an open offer (one-open-per-side)
+# 400 if terms are longer than 2000 characters, or hold contact details
+#   (an email address, a link, or a phone number of 10 or more digits)
 # 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
+
+One open offer per party per negotiation is kept by the database too: when two offers from one party arrive at once, one is placed and the other gets the same 400. The same rules on terms apply to a counter.
 
 #### Accept Offer (D8)
 
@@ -393,6 +414,16 @@ curl -X POST http://localhost:5287/offers/{offer-id}/counter \
 # 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
+#### Withdraw Offer (T15)
+
+```bash
+curl -X POST http://localhost:5287/offers/{offer-id}/withdraw \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with offer status "Withdrawn"; the maker may then place a new offer
+# Caller must be offer's fromParticipantId (maker); the receiver gets 404, as a stranger does
+# 409 if the offer is not Open, or the negotiation is Closed, Expired, Paused or Agreed
+```
+
 #### Close Negotiation (D9)
 
 ```bash
@@ -407,7 +438,7 @@ Either party can close an Open or a Paused negotiation. **Closing after a deal i
 
 #### Negotiation Expiration (D10)
 
-If `endsAt` is set on a negotiation and the current time exceeds it, an Open or Paused negotiation automatically becomes **Expired** on any mutating operation (or GET). An Agreed negotiation never expires: its `endsAt` no longer matters.
+If `endsAt` is set on a negotiation and the current time exceeds it, an Open or Paused negotiation becomes **Expired**: a background task ends it within about a minute (T15), and any mutating operation, or a GET of the negotiation, ends it at once. Reading a list does not. An Agreed negotiation never expires: its `endsAt` no longer matters.
 
 - **Expired negotiations**: All open offers → Cancelled
 - **Post-expiry mutations**: place/accept/decline/counter/close → 409 Conflict, `Negotiation has expired`

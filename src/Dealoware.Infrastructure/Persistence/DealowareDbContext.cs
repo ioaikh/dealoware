@@ -110,6 +110,12 @@ public class DealowareDbContext : DbContext
     /// </summary>
     public DbSet<ListingReservation> ListingReservations => Set<ListingReservation>();
 
+    /// <summary>
+    /// T15 (E3.8): the open-offer slots; one holding row per party per negotiation at most.
+    /// Incremental after the frozen 15-table stamp — not a BaselineSchema table.
+    /// </summary>
+    public DbSet<OfferOpenSlot> OfferOpenSlots => Set<OfferOpenSlot>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -197,6 +203,9 @@ public class DealowareDbContext : DbContext
 
         // T13: the reservations of listings by agreed deals
         modelBuilder.ApplyConfiguration(new ListingReservationEntityConfiguration());
+
+        // T15: the open-offer slots, one open offer per party per negotiation
+        modelBuilder.ApplyConfiguration(new OfferOpenSlotEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

@@ -292,7 +292,8 @@
             if (!response.ok) {
                 throw new Error(`Failed to load negotiations: ${response.status}`);
             }
-            const negotiations = await response.json();
+            // T15 (E3.10): the list is one page, { items, nextCursor }; this shows the first.
+            const negotiations = (await response.json()).items;
             if (negotiations.length === 0) {
                 list.innerHTML = '<p class="empty">No negotiations yet.</p>';
             } else {

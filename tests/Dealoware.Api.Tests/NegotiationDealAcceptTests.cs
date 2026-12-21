@@ -137,7 +137,7 @@ public class NegotiationDealAcceptTests
 
             using var list = await party.GetAsync("/negotiations");
             Assert.Equal(HttpStatusCode.OK, list.StatusCode);
-            var row = (await JsonAsync(list)).EnumerateArray().Single(n => n.GetProperty("id").GetGuid() == negotiation);
+            var row = (await JsonAsync(list)).GetProperty("items").EnumerateArray().Single(n => n.GetProperty("id").GetGuid() == negotiation);
             Assert.Equal("Agreed", row.GetProperty("status").GetString());
 
             using var view = await party.PostAsJsonAsync("/connectors/dot/plugin", new { negotiationId = negotiation, pluginAction = "view" });

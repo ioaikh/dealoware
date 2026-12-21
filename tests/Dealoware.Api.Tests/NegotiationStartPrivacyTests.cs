@@ -128,7 +128,7 @@ public class NegotiationStartPrivacyTests
         // The owner, who was never given the searcher's ID, sees the negotiation in their list.
         using var mine = await owner.Client.GetAsync("/negotiations");
         Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
-        var listed = Assert.Single((await JsonAsync(mine)).EnumerateArray(), n => n.GetProperty("artifactId").GetGuid() == listing);
+        var listed = Assert.Single((await JsonAsync(mine)).GetProperty("items").EnumerateArray(), n => n.GetProperty("artifactId").GetGuid() == listing);
         Assert.Equal(searcher.Sub, listed.GetProperty("partyAParticipantId").GetString());
     }
 

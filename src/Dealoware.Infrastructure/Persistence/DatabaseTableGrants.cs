@@ -35,6 +35,7 @@ public static class DatabaseTableGrants
         "EntityProperties",
         "ListingReservations",
         "Negotiations",
+        "OfferOpenSlots",
         "Offers",
         "ParticipantBudgets",
         "Participants",

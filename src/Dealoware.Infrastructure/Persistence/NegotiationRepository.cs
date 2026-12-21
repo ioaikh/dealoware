@@ -336,6 +336,31 @@ public class NegotiationRepository : INegotiationRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<Negotiation>> PageForPartyAsync(
+        string participantId,
+        NegotiationStatus? status,
+        int take,
+        PartyListPlace? after,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Negotiations.AsNoTracking()
+            .Where(n => n.DeletedAt == null
+                        && (n.PartyAParticipantId == participantId || n.PartyBParticipantId == participantId));
+        if (status is { } wanted)
+            query = query.Where(n => n.Status == wanted);
+        if (after is { } place)
+        {
+            query = query.Where(n => n.CreatedAt < place.CreatedAt
+                                     || (n.CreatedAt == place.CreatedAt && n.Id.CompareTo(place.Id) < 0));
+        }
+
+        return await query
+            .OrderByDescending(n => n.CreatedAt)
+            .ThenByDescending(n => n.Id)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default)
     {
         await _context.Negotiations.AddAsync(negotiation, cancellationToken);

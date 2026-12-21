@@ -234,7 +234,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_006_ParticipantsList_HasNoHumanUserSurface()
     {
-        var prefix = $"p6-{Guid.NewGuid():N}";
+        var prefix = $"p6-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -259,7 +259,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_060_Participants_ListViewAndSearch()
     {
-        var prefix = $"p60-{Guid.NewGuid():N}";
+        var prefix = $"p60-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -294,7 +294,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_061_Artifacts_ListViewAndSearch()
     {
-        var prefix = $"p61-{Guid.NewGuid():N}";
+        var prefix = $"p61-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -321,7 +321,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_062_Negotiations_AllStatusesSortFilterPageSearch()
     {
-        var prefix = $"p62-{Guid.NewGuid():N}";
+        var prefix = $"p62-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -374,7 +374,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_063_Offers_AllStatusesSortFilterPageSearch()
     {
-        var prefix = $"p63-{Guid.NewGuid():N}";
+        var prefix = $"p63-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -417,7 +417,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_064_IncludeDeleted_IsReadAndNotAudited()
     {
-        var prefix = $"p64-{Guid.NewGuid():N}";
+        var prefix = $"p64-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -463,7 +463,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_065_Paging_Default50_Max200_Clamped()
     {
-        var prefix = $"p65-{Guid.NewGuid():N}";
+        var prefix = $"p65-{TestIds.Letters()}";
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
@@ -534,7 +534,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_066_InjectionInSortFilterSearch_IsSafe()
     {
-        var prefix = $"p66-{Guid.NewGuid():N}";
+        var prefix = $"p66-{TestIds.Letters()}";
         await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -567,7 +567,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_005_DeniedFieldsAbsentFromListDetailSearch()
     {
-        var prefix = $"p05-{Guid.NewGuid():N}";
+        var prefix = $"p05-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
         var session = await SeedSessionAsync();
         var client = CreateClient();
@@ -606,7 +606,7 @@ public class AdminReadApiTests
         var a0 = before.GetProperty("accepts").GetInt32();
         var d0 = before.GetProperty("declines").GetInt32();
 
-        var prefix = $"p70-{Guid.NewGuid():N}";
+        var prefix = $"p70-{TestIds.Letters()}";
         var graph = await SeedGraphAsync(prefix);
 
         using var afterAdd = await client.SendAsync(AdminGet("/admin/api/stats", session));
@@ -681,7 +681,7 @@ public class AdminReadApiTests
     [Fact]
     public async Task TD_ADM_062_UpdatedSort_FallsBackToCreatedAt()
     {
-        var prefix = $"p62u-{Guid.NewGuid():N}";
+        var prefix = $"p62u-{TestIds.Letters()}";
         var older = Participant.Create($"{prefix}-Old");
         var newer = Participant.Create($"{prefix}-New");
         using (var scope = _factory.Services.CreateScope())

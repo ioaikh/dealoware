@@ -245,7 +245,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task Rows_AreTheReadApis_WithNamesStatusBadgesAndEtTimes()
     {
-        var prefix = $"lp1-{Guid.NewGuid():N}";
+        var prefix = $"lp1-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -293,7 +293,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task ShowDeleted_ShowsTheDeletedBadgeBesideTheStatus_WithTheDeletedTimeInEt()
     {
-        var prefix = $"lp2-{Guid.NewGuid():N}";
+        var prefix = $"lp2-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -313,7 +313,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task EveryValue_IsEncoded()
     {
-        var prefix = $"lp3-{Guid.NewGuid():N}";
+        var prefix = $"lp3-{TestIds.Letters()}";
         const string hostile = "<script>alert(1)</script>\"'&<img src=x>";
         var g = await SeedAsync(prefix, alphaName: prefix + hostile, artifactName: prefix + "-A" + hostile, terms: prefix + hostile);
         var session = await SessionAsync();
@@ -380,7 +380,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task SearchSortAndEveryFilter_ChangeTheServerQuery()
     {
-        var prefix = $"lp4-{Guid.NewGuid():N}";
+        var prefix = $"lp4-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -425,7 +425,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task Chips_OnePerFilter_EachRemovesOnlyItself_AndClearAllKeepsSortSizeAndToggle()
     {
-        var prefix = $"lp5-{Guid.NewGuid():N}";
+        var prefix = $"lp5-{TestIds.Letters()}";
         await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -443,7 +443,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task Paging_ShowsTheRange_PreviousNextAndNumberedPages_AndAPagePastTheEndShowsTheLast()
     {
-        var prefix = $"lp6-{Guid.NewGuid():N}";
+        var prefix = $"lp6-{TestIds.Letters()}";
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
@@ -512,7 +512,7 @@ public partial class AdminListPageTests
     [InlineData("/admin/assets/console-list.js")]
     public async Task WithoutASession_NoPageNoDataNoScript(string path)
     {
-        var prefix = $"lp7-{Guid.NewGuid():N}";
+        var prefix = $"lp7-{TestIds.Letters()}";
         await SeedAsync(prefix);
         foreach (Guid? session in new Guid?[] { null, Guid.NewGuid() })
         {
@@ -536,7 +536,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task Details_ShowTheRecordAsText_UnderTheShellsRules()
     {
-        var prefix = $"lp8-{Guid.NewGuid():N}";
+        var prefix = $"lp8-{TestIds.Letters()}";
         var g = await SeedAsync(prefix, terms: $"{prefix} line one\nline <b>two</b>");
         var session = await SessionAsync();
 
@@ -589,7 +589,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task ADeletedRecord_IsS_D3_WithTheToggleOff_AndShownWithIt()
     {
-        var prefix = $"lp9-{Guid.NewGuid():N}";
+        var prefix = $"lp9-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -619,7 +619,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task ADeletedRecordsName_StaysHiddenWithTheToggleOff_InRowsChipsLinksAndDetails()
     {
-        var prefix = $"lp11-{Guid.NewGuid():N}";
+        var prefix = $"lp11-{TestIds.Letters()}";
         var alpha = Participant.Create($"{prefix}-Alpha");
         var gone = Participant.Create($"{prefix}-GonePerson");
         var goneThing = Artifact.Create(gone.Sub, [SubjectEntity.Create($"{prefix}-GoneThing", "d")], "sell");
