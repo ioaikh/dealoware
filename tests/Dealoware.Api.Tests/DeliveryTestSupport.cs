@@ -41,7 +41,7 @@ internal static class DeliveryTestSupport
     /// <summary>
     /// The test database is shared by many classes. So that a test's pass sees only its own
     /// events: every earlier event is marked expanded, every pending delivery dropped, the
-    /// destinations' pauses cleared and the lease freed.
+    /// destinations' pauses reset and the lease freed.
     /// </summary>
     public static Task QuietAsync(WebApplicationFactory<Program> host) => ReadAsync(host, async db =>
     {
@@ -49,7 +49,9 @@ internal static class DeliveryTestSupport
         await db.EngineEvents.Where(e => e.ExpandedAt == null).ExecuteUpdateAsync(s => s.SetProperty(e => e.ExpandedAt, now));
         await db.EventDeliveries.Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.DroppedAt, now));
-        await db.DeliveryDestinations.ExecuteDeleteAsync();
+        await db.DeliveryDestinations.ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.Failures, 0)
+            .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null));
         await FreeLeaseAsync(db);
         return 0;
     });

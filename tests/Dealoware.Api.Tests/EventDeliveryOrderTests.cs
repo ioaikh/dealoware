@@ -118,7 +118,9 @@ public class EventDeliveryOrderTests
         }
 
         Assert.All(await DeliveriesToAsync(_factory, destination), d => Assert.NotNull(d.DeliveredAt));
-        Assert.Null(await DestinationAsync(_factory, destination));
+        var reset = (await DestinationAsync(_factory, destination))!;
+        Assert.Equal(0, reset.Failures);
+        Assert.Null(reset.NextTryAt);
     }
 
     [Fact]

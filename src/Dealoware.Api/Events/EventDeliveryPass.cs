@@ -409,8 +409,11 @@ public sealed class EventDeliveryPass
                         .SetProperty(d => d.AttemptCount, tries)
                         .SetProperty(d => d.LastTriedAt, at)
                         .SetProperty(d => d.DeliveredAt, at), cancellationToken);
+                // A success resets the destination's pause (the row stays: no row is deleted).
                 await _db.DeliveryDestinations.Where(x => x.Destination == delivery.Destination)
-                    .ExecuteDeleteAsync(cancellationToken);
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(x => x.Failures, 0)
+                        .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null), cancellationToken);
             }
             else
             {

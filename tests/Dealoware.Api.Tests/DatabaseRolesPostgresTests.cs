@@ -155,7 +155,11 @@ public class DatabaseRolesPostgresTests
         Assert.NotNull(result.Migration);
         // A new database holds no rows but the engine settings' seeded ones (T10 spec §8.2, and
         // T13 spec §9.1's pause limit), which the app login reads like any other.
-        Assert.All(result.Tables.Where(t => t.Table != "EngineSettings"), t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
+        // And T17's delivery lease, one row seeded free by its migration.
+        Assert.All(
+            result.Tables.Where(t => t.Table is not "EngineSettings" and not "EventDeliveryLease"),
+            t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
+        Assert.Equal(1L, Assert.Single(result.Tables, t => t.Table == "EventDeliveryLease").UncutRows);
         var settings = Assert.Single(result.Tables, t => t.Table == "EngineSettings");
         Assert.Null(settings.Rows);
         Assert.Equal(2L, settings.UncutRows);
