@@ -272,6 +272,63 @@ public class PinnedHttpsSenderTests
     }
 
     [Fact]
+    public async Task T17_22_DealowaresOwnNames_AreLookedUpTogether_KeptForAWhile_AndAFailedLookupRefusesTheCall()
+    {
+        await using var receiver = TestReceiver.Start();
+        var resolver = TestHostResolver.ForReceiver();
+        var sender = new PinnedHttpsSender(resolver, NoExtra, receiver.Hooks);
+
+        // Names that do not exist have no address to refuse; looked up once, then kept.
+        Assert.Equal(AddressRule.Verdict.Allowed, await sender.CheckAsync("https://receiver.test/hook", CancellationToken.None));
+        Assert.True((await sender.PostAsync(Call("https://receiver.test/hook"), CancellationToken.None)).Delivered);
+        Assert.All(AddressRule.OwnNames, name => Assert.Equal(1, resolver.LookupsOf(name)));
+        Assert.Equal(TimeSpan.FromMinutes(1), PinnedHttpsSender.OwnNamesKeptFor);
+
+        // A lookup that fails (not "no such name") fails the call closed (review C1).
+        var failing = TestHostResolver.ForReceiver();
+        failing.Fail("admin.core.dealoware.com", SocketError.TryAgain);
+        var closed = new PinnedHttpsSender(failing, NoExtra, receiver.Hooks);
+        Assert.Equal(AddressRule.Verdict.RefusedName, await closed.CheckAsync("https://receiver.test/hook", CancellationToken.None));
+        Assert.Equal(OutboundOutcome.Refused, (await closed.PostAsync(Call("https://receiver.test/hook"), CancellationToken.None)).Outcome);
+        Assert.Single(receiver.Requests);
+
+        // The Platform, one of Dealoware's own hosts, does not look them up.
+        Assert.True((await closed.PostAsync(Call("https://receiver.test/hook", ownHost: true), CancellationToken.None)).Delivered);
+    }
+
+    [Fact]
+    public async Task T17_22_TheAddsCheck_HasOneTimeLimitInAll()
+    {
+        var resolver = new HangingResolver();
+        var sender = new PinnedHttpsSender(resolver, NoExtra);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var clock = Stopwatch.StartNew();
+
+        Assert.Equal(AddressRule.Verdict.RefusedName, await sender.CheckAsync("https://receiver.test/hook", stop.Token));
+
+        // One lookup at most 5 seconds, then the own names together at most 5: never past 10 in all.
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(4), PinnedHttpsSender.CallLimit + TimeSpan.FromSeconds(2));
+    }
+
+    /// <summary>Answers its first name after 4.5 seconds, and never answers the others.</summary>
+    private sealed class HangingResolver : IHostResolver
+    {
+        private int _calls;
+
+        public async Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _calls) == 1)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(4.5), cancellationToken);
+                return [IPAddress.Parse("93.184.216.34")];
+            }
+
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return [];
+        }
+    }
+
+    [Fact]
     public async Task T17_22_TheFormIsChecked_BeforeAnyLookup()
     {
         var resolver = TestHostResolver.ForReceiver();

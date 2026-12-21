@@ -35,13 +35,19 @@ public static class CallbackEndpoints
 
     public const string TooManyChallenges = "Too many challenges. Try again later.";
 
+    /// <summary>Review C1: more than <see cref="CallbackAddress.AddsPerParticipant"/> adds in the window.</summary>
+    public const string TooManyAdds = "Too many callback addresses added. Try again later.";
+
+    /// <summary>Review C2: the largest body the add and the proof read.</summary>
+    public const int MaxBodyBytes = 4096;
+
     public static void MapCallbackEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/callbacks").WithTags("Callbacks");
-        group.MapPost("", AddAsync).WithName("AddCallbackAddress");
+        group.MapPost("", AddAsync).WithName("AddCallbackAddress").Accepts<AddRequest>("application/json");
         group.MapGet("", ListAsync).WithName("ListCallbackAddresses");
         group.MapPost("/{id:guid}/challenge", ChallengeAsync).WithName("ChallengeCallbackAddress");
-        group.MapPost("/{id:guid}/prove", ProveAsync).WithName("ProveCallbackAddress");
+        group.MapPost("/{id:guid}/prove", ProveAsync).WithName("ProveCallbackAddress").Accepts<ProveRequest>("application/json");
         group.MapDelete("/{id:guid}", RemoveAsync).WithName("RemoveCallbackAddress");
     }
 
@@ -51,7 +57,6 @@ public static class CallbackEndpoints
 
     private static async Task<IResult> AddAsync(
         HttpContext context,
-        AddRequest? request,
         DealowareDbContext db,
         IOutboundSender sender,
         AddressRuleSettings rule,
@@ -65,46 +70,51 @@ public static class CallbackEndpoints
         if (sub is null)
             return Results.Unauthorized();
 
-        // The form, then the names, then a fresh lookup, before any row is held.
+        var (request, unread) = await ReadBodyAsync<AddRequest>(context.Request, cancellationToken);
+        if (unread is not null)
+            return unread;
+
+        // The form and the names first, with no lookup.
         var form = AddressRule.CheckForm(request?.Url, rule.RefusedHosts);
         if (form.Verdict == AddressRule.Verdict.WrongForm)
             return Results.BadRequest(new { error = AddressRule.BadForm });
-        if (!form.IsAllowed || await sender.CheckAsync(request!.Url!, cancellationToken) != AddressRule.Verdict.Allowed)
+        if (!form.IsAllowed)
             return Results.BadRequest(new { error = AddressRule.CannotBeUsed });
 
+        // Review C1: then what the participant's own rows refuse, still before any lookup, so a
+        // participant at a limit cannot make the engine look names up. Read again, with the
+        // participant's row held, in the transaction below.
         var url = form.Url!.AbsoluteUri;
+        if (await AddRefusalAsync(context, db, sub, url, DateTimeOffset.UtcNow, cancellationToken) is { } early)
+            return early;
+
+        // Then the fresh lookup, before any row is held.
+        if (await sender.CheckAsync(url, cancellationToken) != AddressRule.Verdict.Allowed)
+            return Results.BadRequest(new { error = AddressRule.CannotBeUsed });
+
         CallbackAddress? added = null;
-        string? refusal = null;
+        IResult? refusal = null;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
             {
-                // The participant's row is held, so two adds at once count each other.
+                // The participant's row is held (the same hold a new listing takes: the row's
+                // version set to itself, only while the participant is active and not deleted), so
+                // two adds at once count each other.
                 if (await participants.ClaimForNewListingAsync(sub, ct) != 1)
                     return false;
-                var live = await db.CallbackAddresses.AsNoTracking()
-                    .Where(c => c.OwnerSub == sub && c.RemovedAt == null)
-                    .Select(c => c.Url)
-                    .ToListAsync(ct);
-                if (live.Contains(url, StringComparer.Ordinal))
-                {
-                    refusal = AlreadyAdded;
+                var now = DateTimeOffset.UtcNow;
+                refusal = await AddRefusalAsync(context, db, sub, url, now, ct);
+                if (refusal is not null)
                     return false;
-                }
 
-                if (live.Count >= CallbackAddress.MostPerParticipant)
-                {
-                    refusal = TooMany;
-                    return false;
-                }
-
-                added = CallbackAddress.Add(sub, url, form.Host!, DateTimeOffset.UtcNow);
+                added = CallbackAddress.Add(sub, url, form.Host!, now);
                 db.CallbackAddresses.Add(added);
                 return true;
             },
             cancellationToken);
 
         if (refusal is not null)
-            return Results.Conflict(new { error = refusal });
+            return refusal;
         if (!stored)
             return Results.NotFound();
 
@@ -115,6 +125,69 @@ public static class CallbackEndpoints
             status = added.Status,
             createdAt = added.CreatedAt
         });
+    }
+
+    /// <summary>
+    /// What the participant's rows refuse: the same address already added (409), the most live
+    /// addresses (409), or more than <see cref="CallbackAddress.AddsPerParticipant"/> adds in the
+    /// last <see cref="CallbackAddress.AddWindow"/>, removed ones counted (429, with
+    /// <c>Retry-After</c>). Null: none.
+    /// </summary>
+    private static async Task<IResult?> AddRefusalAsync(
+        HttpContext context, DealowareDbContext db, string sub, string url, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var live = await db.CallbackAddresses.AsNoTracking()
+            .Where(c => c.OwnerSub == sub && c.RemovedAt == null)
+            .Select(c => c.Url)
+            .ToListAsync(cancellationToken);
+        if (live.Contains(url, StringComparer.Ordinal))
+            return Results.Conflict(new { error = AlreadyAdded });
+        if (live.Count >= CallbackAddress.MostPerParticipant)
+            return Results.Conflict(new { error = TooMany });
+
+        var windowOpened = now - CallbackAddress.AddWindow;
+        var recent = await db.CallbackAddresses.AsNoTracking()
+            .Where(c => c.OwnerSub == sub && c.CreatedAt > windowOpened)
+            .Select(c => c.CreatedAt)
+            .ToListAsync(cancellationToken);
+        if (recent.Count < CallbackAddress.AddsPerParticipant)
+            return null;
+
+        var wait = recent.Min() + CallbackAddress.AddWindow - now;
+        context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new { error = TooManyAdds }, statusCode: StatusCodes.Status429TooManyRequests);
+    }
+
+    /// <summary>
+    /// Review C2: the body, at most <see cref="MaxBodyBytes"/> (more: 413, nothing read further);
+    /// empty is null; not JSON of the form is 400.
+    /// </summary>
+    private static async Task<(T? Value, IResult? Refusal)> ReadBodyAsync<T>(HttpRequest request, CancellationToken cancellationToken)
+        where T : class
+    {
+        if (request.ContentLength is > MaxBodyBytes)
+            return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+
+        using var buffer = new MemoryStream();
+        var chunk = new byte[1024];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > MaxBodyBytes)
+                return (null, Results.StatusCode(StatusCodes.Status413PayloadTooLarge));
+            buffer.Write(chunk, 0, read);
+        }
+
+        if (buffer.Length == 0)
+            return (null, null);
+        try
+        {
+            return (JsonSerializer.Deserialize<T>(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), JsonSerializerOptions.Web), null);
+        }
+        catch (JsonException)
+        {
+            return (null, Results.BadRequest());
+        }
     }
 
     private static async Task<IResult> ListAsync(
@@ -254,8 +327,10 @@ public static class CallbackEndpoints
         var expires = now + CallbackAddress.CodeLifetime;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
+        // Review C3: only while the participant is active and not deleted (sign-in checks it too).
         IQueryable<CallbackAddress> Pending() => db.CallbackAddresses
-            .Where(c => c.Id == id && c.OwnerSub == sub && c.RemovedAt == null && c.Status == CallbackAddress.Pending);
+            .Where(c => c.Id == id && c.OwnerSub == sub && c.RemovedAt == null && c.Status == CallbackAddress.Pending
+                        && db.Participants.Any(p => p.Sub == sub && p.IsActive && p.DeletedAt == null));
 
         // The address: a new window when the last one is over, otherwise one more while below the limit.
         var address = await Pending()
@@ -284,8 +359,12 @@ public static class CallbackEndpoints
                 .Where(c => c.Id == id && c.OwnerSub == sub && c.RemovedAt == null)
                 .Select(c => new { c.Status, c.ChallengeWindowStart })
                 .FirstOrDefaultAsync(cancellationToken);
-            if (now2 is null)
+            if (now2 is null
+                || !await db.Participants.AsNoTracking().AnyAsync(p => p.Sub == sub && p.IsActive && p.DeletedAt == null, cancellationToken))
+            {
                 return TimeSpan.MinValue;
+            }
+
             if (now2.Status == CallbackAddress.Proved)
                 return TimeSpan.MaxValue;
             return (now2.ChallengeWindowStart ?? now) + CallbackAddress.ChallengeWindow - now;
@@ -326,7 +405,6 @@ public static class CallbackEndpoints
     private static async Task<IResult> ProveAsync(
         HttpContext context,
         Guid id,
-        ProveRequest? request,
         DealowareDbContext db,
         IParticipantRepository participants,
         IApiKeyRepository apiKeys,
@@ -336,6 +414,10 @@ public static class CallbackEndpoints
         var sub = await SubAsync(context, participants, apiKeys, jwt, cancellationToken);
         if (sub is null)
             return Results.Unauthorized();
+
+        var (request, unread) = await ReadBodyAsync<ProveRequest>(context.Request, cancellationToken);
+        if (unread is not null)
+            return unread;
 
         var address = await OwnAsync(db, id, sub, cancellationToken);
         if (address is null)
@@ -353,16 +435,24 @@ public static class CallbackEndpoints
             return Results.UnprocessableEntity(new { error = WrongCode });
         }
 
+        // Counted as a try, then compared; a code longer than any real one is wrong unhashed (C2).
+        // Review C3: every write matches only while the participant is active and not deleted.
         var counted = await db.CallbackAddresses
             .Where(c => c.Id == id && c.OwnerSub == sub && c.RemovedAt == null && c.Status == CallbackAddress.Pending
-                        && c.CodeHash == stored && c.WrongCodes < CallbackAddress.MostWrongCodes)
+                        && c.CodeHash == stored && c.WrongCodes < CallbackAddress.MostWrongCodes
+                        && db.Participants.Any(p => p.Sub == sub && p.IsActive && p.DeletedAt == null))
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.WrongCodes, c => c.WrongCodes + 1), cancellationToken);
-        if (counted != 1 || !CallbackAddress.SameHash(CallbackAddress.HashOf(request.Code), stored))
+        if (counted != 1
+            || request.Code.Length > CallbackAddress.MaxCodeLength
+            || !CallbackAddress.SameHash(CallbackAddress.HashOf(request.Code), stored))
+        {
             return Results.UnprocessableEntity(new { error = WrongCode });
+        }
 
         var proved = await db.CallbackAddresses
             .Where(c => c.Id == id && c.OwnerSub == sub && c.RemovedAt == null && c.Status == CallbackAddress.Pending
-                        && c.CodeHash == stored && c.CodeExpiresAt > now)
+                        && c.CodeHash == stored && c.CodeExpiresAt > now
+                        && db.Participants.Any(p => p.Sub == sub && p.IsActive && p.DeletedAt == null))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.Status, CallbackAddress.Proved)
                 .SetProperty(c => c.ProvedAt, now)

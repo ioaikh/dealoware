@@ -66,7 +66,13 @@ public sealed record PinnedHttpsSenderTestHooks(
 /// socket's remote address is checked again before the callback returns. HTTP/1.1 with the
 /// exact-version policy, no proxy, no cookies, no redirects, no reused connection; TLS 1.2 or
 /// later, checked against the name; 5 seconds to connect, 10 for the whole call; at most 16 KB
-/// of answer headers, and the body is never read. It logs nothing: callers log the host only.
+/// of answer headers, and the body is never read, not even drained. It logs nothing: callers log
+/// the host only.
+/// <para>
+/// Dealoware's own names are looked up in parallel and kept for <see cref="OwnNamesKeptFor"/>.
+/// One that does not exist has no address to refuse; one whose lookup fails (a time-out, a
+/// server fault) fails the call closed: refused, as a refused name is (review C1).
+/// </para>
 /// </summary>
 public sealed class PinnedHttpsSender : IOutboundSender
 {
@@ -75,9 +81,13 @@ public sealed class PinnedHttpsSender : IOutboundSender
     public static readonly TimeSpan CallLimit = TimeSpan.FromSeconds(10);
     public const int MaxAnswerHeadersKb = 16;
 
+    /// <summary>How long the addresses of Dealoware's own names are kept between lookups.</summary>
+    public static readonly TimeSpan OwnNamesKeptFor = TimeSpan.FromMinutes(1);
+
     private readonly IHostResolver _resolver;
     private readonly IReadOnlyList<string> _refusedHosts;
     private readonly PinnedHttpsSenderTestHooks _hooks;
+    private OwnAddresses? _own;
 
     public PinnedHttpsSender(IHostResolver resolver, AddressRuleSettings settings, PinnedHttpsSenderTestHooks? hooks = null)
     {
@@ -86,17 +96,24 @@ public sealed class PinnedHttpsSender : IOutboundSender
         _hooks = hooks ?? new PinnedHttpsSenderTestHooks();
     }
 
+    /// <summary>The add's check: the form and the lookups, within <see cref="CallLimit"/> in all (review C1).</summary>
     public async Task<AddressRule.Verdict> CheckAsync(string url, CancellationToken cancellationToken)
     {
         var form = AddressRule.CheckForm(url, _refusedHosts);
         if (!form.IsAllowed)
             return form.Verdict;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(CallLimit);
         try
         {
-            await AllowedAddressesAsync(form.Host!, ownHost: false, cancellationToken);
+            await AllowedAddressesAsync(form.Host!, ownHost: false, limit.Token);
             return AddressRule.Verdict.Allowed;
         }
         catch (AddressRefusedException)
+        {
+            return AddressRule.Verdict.RefusedName;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return AddressRule.Verdict.RefusedName;
         }
@@ -154,6 +171,8 @@ public sealed class PinnedHttpsSender : IOutboundSender
             // The callback's own limits apply inside: 5 seconds to look up, then 5 to connect.
             ConnectTimeout = LookupLimit + ConnectLimit,
             MaxResponseHeadersLength = MaxAnswerHeadersKb,
+            // Review C4: nothing of an answer's body is read, not even to reuse the connection.
+            MaxResponseDrainSize = 0,
             MaxConnectionsPerServer = 1,
             PooledConnectionLifetime = TimeSpan.Zero,
             PooledConnectionIdleTimeout = TimeSpan.Zero,
@@ -225,25 +244,51 @@ public sealed class PinnedHttpsSender : IOutboundSender
 
         if (!ownHost)
         {
-            var own = new HashSet<IPAddress>();
-            foreach (var name in AddressRule.OwnNames)
-            {
-                try
-                {
-                    own.UnionWith(await LookUpAsync(name, cancellationToken));
-                }
-                catch (AddressRefusedException)
-                {
-                    // An own name that does not resolve now has no address to refuse.
-                }
-            }
-
+            var own = await OwnAddressesAsync(cancellationToken);
             if (addresses.Any(a => own.Contains(Plain(a))))
                 throw new AddressRefusedException();
         }
 
         return addresses;
     }
+
+    /// <summary>
+    /// The addresses of Dealoware's own names: looked up together, kept for
+    /// <see cref="OwnNamesKeptFor"/>. A name that does not exist adds none; any other failed
+    /// lookup refuses the call (<see cref="AddressRefusedException"/>), and nothing is kept.
+    /// </summary>
+    private async Task<HashSet<IPAddress>> OwnAddressesAsync(CancellationToken cancellationToken)
+    {
+        var kept = Volatile.Read(ref _own);
+        if (kept is not null && kept.Until > DateTimeOffset.UtcNow)
+            return kept.Addresses;
+
+        var found = await Task.WhenAll(AddressRule.OwnNames.Select(name => LookUpOwnAsync(name, cancellationToken)));
+        var addresses = new HashSet<IPAddress>(found.SelectMany(a => a));
+        Volatile.Write(ref _own, new OwnAddresses(DateTimeOffset.UtcNow + OwnNamesKeptFor, addresses));
+        return addresses;
+    }
+
+    private async Task<IPAddress[]> LookUpOwnAsync(string name, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(LookupLimit);
+        try
+        {
+            return (await _resolver.ResolveAsync(name, limit.Token)).Select(Plain).ToArray();
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.HostNotFound or SocketError.NoData)
+        {
+            return [];
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException
+                                   || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw new AddressRefusedException();
+        }
+    }
+
+    private sealed record OwnAddresses(DateTimeOffset Until, HashSet<IPAddress> Addresses);
 
     private async Task<IPAddress[]> LookUpAsync(string host, CancellationToken cancellationToken)
     {

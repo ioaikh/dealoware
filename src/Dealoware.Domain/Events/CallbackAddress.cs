@@ -32,6 +32,17 @@ public sealed class CallbackAddress
 
     public static readonly TimeSpan ChallengeWindow = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// Review C1: adds per participant in the last <see cref="AddWindow"/>, removed addresses
+    /// counted, so add and remove cannot be looped to make the engine look up names without end.
+    /// </summary>
+    public const int AddsPerParticipant = 10;
+
+    public static readonly TimeSpan AddWindow = TimeSpan.FromHours(1);
+
+    /// <summary>Review C2: a code longer than this is wrong without being hashed (a real one is 32).</summary>
+    public const int MaxCodeLength = 64;
+
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromHours(1);
 
     public const int MaxUrlLength = 500;

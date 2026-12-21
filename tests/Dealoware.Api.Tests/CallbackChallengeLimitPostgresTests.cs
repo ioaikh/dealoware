@@ -172,7 +172,7 @@ public class CallbackChallengeLimitPostgresTests
             var clients = copies.Select(c => ClientOf(c, owner)).ToList();
 
             // Twelve challenges over the five addresses (no address over its own five), while
-            // the last address is removed and two others are added.
+            // the last two addresses are removed; two new ones are added after.
             var challenges = Enumerable.Range(0, 12).Select(i => ChallengeAsync(clients[i % 3], ids[i % 5])).ToList();
             var churn = new List<Task<HttpResponseMessage>>
             {
@@ -209,6 +209,38 @@ public class CallbackChallengeLimitPostgresTests
             var perAddress = await ReadAsync(_factory, db => db.CallbackAddresses.AsNoTracking()
                 .Where(c => c.OwnerSub == owner.Sub).SumAsync(c => c.Challenges));
             Assert.Equal(CallbackAddress.ChallengesPerParticipant, perAddress);
+            foreach (var answer in answers)
+                answer.Dispose();
+            foreach (var client in clients)
+                client.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// T17-18 (review D1): guesses at one code sent at once, through three copies of the engine,
+    /// count five tries at most, and after them the right code is refused too. On PostgreSQL, where
+    /// the tries really run at once; on SQLite the database's one writer runs them in turn.
+    /// </summary>
+    [PostgresOnlyFact]
+    public async Task T17_18_ParallelGuesses_CannotPassTheLimitOfFive()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var copies = new[] { env.Host, env.NewHost(), env.NewHost() };
+        for (var round = 0; round < Rounds; round++)
+        {
+            var owner = await RegisterAsync(env.Host, "owner");
+            var id = await AddedAsync(owner.Client, UrlFor("hook"));
+            await ChallengedAsync(owner.Client, id);
+            var code = CodeSentTo(env.Receiver, id);
+            var clients = copies.Select(c => ClientOf(c, owner)).ToList();
+
+            var answers = await Task.WhenAll(Enumerable.Range(0, 16)
+                .Select(i => ProveAsync(clients[i % 3], id, CallbackAddress.NewCode())));
+
+            Assert.All(answers, a => Assert.Equal((HttpStatusCode)422, a.StatusCode));
+            Assert.Equal(CallbackAddress.MostWrongCodes, (await AddressAsync(_factory, id)).WrongCodes);
+            await AssertErrorAsync(await ProveAsync(owner.Client, id, code), (HttpStatusCode)422, CallbackEndpoints.WrongCode);
+            Assert.Equal(CallbackAddress.Pending, (await AddressAsync(_factory, id)).Status);
             foreach (var answer in answers)
                 answer.Dispose();
             foreach (var client in clients)

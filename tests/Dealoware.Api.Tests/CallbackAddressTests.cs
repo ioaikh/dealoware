@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
@@ -14,7 +15,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T17-17 and T17-18 (task document 2.7): the callback routes and the proof, against a local
-/// test receiver. The limits under parallel requests are in
+/// test receiver. The limits under parallel requests, parallel guesses at a code included, are in
 /// <see cref="CallbackChallengeLimitPostgresTests"/>.
 /// </summary>
 [Collection("WebAppTests")]
@@ -124,6 +125,92 @@ public class CallbackAddressTests
         Assert.Equal(CallbackAddress.Pending, stored.Status);
         Assert.Equal(0, stored.Challenges);
         Assert.Empty(env.Receiver.Requests);
+    }
+
+    [Fact]
+    public async Task T17_17_TheSameAddress_AndASixth_AreRefusedBeforeAnyLookup()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        await AddedAsync(owner.Client, "https://dup.receiver.test/hook");
+        Assert.Equal(1, env.Resolver.LookupsOf("dup.receiver.test"));
+
+        await AssertErrorAsync(await AddAsync(owner.Client, "https://dup.receiver.test/hook"), HttpStatusCode.Conflict, CallbackEndpoints.AlreadyAdded);
+        Assert.Equal(1, env.Resolver.LookupsOf("dup.receiver.test"));
+
+        for (var i = 2; i <= CallbackAddress.MostPerParticipant; i++)
+            await AddedAsync(owner.Client, UrlFor($"hook{i}"));
+        await AssertErrorAsync(await AddAsync(owner.Client, "https://sixth.receiver.test/hook"), HttpStatusCode.Conflict, CallbackEndpoints.TooMany);
+        Assert.Equal(0, env.Resolver.LookupsOf("sixth.receiver.test"));
+    }
+
+    [Fact]
+    public async Task T17_17_MoreThanTenAddsInAnHour_Are429_RemovedOnesCounted_AndLookNothingUp()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        for (var i = 0; i < CallbackAddress.AddsPerParticipant; i++)
+        {
+            var id = await AddedAsync(owner.Client, UrlFor($"churn{i}"));
+            using var removed = await RemoveCallbackAsync(owner.Client, id);
+            Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        }
+
+        using var refused = await AddAsync(owner.Client, "https://eleventh.receiver.test/hook");
+
+        await AssertErrorAsync(refused, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyAdds);
+        var wait = int.Parse(Assert.Single(refused.Headers.GetValues("Retry-After")), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(wait, 1, 3600);
+        Assert.Equal(0, env.Resolver.LookupsOf("eleventh.receiver.test"));
+        Assert.Equal(
+            CallbackAddress.AddsPerParticipant,
+            await ReadAsync(_factory, db => db.CallbackAddresses.CountAsync(c => c.OwnerSub == owner.Sub)));
+
+        // An hour on, the window has moved: the adds made then no longer count.
+        await ReadAsync(_factory, db => db.CallbackAddresses.Where(c => c.OwnerSub == owner.Sub)
+            .ExecuteUpdateAsync(x => x.SetProperty(c => c.CreatedAt, DateTimeOffset.UtcNow.AddMinutes(-61))));
+        await AddedAsync(owner.Client, "https://eleventh.receiver.test/hook");
+    }
+
+    [Fact]
+    public async Task T17_18_ACodeLongerThan64_IsWrong_AndABodyOver4096Bytes_Is413()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        var id = await AddedAsync(owner.Client, UrlFor("hook"));
+        await ChallengedAsync(owner.Client, id);
+        var code = CodeSentTo(env.Receiver, id);
+
+        await AssertErrorAsync(
+            await ProveAsync(owner.Client, id, code + new string('0', CallbackAddress.MaxCodeLength)),
+            (HttpStatusCode)422,
+            CallbackEndpoints.WrongCode);
+
+        var big = new string('a', CallbackEndpoints.MaxBodyBytes);
+        using (var prove = await owner.Client.PostAsJsonAsync($"/callbacks/{id}/prove", new { code = big }))
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, prove.StatusCode);
+        using (var add = await owner.Client.PostAsJsonAsync("/callbacks", new { url = UrlFor(big) }))
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, add.StatusCode);
+
+        // The right code still proves it: the long one counted one try of five.
+        using var proved = await ProveAsync(owner.Client, id, code);
+        Assert.Equal(HttpStatusCode.OK, proved.StatusCode);
+    }
+
+    [Fact]
+    public async Task T17_17_ASuspendedParticipant_CannotAddChallengeOrProve()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        var id = await AddedAsync(owner.Client, UrlFor("hook"));
+        await ReadAsync(_factory, db => db.Participants.Where(p => p.Sub == owner.Sub)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsActive, false)));
+
+        await AssertEmptyAsync(await AddAsync(owner.Client, UrlFor("another")), HttpStatusCode.Unauthorized);
+        await AssertEmptyAsync(await ChallengeAsync(owner.Client, id), HttpStatusCode.Unauthorized);
+        await AssertEmptyAsync(await ProveAsync(owner.Client, id, "00"), HttpStatusCode.Unauthorized);
+        Assert.Empty(env.Receiver.Requests);
+        Assert.Equal(0, (await AddressAsync(_factory, id)).Challenges);
     }
 
     [Fact]
@@ -312,25 +399,6 @@ public class CallbackAddressTests
         await ChallengedAsync(owner.Client, id);
         using var proved = await ProveAsync(owner.Client, id, CodeSentTo(env.Receiver, id));
         Assert.Equal(HttpStatusCode.OK, proved.StatusCode);
-    }
-
-    [Fact]
-    public async Task T17_18_ParallelGuesses_CannotPassTheLimitOfFive()
-    {
-        await using var env = CallbackEnvironment.Start(_factory);
-        var owner = await RegisterAsync(env.Host, "owner");
-        var id = await AddedAsync(owner.Client, UrlFor("hook"));
-        await ChallengedAsync(owner.Client, id);
-        var code = CodeSentTo(env.Receiver, id);
-
-        var answers = await Task.WhenAll(Enumerable.Range(0, 16)
-            .Select(_ => ProveAsync(owner.Client, id, CallbackAddress.NewCode())));
-
-        Assert.All(answers, a => Assert.Equal((HttpStatusCode)422, a.StatusCode));
-        Assert.Equal(CallbackAddress.MostWrongCodes, (await AddressAsync(_factory, id)).WrongCodes);
-        await AssertErrorAsync(await ProveAsync(owner.Client, id, code), (HttpStatusCode)422, CallbackEndpoints.WrongCode);
-        foreach (var answer in answers)
-            answer.Dispose();
     }
 
     [Fact]

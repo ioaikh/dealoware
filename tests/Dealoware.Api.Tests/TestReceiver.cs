@@ -283,6 +283,7 @@ public sealed class TestHostResolver : IHostResolver
 {
     private readonly ConcurrentDictionary<string, IPAddress[]> _names = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _lookups = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SocketError> _failing = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A resolver where <see cref="TestReceiver.Name"/> and every name under it resolve to loopback.</summary>
     public static TestHostResolver ForReceiver()
@@ -296,11 +297,16 @@ public sealed class TestHostResolver : IHostResolver
 
     public void Forget(string name) => _names.TryRemove(name, out _);
 
+    /// <summary>The name's lookups fail with <paramref name="error"/> (a server fault, not "no such name").</summary>
+    public void Fail(string name, SocketError error) => _failing[name] = error;
+
     public int LookupsOf(string name) => _lookups.TryGetValue(name, out var n) ? n : 0;
 
     public Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
     {
         _lookups.AddOrUpdate(host, 1, (_, n) => n + 1);
+        if (_failing.TryGetValue(host, out var error))
+            throw new SocketException((int)error);
         if (_names.TryGetValue(host, out var exact))
             return Task.FromResult(exact);
 
