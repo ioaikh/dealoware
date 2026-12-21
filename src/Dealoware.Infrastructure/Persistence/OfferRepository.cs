@@ -61,38 +61,40 @@ public class OfferRepository : IOfferRepository
     }
 
     /// <remarks>
-    /// On PostgreSQL, read committed: the statement sees every offer committed
-    /// before it starts; it waits on a row another transaction holds, and then
-    /// checks its conditions again against that row as committed, so an
-    /// accept that got there first is skipped (spec §11.4).
+    /// On PostgreSQL, read committed: the hold sees every offer committed before it starts; it
+    /// waits on a row another transaction holds, and then checks its conditions again against
+    /// that row as committed, so an accept that got there first is skipped (spec §11.4).
+    /// T16 (E3.7): the offers are held first (their version set to itself), then read by ID, then
+    /// cancelled by ID: no other writer changes a held row before this transaction ends, and the
+    /// caller holds the listing row, so no offer joins meanwhile. The history entries name
+    /// exactly the offers cancelled here; no time is matched.
     /// T15 (E3.8): then, in the same transaction, the slots of the listing's offers that are no
     /// longer Open are released.
     /// </remarks>
-    public async Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public async Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
-        var changed = await _context.Offers
+        IQueryable<Offer> OpenOfListing() => _context.Offers
             .Where(o => o.Status == OfferStatus.Open
                         && o.DeletedAt == null
-                        && _context.Negotiations.Any(n => n.Id == o.NegotiationId && n.ArtifactId == artifactId))
-            .ExecuteUpdateAsync(
-                s => s
-                    .SetProperty(o => o.Status, OfferStatus.Cancelled)
-                    .SetProperty(o => o.Version, o => o.Version + 1)
-                    .SetProperty(o => o.UpdatedAt, at),
-                cancellationToken);
+                        && _context.Negotiations.Any(n => n.Id == o.NegotiationId && n.ArtifactId == artifactId));
+
+        var held = await HoldAsync(OpenOfListing(), cancellationToken);
+        var changed = await CancelHeldAsync(held, at, cancellationToken);
         await _context.OfferOpenSlots
             .Where(s => s.ReleasedAt == null
                         && _context.Negotiations.Any(n => n.Id == s.NegotiationId && n.ArtifactId == artifactId)
                         && _context.Offers.Any(o => o.Id == s.OfferId && o.Status != OfferStatus.Open))
             .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, at), cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, cancellationToken);
         return changed;
     }
 
-    public async Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public async Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, CancellationToken cancellationToken = default)
     {
         if (to is not (OfferStatus.Accepted or OfferStatus.Declined or OfferStatus.Superseded or OfferStatus.Cancelled or OfferStatus.Withdrawn))
             throw new ArgumentOutOfRangeException(nameof(to), to, "An open offer moves only to Accepted, Declined, Superseded, Cancelled or Withdrawn.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
 
         var at = now.ToUniversalTime();
         var changed = await _context.Offers
@@ -107,7 +109,10 @@ public class OfferRepository : IOfferRepository
                     .SetProperty(o => o.UpdatedAt, at),
                 cancellationToken);
         if (changed == 1)
+        {
             await ReleaseOpenSlotsOfOffersAsync([id], at, cancellationToken);
+            await StageHistoryAsync([id], OfferHistoryEntry.ActionFor(to), actor, at, cancellationToken);
+        }
 
         return changed;
     }
@@ -116,26 +121,94 @@ public class OfferRepository : IOfferRepository
         IReadOnlyCollection<Guid> negotiationIds,
         Guid? exceptOfferId,
         DateTimeOffset now,
+        string actor,
         CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(actor);
         if (negotiationIds.Count == 0)
             return 0;
 
         var at = now.ToUniversalTime();
         var ids = negotiationIds.ToList();
-        var changed = await _context.Offers
-            .Where(o => ids.Contains(o.NegotiationId)
-                        && o.Status == OfferStatus.Open
-                        && o.DeletedAt == null
-                        && (exceptOfferId == null || o.Id != exceptOfferId))
-            .ExecuteUpdateAsync(
-                s => s
-                    .SetProperty(o => o.Status, OfferStatus.Cancelled)
-                    .SetProperty(o => o.Version, o => o.Version + 1)
-                    .SetProperty(o => o.UpdatedAt, at),
-                cancellationToken);
+        var held = await HoldAsync(
+            _context.Offers.Where(o => ids.Contains(o.NegotiationId)
+                                       && o.Status == OfferStatus.Open
+                                       && o.DeletedAt == null
+                                       && (exceptOfferId == null || o.Id != exceptOfferId)),
+            cancellationToken);
+        var changed = await CancelHeldAsync(held, at, cancellationToken);
         await ReleaseOpenSlotsAsync(ids, at, cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, cancellationToken);
         return changed;
+    }
+
+    /// <summary>
+    /// T16 (E3.7): takes the open offers <paramref name="open"/> selects (a claim: the version set
+    /// to itself), then reads their IDs. On PostgreSQL the claim waits for a writer already on a
+    /// row and then skips it if that writer moved it on from Open; on SQLite the caller's
+    /// transaction already holds the database's write lock. The rows read are held until the
+    /// transaction ends, so the cancel by ID below changes exactly them.
+    /// </summary>
+    private async Task<List<Guid>> HoldAsync(IQueryable<Offer> open, CancellationToken cancellationToken)
+    {
+        var claimed = await open.ExecuteUpdateAsync(s => s.SetProperty(o => o.Version, o => o.Version), cancellationToken);
+        if (claimed == 0)
+            return [];
+        return await open.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Id).ToListAsync(cancellationToken);
+    }
+
+    /// <summary>The held offers, by ID, to Cancelled: the next version and the time of change.</summary>
+    private Task<int> CancelHeldAsync(List<Guid> held, DateTimeOffset at, CancellationToken cancellationToken)
+        => held.Count == 0
+            ? Task.FromResult(0)
+            : _context.Offers
+                .Where(o => held.Contains(o.Id) && o.Status == OfferStatus.Open && o.DeletedAt == null)
+                .ExecuteUpdateAsync(
+                    s => s
+                        .SetProperty(o => o.Status, OfferStatus.Cancelled)
+                        .SetProperty(o => o.Version, o => o.Version + 1)
+                        .SetProperty(o => o.UpdatedAt, at),
+                    cancellationToken);
+
+    /// <summary>
+    /// T16 (E3.7): one history entry for each of these offers, with its values as stored, added to
+    /// the context; the caller's save before its commit writes them.
+    /// </summary>
+    private async Task StageHistoryAsync(List<Guid> offerIds, string action, string actor, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        if (offerIds.Count == 0)
+            return;
+
+        var rows = await _context.Offers.AsNoTracking()
+            .Where(o => offerIds.Contains(o.Id))
+            .Select(o => new { o.Id, o.NegotiationId, o.Amount, o.Currency, o.Terms })
+            .ToListAsync(cancellationToken);
+        foreach (var row in rows.OrderBy(r => r.Id))
+        {
+            _context.OfferHistory.Add(OfferHistoryEntry.Record(
+                row.NegotiationId, row.Id, action, actor, row.Amount, row.Currency, row.Terms, at));
+        }
+    }
+
+    public void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now)
+        => _context.OfferHistory.Add(OfferHistoryEntry.Of(offer, action, actor, now));
+
+    public async Task<IReadOnlyList<OfferHistoryRead>> ListHistoryAsync(Guid negotiationId, CancellationToken cancellationToken = default)
+    {
+        var rows = await (from h in _context.OfferHistory.AsNoTracking()
+                          where h.NegotiationId == negotiationId
+                          select new
+                          {
+                              Entry = h,
+                              Removed = _context.Offers.Any(o => o.Id == h.OfferId && o.DeletedAt != null)
+                          })
+            .ToListAsync(cancellationToken);
+        return rows
+            .OrderBy(r => r.Entry.CreatedAt)
+            .ThenBy(r => OfferHistoryEntry.RankOf(r.Entry.Action))
+            .ThenBy(r => r.Entry.Id)
+            .Select(r => new OfferHistoryRead(r.Entry, r.Removed))
+            .ToList();
     }
 
     public void HoldOpenSlot(OfferOpenSlot slot) => _context.OfferOpenSlots.Add(slot);

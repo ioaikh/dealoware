@@ -126,7 +126,10 @@ public static class NegotiationPauseLimitPass
                 return false;
             }
 
-            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync([id], null, at, cancellationToken).ConfigureAwait(false);
+            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync([id], null, at, OfferHistoryEntry.EngineActor, cancellationToken).ConfigureAwait(false);
+
+            // T16 (E3.7): the cancelled entries, saved before the commit.
+            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }

@@ -23,6 +23,9 @@ public static class DatabaseTableGrants
     /// <summary>The admin audit log: the API may only read it and add to it.</summary>
     public const string AuditTable = "AdminAuditLog";
 
+    /// <summary>T16 (E3.7): the offer history: the API may only read it and add to it.</summary>
+    public const string OfferHistoryTable = "OfferHistory";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -39,6 +42,7 @@ public static class DatabaseTableGrants
         "Offers",
         "ParticipantBudgets",
         "Participants",
+        "RequestReceipts",
         "RevokedTokens",
         "Strategies",
         "SubjectEntities",
@@ -65,5 +69,6 @@ public static class DatabaseTableGrants
     public static readonly IReadOnlyList<string> ReadAndAddOnly =
     [
         AuditTable,
+        OfferHistoryTable,
     ];
 }

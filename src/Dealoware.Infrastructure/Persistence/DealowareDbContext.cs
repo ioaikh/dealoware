@@ -116,6 +116,12 @@ public class DealowareDbContext : DbContext
     /// </summary>
     public DbSet<OfferOpenSlot> OfferOpenSlots => Set<OfferOpenSlot>();
 
+    /// <summary>T16 (E3.7): the offer history, read and add only.</summary>
+    public DbSet<OfferHistoryEntry> OfferHistory => Set<OfferHistoryEntry>();
+
+    /// <summary>T16 (E3.4): the receipts of deal actions sent with an Idempotency-Key.</summary>
+    public DbSet<RequestReceipt> RequestReceipts => Set<RequestReceipt>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -206,6 +212,10 @@ public class DealowareDbContext : DbContext
 
         // T15: the open-offer slots, one open offer per party per negotiation
         modelBuilder.ApplyConfiguration(new OfferOpenSlotEntityConfiguration());
+
+        // T16: the offer history and the receipts of deal actions sent with a key
+        modelBuilder.ApplyConfiguration(new OfferHistoryEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new RequestReceiptEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

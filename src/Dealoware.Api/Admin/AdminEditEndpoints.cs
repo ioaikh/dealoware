@@ -616,6 +616,10 @@ public static partial class AdminEditEndpoints
                 context, request, recorder, fieldPolicy, "Offer", offer.Id,
                 OfferStatusValues(OfferStatus.Open), offerVersion,
                 OfferStatusValues(offer.Status), offer.Version, correlationId, now));
+
+            // T16 (E3.7): the operator's close or expiry cancels it: a history entry, saved with
+            // the audit rows in the same transaction.
+            db.OfferHistory.Add(OfferHistoryEntry.Of(offer, OfferHistoryEntry.Cancelled, OfferHistoryEntry.OperatorActor, now));
         }
 
         return await SaveAsync(
@@ -717,6 +721,10 @@ public static partial class AdminEditEndpoints
 
         var now = EditTime(clock);
         offer.MarkEdited(now);
+
+        // T16 (E3.7): the operator's correction, a history entry with the offer's values as sent,
+        // saved with the audit row in the same transaction.
+        db.OfferHistory.Add(OfferHistoryEntry.Of(offer, OfferHistoryEntry.OperatorCorrection, OfferHistoryEntry.OperatorActor, now));
         var audit = Audit(
             context, request, recorder, fieldPolicy, "Offer", offer.Id,
             OfferStatusValues(wasStatus), version, OfferStatusValues(offer.Status), offer.Version,

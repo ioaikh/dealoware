@@ -26,7 +26,10 @@ namespace Dealoware.Api.Tests;
 /// constraint, a unique index, a unique constraint or a foreign key to a table the previous
 /// release writes;</item>
 /// <item>runs raw SQL with <c>DROP</c>, <c>RENAME</c>, <c>ALTER ... TYPE</c>,
-/// <c>SET NOT NULL</c>, <c>ADD CONSTRAINT</c>, <c>TRUNCATE</c> or <c>DELETE</c>.</item>
+/// <c>SET NOT NULL</c>, <c>ADD CONSTRAINT</c>, <c>TRUNCATE</c> or <c>DELETE</c>, but for one
+/// form (T16, <see cref="WithoutAppendOnlyGuards"/>): the append-only guard of a table new in
+/// this release, a trigger <c>BEFORE UPDATE OR DELETE</c> or <c>BEFORE TRUNCATE</c> on it that
+/// runs a function, defined in the same SQL, whose whole body raises an error.</item>
 /// </list>
 /// A table created in this release, and not in the last release's model, is the new code's
 /// alone, so changes to it are not counted. A table dropped and made again under the same
@@ -56,6 +59,47 @@ public static partial class ReleaseMigrationRules
 
     [GeneratedRegex(@"\bDROP\b|\bRENAME\b|\bALTER\b[\s\S]*?\bTYPE\b|\bSET\s+NOT\s+NULL\b|\bADD\s+CONSTRAINT\b|\bTRUNCATE\b|\bDELETE\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RiskySql();
+
+    /// <summary>
+    /// T16: a PostgreSQL trigger function whose whole body raises an error, as the admin audit
+    /// log's and the offer history's: <c>CREATE [OR REPLACE] FUNCTION "f"() RETURNS trigger
+    /// LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '...'; END; $$;</c>.
+    /// </summary>
+    [GeneratedRegex(@"CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+""(?<function>\w+)""\(\)\s+RETURNS\s+trigger\s+LANGUAGE\s+plpgsql\s+AS\s+\$\$\s*BEGIN\s+RAISE\s+EXCEPTION\s+'[^'\\;$]*'\s*;\s*END\s*;\s*\$\$\s*;", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RefusingFunction();
+
+    /// <summary>
+    /// T16: a trigger that runs such a function before an update or delete of each row, or
+    /// before an emptying of the table: <c>CREATE TRIGGER "t" BEFORE UPDATE OR DELETE ON "T" FOR
+    /// EACH ROW EXECUTE PROCEDURE "f"();</c>, or <c>BEFORE TRUNCATE ... FOR EACH STATEMENT</c>.
+    /// </summary>
+    [GeneratedRegex(@"CREATE\s+TRIGGER\s+""\w+""\s+BEFORE\s+(?:UPDATE\s+OR\s+DELETE\s+ON\s+""(?<table>\w+)""\s+FOR\s+EACH\s+ROW|TRUNCATE\s+ON\s+""(?<table>\w+)""\s+FOR\s+EACH\s+STATEMENT)\s+EXECUTE\s+(?:PROCEDURE|FUNCTION)\s+""(?<function>\w+)""\(\)\s*;", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RefusingTrigger();
+
+    /// <summary>
+    /// T16 (decision 7 of 20 December 2026): <paramref name="sql"/> with the append-only guards of
+    /// tables new in this release taken out, and nothing else: each trigger of
+    /// <see cref="RefusingTrigger"/> on a table of <paramref name="newTables"/> whose function is a
+    /// <see cref="RefusingFunction"/> defined in the same SQL. A trigger on an older table, one
+    /// whose function is defined elsewhere or does anything but raise, and every other statement
+    /// stay, and are judged as any raw SQL is.
+    /// </summary>
+    public static string WithoutAppendOnlyGuards(string sql, IReadOnlySet<string> newTables)
+    {
+        var refusing = RefusingFunction().Matches(sql)
+            .Select(m => m.Groups["function"].Value)
+            .ToHashSet(StringComparer.Ordinal);
+        if (refusing.Count == 0)
+        {
+            return sql;
+        }
+
+        return RefusingTrigger().Replace(
+            sql,
+            m => refusing.Contains(m.Groups["function"].Value) && newTables.Contains(TableKey(null, m.Groups["table"].Value))
+                ? " "
+                : m.Value);
+    }
 
     /// <summary>A migration file name: <c>&lt;14-digit time&gt;_&lt;Name&gt;.cs</c>, or its Designer.</summary>
     [GeneratedRegex(@"^\d{14}_\w+?(\.Designer)?\.cs$", RegexOptions.CultureInvariant)]
@@ -148,7 +192,7 @@ public static partial class ReleaseMigrationRules
         switch (op)
         {
             case SqlOperation sql:
-                if (RiskySql().Match(sql.Sql) is { Success: true } m)
+                if (RiskySql().Match(WithoutAppendOnlyGuards(sql.Sql, newTables)) is { Success: true } m)
                 {
                     yield return ("raw SQL", $"'{m.Value.ToUpperInvariant()}' in raw SQL");
                 }

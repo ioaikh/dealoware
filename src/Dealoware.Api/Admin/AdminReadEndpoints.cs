@@ -39,6 +39,7 @@ public static class AdminReadEndpoints
         group.MapGet("/artifacts/{id:guid}", GetArtifact).WithName("AdminGetArtifact");
         group.MapGet("/negotiations", ListNegotiations).WithName("AdminListNegotiations");
         group.MapGet("/negotiations/{id:guid}", GetNegotiation).WithName("AdminGetNegotiation");
+        group.MapGet("/negotiations/{id:guid}/history", GetNegotiationHistory).WithName("AdminGetNegotiationHistory");
         group.MapGet("/offers", ListOffers).WithName("AdminListOffers");
         group.MapGet("/offers/{id:guid}", GetOffer).WithName("AdminGetOffer");
         group.MapGet("/stats", GetStats).WithName("AdminGetStats");
@@ -434,6 +435,39 @@ public static class AdminReadEndpoints
 
         return DetailResult(context, await ReadNegotiationAsync(
             db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), id, includeDeleted, cancellationToken));
+    }
+
+    /// <summary>
+    /// T16 (E3.7): a negotiation's offer history, for the operator. As the detail: 404 when there
+    /// is no such negotiation, or it is soft-deleted and the "Show deleted" toggle
+    /// (<c>includeDeleted=true</c>) is off. Then every entry, oldest first, as
+    /// <see cref="AdminReadProjection.HistoryEntry"/> projects it, as <c>{ "items": [...] }</c>.
+    /// A read: no audit row.
+    /// </summary>
+    private static async Task<IResult> GetNegotiationHistory(
+        HttpContext context,
+        Guid id,
+        DealowareDbContext db,
+        IOfferRepository offers,
+        IFieldPolicy fieldPolicy,
+        CancellationToken cancellationToken)
+    {
+        if (!TryCoreOwner(context, out var deny))
+            return deny!;
+        if (!AdminListQuery.TryParseIncludeDeleted(context.Request.Query, out var includeDeleted, out var error))
+            return error!;
+
+        var negotiation = await db.Negotiations.AsNoTracking()
+            .FirstOrDefaultAsync(n => n.Id == id && (includeDeleted || n.DeletedAt == null), cancellationToken);
+        if (negotiation is null)
+            return AdminDeny.NotFoundResult();
+
+        var principal = AdminReadProjection.CoreOwnerFrom(context);
+        var rows = await offers.ListHistoryAsync(id, cancellationToken);
+        return Results.Json(new
+        {
+            items = rows.Select(r => AdminReadProjection.HistoryEntry(r, negotiation, fieldPolicy, principal)).ToList()
+        });
     }
 
     /// <summary>One negotiation; null when there is none, or it is soft-deleted and the toggle is off.</summary>

@@ -662,7 +662,7 @@ public class ListingMigrationTests
             await using (var tx = await db.Database.BeginTransactionAsync())
             {
                 Assert.Equal(1, await listings.ClaimForOwnerEditAsync(rows.Listing, "participant:old-owner", 0u));
-                Assert.Equal(1, await new OfferRepository(db).CancelOpenOffersOfListingAsync(rows.Listing, now));
+                Assert.Equal(1, await new OfferRepository(db).CancelOpenOffersOfListingAsync(rows.Listing, now, "participant:old-owner"));
                 Assert.Equal(ListingChange.Material, await listings.ReplaceContentAsync(listing, content, now));
                 await db.SaveChangesAsync();
                 await tx.CommitAsync();

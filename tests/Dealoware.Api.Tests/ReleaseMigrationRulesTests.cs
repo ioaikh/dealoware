@@ -235,6 +235,47 @@ public class ReleaseMigrationRulesTests
         Assert.Equal("raw SQL", Assert.Single(findings).Rule);
     }
 
+    // ---- T16: the append-only guard of a new table (decision 7 of 20 December 2026) --------
+
+    [Fact]
+    public void TheT16Migration_WithItsAppendOnlyGuard_Passes()
+    {
+        var findings = ReleaseMigrationRules.Check(
+            [Read(Dealoware.Infrastructure.Persistence.Migrations.T16OfferHistory.MigrationId, new Dealoware.Infrastructure.Persistence.Migrations.T16OfferHistory())],
+            NoReleases);
+
+        Assert.Empty(findings);
+    }
+
+    [Fact]
+    public void AnAppendOnlyGuard_OnATableOfThisRelease_Passes()
+    {
+        Assert.Empty(Check(new GuardsANewTable()));
+    }
+
+    [Theory]
+    [InlineData(typeof(GuardsAnOldTable))]
+    [InlineData(typeof(GuardsANewTableWithAFunctionThatDoesMore))]
+    [InlineData(typeof(GuardsANewTableWithAFunctionDefinedElsewhere))]
+    [InlineData(typeof(GuardsANewTableAndDeletesFromIt))]
+    public void AnythingButTheGuard_IsStillRefused(Type migration)
+    {
+        var findings = Check((Migration)Activator.CreateInstance(migration)!);
+
+        Assert.Contains(findings, f => f.Rule == "raw SQL");
+    }
+
+    [Fact]
+    public void WithoutAppendOnlyGuards_TakesOutOnlyTheGuardsOfNewTables()
+    {
+        var newTables = new HashSet<string> { ".Ledger" };
+        var guard = GuardSql("Ledger");
+
+        Assert.DoesNotContain("TRIGGER", ReleaseMigrationRules.WithoutAppendOnlyGuards(guard, newTables), StringComparison.Ordinal);
+        Assert.Equal(GuardSql("Offers"), ReleaseMigrationRules.WithoutAppendOnlyGuards(GuardSql("Offers"), newTables));
+        Assert.Equal("DELETE FROM \"Ledger\";", ReleaseMigrationRules.WithoutAppendOnlyGuards("DELETE FROM \"Ledger\";", newTables));
+    }
+
     // ---- helpers --------------------------------------------------------------------------
 
     private static IReadOnlyList<ReleaseMigrationRules.Finding> Check(Migration migration)
@@ -466,6 +507,64 @@ public class ReleaseMigrationRulesTests
             {
                 b.Sql("DROP TRIGGER IF EXISTS offers_touch ON \"Offers\";");
             }
+        }
+    }
+
+    private const string RefusingFunctionSql =
+        "CREATE OR REPLACE FUNCTION \"ledger_append_only\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Ledger is append-only'; END; $$;";
+
+    private static string TriggersSql(string table) =>
+        $"CREATE TRIGGER \"ledger_append_only_row\" BEFORE UPDATE OR DELETE ON \"{table}\" FOR EACH ROW EXECUTE PROCEDURE \"ledger_append_only\"();\n"
+        + $"CREATE TRIGGER \"ledger_append_only_truncate\" BEFORE TRUNCATE ON \"{table}\" FOR EACH STATEMENT EXECUTE PROCEDURE \"ledger_append_only\"();";
+
+    private static string GuardSql(string table) => RefusingFunctionSql + "\n" + TriggersSql(table);
+
+    private static void CreateLedger(MigrationBuilder b)
+        => b.CreateTable(
+            name: "Ledger",
+            columns: t => new { Id = t.Column<Guid>(nullable: false) },
+            constraints: t => t.PrimaryKey("PK_Ledger", x => x.Id));
+
+    private sealed class GuardsANewTable : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            CreateLedger(b);
+            if (ActiveProvider == ReleaseMigrationRules.PostgresProvider)
+                b.Sql(GuardSql("Ledger"));
+        }
+    }
+
+    private sealed class GuardsAnOldTable : Migration
+    {
+        protected override void Up(MigrationBuilder b) => b.Sql(GuardSql("Offers"));
+    }
+
+    private sealed class GuardsANewTableWithAFunctionThatDoesMore : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            CreateLedger(b);
+            b.Sql("CREATE OR REPLACE FUNCTION \"ledger_append_only\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM \"Offers\"; RAISE EXCEPTION 'no'; END; $$;\n"
+                  + TriggersSql("Ledger"));
+        }
+    }
+
+    private sealed class GuardsANewTableWithAFunctionDefinedElsewhere : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            CreateLedger(b);
+            b.Sql(TriggersSql("Ledger"));
+        }
+    }
+
+    private sealed class GuardsANewTableAndDeletesFromIt : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            CreateLedger(b);
+            b.Sql(GuardSql("Ledger") + "\nDELETE FROM \"Ledger\";");
         }
     }
 }

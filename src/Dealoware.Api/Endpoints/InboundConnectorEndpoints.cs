@@ -4,6 +4,7 @@ using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -67,6 +68,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         GrokConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -89,8 +91,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var response = new GrokConnectorResponse
         {
@@ -114,6 +119,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         MuseConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -143,8 +149,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var result = request.Operation.ToLowerInvariant() switch
         {
@@ -185,6 +194,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         DotConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -214,8 +224,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var actionResult = request.PluginAction.ToLowerInvariant() switch
         {

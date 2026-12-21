@@ -142,11 +142,21 @@ public class NegotiationDealOneAtATimeTests
         Assert.True(offerWrite > pause, $"offer write {offerWrite}, pause {pause}");
         Assert.True(grants > offerWrite, $"grants {grants}, offer write {offerWrite}");
 
-        // The two grants are the last writes: nothing but their inserts from the first on. Npgsql
-        // may send both inserts in one command, so the writes are counted within each command text.
+        // The two grants are the last writes, saved with the move's offer history entries (T16,
+        // E3.7: the lapsed negotiation's offer and the buyer's own cancelled, the offer accepted):
+        // nothing but those inserts from the first grant on. Npgsql may send the inserts in one
+        // command, so the writes are counted within each command text.
         var writesFromTheGrants = statements.Skip(grants).SelectMany(WritesIn).ToList();
         Assert.Equal(2, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"AcceptGrants\"", StringComparison.Ordinal)));
-        Assert.All(writesFromTheGrants, w => Assert.StartsWith("INSERT INTO \"AcceptGrants\"", w, StringComparison.Ordinal));
+        Assert.Equal(3, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"OfferHistory\"", StringComparison.Ordinal)));
+        Assert.All(writesFromTheGrants, w => Assert.True(
+            w.StartsWith("INSERT INTO \"AcceptGrants\"", StringComparison.Ordinal) || w.StartsWith("INSERT INTO \"OfferHistory\"", StringComparison.Ordinal),
+            w));
+
+        // The entries rolled back with the move: only the places' entries are there.
+        Assert.All(
+            await ReadAsync(_factory, db => db.OfferHistory.Where(e => e.NegotiationId == deal.Negotiation || e.NegotiationId == lapsed).Select(e => e.Action).ToListAsync()),
+            a => Assert.Equal(OfferHistoryEntry.Placed, a));
     }
 
     // ---- Review: a lapsed negotiation soft-deleted before its expiry is never written ----------

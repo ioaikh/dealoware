@@ -821,10 +821,11 @@ public class ListingRaceRemoveTests
 
     // The last rows of table 11.5: a party's read of a negotiation past its end time expires it as
     // it reads. The removal lands inside that read, after it changed the negotiation in memory and
-    // before its save: the save finds the version moved (R4), and the read answers 409. Reading
-    // again shows what the removal made of it.
+    // before its save: the save finds the version moved (R4) and matches nothing. T16: a plain
+    // read is not refused for it: it reads the negotiation again and answers with what the
+    // removal made of it, as a second read does.
     [Fact]
-    public async Task ARemovalInsideAnExpiringRead_TheRead409_ReadingAgainShowsTheRemovalsEnd()
+    public async Task ARemovalInsideAnExpiringRead_TheReadAnswersTheRemovalsEnd()
     {
         var owner = await RegisterAsync(_factory, "owner");
         var buyer = await RegisterAsync(_factory, "buyer");
@@ -843,7 +844,8 @@ public class ListingRaceRemoveTests
         using var read = await reader.GetAsync($"/negotiations/{lapsed}");
 
         Assert.Equal(1, landed);
-        await AssertEngineWriteConflictAsync(read);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.Equal("Expired", (await JsonAsync(read)).GetProperty("status").GetString());
         var negotiation = await NegotiationAsync(_factory, lapsed);
         Assert.Equal(NegotiationStatus.Expired, negotiation.Status);
         Assert.Equal(1u, negotiation.Version);

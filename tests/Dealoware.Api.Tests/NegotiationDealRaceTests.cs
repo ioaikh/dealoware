@@ -324,9 +324,10 @@ public class NegotiationDealRaceTests
 
     // A read loaded the negotiation as lapsed; before it saves Expired, the accept commits (the
     // end time is moved in the database to put the two on either side of it). The read's save
-    // checks the version the accept moved: the engine's 409, and Agreed stands.
+    // checks the version the accept moved and matches nothing, so Agreed stands. T16: a plain read
+    // is not refused for it: it reads the negotiation again and answers Agreed, as stored.
     [Fact]
-    public async Task T13_17_AnAcceptInsideTheReadBeforeItsSave_TheReadTheEngines409_NeverExpiredOverAgreed()
+    public async Task T13_17_AnAcceptInsideTheReadBeforeItsSave_TheReadAnswersAgreed_NeverExpiredOverAgreed()
     {
         var deal = await DealEndingAsync();
         await SetEndsAtAsync(_factory, deal.Negotiation, DateTimeOffset.UtcNow.AddMinutes(-1));
@@ -339,7 +340,8 @@ public class NegotiationDealRaceTests
 
         using var read = await owner.GetAsync($"/negotiations/{deal.Negotiation}");
 
-        await AssertEngineWriteConflictAsync(read);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+        Assert.Equal("Agreed", (await JsonAsync(read)).GetProperty("status").GetString());
         Assert.Equal(NegotiationStatus.Agreed, (await NegotiationAsync(_factory, deal.Negotiation)).Status);
         Assert.Equal(OfferStatus.Accepted, (await OfferAsync(_factory, deal.Offer)).Status);
     }

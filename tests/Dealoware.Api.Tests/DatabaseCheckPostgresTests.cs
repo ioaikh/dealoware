@@ -94,7 +94,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, a.Migration);
+        Assert.Equal(T16OfferHistory.MigrationId, a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);
@@ -443,7 +443,7 @@ public class DatabaseCheckPostgresTests
 
         await using var tx = await db.Database.BeginTransactionAsync();
         Assert.Equal(1, await listings.ClaimForOwnerEditAsync(id, owner, listing.Version));
-        await new OfferRepository(db).CancelOpenOffersOfListingAsync(id, at);
+        await new OfferRepository(db).CancelOpenOffersOfListingAsync(id, at, owner);
         Assert.Equal(ListingChange.Material, await listings.ReplaceContentAsync(listing, content, at));
         await db.SaveChangesAsync();
         await tx.CommitAsync();

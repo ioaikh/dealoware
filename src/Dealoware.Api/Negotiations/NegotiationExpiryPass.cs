@@ -91,7 +91,10 @@ public static class NegotiationExpiryPass
                 return false;
             }
 
-            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync([id], null, at, cancellationToken);
+            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync([id], null, at, OfferHistoryEntry.EngineActor, cancellationToken);
+
+            // T16 (E3.7): the cancelled entries, saved before the commit.
+            await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;
         }

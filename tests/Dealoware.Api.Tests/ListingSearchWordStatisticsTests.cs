@@ -31,12 +31,13 @@ public class ListingSearchWordStatisticsTests
 
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), and T15's last.
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^1]);
-        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^2]);
-        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^3]);
-        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^4]);
-        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^5]);
+        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, and T16's last.
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^1]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^2]);
+        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^3]);
+        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^4]);
+        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^5]);
+        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^6]);
 
         var id = ListingSearchWordStatistics.MigrationId;
         var migration = ReleaseMigrationRules.Read(id, string.Empty, migrations[id]);
