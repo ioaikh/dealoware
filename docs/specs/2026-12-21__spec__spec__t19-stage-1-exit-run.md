@@ -1,0 +1,277 @@
+# T19 — Task document: the Stage 1 exit run
+
+| Field | Value |
+|-------|-------|
+| Step | T19 of the General Plan, version 13 (Stage 1) |
+| Implements | High Level Specification, version 14, items **X10** (the scripted run of Stage 1, and the requirements it checks again) and **S7** (identity before accept, tested on every channel that exists in Stage 1), and nothing else |
+| General Plan row | General Plan, version 13, row T19. The owner sees the result |
+| Depends on | T10 to T18. On `main` (`ea4deba`): T10 to T17, T17 merged as pull request #128. T18 is under review on its own branch; the run must live within its limits (2.6) |
+| Form | One short document in place of the architecture step, the specification and the plan, as for T14 to T18 |
+| Source | The General Plan's Stage 1 exit test; the local test `Stage1ExitRun` of the 13 December build (commit `2e21a4f`), which passed locally on 13 December and was never run live, checked against `main` as it is now (section 5.1) |
+| Status | Written 21 December 2026. Not built. Waiting for an independent review and the owner's answers to the questions at the end |
+| Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
+
+Short names: **HLS** is the High Level Specification, version 14. **The 13 Dec test** is `tests/Dealoware.Api.Tests/Stage1ExitRun.cs` at commit `2e21a4f`. **The run** is one execution of the exit-run tool against the live engine. **The tool** is the program that performs the run (2.1). **The receiver** is the HTTPS address that takes the engine's callback messages during the run (2.3). **Run ID** is a random 8-character hex value made at the start of each run. **Seller**, **buyer** and **second buyer** are the run's three test participants (2.2, question 2). **Sub** is a participant's public ID (`participant:{uuid}`). **Key** is a participant's API key. **Request key** is T16's `Idempotency-Key`.
+
+## 1. Scope
+
+| Item | In short | Section |
+|------|----------|---------|
+| The Stage 1 exit test (General Plan, Stage 1) | A script with no hand step runs on the live system: a seller lists; a buyer finds the listing by search and starts a negotiation without being given the owner's ID; offer, counter, accept; both read the other's contact; a callback address receives the signed deal; a second negotiation on the same listing is paused, then closed when the owner completes the listing | 2.4, 2.5 |
+| X10 | The run is the stage's exit test, and it checks again LST-1, NEG-3, NEG-4, NEG-6, CON-6, AST-1, AST-14 and DSC-7 (PRD requirement IDs) | 2.5 |
+| S7 | No answer, event, cached copy or other channel shows a counterparty's identity or contact details before accept; text users write is checked for contact details; each stage's exit run tests every one of these channels | 2.5, 2.7 |
+| The General Plan's Stage 1 note | The verified-email rule of E3.1 is switched on only in T20, so the run uses test participants, and the deal carries the contact email as T14 releases it, without a verified mark | 2.2 |
+
+## 2. What is built
+
+### 2.1 The tool
+
+- **What it is.** A .NET 10 console program, `tools/Dealoware.ExitRun`, beside `tools/Dealoware.SearchProof`. It is a client of the public API only: it sends HTTP requests to the engine and reads what the receiver kept. It makes no database call and no AWS call, and it holds no engine code: it parses the JSON answers itself, so a change in an answer's shape fails the run rather than being hidden by a shared type.
+- **Each participant is its own actor.** The tool holds one object per participant, with that participant's key and only what that participant's own answers returned. The buyer's steps use only the buyer's answers: the buyer gets the listing's ID from its own search, never from the seller's answer, and never sees the seller's sub before the start answers it. Only the checker, after a step, compares across actors.
+- **Arguments.** `--engine <base URL>`, `--expect-version <short hash>`, `--receiver <base URL>`, `--owner-ok "<where and when the owner gave the OK>"`, `--record <folder>`. The receiver's write and read secrets come from environment variables, never from arguments or files in the repository.
+- **The live guard.** For any engine address that is not a local one, the tool refuses to start without `--owner-ok`, and stops before its first write if `GET /health/ready` does not answer 200 with `version` equal to `--expect-version`. It never follows a redirect.
+- **What it prints and records** (2.8): never a key, a token, a challenge code, a receiver secret or the receiver's full address.
+
+### 2.2 The test participants
+
+- **Made through the open sign-up** (`POST /auth/register`), as the admin console's first test set was made on the live engine. Open sign-up stays on until T20. Question 3 asks how they are kept or removed afterwards.
+- **Three of them** (question 2): the seller, the buyer, and a second buyer for the second negotiation.
+- **Marked as test.** Display name `TEST exit run {run ID} seller` (and `buyer`, `second buyer`). Every free-text field of the listing, the offer terms and the strategy starts with `TEST`.
+- **Emails.** Set by `PATCH /profile`: contact email `{role}-{run ID}@example.com` and login email `login-{role}-{run ID}@example.com`, where `{role}` is `seller`, `buyer` or `buyer2`. Both are reserved example addresses that reach no one. The login email is set only so the run can check it never appears anywhere.
+- **The search word.** The listing's entity name is `TEST {word}`, where `{word}` is `zq` followed by 10 random lower-case letters, made once per run. It matches no real listing, so the buyer's search for it returns the run's listing only.
+- **No verified mark.** The verified-email mark and E3.1's refusal come in T20 (General Plan, Stage 1 note). The deal carries the contact emails as T14 releases them.
+
+### 2.3 The receiver
+
+The live engine delivers only to an `https` address on port 443, with a host name of at least two labels, a valid certificate, and addresses outside the refused ranges (T17, 2.10). Names under `dealoware.com`, and the addresses Dealoware's own names resolve to, are refused, so the receiver cannot sit behind the engine's own host names or load balancer. The caller must read each challenge code at the receiver and send it back (T17, owner's decision 4).
+
+The receiver therefore has to: accept a `POST` on a secret path and answer 2xx within 5 seconds (a slower answer counts as a strike, T17 2.5); keep each request's exact body bytes, its `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` headers, the path it came to and the time it arrived; give these back only to a caller holding a read secret; keep nothing longer than 7 days; and refuse bodies over 64 KB.
+
+Question 1 asks where it runs. The recommended answer is a small receiver in AWS, in a stack of its own, apart from the engine's, with its own release under the owner's OK. The receiver's code and its offline tests are kept in the private infrastructure repository, beside the release scripts. The rest of this document holds for any of the options.
+
+Each participant gets its own address on the receiver: `{receiver}/in/{write secret}/{run ID}/{role}`. A message that arrives at another participant's address fails the run.
+
+### 2.4 The run, step by step
+
+Each step names the requests it sends and the checks it makes. Check IDs (`C01` and on) are those of 2.5. A request that sends a request key uses `t19-{run ID}-{step}`.
+
+| No. | Step | Requests | Checks |
+|-----|------|----------|--------|
+| 1 | Before anything is made | `GET /health/ready`; `GET /events/keys`; a read of the receiver | C01 |
+| 2 | Sign-up | Three `POST /auth/register`; three `PATCH /profile`; three `GET /profile` | C02 |
+| 3 | Callback addresses | Per participant: `POST /callbacks`; `POST /callbacks/{id}/challenge`; the code read at the receiver; `POST /callbacks/{id}/prove`; `GET /callbacks` | C03 |
+| 4 | The listing | Seller: `POST /artifacts` (a single item, intent `sell`, one entity, one property, one fact, a value of 40 USD, a location, a category, a time window of seven days); `GET /artifacts/{id}` | C04 |
+| 5 | The strategy | Seller: `POST /strategies`, `PUT /strategies/{id}`, `GET /strategies/{id}`. Buyer and second buyer: `GET /strategies/{id}`. Seller: `DELETE /strategies/{id}`, then `GET` | C05 |
+| 6 | Search | Buyer and second buyer: `GET /search/artifacts?q={word}`, repeated every 2 seconds for at most 30 seconds until the listing appears | C06 |
+| 7 | A close before a deal | Buyer: `POST /negotiations` (`artifactId` from its own search, `callerIntent` `buy`, keyed); the same start again with a new request key (refused); `POST /negotiations/{id}/offers` (30 USD, keyed); `POST /negotiations/{id}/close` (keyed). This negotiation is called N0 | C07 |
+| 8 | The second negotiation | Second buyer: `POST /negotiations` from its own search (N2, keyed); places 10 USD. Seller: declines it. Second buyer: places 12 USD, which stays open | C08 |
+| 9 | The main negotiation | Buyer: `POST /negotiations` with `endsAt` seven days ahead (N1, keyed). Seller: places 40 USD with terms `TEST terms A` (offer O1); a second offer while O1 is open (refused); an accept of its own O1 (refused). Buyer: a counter whose terms hold a test email address (refused); a counter of 35 USD with terms `TEST terms B` (offer O2); an accept of its own O2 (refused) | C09, C10 |
+| 10 | Identity before accept | Fresh reads by each participant of every negotiation and offer it is a party to, both lists, the offer history; the buyer's start repeated with its own request key; the connector reads; the assistant stub. Then a wait until every message expected so far has arrived (2.5, C13) | C11, C12 |
+| 11 | The accept | Seller: `POST /offers/{O2}/accept` (keyed); the same accept again with the same request key | C14 |
+| 12 | Both read the other's contact | Buyer: `GET /negotiations/{N1}`, `GET /offers/{O2}`. Seller: `GET /negotiations/{N1}`, `GET /offers/{O2}`. Second buyer: `GET /negotiations/{N2}`, both lists. Seller: `GET /artifacts/{id}` | C15, C16 |
+| 13 | The signed deal | A wait for the `deal` message at the seller's and the buyer's addresses | C17 |
+| 14 | Complete | Seller: `POST /artifacts/{id}/complete`. Second buyer: `GET /negotiations/{N2}`. Seller: `POST /negotiations/{N1}/close` (refused). Buyer: an offer on N1 (refused) | C18 |
+| 15 | Every message | A wait until every expected message has arrived, at most 10 minutes from the last change; then the full check of what each address received | C13, C19 |
+| 16 | By absence | `GET` and `POST` on a short fixed list of payment and chat paths | C20 |
+| 17 | Clean-up | Per participant: `DELETE /callbacks/{id}`, `GET /callbacks`; `POST /auth/revoke` of its own key. After 60 seconds, one `GET /profile` with each key | C21 |
+| 18 | The record | Written as in 2.8 | — |
+
+Steps 16 and 17 run even when an earlier check failed, as far as the keys still work, so a failed run leaves no working key and no proved address behind. Clean-up waits for step 15, because removing an address drops its pending deliveries.
+
+### 2.5 The checks
+
+A check passes only if every part of it holds. Any request that answers other than its expected status fails the check it belongs to.
+
+| No. | Requirement | What the run checks |
+|-----|-------------|---------------------|
+| C01 | The run is made against the released engine | `GET /health/ready` answers 200 with the expected version; `GET /events/keys` lists at least one ES256 key; the receiver answers its read with the read secret, and refuses it without (404) |
+| C02 | Test participants | Each sign-up answers 201 with a sub and a key; each profile shows the contact and login emails set |
+| C03 | Callback addresses (E4.2) | Add answers 201, `pending`; the challenge answers 200; the receiver holds one challenge message for that address, signed with a published key (the signature checked as in C17), with `kind` `dealoware.challenge`, the address's `callbackId` and the participant's own sub as `recipient`; prove with its code answers 200, `proved`; the list shows the address proved |
+| C04 | LST-1 | The listing answers 201 and reads back with its entity, property, fact, intent, value, location, category, time window, `kind` `single` and status `Active` |
+| C05 | AST-1 | The seller creates, edits and reads the strategy; the buyer and the second buyer get 404 on it; after the delete the seller gets 404 too |
+| C06 | DSC-7 and the start without the owner's ID | Each search returns exactly one result, the run's listing; no search answer holds the seller's sub, display name, contact email or login email |
+| C07 | NEG-6 (a close before a deal) and the one-open-negotiation rule | N0's start answers 201, `Open`, `identitySealed` true, with the buyer as party A and the seller as party B; the second start answers 409 with N0's `negotiationId`; the close answers 200 `Closed`, and N0's offer reads `Cancelled` |
+| C08 | NEG-4 (decline) | The decline answers 200 `Declined`; the second offer answers 201 `Open` |
+| C09 | NEG-3, NEG-4, NEG-6 (an end time) | N1 has the two parties and the one listing; `endsAt` reads back; O1 answers 201; the second offer by the same side answers 400; an accept of one's own offer answers 404 (only the receiver acts); the counter answers 201, O2 `Open`, O1 `Superseded`, and O2 cannot be accepted by its maker (404) |
+| C10 | S7 (text users write is checked) | The counter whose terms hold an email address answers 400, and no offer and no message comes of it |
+| C11 | S7 (API answers before accept) | Every answer each participant received from its sign-up up to the accept, and the fresh reads of step 10, hold none of the other participants' display names, contact emails, login emails or callback addresses. The other party appears only as an opaque sub in party and offer fields (CON-1). Every negotiation and offer answer has `identitySealed` true and no `counterpartyContactEmail`. The paged lists are read in their `{items, nextCursor}` form |
+| C12 | S7 (cached copies and the other channels of Stage 1) | The buyer's start repeated with its request key returns the stored answer, still sealed; the inbound connector reads (`get_status`, `list_offers`) of N1 hold no identity; the assistant (`POST /assistant/invoke`, a stub with fixed sample answers and no model on `main`) returns none of the run's identities |
+| C13 | E7.1, E7.2, E7.3 and S7 (events before accept) | Before the accept, each address has received exactly the messages its participant should have (the table below), each signed and checked as in C17, with `kind` `dealoware.event`, `formatVersion` 1, `recipient` the participant's own sub, a `by` that is right for that recipient, and the amount and currency on offer messages. No message holds another participant's sub, display name, contact or login email, callback address, the listing's search word or any offer's terms |
+| C14 | The accept, and the request key (E3.4) | The accept answers 200, the offer `Accepted`, `identitySealed` false, the buyer's contact email and display name; the repeat with the same key answers the same status and body; the history of N1 has exactly one `accepted` entry; no second `deal` message arrives |
+| C15 | Both read the other's contact (E4.3) | The buyer's reads of N1 and O2 show the seller's contact email; the seller's show the buyer's; neither shows a login email; the listing reads `Reserved` |
+| C16 | S7 (the second buyer after the accept) | N2 reads `Paused`, still sealed; no answer to the second buyer holds the seller's or the buyer's display name or email, nor says who made the deal |
+| C17 | The signed deal (E4.4) | The seller's and the buyer's addresses each receive one `deal` message. Its `Dealoware-Signature` checks against the key named by `Dealoware-Key-Id` in `GET /events/keys`, over the exact body bytes; the same body with one byte changed fails the same check (the checker's own control). The `deal` text checks against `dealSignature` with `dealKeyId`. The deal holds `kind` `dealoware.deal`, N1, O2, 35 USD, `TEST terms B`, both subs with the seller as the owner, both contact emails, and a copy of the listing equal to what was listed. It holds no callback address, no login email and no display name. Both parties received the same `deal` text. The second buyer's address receives no `deal` |
+| C18 | NEG-6 (no close after a deal) and the pause, then the close | Complete answers 200 `Completed`; N2 reads `Closed`, and its open offer `Cancelled`; the close of N1 answers 409 with the Agreed sentence; an offer on N1 answers 409 |
+| C19 | E7.2 (every message, in order) | After the last change, each address has received exactly its expected messages (the table below), each once by `id` (a repeat with the same `id` is allowed and counted once), and for each negotiation, and for the listing, in the order of the changes. Messages of one change come in the order the engine stages them, as T17-01 pins |
+| C20 | CON-6 and AST-14 (by absence) | Each path on the list answers 404; no answer of the run has a payment or chat field |
+| C21 | Clean-up | Each address removed (204) and the list empty; each key revoked; one minute later each key answers 401 (the bound of E6.6, once T18 is released) |
+
+The messages each address should receive, by negotiation (or listing), in order. `by` is as the recipient sees it.
+
+| Participant | N0 | N1 | N2 | The listing |
+|-------------|----|----|----|-------------|
+| Buyer | `negotiation-started` (you), `offer-placed` (you), the close's `negotiation-closed` (`party`, you) and `offer-cancelled` (`negotiation-ended`, you) | `negotiation-started` (you), `offer-placed` (other-party), `offer-countered` (you, with `replacesOfferId`), `offer-accepted` (other-party), `deal` | none | none |
+| Seller | the same four, with `by` other-party | the same five, with `by` flipped | `negotiation-started` (other-party), `offer-placed` (other-party), `offer-declined` (you), `offer-placed` (other-party), `negotiation-paused` (you), the complete's `negotiation-closed` (`listing-completed`, you) and `offer-cancelled` (`negotiation-ended`, you) | `listing-reserved`, `listing-completed` |
+| Second buyer | none | none | the same seven as the seller, with `by` flipped | none |
+
+The refused requests of steps 7, 9 and 14 write no event (T17-01). The build confirms each row against T17's code and tests before the first run, and corrects this table in this document if it differs.
+
+### 2.6 Within T17's and T18's limits; retries
+
+- **The size of a run.** About 130 requests to the engine in about five minutes, from one network address, plus the waits for deliveries. Three sign-ups (T18: 10 a minute per address), no tokens (the keys are used directly), at most 20 changing calls and 15 searches per participant, one start each for the second buyer and two for the buyer (T18: 100 in any 24 hours). One address and one challenge per participant (T17: 5 addresses, 10 add attempts an hour, 5 challenges an hour per address and 10 per participant). Every body is far under T18's 1 MB.
+- **Reruns.** A rerun is a new run: a new run ID, new participants, a new listing and new addresses. Nothing of an earlier run is reused, so T17's hourly limits, which count per participant, never stop a rerun.
+- **429 and 503.** The engine did nothing (T18 2.4, 2.6; T17 2.7). The tool waits `Retry-After` and sends the same request again, at most three times; a deal action is sent again with the same request key.
+- **No answer** (a time-out or a lost connection). A deal action is sent again with the same request key: T16 returns the stored answer if the first one committed. Any other write is never sent again blindly: the tool first reads whether it took effect (`GET /artifacts`, `GET /callbacks`, `GET /profile`, the listing's status) and goes on from what it reads. A lost sign-up cannot be read back: the tool signs up again and records that one unused test participant with the run's name may exist; its key was never seen, so it can do nothing.
+- **Any other answer** fails the run at that step; clean-up then runs (2.4).
+
+### 2.7 S7: the channels in Stage 1
+
+| Channel (HLS S7) | In Stage 1 | Tested by |
+|------------------|------------|-----------|
+| API answers | Search, start, negotiation and offer reads, both lists, the history, the accept, the connector reads | C06, C07, C11, C15, C16 |
+| Events | Every message to the callback addresses | C13, C17, C19 |
+| Cached copies | T16's stored answers, replayed for a repeated request key | C12, C14 |
+| Text given to an AI model | The assistant on `main` is a stub with fixed answers; no model is called and no record is read | C12 (its answer holds none of the run's identities) |
+| Text users write: offer terms | Checked for contact details since T15 | C10 |
+| Text users write: listings, photos, public knowledge | Listings take any text until T23 and T61 (General Plan, Stage 1 note); photos and public knowledge do not exist yet | Not in Stage 1 (question 5) |
+| Pages, notices, activity reasons | The website, notices and activity do not exist yet. The API host's static page holds no data of its own | Not in Stage 1 (question 5) |
+| Events to the Platform | The Platform's address stays empty until T25 | Not in Stage 1 (T25, T38) |
+
+### 2.8 How a run is started, what it records, and what "passed" means
+
+- **Who runs it.** Claude runs it, only under the owner's recorded OK, because it writes to the live database (question 4). The OK is passed to the tool as `--owner-ok` and written into the record.
+- **The record.** One JSON file and one short text summary per run: the run ID; the start and end time (UTC); the tool's commit; the engine's version as read in C01; the key ID that signed the deal; each check with its result and, on a failure, the step, the route name, the status code and a short reason; each request's route name, status code and time; the IDs the run made (the three subs, the listing, N0, N1, N2, the offers, the callback IDs, the strategy); the messages received, as `id`, `eventId`, `type`, `by`, `negotiationId` or `listingId`, and time of arrival; and the clean-up's result. It never holds a key, a token, a challenge code, a receiver secret, the receiver's full address or a message body other than the deal's (which holds only the run's test data).
+- **Where it is kept.** The record goes to the private operations records, beside the release log. A short verification document in this repository (`docs/verification/`) gives each check's result, the tool's commit and the engine's version, without IDs or host names.
+- **Passed.** Every check from C01 to C21 passes in one run, with no step done by hand from the tool's start to its end, against the released engine named in C01. T19 closes when such a run is recorded and the owner has seen the result. A run that fails keeps its record. A fault in the engine is fixed on `main` and released as any fix, with its own OK, and the run is made again; a fault in the tool is fixed, merged and run again (question 4).
+
+### 2.9 The order of what comes first
+
+1. **T17 released.** The live engine runs T16 (`3f053f1`). The place for the signing key and the engine's permission to read it are already in production (the first of T17's two releases, answering T17's question 1). The second fills it with a P-256 key, gives it to the engine as `DEALOWARE_EVENT_SIGNING_KEY` with its `DEALOWARE_EVENT_SIGNING_KEY_ID`, and ships an engine with T17. The Platform's address stays empty. It is a release with the owner's OK.
+2. **T18 merged and released.** T18's pull request is reviewed and merged; its release ships with its migration, and its release note states the database connection sum (T18 2.4). It needs a passing restore test and the owner's OK, as every release does. Steps 1 and 2 may be one release if T18 is merged before release B is prepared.
+3. **The receiver** (question 1), released with its own OK. It does not depend on 1 or 2, and can go first.
+4. **The tool** merged to `main`, with its offline test (section 4) passing in CI.
+5. **The owner's OK** for the live run (question 4).
+6. **The run.** Then the clean-up the owner chooses in question 3, and the record.
+
+## 3. Design choices
+
+| Choice | Reason | Rejected |
+|--------|--------|----------|
+| A console tool that calls only the public API | It runs on the live system with no access the participants do not have; it proves what a caller sees | The 13 Dec in-process test, which replaced the sender and ran the delivery pass on the database directly |
+| The tool in the public engine repository; the receiver and the records in the private infrastructure repository | The tool is a client of the public API and holds no secret; its offline test runs in the engine's CI, so it follows the API as it changes. The receiver is hosting, and the records name live IDs | Everything in the infrastructure repository, where the engine's CI could not run the tool's test |
+| Its own JSON parsing, no shared engine types | A change in an answer's shape fails the run | Reusing the engine's DTOs |
+| One actor per participant | The buyer cannot be handed the seller's ID by mistake; the start without the owner's ID is proved by the code's shape | One client switching keys |
+| Signatures checked with the published keys, with a control that a changed byte fails | Proves the deal checks for any receiver, and that the checker is not passing everything | Looking for a field named `signature`, as the 13 Dec test does |
+| Request keys on every deal action, and a repeat of the accept | A retry after a lost answer changes nothing; the receipt's replay is a cached copy S7 names | No keys |
+| A fresh run ID and new participants for every run | No state carried between runs; T17's hourly limits never block a rerun | Reusing test participants |
+| Clean-up of keys and addresses by the run itself | A failed run leaves no working key or proved address | Leaving it to the owner |
+| Reserved example addresses for every email | They reach no one, and may appear in a public repository | Real mailboxes |
+
+## 4. Tests
+
+| No. | Requirement | Proved by |
+|-----|-------------|-----------|
+| T19-01 | The tool's whole run passes against the engine in process, with a local test receiver reached through the test hooks T17's tests already use (`PinnedHttpsSender`'s resolver and connection hooks), on SQLite and on PostgreSQL | `ExitRunOfflineTests` (in the test project; added to CI's PostgreSQL filter) |
+| T19-02 | Each check fails when it should, on recorded or made-up inputs: a changed byte; an unknown key ID (the set read again once, then a failure); a message to the wrong address; a message holding another participant's sub, name or email; a missing, repeated or out-of-order message; a `deal` at the second buyer; a deal whose listing copy differs | `ExitRunCheckTests` |
+| T19-03 | Retries: 429 and 503 wait `Retry-After` and send again, at most three times, with the same request key on a deal action; no answer on a deal action sends the same key again; no answer on another write reads back first and never sends a sign-up blindly | `ExitRunRetryTests` (a stub engine) |
+| T19-04 | The live guard: no `--owner-ok`, or a version other than expected, and nothing is sent after the health read | `ExitRunGuardTests` |
+| T19-05 | The record and the output hold no key, token, challenge code, receiver secret or full receiver address | `ExitRunRecordTests` (a scan of the record and the captured output) |
+| T19-06 | The receiver keeps the exact bytes and the three headers, answers 2xx quickly, refuses a wrong secret with 404 and a body over 64 KB, and gives back only to the read secret | The receiver's own offline tests, in the infrastructure repository |
+| T19-07 | X10 and S7 on the live system | The run's record (2.8) |
+
+## 5. Review findings and the owner's decisions
+
+### 5.1 Where the 13 Dec test falls short
+
+| No. | What the 13 Dec test does | On `main` now | In T19 |
+|-----|---------------------------|---------------|--------|
+| F1 | It is an xUnit test on an in-process host. It replaces the engine's sender with a probe (`ICallbackProbe`) and calls `EventDeliveryPass.RunAsync` on the database directly. None of this can run against the live engine | `ICallbackProbe` and that call do not exist: T17 sends through `PinnedHttpsSender` from a background service with a lease | A console tool against the public API (2.1); the engine delivers as it does for anyone |
+| F2 | Its callback address is `https://example.com/stage1-exit`, which receives nothing | The address rule (T17, S2) and a real receiver are needed | The receiver (2.3, question 1) |
+| F3 | The add answer carries a `challenge`, and prove has no body (the engine fetched the address to look for the code) | Add, then `POST /callbacks/{id}/challenge`, then the code read at the receiver and sent to `POST /callbacks/{id}/prove` as `{"code"}` (T17, owner's decision 4) | Step 3, C03 |
+| F4 | Only the seller adds an address | The deal goes to each party's proved addresses | All three participants (C13, C17, C19) |
+| F5 | "Signed" is checked by finding the text `signature` in a body | ES256 over the exact body, `Dealoware-Signature` and `Dealoware-Key-Id` headers, the deal as a signed string with `dealSignature` and `dealKeyId`, keys at `GET /events/keys` | Both signatures verified, with a control (C17) |
+| F6 | Events before accept are checked for the two contact emails only | E7.3: no other party's sub, name, email or callback address; no user-written text; `by` per recipient | C13 |
+| F7 | No check of the order, the set or repeats of messages | Order per negotiation (or listing) and destination; an `id` per message; repeats possible | C19 |
+| F8 | The paused negotiation's party is not checked for what it sees after the accept | S7 holds for it too | C16 |
+| F9 | Contact is read on the negotiation only, and the reads before accept are not checked | The accept's answer, `GET /negotiations/{id}`, `GET /offers/{id}`; every answer before accept sealed | C11, C14, C15 |
+| F10 | No request keys, no retries, no handling of 429 or 503 | T16's request keys; T18's 429 with `Retry-After` and its body; T17's 429 and 503 on callback routes | 2.6 |
+| F11 | The lists are not read | Paged, `{items, nextCursor}` (T15) | Read in C11 and C16 |
+| F12 | No close before a deal; NEG-6 checked only by the refused close after it | NEG-6 also covers a party's close and the end time | C07, C09 |
+| F13 | A strategy is made and left; display names `seller-{guid}`; nothing is cleaned up or recorded beyond the test log | Test data on the live system must be marked and cleaned | 2.2, step 17, 2.8 |
+| F14 | It searches once and takes the first result | On the live system other listings exist | A unique word, exactly one result, retried for 30 seconds (C06) |
+
+What the 13 Dec test gets right and T19 keeps: the shape of the flow (list, search, start, offer, counter, accept, contact, deal, pause, complete); a third participant for the second negotiation; the maker's refused accept; the refused close of an agreed negotiation; the strategy read by another participant; the probes of absent routes.
+
+### 5.2 The review of this document
+
+Not yet made.
+
+### 5.3 The owner's decisions
+
+Not yet made: the questions below.
+
+### 5.4 Deviations and limits, as planned
+
+- **Three test participants, not two** (question 2).
+- **S7 channels that do not exist in Stage 1** are not tested: the checks of listing text (T23, T61), photos and public knowledge; pages, notices and activity reasons; events to the Platform (section 2.7, question 5). The Stage 2 exit run (T38) tests them.
+- **The verified mark** is not in the deal until T20.
+- **What stays in the database.** Whatever the owner chooses in question 3, these records of the run stay, as the engine keeps them for every participant: the offer history (append-only), the events, their deliveries with each message's body (the signed deal with the test emails among them), the delivery attempts, the deal record, the request receipts, the removed callback address rows and their challenge counters. The owner's deletes add audit rows. T18's speed counters and token records are deleted by its clean-up within about two hours.
+- **The listing is in live search** for the minutes between its creation and the accept. It is marked `TEST` and found only by its random word.
+- **One run proves the path once**, on a quiet system. It does not test load, many receivers or a receiver that is down; T17's tests cover those.
+- **The receiver is ours.** The run proves delivery to one well-behaved receiver; it does not test receivers of other kinds.
+- **The assistant** is a stub on `main`: C12 checks its answer, not a model's input.
+
+## 6. What T19 does not include
+
+| Left out | Step |
+|----------|------|
+| The verified-email mark and E3.1's refusal | T20 |
+| Checks of listing text, photos and public knowledge for contact details | T23, T61, later steps |
+| Events to the Platform, pages, notices, activity reasons, the assistant's real moves | T25, T29, T22, Stage 2; tested at T38 |
+| A load test of the live system | The growth steps |
+| An automatic delete of the test participants through the admin API | Not planned: the admin API needs the owner's own session |
+
+## Questions for the owner
+
+**Question 1. Where should the receiver for the signed deal run during the exit run?**
+The live engine only sends to a public `https` address on port 443 with a valid certificate, never under `dealoware.com`, and the run must read each challenge code there. The signed deal it receives holds the test participants' contact emails (reserved example addresses) and the test listing.
+
+- (a) A small receiver in AWS, in a stack of its own, apart from the engine's: one function with its own public HTTPS address (not under `dealoware.com`). It keeps what it receives for 7 days and gives it back only to a caller holding a read secret. Its own infrastructure release, with your OK. Less than $1 a month at this volume. It can stay for the Stage 2 exit run or be removed after T19.
+- (b) A receiver the run starts itself, on a machine with a public address, a host name and a certificate: a short-lived server, or a tunnel from this computer through a tunnelling service. No standing stack, but more parts to set up on every run, and a tunnelling service sees every message in clear.
+- (c) A third-party request-bin service. No infrastructure and no cost, but an outside company keeps the challenge codes and the signed deals, anyone with the bin's address can read them, and its limits and terms can change.
+- (d) No receiver now: T19 waits until the Platform takes events (T25). Not recommended: T20 and T21 wait for T19.
+
+Recommended: (a). It keeps the deal and the codes in our own hosting, costs almost nothing, is set up once, and can be used again at the Stage 2 exit run.
+
+**Question 2. May the run use three test participants instead of two?**
+The plan's exit test names two test participants. But the second negotiation on the same listing must be open when the deal is made, so that the deal pauses it, and the engine refuses a second open negotiation by the same caller on the same listing. After the deal the listing is Reserved and takes no new start. So the second negotiation needs a third participant.
+
+- (a) Three: the seller and the buyer who make the deal, and a second buyer whose negotiation is paused, then closed.
+- (b) Two, with the second negotiation on a second listing of the same seller. Then nothing is paused, since only a deal on the same single item pauses the others.
+
+Recommended: (a). It is the only way to test the pause and the close on the same listing, as the plan asks.
+
+**Question 3. What happens to the test participants after the run?**
+They are made through the open sign-up, as the admin console's first test set was. Their names and every text of the listing, offers and strategy start with `TEST` and the run's ID; their emails are reserved `example.com` addresses. At its end the run removes its callback addresses, deletes its strategy and revokes its keys. Whatever you choose, the records the engine never deletes stay: the offer history, the events and their deliveries (the signed deal among them), the deal record and the request receipts.
+
+- (a) After the run, you delete the three participants and then the listing in the admin console (a soft delete, about five minutes). Your deletes are in the audit log.
+- (b) Nothing is deleted: the keys are revoked, the listing is Completed and out of search, and the three participants stay in the console's lists, marked `TEST`.
+- (c) Run on a separate test copy of the engine instead of the live system. It is not the exit test the plan asks for, and needs a new test copy.
+
+Recommended: (a). It is what was done with the first test set; it keeps test records out of the console's lists and out of later counts; and the hand step comes after the run, so the run itself has none.
+
+**Question 4. How should your OK for the live run be given?**
+The run writes to the live database, so it needs your recorded OK.
+
+- (a) One OK covers up to three runs of the same tool version against the same engine version within 7 days, each with new test participants. A new engine release or a change to the tool needs a new OK. Each run's record names the OK.
+- (b) One OK for each run.
+
+Recommended: (a). A run stopped by a passing cause, such as a network fault, can be made again at once, while any change in what runs comes back to you.
+
+**Question 5. May T19 close having tested only the S7 channels that exist in Stage 1?**
+S7 asks each stage's exit run to test every channel through which an identity could leak. In Stage 1 these exist: API answers, events, stored answers replayed for a request key, the assistant's stub, and the check of offer terms for contact details. These do not exist yet: the check of listing text for contact details (T23, T61; until then a listing takes any text, as the plan's Stage 1 note says), photos, public knowledge, website pages, notices, activity reasons, an AI model, and events to the Platform.
+
+- (a) Yes. T19 tests every channel that exists, as listed in section 2.7, and the Stage 2 exit run (T38) tests the others after the steps that build them.
+- (b) No. Name the channel T19 must add, and the step that must come first.
+
+Recommended: (a). A channel cannot be tested before it is built, and the plan already puts each of them before T38.
