@@ -193,7 +193,7 @@ show_log "$WORK/migrate.log"
 grep -q "Database migrations applied." "$WORK/migrate.log" || fail "migrate did not apply the migrations"
 grep -q "^migrate: every step ok$" "$WORK/migrate.log" || fail "migrate did not apply the H3 rights"
 # T11 (spec §9.4): the refill pass runs right after the migrations; on an empty database it fills nothing.
-grep -q "^Search text refilled: Listings=0, StaleLeft=0, StaleNew=0$" "$WORK/migrate.log"   || fail "migrate did not print the search text refill line for an empty database"
+grep -q "^Search text refilled: Listings=0, StaleLeft=0, StaleNew=0, SizesStale=0$" "$WORK/migrate.log"   || fail "migrate did not print the search text refill line for an empty database"
 
 step "4. dbroles --verify, as dealoware_app"
 run_api_command "$WORK/verify.log" "$MASTER" "$MASTER_PW" dbroles --verify || { show_log "$WORK/verify.log"; fail "dbroles --verify exited non-zero"; }
