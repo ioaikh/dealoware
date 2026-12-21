@@ -43,6 +43,20 @@ internal static class ContactRelease
         return await FromGrantorAsync(participants, fieldPolicy, callerSub, grant.GrantorSub, cancellationToken);
     }
 
+    /// <summary>
+    /// T17 (task document 2.8): the release for a grant in hand, such as the two the accept has
+    /// just made and not yet saved: the same rule, with the grantee as the principal.
+    /// </summary>
+    internal static Task<Released> ForGrantAsync(
+        IParticipantRepository participants,
+        IFieldPolicy fieldPolicy,
+        AcceptGrant grant,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        return FromGrantorAsync(participants, fieldPolicy, grant.GranteeSub, grant.GrantorSub, cancellationToken);
+    }
+
     private static async Task<Released> FromGrantorAsync(
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,

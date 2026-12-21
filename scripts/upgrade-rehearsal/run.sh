@@ -107,6 +107,8 @@ dbroles() { one_shot "$1" dealoware_master "$master_pw" dbroles; }
 migrate() { one_shot "$1" dealoware_migrate "$migrate_pw" migrate; }
 
 jwt_key="$(rand_hex 32)"
+# T17: the event signing key, an ECDSA P-256 private key; a release before T17 ignores it.
+event_key="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)"
 ip_key="$(rand_b64)"; totp_key="$(rand_b64)"; recovery_key="$(rand_b64)"
 start_api() { # <build dir> <log>
   # From the build folder, as the image's WORKDIR: the app reads appsettings.json from there.
@@ -114,6 +116,7 @@ start_api() { # <build dir> <log>
   env "${common_env[@]}" DB_USERNAME=dealoware_app DB_PASSWORD="$app_pw" \
     ASPNETCORE_URLS="http://127.0.0.1:$api_port" \
     DEALOWARE_JWT_SIGNING_KEY="$jwt_key" DEALOWARE_ADMIN_IP_HMAC_KEY="$ip_key" \
+    DEALOWARE_EVENT_SIGNING_KEY="$event_key" DEALOWARE_EVENT_SIGNING_KEY_ID=rehearsal \
     DEALOWARE_ADMIN_TOTP_KEY="$totp_key" DEALOWARE_ADMIN_RECOVERY_HMAC_KEY="$recovery_key" \
     Admin__ForwardedHeaders__KnownNetworks=10.0.0.0/24 \
     dotnet "$1/Dealoware.Api.dll" > "$2" 2>&1 &

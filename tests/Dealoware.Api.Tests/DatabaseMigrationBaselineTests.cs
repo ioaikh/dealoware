@@ -45,6 +45,7 @@ public class DatabaseMigrationBaselineTests
         NegotiationDealAndReservations.MigrationId,
         T15OfferOpenSlots.MigrationId,
         T16OfferHistory.MigrationId,
+        T17Events.MigrationId,
         T18SpeedLimits.MigrationId
     ];
 
@@ -750,8 +751,9 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(NegotiationDealAndReservations.MigrationId, migrations[17]);
         Assert.Equal(T15OfferOpenSlots.MigrationId, migrations[18]);
         Assert.Equal(T16OfferHistory.MigrationId, migrations[19]);
-        Assert.Equal(T18SpeedLimits.MigrationId, migrations[20]);
-        Assert.Equal(21, migrations.Count);
+        Assert.Equal(T17Events.MigrationId, migrations[20]);
+        Assert.Equal(T18SpeedLimits.MigrationId, migrations[21]);
+        Assert.Equal(22, migrations.Count);
     }
 
     [Fact]

@@ -155,7 +155,11 @@ public class DatabaseRolesPostgresTests
         Assert.NotNull(result.Migration);
         // A new database holds no rows but the engine settings' seeded ones (T10 spec §8.2, and
         // T13 spec §9.1's pause limit), which the app login reads like any other.
-        Assert.All(result.Tables.Where(t => t.Table != "EngineSettings"), t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
+        // And T17's delivery lease, one row seeded free by its migration.
+        Assert.All(
+            result.Tables.Where(t => t.Table is not "EngineSettings" and not "EventDeliveryLease"),
+            t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
+        Assert.Equal(1L, Assert.Single(result.Tables, t => t.Table == "EventDeliveryLease").UncutRows);
         var settings = Assert.Single(result.Tables, t => t.Table == "EngineSettings");
         Assert.Null(settings.Rows);
         Assert.Equal(2L, settings.UncutRows);
@@ -238,6 +242,51 @@ public class DatabaseRolesPostgresTests
         await using var super = await OpenSuperAsync(Database);
         Assert.Equal("placed", await ScalarAsync<string>(super, $"SELECT \"Action\" FROM \"OfferHistory\" WHERE \"Id\" = '{id}'"));
         Assert.Equal(1L, await ScalarAsync<long>(super, "SELECT count(*) FROM \"OfferHistory\""));
+    }
+
+    // T17 (task document 2.12, T17-28): the signed deals and the delivery attempts are read and
+    // add only for the API's login; the events, deliveries, callback addresses, windows, pauses and
+    // the lease may change. The lease's row is seeded by the migration, free.
+    [PostgresOnlyFact]
+    public async Task T17_TheDealsAndAttempts_AreReadAndAddOnly_TheEventsMayChange_TheLeaseIsSeeded()
+    {
+        var setup = await NewDatabaseAsync();
+        Assert.True((await ApplyAsync(setup)).Ok);
+        Assert.True((await MigrateAsync(setup)).Ok);
+
+        var deal = Guid.NewGuid();
+        var attempt = Guid.NewGuid();
+        await using (var app = new NpgsqlConnection(setup.ConnectionString(DatabaseRoles.AppRole, setup.AppPassword)))
+        {
+            await app.OpenAsync();
+            await RunAsync(app,
+                "INSERT INTO \"DealRecords\" (\"Id\", \"NegotiationId\", \"OfferId\", \"Body\", \"Signature\", \"KeyId\", \"CreatedAt\") "
+                + $"VALUES ('{deal}', '{Guid.NewGuid()}', '{Guid.NewGuid()}', '{{}}', 'sig', 'kid', now())");
+            await RunAsync(app,
+                "INSERT INTO \"DeliveryAttempts\" (\"Id\", \"DeliveryId\", \"At\", \"StatusCode\", \"Outcome\") "
+                + $"VALUES ('{attempt}', '{Guid.NewGuid()}', now(), 200, 'delivered')");
+            foreach (var sql in new[]
+                     {
+                         $"UPDATE \"DealRecords\" SET \"Body\" = 'changed' WHERE \"Id\" = '{deal}'",
+                         $"DELETE FROM \"DealRecords\" WHERE \"Id\" = '{deal}'",
+                         $"UPDATE \"DeliveryAttempts\" SET \"Outcome\" = 'failed' WHERE \"Id\" = '{attempt}'",
+                         $"DELETE FROM \"DeliveryAttempts\" WHERE \"Id\" = '{attempt}'"
+                     })
+            {
+                Assert.IsType<PostgresException>(await Record.ExceptionAsync(() => RunAsync(app, sql)));
+            }
+
+            var listingId = Guid.NewGuid();
+            await RunAsync(app,
+                "INSERT INTO \"EngineEvents\" (\"Id\", \"Type\", \"FormatVersion\", \"CreatedAt\", \"ArtifactId\", \"ActorKind\", \"OrderGroup\") "
+                + $"VALUES ('{Guid.NewGuid()}', 'listing-removed', 1, now(), '{listingId}', 'engine', 'l:{listingId}')");
+            await RunAsync(app, "UPDATE \"EngineEvents\" SET \"ExpandedAt\" = now()");
+            await RunAsync(app, "UPDATE \"EventDeliveryLease\" SET \"Holder\" = 'copy', \"LapsesAt\" = now() WHERE \"Id\" = 1");
+        }
+
+        await using var super = await OpenSuperAsync(Database);
+        Assert.Equal(1L, await ScalarAsync<long>(super, "SELECT count(*) FROM \"EventDeliveryLease\""));
+        Assert.Equal("{}", await ScalarAsync<string>(super, $"SELECT \"Body\" FROM \"DealRecords\" WHERE \"Id\" = '{deal}'"));
     }
 
     private static string[] ChangesOf(Guid id) =>

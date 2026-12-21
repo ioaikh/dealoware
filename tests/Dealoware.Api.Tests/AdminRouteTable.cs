@@ -150,6 +150,7 @@ public static class AdminRouteTable
         .. EntityTypes.Select(t => Api(Delete, $"/admin/api/{t}/{{id:guid}}")),
         .. EntityTypes.Select(t => Api(Post, $"/admin/api/{t}/{{id:guid}}/delete-intent")),
         Api(Get, "/admin/api/negotiations/{id:guid}/history"),
+        Api(Get, "/admin/api/events/undelivered"),
         Api(Get, "/admin/api/audit"),
         Api(Get, "/admin/api/audit/{id:guid}"),
         new("/admin/api/audit", ChangeMethods, AdminRouteClass.SignedIn, OnlyRefuses: true),

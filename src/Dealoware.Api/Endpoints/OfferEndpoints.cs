@@ -4,10 +4,12 @@ using Dealoware.Api.Auth;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -202,6 +204,8 @@ public static class OfferEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
+        EventSigner signer,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -258,6 +262,9 @@ public static class OfferEndpoints
             var partyA = negotiation.PartyAParticipantId;
             var partyB = negotiation.PartyBParticipantId;
             var offeror = offer.FromParticipantId;
+            var amount = offer.Amount;
+            var currency = offer.Currency;
+            var terms = offer.Terms;
             string? refusal = null;
             object? answer = null;
 
@@ -311,20 +318,42 @@ public static class OfferEndpoints
 
                             await reservationRepository.HoldAsync(
                                 ListingReservation.Hold(artifactId, negotiationId, offerId, reason, now), ct);
-                            await negotiationRepository.PauseOthersOnListingAsync(artifactId, negotiationId, now, ct);
+                            // T17 (E7.1): the events in the order of the moves. The acceptor
+                            // reserved the listing and paused the others; the end time expired
+                            // the lapsed ones, and their offers end with them.
+                            eventLog.StageListing(EngineEvent.ListingReserved, artifactId, now, sub);
+                            var paused = await negotiationRepository.PauseOthersOnListingAsync(artifactId, negotiationId, now, ct);
+                            foreach (var other in paused)
+                                eventLog.Stage(EngineEvent.Record(EngineEvent.NegotiationPaused, now, sub, negotiationId: other));
                             var expired = await negotiationRepository.ExpireLapsedOthersOnListingAsync(artifactId, negotiationId, now, ct);
-                            await offerRepository.CancelOpenOffersOfNegotiationsAsync(expired, null, now, OfferHistoryEntry.EngineActor, ct);
+                            eventLog.StageMoved(new NegotiationsMoved(expired, [], []), now, sub, EngineEvent.ReasonNegotiationEnded);
+                            await offerRepository.CancelOpenOffersOfNegotiationsAsync(
+                                expired, null, now, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, ct);
                         }
 
                         // 6 and 7: the offer to Accepted; the negotiation's other open offers cancelled.
                         // T16 (E3.7): an accepted entry by the acceptor, a cancelled one by the engine for each other.
                         if (await offerRepository.MoveOpenOfferAsync(offerId, offerVersion, OfferStatus.Accepted, now, sub, ct) != 1)
                             return false;
-                        await offerRepository.CancelOpenOffersOfNegotiationsAsync([negotiationId], offerId, now, OfferHistoryEntry.EngineActor, ct);
+                        eventLog.Stage(EngineEvent.Record(
+                            EngineEvent.OfferAccepted, now, sub, negotiationId: negotiationId, offerId: offerId,
+                            amount: amount, currency: currency));
+                        await offerRepository.CancelOpenOffersOfNegotiationsAsync(
+                            [negotiationId], offerId, now, OfferHistoryEntry.EngineActor, EngineEvent.ReasonOtherOfferAccepted, ct);
 
                         // 8: the two contact grants, saved by the unit of work before it commits.
                         var (acceptorToOfferor, offerorToAcceptor) = AcceptGrant.CreatePair(offerId, negotiationId, sub, offeror);
                         await acceptGrantRepository.AddRangeAsync(new[] { acceptorToOfferor, offerorToAcceptor }, ct);
+
+                        // T17 (E4.4): the signed deal and its event, with the emails the grants
+                        // just made release.
+                        await SignedDeal.StageAsync(
+                            db, eventLog, signer, artifactRepository, participantRepository, fieldPolicy,
+                            new SignedDeal.Accepted(
+                                negotiationId, offerId, artifactId, now, amount, currency, terms,
+                                partyA, partyB, listing.OwnerParticipantId, sub),
+                            [acceptorToOfferor, offerorToAcceptor],
+                            ct);
 
                         // The answer, built before the commit so a key's receipt holds it; the stored
                         // copy without the other party's contact email.
@@ -482,6 +511,7 @@ public static class OfferEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -529,6 +559,8 @@ public static class OfferEndpoints
 
             var negotiationId = negotiation.Id;
             var offerVersion = offer.Version;
+            var offerAmount = offer.Amount;
+            var offerCurrency = offer.Currency;
             var declined = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
@@ -539,6 +571,10 @@ public static class OfferEndpoints
                     {
                         return false;
                     }
+
+                    eventLog.Stage(EngineEvent.Record(
+                        EngineEvent.OfferDeclined, now, sub, negotiationId: negotiationId, offerId: id,
+                        amount: offerAmount, currency: offerCurrency));
 
                     DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, negotiationId, id);
                     return true;
@@ -564,6 +600,7 @@ public static class OfferEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -669,6 +706,10 @@ public static class OfferEndpoints
                         offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(
                             counterOffer.NegotiationId, counterOffer.FromParticipantId, counterOffer.Id, now));
                         offerRepository.RecordHistory(counterOffer, OfferHistoryEntry.Countered, sub, now);
+                        // T17 (E7.1): one event for the counter: the new offer, and the one it replaces.
+                        eventLog.Stage(EngineEvent.Record(
+                            EngineEvent.OfferCountered, now, sub, negotiationId: negotiationId, offerId: counterOffer.Id,
+                            replacesOfferId: id, amount: counterOffer.Amount, currency: counterOffer.Currency));
                         DealIdempotency.Fill(key, StatusCodes.Status201Created, response, location, negotiationId, counterOffer.Id);
                         return true;
                     },
@@ -709,6 +750,7 @@ public static class OfferEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -753,6 +795,8 @@ public static class OfferEndpoints
 
             var negotiationId = negotiation.Id;
             var offerVersion = offer.Version;
+            var offerAmount = offer.Amount;
+            var offerCurrency = offer.Currency;
             var withdrawn = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
@@ -763,6 +807,10 @@ public static class OfferEndpoints
                     {
                         return false;
                     }
+
+                    eventLog.Stage(EngineEvent.Record(
+                        EngineEvent.OfferWithdrawn, now, sub, negotiationId: negotiationId, offerId: id,
+                        amount: offerAmount, currency: offerCurrency));
 
                     DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, negotiationId, id);
                     return true;

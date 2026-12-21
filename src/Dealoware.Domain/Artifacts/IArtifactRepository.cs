@@ -90,6 +90,13 @@ public interface IArtifactRepository
     Task<Artifact?> GetClaimedForAcceptAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T17 (task document 2.8): the listing with its content (entities with their facts and
+    /// properties, values), not tracked, for the signed deal's copy, read inside the accept's
+    /// transaction after its claim. Null when it is removed or gone.
+    /// </summary>
+    Task<Artifact?> GetForDealCopyAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §5.8, §11.3): the listing's content version as it stands,
     /// for an offer write to claim; null when the listing is removed or gone.
     /// </summary>

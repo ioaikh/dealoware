@@ -669,6 +669,7 @@ public class ListingPauseRemoveTests
         var listing = await ListingAsync(_factory, id);
         var negotiations = (await NegotiationsOfListingAsync(_factory, id)).Select(NegotiationRowOf).ToList();
         var offers = (await OffersOfListingAsync(_factory, id)).Select(RowOf).ToList();
+        var mark = await EventTestSupport.MarkAsync(_factory);
         var fault = new Fault(point, owner.Sub);
         await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(fault.OnCommand, fault.OnCommit))));
@@ -694,8 +695,14 @@ public class ListingPauseRemoveTests
         // The lapsed negotiation is still Open in its row: its Expired write was rolled back too.
         Assert.Equal(NegotiationStatus.Open, (await NegotiationAsync(_factory, lapsed)).Status);
 
-        // Without the fault, the same removal goes through.
+        // T17 (review D3): and none of the removal's events is left, for the listing or its negotiations.
+        Assert.Empty(await EventTestSupport.EventsOfListingAsync(_factory, id, mark));
+
+        // Without the fault, the same removal goes through, with its events.
         await RemoveOkAsync(owner.Client, id);
+        Assert.Contains(
+            await EventTestSupport.EventsOfListingAsync(_factory, id, mark),
+            e => e.Type == Dealoware.Domain.Events.EngineEvent.ListingRemoved);
         await AssertNothingOpenOnTheListingAsync(_factory, id);
         Assert.Equal(NegotiationStatus.Expired, (await NegotiationAsync(_factory, lapsed)).Status);
         Assert.Equal(NegotiationStatus.Closed, (await NegotiationAsync(_factory, open)).Status);
@@ -963,8 +970,9 @@ public class ListingPauseRemoveTests
 
             return Point switch
             {
-                // The second of the two: the Expired one has run, the Closed one has not.
-                FaultPoint.BetweenTheNegotiationStatements => _negotiationStatements == 2,
+                // T17 (task document 2.1): the rows are held first, then expired, then closed, by
+                // ID. The third: the Expired one has run, the Closed one has not.
+                FaultPoint.BetweenTheNegotiationStatements => _negotiationStatements == 3,
                 FaultPoint.BeforeTheOffersAreCancelled => sql.Contains("UPDATE \"Offers\"", StringComparison.Ordinal),
                 FaultPoint.BeforeTheListingIsSaved => sql.Contains("UPDATE \"Artifacts\" SET", StringComparison.Ordinal)
                                                       && sql.Contains("\"DeletedAt\" = @", StringComparison.Ordinal),
