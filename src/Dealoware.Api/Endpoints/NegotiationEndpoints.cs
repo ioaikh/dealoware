@@ -394,6 +394,7 @@ public static class NegotiationEndpoints
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -406,8 +407,7 @@ public static class NegotiationEndpoints
         if (negotiation is null)
             return Results.NotFound();
 
-        ExpiryOnRead.Apply(negotiation, offerRepository);
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
         var released = await ContactRelease.ForNegotiationAsync(
@@ -429,6 +429,7 @@ public static class NegotiationEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -451,9 +452,8 @@ public static class NegotiationEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 
@@ -560,6 +560,7 @@ public static class NegotiationEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -580,9 +581,8 @@ public static class NegotiationEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 

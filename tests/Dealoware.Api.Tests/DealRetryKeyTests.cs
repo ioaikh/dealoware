@@ -197,10 +197,17 @@ public class DealRetryKeyTests
         Assert.Equal(2, await GrantCountOfNegotiationAsync(_factory, deal.Negotiation));
         Assert.Single(await EntriesAsync(deal.Negotiation), e => e.Action == OfferHistoryEntry.Accepted);
 
-        // Decision 4: the stored answer holds no contact email.
+        // Decision 4, and the review of pull request #127: the stored answer holds neither the
+        // other party's contact email nor its display name; the repeat has both, read again.
+        var displayName = answer.GetProperty("counterpartyDisplayName").GetString();
+        Assert.False(string.IsNullOrEmpty(displayName));
         var stored = await ReadAsync(_factory, db => db.RequestReceipts.AsNoTracking()
             .SingleAsync(r => r.CallerSub == deal.Buyer.Sub && r.Key == key));
         Assert.DoesNotContain("@contact.example", stored.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(displayName!, stored.Body, StringComparison.Ordinal);
+        var storedBody = JsonDocument.Parse(stored.Body).RootElement;
+        Assert.Equal(JsonValueKind.Null, storedBody.GetProperty("counterpartyContactEmail").ValueKind);
+        Assert.Equal(JsonValueKind.Null, storedBody.GetProperty("counterpartyDisplayName").ValueKind);
         Assert.Equal(deal.Negotiation, stored.NegotiationId);
         Assert.Equal(deal.Offer, stored.OfferId);
 

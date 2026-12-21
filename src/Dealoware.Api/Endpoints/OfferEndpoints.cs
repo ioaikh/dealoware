@@ -201,6 +201,7 @@ public static class OfferEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -235,9 +236,8 @@ public static class OfferEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 
@@ -377,18 +377,24 @@ public static class OfferEndpoints
     private static readonly string SealedMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.IdentitySealed));
     private static readonly string FromMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.FromParticipantId));
 
-    /// <summary>T16 (decision 4 of 20 December 2026): a receipt never holds a contact email.</summary>
+    /// <summary>
+    /// T16 (decision 4 of 20 December 2026, and the review of pull request #127): a receipt never
+    /// holds the other party's contact email or display name; a repeat reads both again.
+    /// </summary>
     private static void WithoutContactEmail(JsonObject stored)
     {
         if (stored.ContainsKey(ContactEmailMember))
             stored[ContactEmailMember] = null;
+        if (stored.ContainsKey(DisplayNameMember))
+            stored[DisplayNameMember] = null;
     }
 
     /// <summary>
-    /// A repeated accept's answer: the stored one, with the other party's contact read again by
-    /// T14's rule (<see cref="ContactRelease.ForAcceptedOfferAsync"/>). Not released (the grant
-    /// gone, the policy, the other party deleted): sealed, as T14's read is; a deleted other party
-    /// also loses its display name.
+    /// A repeated accept's answer: the stored one, with the other party's contact and display name
+    /// read again, the contact by T14's rule (<see cref="ContactRelease.ForAcceptedOfferAsync"/>),
+    /// the display name by the field policy as the first answer read it. Contact not released (the
+    /// grant gone, the policy, the other party deleted): sealed, as T14's read is. The other party
+    /// deleted: no display name either.
     /// </summary>
     private static async Task<string> AcceptReplayBodyAsync(
         RequestReceipt prior,
@@ -407,22 +413,23 @@ public static class OfferEndpoints
         }
 
         var released = await ContactRelease.ForAcceptedOfferAsync(grants, participants, fieldPolicy, offerId, callerSub, cancellationToken);
-        if (released.Allowed)
+        body[SealedMember] = !released.Allowed;
+        body[IncludesMember] = released.Allowed;
+        body[ContactEmailMember] = released.Allowed ? released.ContactEmail : null;
+
+        var from = body[FromMember]?.GetValue<string>();
+        var counterparty = from is null ? null : await participants.GetBySubAsync(from, cancellationToken);
+        string? displayName = null;
+        if (counterparty is not null)
         {
-            body[SealedMember] = false;
-            body[IncludesMember] = true;
-            body[ContactEmailMember] = released.ContactEmail;
-        }
-        else
-        {
-            body[SealedMember] = true;
-            body[IncludesMember] = false;
-            body[ContactEmailMember] = null;
-            var from = body[FromMember]?.GetValue<string>();
-            if (from is null || await participants.GetBySubAsync(from, cancellationToken) is null)
-                body[DisplayNameMember] = null;
+            var resource = released.Allowed
+                ? FieldResourceContext.ForAcceptedNegotiation(counterparty.Sub, callerSub)
+                : FieldResourceContext.ForNegotiation(counterparty.Sub, callerSub);
+            if (fieldPolicy.Evaluate(FieldPrincipal.User(callerSub), FieldClass.DisplayName, FieldAction.Read, resource))
+                displayName = counterparty.DisplayName;
         }
 
+        body[DisplayNameMember] = displayName;
         return body.ToJsonString(json);
     }
 
@@ -474,6 +481,7 @@ public static class OfferEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -501,9 +509,8 @@ public static class OfferEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 
@@ -556,6 +563,7 @@ public static class OfferEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -583,9 +591,8 @@ public static class OfferEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 
@@ -701,6 +708,7 @@ public static class OfferEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        DealowareDbContext db,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -725,9 +733,8 @@ public static class OfferEndpoints
             if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
                 return replay;
 
-            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
             {
-                await negotiationRepository.SaveChangesAsync(cancellationToken);
                 return Results.Conflict(new { error = "Negotiation has expired" });
             }
 

@@ -4,6 +4,7 @@ using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -67,7 +68,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         GrokConnectorRequest request,
         INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -90,8 +91,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        ExpiryOnRead.Apply(negotiation, offerRepository);
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
 
         var response = new GrokConnectorResponse
         {
@@ -115,7 +115,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         MuseConnectorRequest request,
         INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -145,8 +145,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        ExpiryOnRead.Apply(negotiation, offerRepository);
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
 
         var result = request.Operation.ToLowerInvariant() switch
         {
@@ -187,7 +186,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         DotConnectorRequest request,
         INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
+        DealowareDbContext db,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -217,8 +216,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        ExpiryOnRead.Apply(negotiation, offerRepository);
-        await negotiationRepository.SaveChangesAsync(cancellationToken);
+        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
 
         var actionResult = request.PluginAction.ToLowerInvariant() switch
         {

@@ -121,6 +121,71 @@ public class OfferHistoryLogTests
         AssertLast(await StoredAsync(other.Negotiation), other.Offer, OfferHistoryEntry.Cancelled, OfferHistoryEntry.EngineActor);
     }
 
+    // Review of pull request #127: two readers that loaded the same lapsed negotiation both apply
+    // the expiry. It moves the version, so the second's save matches nothing: the engine's write
+    // conflict, its entries rolled back with it, and the entries are written once.
+    [Fact]
+    public async Task ExpiryOnRead_TwoOverlappingReaders_WriteOneSetOfEntries()
+    {
+        var deal = await DealAsync(_factory);
+        var buyersOwn = await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, deal.Negotiation, 450m));
+        await SetEndsAtAsync(_factory, deal.Negotiation, DateTimeOffset.UtcNow.AddMinutes(-2));
+        var version = (await NegotiationAsync(_factory, deal.Negotiation)).Version;
+
+        using var first = _factory.Services.CreateScope();
+        using var second = _factory.Services.CreateScope();
+        var (dbA, a) = await LoadAsync(first, deal);
+        var (dbB, b) = await LoadAsync(second, deal);
+
+        Assert.True(await Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(a, dbA, CancellationToken.None));
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(
+            () => Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(b, dbB, CancellationToken.None));
+
+        await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
+
+        // Read again, the negotiation is Expired, and nothing more is written.
+        using (var again = await deal.Buyer.Client.GetAsync($"/negotiations/{deal.Negotiation}"))
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
+    }
+
+    [PostgresOnlyFact]
+    public async Task ExpiryOnRead_TwoReadersAtOnce_WriteOneSetOfEntries()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var deal = await DealAsync(_factory);
+            var buyersOwn = await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, deal.Negotiation, 450m));
+            await SetEndsAtAsync(_factory, deal.Negotiation, DateTimeOffset.UtcNow.AddMinutes(-2));
+            var version = (await NegotiationAsync(_factory, deal.Negotiation)).Version;
+
+            using var first = _factory.Services.CreateScope();
+            using var second = _factory.Services.CreateScope();
+            var (dbA, a) = await LoadAsync(first, deal);
+            var (dbB, b) = await LoadAsync(second, deal);
+
+            var tries = new[]
+            {
+                Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(a, dbA, CancellationToken.None),
+                Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(b, dbB, CancellationToken.None)
+            };
+            var outcome = await Task.WhenAll(tries.Select(async t =>
+            {
+                try
+                {
+                    return await t ? "expired" : "not expired";
+                }
+                catch (DbUpdateConcurrencyException)
+                {
+                    return "lost";
+                }
+            }));
+
+            Assert.Equal(new[] { "expired", "lost" }, outcome.Order(StringComparer.Ordinal));
+            await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
+        }
+    }
+
     [Fact]
     public async Task ExpiryPass_WritesTheEntries_OnceEach()
     {
@@ -208,6 +273,29 @@ public class OfferHistoryLogTests
     }
 
     // ---- support --------------------------------------------------------------------------------
+
+    private static async Task<(DealowareDbContext Db, Negotiation Negotiation)> LoadAsync(IServiceScope scope, Deal deal)
+    {
+        var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+        var negotiation = await scope.ServiceProvider.GetRequiredService<INegotiationRepository>()
+            .GetByIdForPartyAsync(deal.Negotiation, deal.Buyer.Sub);
+        Assert.NotNull(negotiation);
+        Assert.Equal(NegotiationStatus.Open, negotiation!.Status);
+        return (db, negotiation);
+    }
+
+    /// <summary>Expired once (one version step), and one cancelled entry by the engine per offer.</summary>
+    private async Task AssertExpiredOnceAsync(Guid negotiation, uint versionBefore, params Guid[] offers)
+    {
+        var stored = await NegotiationAsync(_factory, negotiation);
+        Assert.Equal(NegotiationStatus.Expired, stored.Status);
+        Assert.Equal(versionBefore + 1, stored.Version);
+        foreach (var offer in offers)
+            Assert.Equal(OfferStatus.Cancelled, (await OfferAsync(_factory, offer)).Status);
+        var cancelled = (await StoredAsync(negotiation)).Where(e => e.Action == OfferHistoryEntry.Cancelled).ToList();
+        Assert.Equal(offers.Order(), cancelled.Select(e => e.OfferId).Order());
+        Assert.All(cancelled, e => Assert.Equal(OfferHistoryEntry.EngineActor, e.Actor));
+    }
 
     private static async Task<List<OfferHistoryEntryResponse>> HistoryAsync(HttpClient party, Guid negotiation)
     {

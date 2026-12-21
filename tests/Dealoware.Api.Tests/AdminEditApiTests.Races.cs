@@ -67,11 +67,13 @@ public partial class AdminEditApiTests
     }
 
     // E12, TD-ADM-081: the token covers the status, not only the version. Since T13 the accept
-    // moves the offer's version, so the test above no longer shows it; the engine's read of a
-    // lapsed negotiation still does: it saves Expired and cancels the open offer without moving
-    // the offer's version or time of last change. A token of those alone would still match.
+    // moves the offer's version, and since T16 so does the engine's expiry on read, so neither
+    // shows it now. The previous release's expiry on read still does, during a deploy overlap or
+    // after a rollback: it saves Expired and cancels the open offer without moving the offer's
+    // version or time of last change. That write is made here as it makes it. A token of the
+    // version alone would still match.
     [Fact]
-    public async Task E12_APartysReadCancelsTheOfferByExpiryAfterTheAdminReadIt_VersionUnmoved_AdminCancel409()
+    public async Task E12_APreviousReleasesReadCancelsTheOfferByExpiryAfterTheAdminReadIt_VersionUnmoved_AdminCancel409()
     {
         var deal = await PartyDealAsync();
         var session = await NewSessionAsync();
@@ -81,12 +83,39 @@ public partial class AdminEditApiTests
         var read = await GetAsync("offers", deal.OfferId, session);
         Assert.Equal("Open", read.Body.GetProperty("status").GetString());
 
-        using (var get = await deal.Maker.GetAsync($"/negotiations/{deal.NegotiationId}"))
-            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        await ReadAsync(db => db.Negotiations.Where(n => n.Id == deal.NegotiationId)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Status, NegotiationStatus.Expired)));
+        await ReadAsync(db => db.Offers.Where(o => o.Id == deal.OfferId)
+            .ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, OfferStatus.Cancelled)));
         var offer = await OfferAsync(deal.OfferId);
         Assert.Equal(OfferStatus.Cancelled, offer.Status);
         Assert.Equal(0u, offer.Version);
         Assert.Null(offer.UpdatedAt);
+
+        using var cancel = await PatchAsync("offers", deal.OfferId, new { status = "Cancelled" }, session, read.ETag);
+
+        await AssertConflictAsync(cancel);
+        Assert.Empty(await AuditAsync(deal.OfferId));
+    }
+
+    // T16 (review of pull request #127): this release's expiry on read moves the offer's version
+    // and time of change, as the end-time task does: the admin's token no longer matches.
+    [Fact]
+    public async Task E12_APartysReadCancelsTheOfferByExpiry_MovesItsVersion_AdminCancel409()
+    {
+        var deal = await PartyDealAsync();
+        var session = await NewSessionAsync();
+        var past = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await ReadAsync(db => db.Negotiations.Where(n => n.Id == deal.NegotiationId)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.EndsAt, past)));
+        var read = await GetAsync("offers", deal.OfferId, session);
+
+        using (var get = await deal.Maker.GetAsync($"/negotiations/{deal.NegotiationId}"))
+            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        var offer = await OfferAsync(deal.OfferId);
+        Assert.Equal(OfferStatus.Cancelled, offer.Status);
+        Assert.Equal(1u, offer.Version);
+        Assert.NotNull(offer.UpdatedAt);
 
         using var cancel = await PatchAsync("offers", deal.OfferId, new { status = "Cancelled" }, session, read.ETag);
 

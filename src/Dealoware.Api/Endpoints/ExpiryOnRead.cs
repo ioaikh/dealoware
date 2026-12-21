@@ -1,23 +1,46 @@
 using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Persistence;
 
 namespace Dealoware.Api.Endpoints;
 
 /// <summary>
 /// T16 (E3.7): the expiry a party's read or write applies to a negotiation past its end time
 /// (<see cref="Negotiation.CheckAndApplyExpiration"/>), with a <c>cancelled</c> history entry by
-/// the engine for each open offer it cancels. The entries are added to the context, and the
-/// caller's save, which writes the expiry, writes them in the same transaction.
+/// the engine for each open offer it cancels, all in one save.
+/// <para>
+/// The expiry moves the version (the concurrency token) of the negotiation and of each offer it
+/// cancels, as the end-time task's write does, so the save is a conditional write: two readers
+/// that loaded the same lapsed negotiation cannot both save it. The second's save matches nothing
+/// and rolls back with its entries (the engine's 409, as for any write that lost to another),
+/// and the entries are written once. A write by anyone else between the read and the save is
+/// answered the same way.
+/// </para>
 /// </summary>
-internal static class ExpiryOnRead
+public static class ExpiryOnRead
 {
-    /// <summary>What <see cref="Negotiation.CheckAndApplyExpiration"/> returns: true when it is or has become Expired.</summary>
-    internal static bool Apply(Negotiation negotiation, IOfferRepository offers)
+    /// <summary>
+    /// What <see cref="Negotiation.CheckAndApplyExpiration"/> returns: true when the negotiation
+    /// is, or has now become, Expired. When it has now become Expired, the expiry and its entries
+    /// are saved before this returns.
+    /// </summary>
+    public static async Task<bool> ApplyAsync(Negotiation negotiation, DealowareDbContext db, CancellationToken cancellationToken)
     {
+        var before = negotiation.Status;
         var open = negotiation.Offers.Where(o => o.Status == OfferStatus.Open).ToList();
         var now = DateTimeOffset.UtcNow;
         var expired = negotiation.CheckAndApplyExpiration(now);
+        if (negotiation.Status == before)
+            return expired;
+
+        // The next version and the time of change, on every row the expiry moves.
+        negotiation.MarkEdited(now);
         foreach (var offer in open.Where(o => o.Status == OfferStatus.Cancelled))
-            offers.RecordHistory(offer, OfferHistoryEntry.Cancelled, OfferHistoryEntry.EngineActor, now);
+        {
+            offer.MarkEdited(now);
+            db.OfferHistory.Add(OfferHistoryEntry.Of(offer, OfferHistoryEntry.Cancelled, OfferHistoryEntry.EngineActor, now));
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
         return expired;
     }
 }

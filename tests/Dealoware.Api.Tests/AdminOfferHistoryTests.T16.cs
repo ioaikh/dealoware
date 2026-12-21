@@ -19,7 +19,10 @@ public partial class AdminOfferHistoryTests
     public static TheoryData<string> HistoryActions => new()
     {
         "close-negotiation", "expire-negotiation", "cancel-offer",
-        "delete-offer", "delete-open-negotiation", "delete-closed-negotiation", "delete-participant"
+        "delete-offer", "delete-open-negotiation", "delete-closed-negotiation", "delete-participant",
+        // The listing's delete is refused while any of its negotiations is not deleted, so it
+        // removes no offer itself: its last negotiation's delete, which comes first, removes them.
+        "delete-artifact"
     };
 
     [Theory]
