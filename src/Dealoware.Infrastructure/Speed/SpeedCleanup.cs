@@ -1,0 +1,57 @@
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dealoware.Infrastructure.Speed;
+
+/// <summary>How many rows one clean-up pass deleted.</summary>
+public sealed record SpeedCleanupResult(int Counters, int IssuedTokens);
+
+/// <summary>
+/// T18 (task document §2.4): the clean-up of the speed counters and the issued-token records.
+/// Counters whose window started more than <see cref="CounterAge"/> ago, and token records that
+/// expired more than <see cref="TokenAge"/> ago, are deleted <see cref="Batch"/> at a time with
+/// EF Core's <c>ExecuteDeleteAsync</c>, repeated until none is left. The delete's own condition
+/// names the old window, so a counter a request has just moved into the current window is not
+/// deleted (on PostgreSQL the condition is checked again on the row's newest version); a request
+/// that finds its counter gone inserts it again at 1.
+/// </summary>
+public static class SpeedCleanup
+{
+    public static readonly TimeSpan CounterAge = TimeSpan.FromHours(2);
+
+    public static readonly TimeSpan TokenAge = TimeSpan.FromHours(1);
+
+    public const int Batch = 5000;
+
+    public static async Task<SpeedCleanupResult> RunOnceAsync(DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var counterCutoff = now - CounterAge;
+        var counters = 0;
+        while (true)
+        {
+            var deleted = await db.SpeedWindows
+                .Where(w => w.WindowStartedAt < counterCutoff
+                            && db.SpeedWindows.Where(o => o.WindowStartedAt < counterCutoff).Take(Batch)
+                                .Any(o => o.Kind == w.Kind && o.Subject == w.Subject))
+                .ExecuteDeleteAsync(cancellationToken);
+            counters += deleted;
+            if (deleted < Batch)
+                break;
+        }
+
+        var tokenCutoff = now - TokenAge;
+        var tokens = 0;
+        while (true)
+        {
+            var deleted = await db.IssuedTokens
+                .Where(t => t.ExpiresAt < tokenCutoff
+                            && db.IssuedTokens.Where(o => o.ExpiresAt < tokenCutoff).Take(Batch).Any(o => o.Jti == t.Jti))
+                .ExecuteDeleteAsync(cancellationToken);
+            tokens += deleted;
+            if (deleted < Batch)
+                break;
+        }
+
+        return new SpeedCleanupResult(counters, tokens);
+    }
+}

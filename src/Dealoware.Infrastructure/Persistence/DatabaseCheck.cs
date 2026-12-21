@@ -57,6 +57,7 @@ public static class DatabaseCheck
             ["ArtifactValues"] = null,
             ["EngineSettings"] = null,
             ["EntityProperties"] = null,
+            ["IssuedTokens"] = "CreatedAt",
             ["ListingReservations"] = "ReservedAt",
             ["Negotiations"] = "CreatedAt",
             ["OfferHistory"] = "CreatedAt",
@@ -66,6 +67,8 @@ public static class DatabaseCheck
             ["Participants"] = "CreatedAt",
             ["RequestReceipts"] = "CreatedAt",
             ["RevokedTokens"] = "RevokedAt",
+            // T18: a counter has no creation time of its own, as AdminResetIpCounters.
+            ["SpeedWindows"] = null,
             ["Strategies"] = "CreatedAt",
             ["SubjectEntities"] = null,
             ["TimePeriods"] = null,
@@ -96,7 +99,8 @@ public static class DatabaseCheck
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> UnhashedColumns =
         new SortedDictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
-            [ListingSearchRules.Table] = ListingSearchRules.Columns,
+            // T18 (task document §2.13): and the three stored-size columns, written by the same pass.
+            [ListingSearchRules.Table] = ListingSearchRules.RefilledColumns,
         };
 
     /// <summary>
@@ -117,6 +121,9 @@ public static class DatabaseCheck
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
             ["ParticipantBudgets"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],
+            // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
+            // left out of the live side's known records.
+            ["SpeedWindows"] = ["ChangedAt"],
             ["Strategies"] = ["UpdatedAt"],
 
             ["AdminAuthLockouts"] = ["StartedAt"],
@@ -151,7 +158,10 @@ public static class DatabaseCheck
         // A listing's content rows: the owner's edit deletes them and writes new ones (T10 spec §10.1).
         "ArtifactValues",
         "EntityProperties", // by cascade, with its subject entity
+        // T18: the clean-up deletes expired token records and counters of old windows.
+        "IssuedTokens",
         "RevokedTokens",
+        "SpeedWindows",
         "SubjectEntities",
         "TimePeriods",
     ];

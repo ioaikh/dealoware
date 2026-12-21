@@ -41,6 +41,25 @@ public static class ListingSearchRules
     public static readonly IReadOnlyList<string> Columns =
         [NamesColumn, DescriptionsColumn, PropertiesColumn, MarkColumn, WordListColumn];
 
+    /// <summary>T18 (task document §2.11): the listing's stored bytes.</summary>
+    public const string StoredBytesColumn = "StoredBytes";
+
+    /// <summary>T18 (task document §2.11): the listing's stored parts.</summary>
+    public const string StoredPartsColumn = "StoredParts";
+
+    /// <summary>T18 (task document §2.11): the listing version the two sizes were made for.</summary>
+    public const string StoredSizeVersionColumn = "StoredSizeVersion";
+
+    /// <summary>T18 (task document §2.13): the three columns T18 adds to the listing row.</summary>
+    public static readonly IReadOnlyList<string> SizeColumns =
+        [StoredBytesColumn, StoredPartsColumn, StoredSizeVersionColumn];
+
+    /// <summary>
+    /// The columns the refill pass writes without moving <c>UpdatedAt</c>: T11's five and T18's
+    /// three. The restore test's check leaves them out of a listing's hash (task document §2.13).
+    /// </summary>
+    public static readonly IReadOnlyList<string> RefilledColumns = [.. Columns, .. SizeColumns];
+
     // ---- The fold table (§5.1) -------------------------------------------------------------
 
     /// <summary>
@@ -158,6 +177,31 @@ public static class ListingSearchRules
 
     /// <summary>A stale row (§9.4), in the one form that index 7 serves.</summary>
     public const string StaleCondition = "\"SearchTextVersion\" IS DISTINCT FROM \"Version\"";
+
+    /// <summary>
+    /// T18 (task document §2.11): a listing whose stored sizes are missing or older than its
+    /// version, in the one form its stale-rows index serves.
+    /// </summary>
+    public const string SizeStaleCondition = "\"StoredSizeVersion\" IS DISTINCT FROM \"Version\"";
+
+    /// <summary>T18: the refill pass's rows: stale for the texts, or for the sizes.</summary>
+    public const string RefillCondition = "(" + StaleCondition + " OR " + SizeStaleCondition + ")";
+
+    /// <summary>T18 (task document §2.13): the sizes' stale rows, beside index 7, for the refill pass.</summary>
+    public const string SizeStaleIndex = "IX_Artifacts_Size_Stale";
+
+    /// <summary>T18: the sizes' stale-rows index, raw SQL on PostgreSQL only, made as index 7 is.</summary>
+    public static readonly string CreateSizeStaleIndexSql =
+        $"CREATE INDEX IF NOT EXISTS \"{SizeStaleIndex}\" ON \"{Table}\" (\"Id\") WHERE {SizeStaleCondition}";
+
+    /// <summary>
+    /// T18's raw SQL on PostgreSQL: the sizes' stale-rows index. Run by T18's migration and by
+    /// the start-up schema after <see cref="PostgresStatements"/>. Safe to run twice.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PostgresSizeStatements = [CreateSizeStaleIndexSql];
+
+    /// <summary>The undoing of <see cref="PostgresSizeStatements"/>, for T18's migration's <c>Down</c>.</summary>
+    public static readonly IReadOnlyList<string> PostgresSizeUndoStatements = [$"DROP INDEX IF EXISTS \"{SizeStaleIndex}\""];
 
     /// <summary>Index 1: the word index.</summary>
     public const string WordsIndex = "IX_Artifacts_Search_Words";

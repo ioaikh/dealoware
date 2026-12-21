@@ -92,6 +92,26 @@ public sealed class Artifact
     public ArtifactSearchText? SearchText { get; private set; }
 
     /// <summary>
+    /// T18 (task document §2.11): the UTF-8 bytes of the listing's text, as
+    /// <see cref="ListingStoredSize"/> counts them; null until first written.
+    /// </summary>
+    public long? StoredBytes { get; private set; }
+
+    /// <summary>T18 (task document §2.11): the listing's stored parts, as <see cref="ListingStoredSize"/> counts them.</summary>
+    public int? StoredParts { get; private set; }
+
+    /// <summary>
+    /// T18 (task document §2.11): the listing version the two sizes were made for. Equal to
+    /// <see cref="Version"/>, the sizes are current; null or different, they are stale, and the
+    /// refill pass writes them again. A write that moves the version without changing the content
+    /// moves this mark with it only when it was in step, as the search text's mark does.
+    /// </summary>
+    public uint? StoredSizeVersion { get; private set; }
+
+    /// <summary>Whether the two sizes are those of the listing's current version.</summary>
+    public bool SizesInStep => StoredSizeVersion == Version && StoredBytes is not null && StoredParts is not null;
+
+    /// <summary>
     /// T10 (spec §4.1): the status kept in the Status column. Never
     /// <see cref="ListingStatus.Removed"/>: a removed listing keeps here the
     /// status it had. Read <see cref="Status"/> for the listing's status.
@@ -234,6 +254,12 @@ public sealed class Artifact
         SearchText ??= ArtifactSearchText.ForListing(Id);
         SearchText.Set(ListingSearchText.Build(content.Entities));
         SearchTextVersion = Version;
+
+        // T18 (task document §2.11): the two sizes, with the version they were made for.
+        var size = ListingStoredSize.Of(Intent, LocationCity, _entities, _values, _locations, _timePeriods);
+        StoredBytes = size.Bytes;
+        StoredParts = size.Parts;
+        StoredSizeVersion = Version;
     }
 
     /// <summary>
@@ -242,12 +268,17 @@ public sealed class Artifact
     /// (T11 spec §9.3, rule 4): a write that does not make the three texts again
     /// may not turn a stale listing into one that looks current.
     /// </summary>
-    private void NextVersion()
+    private void NextVersion(bool contentChanged = false)
     {
         var inStep = SearchTextVersion == Version;
+        // T18 (task document §2.11): the sizes' mark likewise, but never across a change of the
+        // content that does not make the sizes again (the operator's edit of a name).
+        var sizesInStep = StoredSizeVersion == Version && !contentChanged;
         Version++;
         if (inStep)
             SearchTextVersion = Version;
+        if (sizesInStep)
+            StoredSizeVersion = Version;
     }
 
     /// <summary>
@@ -263,9 +294,14 @@ public sealed class Artifact
     /// <summary>
     /// Records an admin edit: the next <see cref="Version"/> and the time of the edit (UTC).
     /// </summary>
-    public void MarkEdited(DateTimeOffset? now = null)
+    /// <param name="now">The time of the edit; now when left out.</param>
+    /// <param name="contentChanged">
+    /// T18: the edit changed an entity's name or description, so the stored sizes no longer hold
+    /// and are left stale for the refill pass.
+    /// </param>
+    public void MarkEdited(DateTimeOffset? now = null, bool contentChanged = false)
     {
-        NextVersion();
+        NextVersion(contentChanged);
         UpdatedAt = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
     }
 

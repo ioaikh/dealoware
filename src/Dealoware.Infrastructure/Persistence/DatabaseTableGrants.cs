@@ -63,6 +63,11 @@ public static class DatabaseTableGrants
         "AdminSessionRecoveryNotices",
         "AdminSessions",
         "AdminSessionStepUps",
+
+        // T18: the speed counters and the issued tokens, beside the admin lockout's tables: the
+        // counting statement adds and changes counters; the clean-up removes old rows of both.
+        "IssuedTokens",
+        "SpeedWindows",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

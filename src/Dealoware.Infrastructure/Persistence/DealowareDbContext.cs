@@ -122,6 +122,12 @@ public class DealowareDbContext : DbContext
     /// <summary>T16 (E3.4): the receipts of deal actions sent with an Idempotency-Key.</summary>
     public DbSet<RequestReceipt> RequestReceipts => Set<RequestReceipt>();
 
+    /// <summary>T18 (E6.5): the speed counters every copy shares.</summary>
+    public DbSet<Dealoware.Domain.Speed.SpeedWindow> SpeedWindows => Set<Dealoware.Domain.Speed.SpeedWindow>();
+
+    /// <summary>T18 (task document §2.8): the tokens issued, for revoke by token ID.</summary>
+    public DbSet<IssuedToken> IssuedTokens => Set<IssuedToken>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -216,6 +222,10 @@ public class DealowareDbContext : DbContext
         // T16: the offer history and the receipts of deal actions sent with a key
         modelBuilder.ApplyConfiguration(new OfferHistoryEntityConfiguration());
         modelBuilder.ApplyConfiguration(new RequestReceiptEntityConfiguration());
+
+        // T18: the speed counters and the issued tokens
+        modelBuilder.ApplyConfiguration(new SpeedWindowEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new IssuedTokenEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

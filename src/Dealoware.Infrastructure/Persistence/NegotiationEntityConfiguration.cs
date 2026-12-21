@@ -6,6 +6,9 @@ namespace Dealoware.Infrastructure.Persistence;
 
 public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiation>
 {
+    /// <summary>T18 (NEG-9): the initiating party and the creation time, for the daily start limit.</summary>
+    public const string StartsIndex = "IX_Negotiations_PartyAParticipantId_CreatedAt";
+
     public void Configure(EntityTypeBuilder<Negotiation> builder)
     {
         builder.ToTable("Negotiations");
@@ -48,6 +51,9 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(n => n.PartyAParticipantId);
+        // T18 (NEG-9, task document §2.5): the caller's starts in the last 24 hours, one index read.
+        builder.HasIndex(n => new { n.PartyAParticipantId, n.CreatedAt })
+            .HasDatabaseName(StartsIndex);
         builder.HasIndex(n => n.PartyBParticipantId);
         builder.HasIndex(n => n.ArtifactId);
         builder.HasIndex(n => n.Status);
