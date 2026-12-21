@@ -22,8 +22,13 @@ public sealed record SpeedCount(string Kind, string Subject, int Count, DateTime
     /// <summary>The window's end on the database's clock.</summary>
     public DateTimeOffset WindowEndsAt => WindowStartedAt.AddSeconds(WindowSeconds);
 
-    /// <summary>Whole seconds to the window's end, at least 1 (the 429's <c>Retry-After</c>).</summary>
-    public int SecondsLeft => Math.Max(1, (int)Math.Ceiling((WindowEndsAt - DatabaseNow).TotalSeconds));
+    /// <summary>
+    /// Whole seconds to the window's end, from 1 to the window's length (the 429's
+    /// <c>Retry-After</c>). Review fix N2: <c>now()</c> is the statement's transaction start, so a
+    /// row another statement has just moved into the next window can end more than a window after
+    /// it; the wait is never longer than one window.
+    /// </summary>
+    public int SecondsLeft => Math.Clamp((int)Math.Ceiling((WindowEndsAt - DatabaseNow).TotalSeconds), 1, Math.Max(1, WindowSeconds));
 }
 
 /// <summary>The counter could not be written, or no counter connection was free in time.</summary>
@@ -163,9 +168,19 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         Interlocked.Increment(ref _statements);
         try
         {
-            return _postgres is not null
-                ? await TakeOnPostgresAsync(ordered, cancellationToken)
-                : await TakeOnSqliteAsync(ordered, cancellationToken);
+            if (_postgres is null)
+                return await TakeOnSqliteAsync(ordered, cancellationToken);
+            try
+            {
+                return await TakeOnPostgresAsync(ordered, cancellationToken);
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // Review fix N1: the clean-up's delete of old rows can meet this statement's
+                // locks in another order; the database then ends one of the two. Once more.
+                Interlocked.Increment(ref _statements);
+                return await TakeOnPostgresAsync(ordered, cancellationToken);
+            }
         }
         catch (Exception ex) when (ex is DbException or TimeoutException or InvalidOperationException
                                        || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))

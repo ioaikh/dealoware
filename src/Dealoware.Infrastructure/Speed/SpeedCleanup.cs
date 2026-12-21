@@ -23,9 +23,17 @@ public static class SpeedCleanup
 
     public const int Batch = 5000;
 
-    public static async Task<SpeedCleanupResult> RunOnceAsync(DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
+    /// <summary>
+    /// The age past which a counter is deleted: <see cref="CounterAge"/>, or twice the longest
+    /// window configured if that is longer (review fix N4), so a counter is never deleted while
+    /// its window still runs.
+    /// </summary>
+    public static TimeSpan CounterAgeFor(int longestWindowSeconds)
+        => TimeSpan.FromSeconds(Math.Max(CounterAge.TotalSeconds, 2.0 * Math.Max(0, longestWindowSeconds)));
+
+    public static async Task<SpeedCleanupResult> RunOnceAsync(DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken, int longestWindowSeconds = 0)
     {
-        var counterCutoff = now - CounterAge;
+        var counterCutoff = now - CounterAgeFor(longestWindowSeconds);
         var counters = 0;
         while (true)
         {

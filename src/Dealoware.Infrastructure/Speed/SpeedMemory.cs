@@ -11,8 +11,11 @@ public sealed record SpeedAsk(SpeedTake Take, int Limit, string LimitName);
 /// count already passed the limit, is refused here, with no database statement. The database's
 /// count is never lower than one copy's own, so this refuses nothing the database would pass
 /// (except across a window's edge, where the copy's clock and the database's differ by their
-/// skew). At most <see cref="Capacity"/> subjects; past that a new subject is counted by the
-/// database only. A window's entries are dropped once it ends.
+/// skew). At most <see cref="Capacity"/> subjects. When it is full, the ended windows are
+/// dropped first, then entries that are not over (review fix N1), so a flood of new subjects can
+/// never push out the subjects already known to be over; past that a new subject is counted by the
+/// database only. A window's entries are dropped once it ends, and an entry whose window has ended
+/// by the database's clock refuses nothing (review fix N3).
 /// </summary>
 public sealed class SpeedMemory
 {
@@ -85,6 +88,24 @@ public sealed class SpeedMemory
         }
     }
 
+    /// <summary>
+    /// The counter statement failed (review fix): the requests counted on by
+    /// <see cref="RefusesOrSendsOn"/> never reached the database, so the copy's own counts are
+    /// lowered again and cannot refuse a request the database would pass.
+    /// </summary>
+    public void Unsend(IReadOnlyList<SpeedAsk> asks)
+    {
+        var now = _clock.GetUtcNow();
+        lock (_gate)
+        {
+            foreach (var ask in asks)
+            {
+                if (EntryFor(ask.Take, now, create: false) is { SentOn: > 0 } entry)
+                    entry.SentOn--;
+            }
+        }
+    }
+
     /// <summary>What the database returned: the window's end, and whether the subject is over.</summary>
     public void Record(IReadOnlyList<SpeedAsk> asks, IReadOnlyList<SpeedCount> counts)
     {
@@ -124,7 +145,7 @@ public sealed class SpeedMemory
             else if (entry.SentOn > ask.Limit)
                 until = entry.WindowEndsAt ?? WindowEnd(entry.WindowNumber, entry.WindowSeconds);
 
-            if (until is { } u)
+            if (until is { } u && u > now)
             {
                 var seconds = Math.Max(1, (int)Math.Ceiling((u - now).TotalSeconds));
                 wait = Math.Max(wait ?? 0, seconds);
@@ -140,7 +161,10 @@ public sealed class SpeedMemory
         var key = (take.Kind, take.Subject);
         if (_entries.TryGetValue(key, out var entry))
         {
-            if (entry.WindowNumber == window && entry.WindowSeconds == take.WindowSeconds)
+            // The window has ended by the database's clock (the copy's may be a little behind):
+            // it is a new window, as below.
+            var ended = entry.WindowEndsAt is { } endsAt && endsAt <= now;
+            if (!ended && entry.WindowNumber == window && entry.WindowSeconds == take.WindowSeconds)
                 return entry;
             // A later window (or the window's length changed): what was remembered no longer holds,
             // unless the database said the subject is over until a time still to come (the copy's
@@ -157,7 +181,9 @@ public sealed class SpeedMemory
             return entry;
         }
 
-        if (!create || _entries.Count >= Capacity)
+        if (!create)
+            return null;
+        if (_entries.Count >= Capacity && !MakeRoom(now))
             return null;
         entry = new Entry { WindowNumber = window, WindowSeconds = take.WindowSeconds };
         _entries[key] = entry;
@@ -172,12 +198,37 @@ public sealed class SpeedMemory
         if (now < _nextSweep)
             return;
         _nextSweep = now.AddSeconds(10);
+        RemoveEnded(now);
+    }
+
+    private static bool IsOver(Entry entry, DateTimeOffset now) => entry.OverUntil is { } over && over > now;
+
+    private void RemoveEnded(DateTimeOffset now)
+    {
         var ended = _entries
-            .Where(kv => WindowEnd(kv.Value.WindowNumber, kv.Value.WindowSeconds) <= now
-                         && !(kv.Value.OverUntil is { } over && over > now))
+            .Where(kv => (WindowEnd(kv.Value.WindowNumber, kv.Value.WindowSeconds) <= now
+                          || kv.Value.WindowEndsAt is { } endsAt && endsAt <= now)
+                         && !IsOver(kv.Value, now))
             .Select(kv => kv.Key)
             .ToList();
         foreach (var key in ended)
             _entries.Remove(key);
+    }
+
+    /// <summary>
+    /// The memory is full (review fix N1): the ended windows go first; if that frees nothing, a
+    /// tenth of the entries that are not over go, so the subjects known to be over stay. False
+    /// when every entry is over.
+    /// </summary>
+    private bool MakeRoom(DateTimeOffset now)
+    {
+        RemoveEnded(now);
+        if (_entries.Count < Capacity)
+            return true;
+        var notOver = _entries.Where(kv => !IsOver(kv.Value, now)).Select(kv => kv.Key)
+            .Take(Math.Max(1, Capacity / 10)).ToList();
+        foreach (var key in notOver)
+            _entries.Remove(key);
+        return _entries.Count < Capacity;
     }
 }

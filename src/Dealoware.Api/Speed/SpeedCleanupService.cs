@@ -1,5 +1,7 @@
+using Dealoware.Api.RateLimiting;
 using Dealoware.Infrastructure.Persistence;
 using Dealoware.Infrastructure.Speed;
+using Microsoft.Extensions.Options;
 
 namespace Dealoware.Api.Speed;
 
@@ -19,12 +21,22 @@ public sealed class SpeedCleanupService : BackgroundService
     private readonly TimeProvider _clock;
     private readonly ILogger<SpeedCleanupService> _logger;
     private readonly bool _disabled;
+    private readonly int _longestWindowSeconds;
 
-    public SpeedCleanupService(IServiceScopeFactory scopes, TimeProvider clock, ILogger<SpeedCleanupService> logger, IConfiguration configuration)
+    public SpeedCleanupService(
+        IServiceScopeFactory scopes,
+        TimeProvider clock,
+        ILogger<SpeedCleanupService> logger,
+        IConfiguration configuration,
+        IOptions<AuthRateLimitOptions> authLimits)
     {
         _scopes = scopes;
         _clock = clock;
         _logger = logger;
+        // Review fix N4: the longest window any counter uses (the auth limits' are configured).
+        _longestWindowSeconds = Math.Max(
+            SpeedLimitMiddleware.MinuteSeconds,
+            Math.Max(authLimits.Value.AuthRegister.WindowSeconds, authLimits.Value.AuthToken.WindowSeconds));
         _disabled = string.Equals(configuration[DisabledSetting]?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -42,7 +54,7 @@ public sealed class SpeedCleanupService : BackgroundService
             {
                 await using var scope = _scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
-                await SpeedCleanup.RunOnceAsync(db, _clock.GetUtcNow(), stoppingToken);
+                await SpeedCleanup.RunOnceAsync(db, _clock.GetUtcNow(), stoppingToken, _longestWindowSeconds);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
