@@ -1,4 +1,5 @@
 using Dealoware.Domain.Events;
+using Dealoware.Infrastructure.Events;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.CallbackTestSupport;
 using static Dealoware.Api.Tests.DeliveryTestSupport;
@@ -164,6 +165,7 @@ public class EventDeliveryOrderTests
     [InlineData("unproved")]
     [InlineData("removed")]
     [InlineData("deleted-recipient")]
+    [InlineData("suspended-recipient")]
     public async Task T17_13_BeforeASend_AGoneAddressOrRecipient_DropsTheDelivery(string change)
     {
         await using var env = CallbackEnvironment.Start(_factory);
@@ -192,6 +194,10 @@ public class EventDeliveryOrderTests
                 break;
             case "deleted-recipient":
                 await DeleteParticipantAsync(_factory, owner.Sub);
+                break;
+            case "suspended-recipient":
+                // Review C3: suspended, the recipient is skipped as a deleted one is.
+                await SuspendParticipantAsync(_factory, owner.Sub);
                 break;
         }
 
@@ -230,5 +236,153 @@ public class EventDeliveryOrderTests
         var sent = env.Receiver.Requests.Count;
         await PassAsync(env.Host, now.AddMinutes(5));
         Assert.Equal(sent, env.Receiver.Requests.Count);
+    }
+
+    // ---- Review B1: a slow or backlogged destination does not hold back the others ----
+
+    [Fact]
+    public async Task T17_12_ASlowButSuccessfulDestination_IsStruckAndPaused_AndTheOthersStillGetEverythingInThePass()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, slowAddress) = await WithAddressAsync(env, "owner", "slow");
+        var (buyer, fastAddress) = await WithAddressAsync(env, "buyer", "fast");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var sender = new ScriptedSender(RealSender(env))
+        {
+            Before = call => call.Url.EndsWith("/slow", StringComparison.Ordinal)
+                ? Task.Delay(EventDelivery.SlowAnswer + TimeSpan.FromMilliseconds(500))
+                : Task.CompletedTask
+        };
+        await using var host = HostWithSender(env, sender);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        await CreatedIdAsync(CounterAsync(buyer.Client, offer, 450m));
+        var now = DateTimeOffset.UtcNow;
+
+        var result = await PassAsync(host, now);
+
+        // The fast destination got all three in the one pass; the slow one answered once, in
+        // time to count as delivered, but too slowly: its destination is paused on the steps.
+        var fast = await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(fastAddress));
+        Assert.Equal(3, fast.Count);
+        Assert.All(fast, d => Assert.NotNull(d.DeliveredAt));
+        var slow = await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(slowAddress));
+        Assert.Equal(3, slow.Count);
+        Assert.NotNull(slow[0].DeliveredAt);
+        Assert.All(slow.Skip(1), d => Assert.Equal(0, d.AttemptCount));
+        Assert.Single(sender.Urls, u => u.EndsWith("/slow", StringComparison.Ordinal));
+        Assert.Equal(4, result.Delivered);
+        var paused = (await DestinationAsync(_factory, EventDelivery.CallbackDestination(slowAddress)))!;
+        Assert.Equal(1, paused.Failures);
+        Assert.NotNull(paused.NextTryAt);
+        Assert.True(paused.NextTryAt > now);
+
+        // After its pause a fast answer resets it, and the rest go out.
+        sender.Before = null;
+        await PassAsync(host, now + EventDelivery.RetryAfter(1) + TimeSpan.FromSeconds(30));
+        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(slowAddress)), d => Assert.NotNull(d.DeliveredAt));
+        var reset = (await DestinationAsync(_factory, EventDelivery.CallbackDestination(slowAddress)))!;
+        Assert.Equal(0, reset.Failures);
+        Assert.Null(reset.NextTryAt);
+    }
+
+    [Fact]
+    public async Task T17_12_ABackloggedDestination_SendsOneARound_SoAnotherDestinationGoesInTheFirstRound()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, busyAddress) = await WithAddressAsync(env, "owner", "busy");
+        var (other, otherAddress) = await WithAddressAsync(env, "other", "other");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        var buyers = new List<ListingParty>();
+        for (var i = 0; i < 6; i++)
+            buyers.Add(await RegisterAsync(env.Host, $"buyer{i}"));
+        await QuietAsync(env.Host);
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender);
+
+        // Six order groups at the owner's address, all numbered before the other's one event.
+        foreach (var buyer in buyers)
+            await StartIdAsync(buyer.Client, listing);
+        await StartIdAsync(other.Client, listing);
+
+        await PassAsync(host);
+
+        var otherUrl = UrlFor("other");
+        Assert.Contains(otherUrl, sender.Urls.Take(2));
+        // Seven at the owner's address: the six, and the other's start, which the owner gets too.
+        Assert.Equal(7, sender.Urls.Count(u => u == UrlFor("busy")));
+        Assert.Single(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(otherAddress)), d => d.DeliveredAt != null);
+        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(busyAddress)), d => Assert.NotNull(d.DeliveredAt));
+    }
+
+    // ---- Review B4: a fault in a send is a failed try ----
+
+    [Fact]
+    public async Task T17_14_AFaultInTheSend_IsRecordedAsAFailedTry_AndThePassGoesOn()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, faultyAddress) = await WithAddressAsync(env, "owner", "faulty");
+        var (buyer, goodAddress) = await WithAddressAsync(env, "buyer", "good");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var sender = new ScriptedSender(RealSender(env))
+        {
+            Before = call => call.Url.EndsWith("/faulty", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("a fault in the call")
+                : Task.CompletedTask
+        };
+        await using var host = HostWithSender(env, sender);
+        await StartIdAsync(buyer.Client, listing);
+        var now = DateTimeOffset.UtcNow;
+
+        var result = await PassAsync(host, now);
+
+        Assert.False(result.LeaseLost);
+        Assert.Equal(1, result.Delivered);
+        Assert.NotNull(Assert.Single(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(goodAddress))).DeliveredAt);
+        var faulty = Assert.Single(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(faultyAddress)));
+        Assert.Null(faulty.DeliveredAt);
+        Assert.Equal(1, faulty.AttemptCount);
+        Assert.Equal(DeliveryAttempt.Failed, Assert.Single(await AttemptsOfAsync(_factory, faulty.Id)).Outcome);
+        Assert.Equal(1, (await DestinationAsync(_factory, EventDelivery.CallbackDestination(faultyAddress)))!.Failures);
+    }
+
+    // ---- Review D5: the pass's logs name the host, never the full address ----
+
+    [Fact]
+    public async Task T17_20_ThePassesLogs_NeverHoldTheFullAddress()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, _) = await WithAddressAsync(env, "owner", "owner-private-path");
+        var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer-private-path");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var logs = new CollectingLoggerProvider();
+        var sender = new ScriptedSender(RealSender(env))
+        {
+            Answer = call => call.Url.EndsWith("/buyer-private-path", StringComparison.Ordinal)
+                ? new OutboundResult(OutboundOutcome.Failed, 500)
+                : null
+        };
+        await using var host = HostWithSender(env, sender, logs);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        var now = DateTimeOffset.UtcNow;
+        await PassAsync(host, now);
+        // A drop too: the buyer's address, whose deliveries failed, removed without the route.
+        await ReadAsync(_factory, db => db.CallbackAddresses.Where(c => c.Id == buyerAddress)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, CallbackAddress.Removed).SetProperty(c => c.RemovedAt, DateTimeOffset.UtcNow)));
+        Assert.Equal(2, (await PassAsync(host, now.AddMinutes(5))).Dropped);
+
+        var lines = logs.Lines.Where(l => l.StartsWith(typeof(Dealoware.Api.Events.EventDeliveryPass).FullName!, StringComparison.Ordinal)).ToList();
+        Assert.Contains(lines, l => l.Contains(TestReceiver.Name, StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("Failed", StringComparison.Ordinal));
+        foreach (var line in lines)
+        {
+            Assert.DoesNotContain("private-path", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("https://", line, StringComparison.Ordinal);
+            Assert.DoesNotContain("/events", line, StringComparison.Ordinal);
+        }
     }
 }

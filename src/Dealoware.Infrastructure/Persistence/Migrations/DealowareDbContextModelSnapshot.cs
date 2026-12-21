@@ -946,6 +946,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<int>("Failures")
                         .HasColumnType("INTEGER");
 
+                    b.Property<DateTimeOffset?>("LastTriedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("NextTryAt")
                         .HasColumnType("TEXT");
 
@@ -1004,6 +1007,11 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("OfferId")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("OrderGroup")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Reason")
                         .HasMaxLength(40)
                         .HasColumnType("TEXT");
@@ -1026,8 +1034,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("IX_EngineEvents_Id");
 
-                    b.HasIndex("ExpandedAt", "Sequence")
-                        .HasDatabaseName("IX_EngineEvents_ExpandedAt_Sequence");
+                    b.HasIndex("Sequence")
+                        .HasDatabaseName("IX_EngineEvents_Unexpanded_Sequence")
+                        .HasFilter("\"ExpandedAt\" IS NULL");
+
+                    b.HasIndex("OrderGroup", "Sequence")
+                        .HasDatabaseName("IX_EngineEvents_Unexpanded_OrderGroup_Sequence")
+                        .HasFilter("\"ExpandedAt\" IS NULL");
 
                     b.ToTable("EngineEvents", (string)null);
                 });
@@ -1060,6 +1073,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTimeOffset?>("DroppedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("EventCreatedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("EventId")
@@ -1105,11 +1121,17 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("GaveUpAt")
                         .HasDatabaseName("IX_EventDeliveries_GaveUpAt");
 
-                    b.HasIndex("NextAttemptAt")
-                        .HasDatabaseName("IX_EventDeliveries_NextAttemptAt");
+                    b.HasIndex("EventCreatedAt")
+                        .HasDatabaseName("IX_EventDeliveries_Pending_EventCreatedAt")
+                        .HasFilter("\"DeliveredAt\" IS NULL AND \"GaveUpAt\" IS NULL AND \"DroppedAt\" IS NULL");
+
+                    b.HasIndex("Destination", "NextAttemptAt")
+                        .HasDatabaseName("IX_EventDeliveries_Pending_Destination_NextAttemptAt")
+                        .HasFilter("\"DeliveredAt\" IS NULL AND \"GaveUpAt\" IS NULL AND \"DroppedAt\" IS NULL");
 
                     b.HasIndex("Destination", "OrderGroup", "EventSequence")
-                        .HasDatabaseName("IX_EventDeliveries_Destination_OrderGroup_EventSequence");
+                        .HasDatabaseName("IX_EventDeliveries_Pending_Destination_OrderGroup_EventSequence")
+                        .HasFilter("\"DeliveredAt\" IS NULL AND \"GaveUpAt\" IS NULL AND \"DroppedAt\" IS NULL");
 
                     b.HasIndex("EventId", "RecipientSub", "Destination")
                         .IsUnique()
@@ -1128,6 +1150,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("LapsesAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlatformDeliveriesFrom")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");

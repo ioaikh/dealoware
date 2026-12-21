@@ -112,6 +112,48 @@ public class DeliveryLeasePostgresTests
         await ReadAsync(_factory, FreeLeaseAsync);
     }
 
+    [Fact]
+    public async Task T17_10_APassThatLosesTheLeaseInTheMiddleOfExpansion_WritesNoDelivery_AndTheOtherCopyExpandsOnce()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, address) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var other = env.NewHost();
+        var otherHolder = other.Services.GetRequiredService<DeliveryLease>().Holder;
+
+        // After the batch is read and before the event's own transaction, the other copy takes the lease.
+        var steals = 0;
+        var hooks = new EventDeliveryPassTestHooks(_ =>
+            Interlocked.Increment(ref steals) == 1
+                ? ReadAsync(_factory, db => db.EventDeliveryLease.ExecuteUpdateAsync(s => s
+                    .SetProperty(l => l.Holder, otherHolder)
+                    .SetProperty(l => l.LapsesAt, DateTimeOffset.UtcNow.AddMinutes(2))))
+                : Task.CompletedTask);
+        await using var losing = env.Host.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton(hooks)));
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var started = Assert.Single(await EventTestSupport.EventsOfNegotiationAsync(_factory, negotiation));
+
+        var lost = await PassAsync(losing);
+
+        Assert.True(lost.Held);
+        Assert.True(lost.LeaseLost);
+        Assert.Equal(0, lost.Expanded);
+        Assert.Empty(await DeliveriesOfEventAsync(_factory, started.Id));
+        Assert.Null((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == started.Id))).ExpandedAt);
+        Assert.Empty(MessagesOf(env.Receiver));
+
+        var won = await PassAsync(other);
+
+        Assert.True(won.Held);
+        Assert.Equal(1, won.Expanded);
+        var delivery = Assert.Single(await DeliveriesOfEventAsync(_factory, started.Id));
+        Assert.Equal(EventDelivery.CallbackDestination(address), delivery.Destination);
+        Assert.Single(MessagesOf(env.Receiver));
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
     private Task<EventDeliveryLease> LeaseAsync()
         => ReadAsync(_factory, db => db.EventDeliveryLease.AsNoTracking().SingleAsync());
 

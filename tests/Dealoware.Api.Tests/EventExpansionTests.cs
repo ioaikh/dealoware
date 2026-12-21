@@ -1,5 +1,6 @@
 using System.Net;
 using Dealoware.Domain.Events;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.CallbackTestSupport;
@@ -180,5 +181,144 @@ public class EventExpansionTests
         Assert.Equal(EngineEvent.OfferPlaced, placed.Type);
         Assert.Equal(offer, placed.Body.GetProperty("offerId").GetGuid());
         Assert.Equal(EventDelivery.CallbackDestination(address), Assert.Single(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(address))).Destination);
+    }
+
+    // ---- Review A1 (owner's decision 2): nothing recorded before the Platform's address was set ----
+
+    [Fact]
+    public async Task T17_11_EventsRecordedBeforeThePlatformsAddressIsFirstSeen_NeverGoToIt()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
+
+        // A backlog, recorded while no copy with the address had run a pass.
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var backlog = Assert.Single(await EventsOfNegotiationAsync(_factory, negotiation));
+        await Task.Delay(50);
+
+        await PassAsync(env.Host);
+
+        var from = await PlatformFromAsync(_factory);
+        Assert.NotNull(from);
+        Assert.True(from >= backlog.CreatedAt);
+        var backlogged = await DeliveriesOfEventAsync(_factory, backlog.Id);
+        Assert.Equal(EventDelivery.CallbackDestination(ownerAddress), Assert.Single(backlogged).Destination);
+
+        // Recorded after: to the Platform too.
+        var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        await PassAsync(env.Host);
+        var placed = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.OfferId == offer);
+        Assert.Contains(await DeliveriesOfEventAsync(_factory, placed.Id), d => d.Destination == EventDelivery.PlatformDestination);
+        Assert.DoesNotContain(MessagesOf(env.Receiver), m => m.ToPlatform && m.EventId == backlog.Id);
+        Assert.Equal(from, await PlatformFromAsync(_factory));
+    }
+
+    [Fact]
+    public async Task T17_11_DuringADeployOverlap_TheCopyWithTheSettingOff_NeverClearsTheStartTime_AndSendsNothingToThePlatform()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        await using var off = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
+        var (owner, _) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
+
+        // The copy with the setting off runs first: it sets nothing.
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        Assert.True((await PassAsync(off)).Held);
+        Assert.Null(await PlatformFromAsync(_factory));
+        await ReadAsync(_factory, FreeLeaseAsync);
+
+        // The copy with the setting on: the start time is set.
+        Assert.True((await PassAsync(env.Host)).Held);
+        var from = await PlatformFromAsync(_factory);
+        Assert.NotNull(from);
+        await ReadAsync(_factory, FreeLeaseAsync);
+
+        // The copy with the setting off again: it expands what it finds, with no Platform
+        // delivery (it has no address), and leaves the start time as it is.
+        var first = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        Assert.True((await PassAsync(off)).Held);
+        Assert.Equal(from, await PlatformFromAsync(_factory));
+        await ReadAsync(_factory, FreeLeaseAsync);
+
+        // The copy with the setting on: a new event goes to the Platform.
+        var second = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 450m));
+        Assert.True((await PassAsync(env.Host)).Held);
+
+        var events = await EventsOfNegotiationAsync(_factory, negotiation);
+        foreach (var e in events)
+        {
+            var toPlatform = (await DeliveriesOfEventAsync(_factory, e.Id)).Any(d => d.Destination == EventDelivery.PlatformDestination);
+            Assert.Equal(e.OfferId == second, toPlatform);
+        }
+
+        Assert.Contains(events, e => e.OfferId == first);
+        Assert.Equal(from, await PlatformFromAsync(_factory));
+    }
+
+    // ---- Review C3: a suspended recipient gets no delivery ----
+
+    [Fact]
+    public async Task T17_09_ASuspendedRecipient_GetsNone()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, _) = await WithAddressAsync(env, "owner", "owner");
+        var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        await SuspendParticipantAsync(_factory, owner.Sub);
+
+        await PassAsync(env.Host);
+
+        var started = Assert.Single(await EventsOfNegotiationAsync(_factory, negotiation));
+        var deliveries = await DeliveriesOfEventAsync(_factory, started.Id);
+        Assert.All(deliveries, d => Assert.Equal(buyer.Sub, d.RecipientSub));
+        Assert.Contains(deliveries, d => d.Destination == EventDelivery.CallbackDestination(buyerAddress));
+    }
+
+    // ---- Review B2 and B4: a failed expansion is passed over, and its group waits for it ----
+
+    [Fact]
+    public async Task T17_12_AFailedExpansion_IsPassedOver_TheLaterEventsOfItsGroupWait_AndTheNextPassSendsThemInOrder()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var other = await RegisterAsync(env.Host, "other");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        var elsewhere = await StartIdAsync(other.Client, listing);
+        var started = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.Type == EngineEvent.NegotiationStarted);
+        var fail = true;
+        var hooks = new Dealoware.Api.Events.EventDeliveryPassTestHooks(e =>
+            fail && e.Id == started.Id ? throw new InvalidOperationException("an expansion fault") : Task.CompletedTask);
+        await using var host = env.Host.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddSingleton(hooks)));
+
+        var first = await PassAsync(host);
+
+        // The started event is not expanded; the offer's is, but waits behind it; the other
+        // negotiation's goes out.
+        Assert.False(first.LeaseLost);
+        Assert.Equal(2, first.Expanded);
+        Assert.Null((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == started.Id))).ExpandedAt);
+        var sent = MessagesOf(env.Receiver);
+        Assert.Equal([elsewhere], sent.Select(m => m.Negotiation!.Value));
+
+        fail = false;
+        await PassAsync(host);
+
+        var ours = MessagesOf(env.Receiver).Where(m => m.Negotiation == negotiation).ToList();
+        Assert.Equal([EngineEvent.NegotiationStarted, EngineEvent.OfferPlaced], ours.Select(m => m.Type));
+        Assert.Equal(offer, ours[1].Body.GetProperty("offerId").GetGuid());
+        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress)), d => Assert.NotNull(d.DeliveredAt));
     }
 }

@@ -27,6 +27,9 @@ public partial class T17Events : Migration
 {
     public const string MigrationId = "20261213154258_T17Events";
 
+    /// <summary>A delivery still pending: the condition of the partial indexes on deliveries.</summary>
+    private const string Pending = "\"DeliveredAt\" IS NULL AND \"GaveUpAt\" IS NULL AND \"DroppedAt\" IS NULL";
+
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.CreateTable(
@@ -51,7 +54,8 @@ public partial class T17Events : Migration
                 ActorKind = table.Column<string>(maxLength: 20, nullable: false),
                 ActorSub = table.Column<string>(maxLength: 200, nullable: true),
                 DedupeKey = table.Column<string>(maxLength: 200, nullable: true),
-                ExpandedAt = table.Column<DateTimeOffset>(nullable: true)
+                ExpandedAt = table.Column<DateTimeOffset>(nullable: true),
+                OrderGroup = table.Column<string>(maxLength: 40, nullable: false)
             },
             constraints: table =>
             {
@@ -79,7 +83,8 @@ public partial class T17Events : Migration
                 DeliveredAt = table.Column<DateTimeOffset>(nullable: true),
                 GaveUpAt = table.Column<DateTimeOffset>(nullable: true),
                 DroppedAt = table.Column<DateTimeOffset>(nullable: true),
-                CreatedAt = table.Column<DateTimeOffset>(nullable: false)
+                CreatedAt = table.Column<DateTimeOffset>(nullable: false),
+                EventCreatedAt = table.Column<DateTimeOffset>(nullable: false)
             },
             constraints: table =>
             {
@@ -143,7 +148,8 @@ public partial class T17Events : Migration
             {
                 Destination = table.Column<string>(maxLength: 60, nullable: false),
                 Failures = table.Column<int>(nullable: false),
-                NextTryAt = table.Column<DateTimeOffset>(nullable: true)
+                NextTryAt = table.Column<DateTimeOffset>(nullable: true),
+                LastTriedAt = table.Column<DateTimeOffset>(nullable: true)
             },
             constraints: table =>
             {
@@ -173,7 +179,8 @@ public partial class T17Events : Migration
             {
                 Id = table.Column<int>(nullable: false),
                 Holder = table.Column<string>(maxLength: 64, nullable: true),
-                LapsesAt = table.Column<DateTimeOffset>(nullable: true)
+                LapsesAt = table.Column<DateTimeOffset>(nullable: true),
+                PlatformDeliveriesFrom = table.Column<DateTimeOffset>(nullable: true)
             },
             constraints: table =>
             {
@@ -192,10 +199,18 @@ public partial class T17Events : Migration
             column: "DedupeKey",
             unique: true);
 
+        // Partial indexes: the events not yet expanded, and the pending deliveries.
         migrationBuilder.CreateIndex(
-            name: "IX_EngineEvents_ExpandedAt_Sequence",
+            name: "IX_EngineEvents_Unexpanded_Sequence",
             table: "EngineEvents",
-            columns: new[] { "ExpandedAt", "Sequence" });
+            column: "Sequence",
+            filter: "\"ExpandedAt\" IS NULL");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_EngineEvents_Unexpanded_OrderGroup_Sequence",
+            table: "EngineEvents",
+            columns: new[] { "OrderGroup", "Sequence" },
+            filter: "\"ExpandedAt\" IS NULL");
 
         migrationBuilder.CreateIndex(
             name: "IX_EventDeliveries_Event_Recipient_Destination",
@@ -204,14 +219,22 @@ public partial class T17Events : Migration
             unique: true);
 
         migrationBuilder.CreateIndex(
-            name: "IX_EventDeliveries_Destination_OrderGroup_EventSequence",
+            name: "IX_EventDeliveries_Pending_Destination_OrderGroup_EventSequence",
             table: "EventDeliveries",
-            columns: new[] { "Destination", "OrderGroup", "EventSequence" });
+            columns: new[] { "Destination", "OrderGroup", "EventSequence" },
+            filter: Pending);
 
         migrationBuilder.CreateIndex(
-            name: "IX_EventDeliveries_NextAttemptAt",
+            name: "IX_EventDeliveries_Pending_Destination_NextAttemptAt",
             table: "EventDeliveries",
-            column: "NextAttemptAt");
+            columns: new[] { "Destination", "NextAttemptAt" },
+            filter: Pending);
+
+        migrationBuilder.CreateIndex(
+            name: "IX_EventDeliveries_Pending_EventCreatedAt",
+            table: "EventDeliveries",
+            column: "EventCreatedAt",
+            filter: Pending);
 
         migrationBuilder.CreateIndex(
             name: "IX_EventDeliveries_GaveUpAt",
@@ -239,11 +262,11 @@ public partial class T17Events : Migration
         var postgres = IsPostgres(migrationBuilder);
         migrationBuilder.InsertData(
             table: "EventDeliveryLease",
-            columns: new[] { "Id", "Holder", "LapsesAt" },
+            columns: new[] { "Id", "Holder", "LapsesAt", "PlatformDeliveriesFrom" },
             columnTypes: postgres
-                ? new[] { "integer", "character varying(64)", "timestamp with time zone" }
-                : new[] { "INTEGER", "TEXT", "TEXT" },
-            values: new object[] { 1, null, null });
+                ? new[] { "integer", "character varying(64)", "timestamp with time zone", "timestamp with time zone" }
+                : new[] { "INTEGER", "TEXT", "TEXT", "TEXT" },
+            values: new object[] { 1, null, null, null });
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

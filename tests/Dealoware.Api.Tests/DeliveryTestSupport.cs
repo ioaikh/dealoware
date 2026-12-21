@@ -6,9 +6,12 @@ using Dealoware.Api.Events;
 using Dealoware.Application.Profile.Dtos;
 using Dealoware.Domain.Events;
 using Dealoware.Infrastructure.Events;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -41,7 +44,9 @@ internal static class DeliveryTestSupport
     /// <summary>
     /// The test database is shared by many classes. So that a test's pass sees only its own
     /// events: every earlier event is marked expanded, every pending delivery dropped, the
-    /// destinations' pauses reset and the lease freed.
+    /// destinations' pauses reset and the lease freed. The Platform's start time is set well in
+    /// the past, so every event the test writes from here goes to the Platform when its host has
+    /// the address set (the tests of that time set it themselves).
     /// </summary>
     public static Task QuietAsync(WebApplicationFactory<Program> host) => ReadAsync(host, async db =>
     {
@@ -53,8 +58,16 @@ internal static class DeliveryTestSupport
             .SetProperty(x => x.Failures, 0)
             .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null));
         await FreeLeaseAsync(db);
+        await SetPlatformFromAsync(db, now.AddDays(-30));
         return 0;
     });
+
+    /// <summary>The Platform's start time on the lease row (null: not yet seen).</summary>
+    public static Task<int> SetPlatformFromAsync(Dealoware.Infrastructure.Persistence.DealowareDbContext db, DateTimeOffset? from)
+        => db.EventDeliveryLease.ExecuteUpdateAsync(s => s.SetProperty(l => l.PlatformDeliveriesFrom, from));
+
+    public static Task<DateTimeOffset?> PlatformFromAsync(WebApplicationFactory<Program> host)
+        => ReadAsync(host, db => db.EventDeliveryLease.AsNoTracking().Select(l => l.PlatformDeliveriesFrom).SingleAsync());
 
     public static Task<int> FreeLeaseAsync(Dealoware.Infrastructure.Persistence.DealowareDbContext db)
         => db.EventDeliveryLease.ExecuteUpdateAsync(s => s
@@ -106,6 +119,28 @@ internal static class DeliveryTestSupport
         => ReadAsync(host, db => db.Participants.Where(p => p.Sub == sub)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, DateTimeOffset.UtcNow)));
 
+    /// <summary>The participant suspended, as the operator's suspend leaves it.</summary>
+    public static Task SuspendParticipantAsync(WebApplicationFactory<Program> host, string sub)
+        => ReadAsync(host, db => db.Participants.Where(p => p.Sub == sub)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, false)));
+
+    /// <summary>
+    /// Another copy of <paramref name="env"/>'s engine whose outbound calls go through
+    /// <paramref name="sender"/>, with its logs collected in <paramref name="logs"/> when given.
+    /// </summary>
+    public static WebApplicationFactory<Program> HostWithSender(
+        CallbackEnvironment env, IOutboundSender sender, CollectingLoggerProvider? logs = null)
+        => env.Host.WithWebHostBuilder(b =>
+        {
+            b.ConfigureTestServices(s => s.AddSingleton(sender));
+            if (logs is not null)
+                b.ConfigureLogging(l => l.AddProvider(logs));
+        });
+
+    /// <summary>The real sender of <paramref name="env"/> (its resolver and receiver).</summary>
+    public static IOutboundSender RealSender(CallbackEnvironment env)
+        => new PinnedHttpsSender(env.Resolver, new AddressRuleSettings([]), env.Receiver.Hooks);
+
     public static async Task SetContactAsync(HttpClient client, string contactEmail, string loginEmail)
     {
         using var response = await client.PatchAsJsonAsync("/profile", new UpdateProfileRequest
@@ -127,4 +162,33 @@ internal static class DeliveryTestSupport
             message.Request.Headers[EventHeaders.Signature],
             signer.Keys.Published[0].PublicKey));
     }
+}
+
+/// <summary>
+/// An outbound sender for the delivery tests: each call is recorded, then <c>Before</c> runs (a
+/// delay, a fault), then the call goes to the real sender unless <c>Answer</c> gives the result.
+/// </summary>
+internal sealed class ScriptedSender(IOutboundSender inner) : IOutboundSender
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _urls = new();
+
+    public Func<OutboundCall, Task>? Before { get; set; }
+
+    public Func<OutboundCall, OutboundResult?>? Answer { get; set; }
+
+    /// <summary>The address of every call, in order.</summary>
+    public IReadOnlyList<string> Urls => _urls.ToArray();
+
+    public async Task<OutboundResult> PostAsync(OutboundCall call, CancellationToken cancellationToken)
+    {
+        _urls.Enqueue(call.Url);
+        if (Before is { } before)
+            await before(call);
+        if (Answer?.Invoke(call) is { } answer)
+            return answer;
+        return await inner.PostAsync(call, cancellationToken);
+    }
+
+    public Task<AddressRule.Verdict> CheckAsync(string url, CancellationToken cancellationToken)
+        => inner.CheckAsync(url, cancellationToken);
 }

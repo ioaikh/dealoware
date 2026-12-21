@@ -134,6 +134,8 @@ public class EventRetryTests
         var first = Assert.Single(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(address)));
         await ReadAsync(_factory, db => db.EngineEvents.Where(e => e.Id == first.EventId)
             .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, now - TimeSpan.FromHours(25))));
+        await ReadAsync(_factory, db => db.EventDeliveries.Where(d => d.EventId == first.EventId)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.EventCreatedAt, now - TimeSpan.FromHours(25))));
         env.Receiver.Answer = _ => ReceiverAnswer.Ok;
         var result = await PassAsync(env.Host, now.AddMinutes(2));
 

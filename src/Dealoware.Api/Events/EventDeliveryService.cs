@@ -35,7 +35,7 @@ public sealed class EventDeliveryService : BackgroundService
         {
             try
             {
-                await RunOnceAsync(DateTimeOffset.UtcNow, stoppingToken);
+                await RunOnceAsync(null, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -57,10 +57,14 @@ public sealed class EventDeliveryService : BackgroundService
         }
     }
 
-    public async Task<DeliveryPassResult> RunOnceAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    /// <summary>One pass at <paramref name="now"/>, or, when null, at the database's clock (review B5).</summary>
+    public async Task<DeliveryPassResult> RunOnceAsync(DateTimeOffset? now, CancellationToken cancellationToken)
     {
         await using var scope = _scopes.CreateAsyncScope();
-        var result = await scope.ServiceProvider.GetRequiredService<EventDeliveryPass>().RunAsync(now, cancellationToken);
+        var pass = scope.ServiceProvider.GetRequiredService<EventDeliveryPass>();
+        var result = now is { } at
+            ? await pass.RunAsync(at, cancellationToken)
+            : await pass.RunAsync(cancellationToken);
         if (result.LeaseLost)
             _logger.LogWarning("Event delivery: the lease was lost during the pass; it stopped");
         else if (result.Expanded + result.Sent + result.Dropped != 0)

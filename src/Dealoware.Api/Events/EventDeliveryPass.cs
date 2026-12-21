@@ -13,11 +13,23 @@ public sealed record DeliveryPassResult(bool Held, int Expanded, int GaveUp, int
 }
 
 /// <summary>
+/// Test-only steps, put in by a test host through dependency injection, never read from
+/// configuration: a step run before each event's expansion (review D2: another copy takes the
+/// lease between the batch read and the event's transaction).
+/// </summary>
+public sealed record EventDeliveryPassTestHooks(Func<EngineEvent, Task>? BeforeExpandOne = null);
+
+/// <summary>
 /// T17 (E7.2, S3, task document 2.4 to 2.6): one delivery pass. Only the copy that holds the
 /// lease goes on. It expands new events into deliveries, gives up what is too old, then sends
 /// due deliveries, one at a time, in rounds across destinations, for at most
 /// <see cref="SendBudget"/>. Every write renews the lease in its own transaction first; a pass
 /// that fails to renew stops at once and writes nothing more.
+/// <para>
+/// Times: the service runs a pass at the database's clock (<c>now()</c> on PostgreSQL), read
+/// once at its start and moved on by the time spent; the 24-hour line, the retry and pause
+/// times and the record times all come from it (review B5). Tests give their own time.
+/// </para>
 /// <para>
 /// Logs name the delivery, the callback ID and the host, never the full address.
 /// </para>
@@ -26,8 +38,8 @@ public sealed class EventDeliveryPass
 {
     public static readonly TimeSpan SendBudget = TimeSpan.FromSeconds(60);
 
-    /// <summary>How many due deliveries one round reads at most.</summary>
-    public const int RoundRead = 1000;
+    /// <summary>How many destinations one round serves at most, one delivery each.</summary>
+    public const int RoundDestinations = 200;
 
     private const int ExpandBatch = 200;
 
@@ -37,6 +49,7 @@ public sealed class EventDeliveryPass
     private readonly EventDeliverySettings _settings;
     private readonly DeliveryLease _lease;
     private readonly ILogger<EventDeliveryPass> _logger;
+    private readonly EventDeliveryPassTestHooks _hooks;
 
     public EventDeliveryPass(
         DealowareDbContext db,
@@ -44,7 +57,8 @@ public sealed class EventDeliveryPass
         EventSigner signer,
         EventDeliverySettings settings,
         DeliveryLease lease,
-        ILogger<EventDeliveryPass> logger)
+        ILogger<EventDeliveryPass> logger,
+        EventDeliveryPassTestHooks? hooks = null)
     {
         _db = db;
         _sender = sender;
@@ -52,7 +66,12 @@ public sealed class EventDeliveryPass
         _settings = settings;
         _lease = lease;
         _logger = logger;
+        _hooks = hooks ?? new EventDeliveryPassTestHooks();
     }
+
+    /// <summary>One pass at the database's clock (the service's pass).</summary>
+    public async Task<DeliveryPassResult> RunAsync(CancellationToken cancellationToken)
+        => await RunAsync(await DatabaseClock.NowAsync(_db, cancellationToken), cancellationToken);
 
     /// <summary>One pass at <paramref name="now"/>; record times move on from it with the real time spent.</summary>
     public async Task<DeliveryPassResult> RunAsync(DateTimeOffset now, CancellationToken cancellationToken)
@@ -60,10 +79,16 @@ public sealed class EventDeliveryPass
         var clock = Stopwatch.StartNew();
         DateTimeOffset Now() => now + clock.Elapsed;
 
+        // Owner's decision 2 (review A1): the first pass that sees the Platform's address set
+        // marks the time from which events go to it.
+        DateTimeOffset? platformFrom = null;
+        if (_settings.PlatformUrl is not null)
+            platformFrom = await _lease.PlatformDeliveriesFromAsync(_db, cancellationToken);
+
         if (!await _lease.TryTakeAsync(_db, Now(), cancellationToken))
             return DeliveryPassResult.NotHeld;
 
-        var (expanded, lost) = await ExpandAsync(Now, cancellationToken);
+        var (expanded, lost) = await ExpandAsync(Now, platformFrom, cancellationToken);
         if (lost)
             return new DeliveryPassResult(true, expanded, 0, 0, 0, 0, true);
 
@@ -77,14 +102,21 @@ public sealed class EventDeliveryPass
 
     // ---- Expansion (2.4) ----
 
-    private async Task<(int Expanded, bool Lost)> ExpandAsync(Func<DateTimeOffset> now, CancellationToken cancellationToken)
+    /// <summary>
+    /// The events not yet expanded, lowest number first, read again for every batch (review B2):
+    /// an event that commits late with a lower number than one already expanded is in the next
+    /// batch, not passed over. An event whose expansion fails is logged and left for the next
+    /// pass (review B4); one another copy claimed is passed over.
+    /// </summary>
+    private async Task<(int Expanded, bool Lost)> ExpandAsync(
+        Func<DateTimeOffset> now, DateTimeOffset? platformFrom, CancellationToken cancellationToken)
     {
         var expanded = 0;
-        var after = 0L;
+        var passedOver = new List<long>();
         while (true)
         {
             var batch = await _db.EngineEvents.AsNoTracking()
-                .Where(e => e.ExpandedAt == null && e.Sequence > after)
+                .Where(e => e.ExpandedAt == null && !passedOver.Contains(e.Sequence))
                 .OrderBy(e => e.Sequence)
                 .Take(ExpandBatch)
                 .ToListAsync(cancellationToken);
@@ -93,18 +125,35 @@ public sealed class EventDeliveryPass
 
             foreach (var engineEvent in batch)
             {
-                after = engineEvent.Sequence;
-                var outcome = await ExpandOneAsync(engineEvent, now(), cancellationToken);
+                bool? outcome;
+                try
+                {
+                    if (_hooks.BeforeExpandOne is { } before)
+                        await before(engineEvent);
+                    outcome = await ExpandOneAsync(engineEvent, now(), platformFrom, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogError(
+                        "Event delivery: the expansion of event {EventId} failed: {FaultType}; it is tried again next pass",
+                        engineEvent.Id, ex.GetType().Name);
+                    passedOver.Add(engineEvent.Sequence);
+                    continue;
+                }
+
                 if (outcome is null)
                     return (expanded, true);
                 if (outcome.Value)
                     expanded++;
+                else
+                    passedOver.Add(engineEvent.Sequence);
             }
         }
     }
 
     /// <summary>One event, in one transaction: renew the lease, claim the event, write its deliveries. Null: the lease is lost.</summary>
-    private async Task<bool?> ExpandOneAsync(EngineEvent engineEvent, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<bool?> ExpandOneAsync(
+        EngineEvent engineEvent, DateTimeOffset now, DateTimeOffset? platformFrom, CancellationToken cancellationToken)
     {
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
         try
@@ -124,8 +173,22 @@ public sealed class EventDeliveryPass
                 return false;
             }
 
-            foreach (var delivery in await DeliveriesOfAsync(engineEvent, now, cancellationToken))
+            var deliveries = await DeliveriesOfAsync(engineEvent, now, platformFrom, cancellationToken);
+            foreach (var delivery in deliveries)
                 _db.EventDeliveries.Add(delivery);
+
+            // Each destination's row, written with its first delivery: the rounds go by these rows.
+            var destinations = deliveries.Select(d => d.Destination).Distinct(StringComparer.Ordinal).ToList();
+            if (destinations.Count != 0)
+            {
+                var known = await _db.DeliveryDestinations.AsNoTracking()
+                    .Where(x => destinations.Contains(x.Destination))
+                    .Select(x => x.Destination)
+                    .ToListAsync(cancellationToken);
+                foreach (var destination in destinations.Except(known, StringComparer.Ordinal))
+                    _db.DeliveryDestinations.Add(DeliveryDestination.New(destination));
+            }
+
             await _db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;
@@ -137,18 +200,21 @@ public sealed class EventDeliveryPass
     }
 
     /// <summary>
-    /// One message per recipient, to the Platform (when set) and to each of the recipient's
-    /// callback addresses that is proved and not removed now. A deleted recipient gets none.
+    /// One message per recipient, to the Platform (when set, and only for an event recorded at or
+    /// after <paramref name="platformFrom"/>) and to each of the recipient's callback addresses
+    /// that is proved and not removed now. A deleted or suspended recipient gets none.
     /// </summary>
-    private async Task<List<EventDelivery>> DeliveriesOfAsync(EngineEvent engineEvent, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<List<EventDelivery>> DeliveriesOfAsync(
+        EngineEvent engineEvent, DateTimeOffset now, DateTimeOffset? platformFrom, CancellationToken cancellationToken)
     {
         var parties = await PartiesOfAsync(engineEvent, cancellationToken);
         if (parties.Count == 0)
             return [];
 
         var subs = parties.Select(p => p.Recipient).ToList();
+        // Review C3: a suspended recipient, like a deleted one, gets none.
         var live = await _db.Participants.AsNoTracking()
-            .Where(p => subs.Contains(p.Sub) && p.DeletedAt == null)
+            .Where(p => subs.Contains(p.Sub) && p.DeletedAt == null && p.IsActive)
             .Select(p => p.Sub)
             .ToListAsync(cancellationToken);
         var callbacks = await _db.CallbackAddresses.AsNoTracking()
@@ -165,6 +231,9 @@ public sealed class EventDeliveryPass
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
+        var toPlatform = _settings.PlatformUrl is not null
+                         && platformFrom is { } from
+                         && engineEvent.CreatedAt >= from;
         var deliveries = new List<EventDelivery>();
         foreach (var (recipient, otherParty) in parties)
         {
@@ -175,7 +244,7 @@ public sealed class EventDeliveryPass
                 .OrderBy(c => c.Id)
                 .Select(c => (Guid?)c.Id)
                 .ToList();
-            if (_settings.PlatformUrl is not null)
+            if (toPlatform)
                 destinations.Insert(0, null);
             if (destinations.Count == 0)
                 continue;
@@ -232,8 +301,7 @@ public sealed class EventDeliveryPass
         }
 
         var gaveUp = await _db.EventDeliveries
-            .Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null
-                        && _db.EngineEvents.Any(e => e.Id == d.EventId && e.CreatedAt <= line))
+            .Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null && d.EventCreatedAt <= line)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.GaveUpAt, now), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         if (gaveUp != 0)
@@ -246,11 +314,12 @@ public sealed class EventDeliveryPass
     private async Task<(int Sent, int Delivered, int Dropped, bool Lost)> SendAsync(
         Func<DateTimeOffset> now, Stopwatch clock, CancellationToken cancellationToken)
     {
-        var failed = new HashSet<string>(StringComparer.Ordinal);
+        // Destinations done with for this pass: a failure or a slow answer there.
+        var done = new HashSet<string>(StringComparer.Ordinal);
         int sent = 0, delivered = 0, dropped = 0;
         while (clock.Elapsed < SendBudget)
         {
-            var round = await RoundAsync(now(), failed, cancellationToken);
+            var round = await RoundAsync(now(), done, cancellationToken);
             if (round.Count == 0)
                 break;
 
@@ -270,9 +339,14 @@ public sealed class EventDeliveryPass
                         sent++;
                         delivered++;
                         break;
+                    case SendOutcome.DeliveredSlowly:
+                        sent++;
+                        delivered++;
+                        done.Add(delivery.Destination);
+                        break;
                     case SendOutcome.Failed:
                         sent++;
-                        failed.Add(delivery.Destination);
+                        done.Add(delivery.Destination);
                         break;
                 }
             }
@@ -282,38 +356,65 @@ public sealed class EventDeliveryPass
     }
 
     /// <summary>
-    /// One round: for each destination with something due, not failed in this pass and not
-    /// paused, the first due delivery of one of its order groups (none earlier of its group and
-    /// destination still pending); destinations last tried longest ago first.
+    /// The deliveries a round may send: pending, due, of an event less than 24 hours old, with no
+    /// earlier one of its order group and destination still pending, and no earlier event of its
+    /// group not yet expanded (review B2).
     /// </summary>
-    private async Task<List<EventDelivery>> RoundAsync(DateTimeOffset now, IReadOnlySet<string> failed, CancellationToken cancellationToken)
+    private IQueryable<EventDelivery> Sendable(DateTimeOffset now)
     {
-        var skip = failed.ToList();
-        var due = await _db.EventDeliveries.AsNoTracking()
+        var line = now - EventDelivery.TryFor;
+        return _db.EventDeliveries.AsNoTracking()
             .Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null
                         && d.NextAttemptAt <= now
-                        && !skip.Contains(d.Destination)
+                        && d.EventCreatedAt > line
                         && !_db.EventDeliveries.Any(e => e.Destination == d.Destination
                                                          && e.OrderGroup == d.OrderGroup
                                                          && e.EventSequence < d.EventSequence
                                                          && e.DeliveredAt == null && e.GaveUpAt == null && e.DroppedAt == null)
-                        && !_db.DeliveryDestinations.Any(x => x.Destination == d.Destination && x.NextTryAt > now))
-            .OrderBy(d => d.EventSequence)
-            .ThenBy(d => d.Id)
-            .Take(RoundRead)
+                        && !_db.EngineEvents.Any(e => e.OrderGroup == d.OrderGroup
+                                                      && e.Sequence < d.EventSequence
+                                                      && e.ExpandedAt == null));
+    }
+
+    /// <summary>
+    /// One round (review B1): the destinations with something to send, not done with in this
+    /// pass and not paused, the one last tried longest ago first (by the destination's own last
+    /// try); then, for each, its one head: the lowest-numbered delivery it may send. A destination
+    /// with a long backlog still sends one per round, as every other does.
+    /// </summary>
+    private async Task<List<EventDelivery>> RoundAsync(DateTimeOffset now, IReadOnlySet<string> done, CancellationToken cancellationToken)
+    {
+        var skip = done.ToList();
+        var destinations = await _db.DeliveryDestinations.AsNoTracking()
+            .Where(x => (x.NextTryAt == null || x.NextTryAt <= now)
+                        && !skip.Contains(x.Destination)
+                        && Sendable(now).Any(d => d.Destination == x.Destination))
+            .OrderBy(x => x.LastTriedAt != null)
+            .ThenBy(x => x.LastTriedAt)
+            .ThenBy(x => x.Destination)
+            .Select(x => x.Destination)
+            .Take(RoundDestinations)
             .ToListAsync(cancellationToken);
 
-        return due
-            .GroupBy(d => d.Destination, StringComparer.Ordinal)
-            .Select(g => g.First())
-            .OrderBy(d => d.LastTriedAt ?? DateTimeOffset.MinValue)
-            .ThenBy(d => d.EventSequence)
-            .ToList();
+        var round = new List<EventDelivery>(destinations.Count);
+        foreach (var destination in destinations)
+        {
+            var head = await Sendable(now)
+                .Where(d => d.Destination == destination)
+                .OrderBy(d => d.EventSequence)
+                .ThenBy(d => d.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (head is not null)
+                round.Add(head);
+        }
+
+        return round;
     }
 
     private enum SendOutcome
     {
         Delivered,
+        DeliveredSlowly,
         Failed,
         Dropped,
         LeaseLost
@@ -341,29 +442,47 @@ public sealed class EventDeliveryPass
             host = _settings.PlatformHost;
         }
 
+        // Review C3: a suspended recipient is dropped as a deleted one is. Held pending instead, its
+        // delivery would hold back the later ones of its group at the same destination (the
+        // Platform's for the other party too) for up to 24 hours.
         var recipientLive = await _db.Participants.AsNoTracking()
-            .AnyAsync(p => p.Sub == delivery.RecipientSub && p.DeletedAt == null, cancellationToken);
+            .AnyAsync(p => p.Sub == delivery.RecipientSub && p.DeletedAt == null && p.IsActive, cancellationToken);
         if (url is null || !recipientLive)
             return await DropAsync(delivery, now(), cancellationToken);
 
-        var result = await _sender.PostAsync(
-            new OutboundCall(url, delivery.Body, EventHeaders.Of(delivery.MessageId, delivery.KeyId, delivery.Signature),
-                OwnHost: delivery.CallbackId is null),
-            cancellationToken);
+        // Review B4: a fault in the call is a failed try, recorded as any other.
+        var started = Stopwatch.StartNew();
+        OutboundResult result;
+        try
+        {
+            result = await _sender.PostAsync(
+                new OutboundCall(url, delivery.Body, EventHeaders.Of(delivery.MessageId, delivery.KeyId, delivery.Signature),
+                    OwnHost: delivery.CallbackId is null),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Event delivery {DeliveryId}: the call failed: {FaultType}", delivery.Id, ex.GetType().Name);
+            result = new OutboundResult(OutboundOutcome.Failed);
+        }
 
+        var slow = result.Delivered && started.Elapsed > EventDelivery.SlowAnswer;
         var at = now();
-        var recorded = await RecordAsync(delivery, result, at, cancellationToken);
+        var recorded = await RecordAsync(delivery, result, slow, at, cancellationToken);
         _logger.LogInformation(
-            "Event delivery {DeliveryId} to {DestinationKind} {CallbackId} at host {Host}: {Outcome} {StatusCode}",
+            "Event delivery {DeliveryId} to {DestinationKind} {CallbackId} at host {Host}: {Outcome} {StatusCode}{Slow}",
             delivery.Id,
             delivery.CallbackId is null ? "platform" : "callback",
             delivery.CallbackId,
             host,
             result.Outcome,
-            result.StatusCode);
+            result.StatusCode,
+            slow ? " (slow: the destination pauses)" : string.Empty);
         if (!recorded)
             return SendOutcome.LeaseLost;
-        return result.Delivered ? SendOutcome.Delivered : SendOutcome.Failed;
+        if (!result.Delivered)
+            return SendOutcome.Failed;
+        return slow ? SendOutcome.DeliveredSlowly : SendOutcome.Delivered;
     }
 
     private async Task<SendOutcome> DropAsync(EventDelivery delivery, DateTimeOffset at, CancellationToken cancellationToken)
@@ -379,15 +498,18 @@ public sealed class EventDeliveryPass
             .Where(d => d.Id == delivery.Id && d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.DroppedAt, at), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        _logger.LogInformation("Event delivery {DeliveryId} dropped: its address or recipient is gone", delivery.Id);
+        _logger.LogInformation("Event delivery {DeliveryId} dropped: its address is gone, or its recipient deleted or suspended", delivery.Id);
         return SendOutcome.Dropped;
     }
 
     /// <summary>
-    /// The attempt record, the delivery's new state and the destination's pause, in one
+    /// The attempt record, the delivery's new state and the destination's state, in one
     /// transaction that first renews the lease. False: the lease is lost and nothing is saved.
+    /// The delivery's update matches only while it is still pending (review B5). A failure, or a
+    /// success slower than <see cref="EventDelivery.SlowAnswer"/>, is a strike that pauses the
+    /// destination on the retry steps; a success in time resets it.
     /// </summary>
-    private async Task<bool> RecordAsync(EventDelivery delivery, OutboundResult result, DateTimeOffset at, CancellationToken cancellationToken)
+    private async Task<bool> RecordAsync(EventDelivery delivery, OutboundResult result, bool slow, DateTimeOffset at, CancellationToken cancellationToken)
     {
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
         try
@@ -402,53 +524,66 @@ public sealed class EventDeliveryPass
             await _db.SaveChangesAsync(cancellationToken);
 
             var tries = delivery.AttemptCount + 1;
+            var pending = _db.EventDeliveries
+                .Where(d => d.Id == delivery.Id && d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null);
             if (result.Delivered)
             {
-                await _db.EventDeliveries.Where(d => d.Id == delivery.Id)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.AttemptCount, tries)
-                        .SetProperty(d => d.LastTriedAt, at)
-                        .SetProperty(d => d.DeliveredAt, at), cancellationToken);
-                // A success resets the destination's pause (the row stays: no row is deleted).
-                await _db.DeliveryDestinations.Where(x => x.Destination == delivery.Destination)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(x => x.Failures, 0)
-                        .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null), cancellationToken);
+                await pending.ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.AttemptCount, tries)
+                    .SetProperty(d => d.LastTriedAt, at)
+                    .SetProperty(d => d.DeliveredAt, at), cancellationToken);
             }
             else
             {
                 var next = at + EventDelivery.RetryAfter(tries);
-                await _db.EventDeliveries.Where(d => d.Id == delivery.Id)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.AttemptCount, tries)
-                        .SetProperty(d => d.LastTriedAt, at)
-                        .SetProperty(d => d.NextAttemptAt, next), cancellationToken);
-
-                var failures = await _db.DeliveryDestinations.AsNoTracking()
-                    .Where(x => x.Destination == delivery.Destination)
-                    .Select(x => (int?)x.Failures)
-                    .FirstOrDefaultAsync(cancellationToken);
-                if (failures is { } count)
-                {
-                    var pausedUntil = at + EventDelivery.RetryAfter(count + 1);
-                    await _db.DeliveryDestinations.Where(x => x.Destination == delivery.Destination)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(x => x.Failures, count + 1)
-                            .SetProperty(x => x.NextTryAt, pausedUntil), cancellationToken);
-                }
-                else
-                {
-                    _db.DeliveryDestinations.Add(DeliveryDestination.Failed(delivery.Destination, at));
-                    await _db.SaveChangesAsync(cancellationToken);
-                }
+                await pending.ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.AttemptCount, tries)
+                    .SetProperty(d => d.LastTriedAt, at)
+                    .SetProperty(d => d.NextAttemptAt, next), cancellationToken);
             }
 
+            await StrikeOrResetAsync(delivery.Destination, strike: !result.Delivered || slow, at, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
         finally
         {
             _db.ChangeTracker.Clear();
+        }
+    }
+
+    /// <summary>The destination's last try, and its pause: one more strike, or reset (the row stays: no row is deleted).</summary>
+    private async Task StrikeOrResetAsync(string destination, bool strike, DateTimeOffset at, CancellationToken cancellationToken)
+    {
+        var failures = await _db.DeliveryDestinations.AsNoTracking()
+            .Where(x => x.Destination == destination)
+            .Select(x => (int?)x.Failures)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (failures is not { } count)
+        {
+            // Written at expansion; made here only if missing.
+            _db.DeliveryDestinations.Add(strike ? DeliveryDestination.Failed(destination, at) : DeliveryDestination.New(destination));
+            await _db.SaveChangesAsync(cancellationToken);
+            if (strike)
+                return;
+            count = 0;
+        }
+
+        var row = _db.DeliveryDestinations.Where(x => x.Destination == destination);
+        if (strike)
+        {
+            var pausedUntil = at + EventDelivery.RetryAfter(count + 1);
+            await row.ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Failures, count + 1)
+                .SetProperty(x => x.NextTryAt, pausedUntil)
+                .SetProperty(x => x.LastTriedAt, at), cancellationToken);
+        }
+        else
+        {
+            await row.ExecuteUpdateAsync(s => s
+                .SetProperty(x => x.Failures, 0)
+                .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null)
+                .SetProperty(x => x.LastTriedAt, at), cancellationToken);
         }
     }
 

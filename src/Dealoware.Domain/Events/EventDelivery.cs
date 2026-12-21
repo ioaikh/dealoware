@@ -61,6 +61,12 @@ public sealed class EventDelivery
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// Its event's time, copied at expansion, so the 24-hour line is read from the delivery's own
+    /// row (and its partial index) in the give-up and in every round.
+    /// </summary>
+    public DateTimeOffset EventCreatedAt { get; private set; }
+
     private EventDelivery() { }
 
     public static string CallbackDestination(Guid callbackId) => CallbackDestinationPrefix + callbackId.ToString("D");
@@ -92,7 +98,8 @@ public sealed class EventDelivery
             KeyId = keyId,
             AttemptCount = 0,
             NextAttemptAt = at,
-            CreatedAt = at
+            CreatedAt = at,
+            EventCreatedAt = engineEvent.CreatedAt.ToUniversalTime()
         };
     }
 
@@ -114,4 +121,17 @@ public sealed class EventDelivery
 
     /// <summary>No try once the event is older than this; pending deliveries are given up.</summary>
     public static readonly TimeSpan TryFor = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Review B1: an answer slower than this, even a success, is a strike against its
+    /// destination, which then pauses on the same steps as after a failure. A slow receiver
+    /// costs one slow call per step, not one per round.
+    /// </summary>
+    public static readonly TimeSpan SlowAnswer = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The partial indexes' condition: a delivery still pending (not delivered, given up or
+    /// dropped). The due, head and give-up queries read only these rows.
+    /// </summary>
+    public const string PendingFilter = "\"DeliveredAt\" IS NULL AND \"GaveUpAt\" IS NULL AND \"DroppedAt\" IS NULL";
 }

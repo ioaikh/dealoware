@@ -22,5 +22,12 @@ public sealed class EventDeliveryLease
 
     public DateTimeOffset? LapsesAt { get; private set; }
 
+    /// <summary>
+    /// Owner's decision 2 (review A1): the Platform gets only the events recorded at or after
+    /// this time. Null until the first pass of a copy with the Platform's address set, which
+    /// sets it to the database's clock; never cleared, by a copy with the setting off or any other.
+    /// </summary>
+    public DateTimeOffset? PlatformDeliveriesFrom { get; private set; }
+
     private EventDeliveryLease() { }
 }

@@ -30,6 +30,9 @@ public sealed class EngineEvent
 
     public const string DedupeIndexName = "IX_EngineEvents_DedupeKey";
 
+    /// <summary>The partial indexes' condition: an event not yet expanded.</summary>
+    public const string UnexpandedFilter = "\"ExpandedAt\" IS NULL";
+
     /// <summary>The dedupe index's column, as SQLite names it in a unique violation.</summary>
     public const string DedupeSqliteColumns = TableName + "." + nameof(DedupeKey);
 
@@ -112,7 +115,7 @@ public sealed class EngineEvent
     /// <summary><c>offer-countered</c>: the offer the counter replaces.</summary>
     public Guid? ReplacesOfferId { get; private set; }
 
-    /// <summary>The listing, on listing events (and on negotiation events, for reference).</summary>
+    /// <summary>The listing, on listing events; null on a negotiation's events.</summary>
     public Guid? ArtifactId { get; private set; }
 
     public string? Reason { get; private set; }
@@ -135,6 +138,13 @@ public sealed class EngineEvent
 
     /// <summary>When the delivery task wrote this event's deliveries; null until then.</summary>
     public DateTimeOffset? ExpandedAt { get; private set; }
+
+    /// <summary>
+    /// The order group of the event's deliveries: <c>n:{negotiation}</c>, or, for a listing
+    /// event, <c>l:{listing}</c> (task document 2.5). Stored, so the delivery task can hold back a
+    /// delivery while an earlier event of its group is not yet expanded.
+    /// </summary>
+    public string OrderGroup { get; private set; } = string.Empty;
 
     private EngineEvent() { }
 
@@ -186,7 +196,8 @@ public sealed class EngineEvent
             Currency = hasAmount ? currency : null,
             ActorKind = kind,
             ActorSub = sub,
-            DedupeKey = dedupeKey
+            DedupeKey = dedupeKey,
+            OrderGroup = GroupOf(negotiationId, artifactId)
         };
     }
 
@@ -194,11 +205,8 @@ public sealed class EngineEvent
     public static string ExpiringKey(Guid negotiationId, DateTimeOffset endsAt)
         => $"expiring:{negotiationId:D}:{endsAt.ToUniversalTime().UtcTicks}";
 
-    /// <summary>
-    /// The order group of the event's deliveries: its negotiation, or, for a listing event, its
-    /// listing (task document 2.5).
-    /// </summary>
-    public string OrderGroup => NegotiationId is { } n ? $"n:{n:D}" : $"l:{ArtifactId:D}";
+    private static string GroupOf(Guid? negotiationId, Guid? artifactId)
+        => negotiationId is { } n ? $"n:{n:D}" : $"l:{artifactId:D}";
 
     /// <summary>A listing event goes to the owner only; the others to both parties.</summary>
     public bool IsListingEvent => NegotiationId is null;

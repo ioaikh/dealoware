@@ -32,12 +32,20 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         builder.Property(e => e.ActorSub).HasMaxLength(EngineEvent.MaxActorSubLength);
         builder.Property(e => e.DedupeKey).HasMaxLength(EngineEvent.MaxDedupeKeyLength);
 
-        builder.Ignore(e => e.OrderGroup);
+        builder.Property(e => e.OrderGroup).IsRequired().HasMaxLength(EventDelivery.MaxOrderGroupLength);
         builder.Ignore(e => e.IsListingEvent);
 
         builder.HasIndex(e => e.Id).IsUnique().HasDatabaseName("IX_EngineEvents_Id");
         builder.HasIndex(e => e.DedupeKey).IsUnique().HasDatabaseName(EngineEvent.DedupeIndexName);
-        builder.HasIndex(e => new { e.ExpandedAt, e.Sequence }).HasDatabaseName("IX_EngineEvents_ExpandedAt_Sequence");
+
+        // The events not yet expanded: the expansion's batches, and the round's check for an
+        // earlier one of a delivery's group (review B2).
+        builder.HasIndex(e => e.Sequence)
+            .HasDatabaseName("IX_EngineEvents_Unexpanded_Sequence")
+            .HasFilter(EngineEvent.UnexpandedFilter);
+        builder.HasIndex(e => new { e.OrderGroup, e.Sequence })
+            .HasDatabaseName("IX_EngineEvents_Unexpanded_OrderGroup_Sequence")
+            .HasFilter(EngineEvent.UnexpandedFilter);
     }
 }
 
@@ -61,15 +69,26 @@ public class EventDeliveryEntityConfiguration : IEntityTypeConfiguration<EventDe
         builder.Property(d => d.AttemptCount).IsRequired();
         builder.Property(d => d.NextAttemptAt).IsRequired();
         builder.Property(d => d.CreatedAt).IsRequired();
+        builder.Property(d => d.EventCreatedAt).IsRequired();
 
         builder.Ignore(d => d.IsPending);
 
         builder.HasIndex(d => new { d.EventId, d.RecipientSub, d.Destination })
             .IsUnique()
             .HasDatabaseName(EventDelivery.UniqueIndexName);
+
+        // Review B5: partial indexes on the pending deliveries alone. The round's head of each
+        // destination and the check for an earlier pending one of its group; what is due at a
+        // destination; and the 24-hour give-up. The operator's list reads the given-up ones.
         builder.HasIndex(d => new { d.Destination, d.OrderGroup, d.EventSequence })
-            .HasDatabaseName("IX_EventDeliveries_Destination_OrderGroup_EventSequence");
-        builder.HasIndex(d => d.NextAttemptAt).HasDatabaseName("IX_EventDeliveries_NextAttemptAt");
+            .HasDatabaseName("IX_EventDeliveries_Pending_Destination_OrderGroup_EventSequence")
+            .HasFilter(EventDelivery.PendingFilter);
+        builder.HasIndex(d => new { d.Destination, d.NextAttemptAt })
+            .HasDatabaseName("IX_EventDeliveries_Pending_Destination_NextAttemptAt")
+            .HasFilter(EventDelivery.PendingFilter);
+        builder.HasIndex(d => d.EventCreatedAt)
+            .HasDatabaseName("IX_EventDeliveries_Pending_EventCreatedAt")
+            .HasFilter(EventDelivery.PendingFilter);
         builder.HasIndex(d => d.GaveUpAt).HasDatabaseName("IX_EventDeliveries_GaveUpAt");
     }
 }
