@@ -92,6 +92,9 @@ public class SpeedWebApplicationFactory : IsolatedWebApplicationFactory
 
     public MovableClock Clock { get; } = new();
 
+    /// <summary>The declared body length of the last request the host received (null: none declared).</summary>
+    public long? LastContentLength { get; set; }
+
     /// <summary>
     /// A little before the host was made: the counters a test reads are those written since (the
     /// tests run one at a time; on PostgreSQL other classes' rows share the table).
@@ -122,7 +125,7 @@ public class SpeedWebApplicationFactory : IsolatedWebApplicationFactory
             services.AddSingleton(provider => capacity is { } size
                 ? new CallerCheck(provider.GetRequiredService<TimeProvider>(), size)
                 : new CallerCheck(provider.GetRequiredService<TimeProvider>()));
-            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(new SpeedPeerStartupFilter());
+            services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter>(new SpeedPeerStartupFilter(this));
         });
     }
 
@@ -157,7 +160,7 @@ public sealed class SpeedSettingsWebApplicationFactory : SpeedWebApplicationFact
 }
 
 /// <summary>Sets the connection's address from the test's header, before the engine's own steps.</summary>
-internal sealed class SpeedPeerStartupFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+internal sealed class SpeedPeerStartupFilter(SpeedWebApplicationFactory factory) : Microsoft.AspNetCore.Hosting.IStartupFilter
 {
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
         => app =>
@@ -166,6 +169,7 @@ internal sealed class SpeedPeerStartupFilter : Microsoft.AspNetCore.Hosting.ISta
             {
                 var named = context.Request.Headers[SpeedWebApplicationFactory.PeerHeader].FirstOrDefault();
                 context.Connection.RemoteIpAddress = IPAddress.Parse(string.IsNullOrEmpty(named) ? SpeedWebApplicationFactory.DefaultPeer : named);
+                factory.LastContentLength = context.Request.ContentLength;
                 return nextStep();
             });
             next(app);
@@ -331,6 +335,37 @@ internal static class SpeedTestSupport
             request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
         return client.SendAsync(request);
     }
+
+    /// <summary>A token signed with the host's key: the sub, the key it names (none, as before T18), and its expiry.</summary>
+    public static string TokenWith(SpeedWebApplicationFactory host, string sub, Guid? keyId, DateTimeOffset expires, string? jti = null)
+    {
+        var settings = host.Services.GetRequiredService<Dealoware.Infrastructure.Auth.JwtSettings>();
+        var claims = new List<System.Security.Claims.Claim>
+        {
+            new(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Sub, sub),
+            new(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti, jti ?? Guid.NewGuid().ToString()),
+        };
+        if (keyId is { } key)
+            claims.Add(new System.Security.Claims.Claim(Dealoware.Infrastructure.Auth.JwtService.KeyClaim, key.ToString("D")));
+        var token = new System.IdentityModel.Tokens.Jwt.JwtSecurityToken(
+            issuer: Dealoware.Infrastructure.Auth.JwtService.Issuer,
+            audience: Dealoware.Infrastructure.Auth.JwtService.Audience,
+            claims: claims,
+            notBefore: expires.AddHours(-2).UtcDateTime,
+            expires: expires.UtcDateTime,
+            signingCredentials: new Microsoft.IdentityModel.Tokens.SigningCredentials(
+                new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(settings.SigningKey)),
+                Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256));
+        return new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    /// <summary>The statements since the counter's reset that read a credential: keys, participants or revoked tokens.</summary>
+    public static List<string> CredentialLookups(SpeedWebApplicationFactory host)
+        => host.CommandCounter.Statements
+            .Where(s => s.Contains("\"ApiKeyCredentials\"", StringComparison.Ordinal)
+                        || s.Contains("\"Participants\"", StringComparison.Ordinal)
+                        || s.Contains("\"RevokedTokens\"", StringComparison.Ordinal))
+            .ToList();
 
     public static Dictionary<string, string?> Limits(
         int? key = null, int? address = null, int? changes = null, int? searches = null, int? starts = null,
