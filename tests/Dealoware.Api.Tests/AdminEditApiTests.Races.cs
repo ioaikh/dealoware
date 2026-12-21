@@ -440,7 +440,7 @@ public partial class AdminEditApiTests
 
     // And for the engine's read of a negotiation, which saves the expiry it finds.
     [Fact]
-    public async Task EngineNegotiationRead_WhoseExpiryAnAdminWriteGotInAheadOf_409NotA500()
+    public async Task EngineNegotiationRead_WhoseExpiryAnAdminWriteGotInAheadOf_AnswersWhatTheAdminWrote()
     {
         var deal = await PartyDealAsync();
         var session = await NewSessionAsync();
@@ -457,7 +457,10 @@ public partial class AdminEditApiTests
 
         using var get = await maker.GetAsync($"/negotiations/{deal.NegotiationId}");
 
-        await AssertEngineWriteConflictAsync(get);
+        // T16: the read's save matches nothing; a plain read is not refused for it (neither a 409
+        // nor a 500): it reads the negotiation again and answers with what the admin wrote.
+        Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        Assert.Equal("Expired", JsonDocument.Parse(await get.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString());
         var negotiation = await NegotiationAsync(deal.NegotiationId);
         Assert.Equal(NegotiationStatus.Expired, negotiation.Status);
         Assert.Equal(1u, negotiation.Version);

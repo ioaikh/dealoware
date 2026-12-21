@@ -121,9 +121,10 @@ public class OfferHistoryLogTests
         AssertLast(await StoredAsync(other.Negotiation), other.Offer, OfferHistoryEntry.Cancelled, OfferHistoryEntry.EngineActor);
     }
 
-    // Review of pull request #127: two readers that loaded the same lapsed negotiation both apply
-    // the expiry. It moves the version, so the second's save matches nothing: the engine's write
-    // conflict, its entries rolled back with it, and the entries are written once.
+    // Review of pull request #127: readers that loaded the same lapsed negotiation all apply the
+    // expiry. It moves the version, so only the first save matches: the entries are written once.
+    // A plain read that loses reads the negotiation again and answers Expired, as before T16; a
+    // party move that loses gets the engine's write conflict.
     [Fact]
     public async Task ExpiryOnRead_TwoOverlappingReaders_WriteOneSetOfEntries()
     {
@@ -134,23 +135,47 @@ public class OfferHistoryLogTests
 
         using var first = _factory.Services.CreateScope();
         using var second = _factory.Services.CreateScope();
+        using var third = _factory.Services.CreateScope();
         var (dbA, a) = await LoadAsync(first, deal);
         var (dbB, b) = await LoadAsync(second, deal);
+        var (dbC, c) = await LoadAsync(third, deal);
 
-        Assert.True(await Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(a, dbA, CancellationToken.None));
+        var readA = await ReadOnceAsync(first, dbA, a, deal);
+        var readB = await ReadOnceAsync(second, dbB, b, deal);
+        Assert.Equal(NegotiationStatus.Expired, readA!.Status);
+        Assert.Equal(NegotiationStatus.Expired, readB!.Status);
+        Assert.All(readB.Offers, o => Assert.Equal(OfferStatus.Cancelled, o.Status));
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(
-            () => Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(b, dbB, CancellationToken.None));
+            () => Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(c, dbC, CancellationToken.None));
 
         await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
 
-        // Read again, the negotiation is Expired, and nothing more is written.
-        using (var again = await deal.Buyer.Client.GetAsync($"/negotiations/{deal.Negotiation}"))
-            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        // Read again by both parties: 200, Expired, and nothing more is written.
+        foreach (var party in new[] { deal.Buyer.Client, deal.Owner.Client })
+            await AssertReadsExpiredAsync(party, deal.Negotiation);
         await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
     }
 
     [PostgresOnlyFact]
-    public async Task ExpiryOnRead_TwoReadersAtOnce_WriteOneSetOfEntries()
+    public async Task ExpiryOnRead_TwoReadersAtOnce_BothGet200Expired_OneSetOfEntries()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var deal = await DealAsync(_factory);
+            var buyersOwn = await CreatedIdAsync(PlaceAsync(deal.Buyer.Client, deal.Negotiation, 450m));
+            await SetEndsAtAsync(_factory, deal.Negotiation, DateTimeOffset.UtcNow.AddMinutes(-2));
+            var version = (await NegotiationAsync(_factory, deal.Negotiation)).Version;
+
+            await Task.WhenAll(
+                AssertReadsExpiredAsync(deal.Buyer.Client, deal.Negotiation),
+                AssertReadsExpiredAsync(deal.Owner.Client, deal.Negotiation));
+
+            await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
+        }
+    }
+
+    [PostgresOnlyFact]
+    public async Task ExpiryOnRead_TwoScopesAtOnce_OneExpires_TheOtherReadsAgain_OneSetOfEntries()
     {
         for (var round = 0; round < 5; round++)
         {
@@ -164,24 +189,9 @@ public class OfferHistoryLogTests
             var (dbA, a) = await LoadAsync(first, deal);
             var (dbB, b) = await LoadAsync(second, deal);
 
-            var tries = new[]
-            {
-                Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(a, dbA, CancellationToken.None),
-                Dealoware.Api.Endpoints.ExpiryOnRead.ApplyAsync(b, dbB, CancellationToken.None)
-            };
-            var outcome = await Task.WhenAll(tries.Select(async t =>
-            {
-                try
-                {
-                    return await t ? "expired" : "not expired";
-                }
-                catch (DbUpdateConcurrencyException)
-                {
-                    return "lost";
-                }
-            }));
+            var both = await Task.WhenAll(ReadOnceAsync(first, dbA, a, deal), ReadOnceAsync(second, dbB, b, deal));
 
-            Assert.Equal(new[] { "expired", "lost" }, outcome.Order(StringComparer.Ordinal));
+            Assert.All(both, n => Assert.Equal(NegotiationStatus.Expired, n!.Status));
             await AssertExpiredOnceAsync(deal.Negotiation, version, deal.Offer, buyersOwn);
         }
     }
@@ -282,6 +292,22 @@ public class OfferHistoryLogTests
         Assert.NotNull(negotiation);
         Assert.Equal(NegotiationStatus.Open, negotiation!.Status);
         return (db, negotiation);
+    }
+
+    /// <summary>The plain read's expiry, as <c>GET /negotiations/{id}</c> applies it.</summary>
+    private static Task<Negotiation?> ReadOnceAsync(IServiceScope scope, DealowareDbContext db, Negotiation copy, Deal deal)
+        => Dealoware.Api.Endpoints.ExpiryOnRead.ApplyOnReadAsync(
+            copy,
+            db,
+            ct => scope.ServiceProvider.GetRequiredService<INegotiationRepository>().GetByIdForPartyAsync(deal.Negotiation, deal.Buyer.Sub, ct),
+            CancellationToken.None);
+
+    private static async Task AssertReadsExpiredAsync(HttpClient party, Guid negotiation)
+    {
+        using var read = await party.GetAsync($"/negotiations/{negotiation}");
+        var text = await read.Content.ReadAsStringAsync();
+        Assert.True(read.StatusCode == HttpStatusCode.OK, $"{(int)read.StatusCode} {text}");
+        Assert.Equal("Expired", JsonDocument.Parse(text).RootElement.GetProperty("status").GetString());
     }
 
     /// <summary>Expired once (one version step), and one cancelled entry by the engine per offer.</summary>

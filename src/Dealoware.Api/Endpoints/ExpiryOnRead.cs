@@ -1,5 +1,6 @@
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Endpoints;
 
@@ -14,6 +15,11 @@ namespace Dealoware.Api.Endpoints;
 /// and rolls back with its entries (the engine's 409, as for any write that lost to another),
 /// and the entries are written once. A write by anyone else between the read and the save is
 /// answered the same way.
+/// </para>
+/// <para>
+/// A plain read (<c>GET /negotiations/{id}</c>, the inbound connector routes) is never refused
+/// for it (<see cref="ApplyOnReadAsync"/>): it reads the negotiation again and answers with what
+/// is stored, as both readers did before T16. The party moves keep the engine's 409.
 /// </para>
 /// </summary>
 public static class ExpiryOnRead
@@ -42,5 +48,34 @@ public static class ExpiryOnRead
 
         await db.SaveChangesAsync(cancellationToken);
         return expired;
+    }
+
+    /// <summary>
+    /// The expiry of a plain read. When its save loses to another write (another reader's expiry,
+    /// a party's move, the operator's write, the listing's removal), the read's copy is dropped,
+    /// the negotiation read again by <paramref name="readAgain"/> and the expiry applied to that
+    /// copy, so the read answers with what is stored. Null when the negotiation is no longer the
+    /// caller's to see.
+    /// </summary>
+    public static async Task<Negotiation?> ApplyOnReadAsync(
+        Negotiation negotiation,
+        DealowareDbContext db,
+        Func<CancellationToken, Task<Negotiation?>> readAgain,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await ApplyAsync(negotiation, db, cancellationToken);
+            return negotiation;
+        }
+        catch (Exception ex) when (ex is DbUpdateConcurrencyException || DatabaseErrors.IsTransactionCollision(ex))
+        {
+            db.ChangeTracker.Clear();
+        }
+
+        var again = await readAgain(cancellationToken);
+        if (again is not null)
+            await ApplyAsync(again, db, cancellationToken);
+        return again;
     }
 }

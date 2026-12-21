@@ -91,7 +91,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var response = new GrokConnectorResponse
         {
@@ -145,7 +149,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var result = request.Operation.ToLowerInvariant() switch
         {
@@ -216,7 +224,11 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(request.NegotiationId, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
         var actionResult = request.PluginAction.ToLowerInvariant() switch
         {

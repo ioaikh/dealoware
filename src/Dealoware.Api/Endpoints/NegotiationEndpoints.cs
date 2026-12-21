@@ -407,7 +407,11 @@ public static class NegotiationEndpoints
         if (negotiation is null)
             return Results.NotFound();
 
-        await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken);
+        // T16: a read is never refused because another write got in ahead of its expiry.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, db, ct => negotiationRepository.GetByIdForPartyAsync(id, sub, ct), cancellationToken);
+        if (negotiation is null)
+            return Results.NotFound();
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
         var released = await ContactRelease.ForNegotiationAsync(
