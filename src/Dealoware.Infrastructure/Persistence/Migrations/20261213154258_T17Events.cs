@@ -151,7 +151,9 @@ public partial class T17Events : Migration
                 Destination = table.Column<string>(maxLength: 60, nullable: false),
                 Failures = table.Column<int>(nullable: false),
                 NextTryAt = table.Column<DateTimeOffset>(nullable: true),
-                LastTriedAt = table.Column<DateTimeOffset>(nullable: true)
+                LastTriedAt = table.Column<DateTimeOffset>(nullable: true),
+                FastInARow = table.Column<int>(nullable: false),
+                LastStrikeAt = table.Column<DateTimeOffset>(nullable: true)
             },
             constraints: table =>
             {
@@ -182,7 +184,8 @@ public partial class T17Events : Migration
                 Id = table.Column<int>(nullable: false),
                 Holder = table.Column<string>(maxLength: 64, nullable: true),
                 LapsesAt = table.Column<DateTimeOffset>(nullable: true),
-                PlatformDeliveriesFrom = table.Column<DateTimeOffset>(nullable: true)
+                PlatformDeliveriesFrom = table.Column<DateTimeOffset>(nullable: true),
+                PlatformSeenAt = table.Column<DateTimeOffset>(nullable: true)
             },
             constraints: table =>
             {
@@ -264,11 +267,11 @@ public partial class T17Events : Migration
         var postgres = IsPostgres(migrationBuilder);
         migrationBuilder.InsertData(
             table: "EventDeliveryLease",
-            columns: new[] { "Id", "Holder", "LapsesAt", "PlatformDeliveriesFrom" },
+            columns: new[] { "Id", "Holder", "LapsesAt", "PlatformDeliveriesFrom", "PlatformSeenAt" },
             columnTypes: postgres
-                ? new[] { "integer", "character varying(64)", "timestamp with time zone", "timestamp with time zone" }
-                : new[] { "INTEGER", "TEXT", "TEXT", "TEXT" },
-            values: new object[] { 1, null, null, null });
+                ? new[] { "integer", "character varying(64)", "timestamp with time zone", "timestamp with time zone", "timestamp with time zone" }
+                : new[] { "INTEGER", "TEXT", "TEXT", "TEXT", "TEXT" },
+            values: new object[] { 1, null, null, null, null });
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)

@@ -154,6 +154,7 @@ public class DeliveryDestinationEntityConfiguration : IEntityTypeConfiguration<D
         builder.HasKey(d => d.Destination);
         builder.Property(d => d.Destination).HasMaxLength(EventDelivery.MaxDestinationLength).ValueGeneratedNever();
         builder.Property(d => d.Failures).IsRequired();
+        builder.Property(d => d.FastInARow).IsRequired();
     }
 }
 

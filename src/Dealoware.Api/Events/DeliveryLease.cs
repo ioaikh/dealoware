@@ -51,7 +51,9 @@ public sealed class DeliveryLease
     /// by one conditional update, to the database's clock (<c>now()</c> on PostgreSQL; on SQLite,
     /// used in tests only, the process clock), and every later call only reads it. Nothing clears
     /// it, so a copy with the setting off (during a deploy overlap, or after a rollback) changes
-    /// nothing, and events recorded before the address was first seen are never sent to it.
+    /// nothing, and events recorded before the address was first seen are never sent to it. Each
+    /// call also marks the copy as seen (<see cref="EventDeliveryLease.PlatformSeenAt"/>), lease
+    /// or not, so a copy with the setting off knows one with it on is running (re-check point 4).
     /// </summary>
     public async Task<DateTimeOffset?> PlatformDeliveriesFromAsync(DealowareDbContext db, CancellationToken cancellationToken)
     {
@@ -61,8 +63,8 @@ public sealed class DeliveryLease
             await db.Database.ExecuteSqlAsync(
                 $"""
                 UPDATE "EventDeliveryLease"
-                SET "PlatformDeliveriesFrom" = now()
-                WHERE "Id" = 1 AND "PlatformDeliveriesFrom" IS NULL
+                SET "PlatformDeliveriesFrom" = COALESCE("PlatformDeliveriesFrom", now()), "PlatformSeenAt" = now()
+                WHERE "Id" = 1
                 """,
                 cancellationToken);
         }
@@ -72,11 +74,34 @@ public sealed class DeliveryLease
             await db.EventDeliveryLease
                 .Where(l => l.Id == EventDeliveryLease.RowId && l.PlatformDeliveriesFrom == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(l => l.PlatformDeliveriesFrom, now), cancellationToken);
+            await db.EventDeliveryLease
+                .Where(l => l.Id == EventDeliveryLease.RowId)
+                .ExecuteUpdateAsync(s => s.SetProperty(l => l.PlatformSeenAt, now), cancellationToken);
         }
 
         return await db.EventDeliveryLease.AsNoTracking()
             .Where(l => l.Id == EventDeliveryLease.RowId)
             .Select(l => l.PlatformDeliveriesFrom)
             .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Re-check point 4, for a copy with the Platform's address off: the time from which it must
+    /// leave events unexpanded, for a copy with the address set. That is the Platform's start
+    /// time, while such a copy was seen within <see cref="EventDeliveryLease.PlatformCopySeenWithin"/>
+    /// of <paramref name="now"/> (a deploy overlap); otherwise null, and it expands everything
+    /// (the setting was removed, or the release rolled back).
+    /// </summary>
+    public static async Task<DateTimeOffset?> LeaveForThePlatformFromAsync(
+        DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var row = await db.EventDeliveryLease.AsNoTracking()
+            .Where(l => l.Id == EventDeliveryLease.RowId)
+            .Select(l => new { l.PlatformDeliveriesFrom, l.PlatformSeenAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (row?.PlatformDeliveriesFrom is not { } from || row.PlatformSeenAt is not { } seen)
+            return null;
+        return seen > now - EventDeliveryLease.PlatformCopySeenWithin ? from : null;
     }
 }

@@ -29,5 +29,17 @@ public sealed class EventDeliveryLease
     /// </summary>
     public DateTimeOffset? PlatformDeliveriesFrom { get; private set; }
 
+    /// <summary>
+    /// Re-check point 4: the last pass start of a copy with the Platform's address set, on the
+    /// database's clock. While it is within <see cref="PlatformCopySeenWithin"/>, a copy with the
+    /// setting off leaves the events recorded at or after <see cref="PlatformDeliveriesFrom"/>
+    /// for a copy with it on (a deploy overlap); after that, it expands them itself (the setting
+    /// was removed, or the release rolled back), with no Platform delivery.
+    /// </summary>
+    public DateTimeOffset? PlatformSeenAt { get; private set; }
+
+    /// <summary>Re-check point 4: how recently a copy with the Platform set must have been seen.</summary>
+    public static readonly TimeSpan PlatformCopySeenWithin = TimeSpan.FromMinutes(10);
+
     private EventDeliveryLease() { }
 }

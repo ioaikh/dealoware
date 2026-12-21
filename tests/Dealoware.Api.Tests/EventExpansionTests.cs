@@ -218,7 +218,7 @@ public class EventExpansionTests
     }
 
     [Fact]
-    public async Task T17_11_DuringADeployOverlap_TheCopyWithTheSettingOff_NeverClearsTheStartTime_AndSendsNothingToThePlatform()
+    public async Task T17_11_DuringADeployOverlap_TheCopyWithTheSettingOff_LeavesNewEventsToTheCopyWithItOn_AndNeverMovesTheStartTime()
     {
         await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
         await using var off = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
@@ -240,25 +240,37 @@ public class EventExpansionTests
         Assert.NotNull(from);
         await ReadAsync(_factory, FreeLeaseAsync);
 
-        // The copy with the setting off again: it expands what it finds, with no Platform
-        // delivery (it has no address), and leaves the start time as it is.
+        // The copy with the setting off again, while the one with it on runs (re-check point 4):
+        // it leaves the new event, recorded after the start time, unexpanded, and leaves the
+        // start time as it is.
         var first = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        var placed = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.OfferId == first);
         Assert.True((await PassAsync(off)).Held);
+        Assert.Null((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == placed.Id))).ExpandedAt);
+        Assert.Empty(await DeliveriesOfEventAsync(_factory, placed.Id));
         Assert.Equal(from, await PlatformFromAsync(_factory));
         await ReadAsync(_factory, FreeLeaseAsync);
 
-        // The copy with the setting on: a new event goes to the Platform.
-        var second = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 450m));
+        // The copy with the setting on expands it, with its Platform delivery.
         Assert.True((await PassAsync(env.Host)).Held);
+        Assert.Contains(await DeliveriesOfEventAsync(_factory, placed.Id), d => d.Destination == EventDelivery.PlatformDestination);
+        await ReadAsync(_factory, FreeLeaseAsync);
+
+        // No copy with the setting on seen for ten minutes (the release rolled back, or the
+        // setting removed): the copy with it off expands everything, with no Platform delivery.
+        var second = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 450m));
+        await ReadAsync(_factory, db => SetPlatformSeenAsync(db, DateTimeOffset.UtcNow - EventDeliveryLease.PlatformCopySeenWithin - TimeSpan.FromMinutes(1)));
+        Assert.True((await PassAsync(off)).Held);
 
         var events = await EventsOfNegotiationAsync(_factory, negotiation);
         foreach (var e in events)
         {
-            var toPlatform = (await DeliveriesOfEventAsync(_factory, e.Id)).Any(d => d.Destination == EventDelivery.PlatformDestination);
-            Assert.Equal(e.OfferId == second, toPlatform);
+            var deliveries = await DeliveriesOfEventAsync(_factory, e.Id);
+            Assert.NotEmpty(deliveries);
+            Assert.Equal(e.OfferId == first, deliveries.Any(d => d.Destination == EventDelivery.PlatformDestination));
         }
 
-        Assert.Contains(events, e => e.OfferId == first);
+        Assert.Contains(events, e => e.OfferId == second);
         Assert.Equal(from, await PlatformFromAsync(_factory));
     }
 
@@ -320,5 +332,38 @@ public class EventExpansionTests
         Assert.Equal([EngineEvent.NegotiationStarted, EngineEvent.OfferPlaced], ours.Select(m => m.Type));
         Assert.Equal(offer, ours[1].Body.GetProperty("offerId").GetGuid());
         Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress)), d => Assert.NotNull(d.DeliveredAt));
+    }
+
+    [Fact]
+    public async Task T17_12_AnExpansionThatStillFailsAfter24Hours_IsMarkedExpandedWithNoDelivery_AndItsGroupMovesOn()
+    {
+        // Re-check point 3.
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        var started = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.Type == EngineEvent.NegotiationStarted);
+        await ReadAsync(_factory, db => db.EngineEvents.Where(e => e.Id == started.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.CreatedAt, DateTimeOffset.UtcNow.AddHours(-25))));
+        var hooks = new Dealoware.Api.Events.EventDeliveryPassTestHooks(e =>
+            e.Id == started.Id ? throw new InvalidOperationException("an expansion fault") : Task.CompletedTask);
+        var logs = new CollectingLoggerProvider();
+        await using var host = HostWithSender(env, RealSender(env), logs, hooks);
+
+        var result = await PassAsync(host);
+
+        Assert.False(result.LeaseLost);
+        Assert.NotNull((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == started.Id))).ExpandedAt);
+        Assert.Empty(await DeliveriesOfEventAsync(_factory, started.Id));
+        var sent = Assert.Single(MessagesOf(env.Receiver), m => m.Negotiation == negotiation);
+        Assert.Equal(EngineEvent.OfferPlaced, sent.Type);
+        Assert.Equal(offer, sent.Body.GetProperty("offerId").GetGuid());
+        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress)), d => Assert.NotNull(d.DeliveredAt));
+        Assert.Contains(logs.Lines, l => l.Contains("|Error|", StringComparison.Ordinal)
+                                         && l.Contains(started.Id.ToString(), StringComparison.Ordinal)
+                                         && l.Contains("marked expanded with no delivery", StringComparison.Ordinal));
     }
 }

@@ -277,14 +277,118 @@ public class EventDeliveryOrderTests
         Assert.Equal(1, paused.Failures);
         Assert.NotNull(paused.NextTryAt);
         Assert.True(paused.NextTryAt > now);
+        Assert.NotNull(paused.LastStrikeAt);
 
-        // After its pause a fast answer resets it, and the rest go out.
+        // After its pause the rest go out; two fast answers do not yet clear the strike (re-check S1).
         sender.Before = null;
         await PassAsync(host, now + EventDelivery.RetryAfter(1) + TimeSpan.FromSeconds(30));
         Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(slowAddress)), d => Assert.NotNull(d.DeliveredAt));
-        var reset = (await DestinationAsync(_factory, EventDelivery.CallbackDestination(slowAddress)))!;
-        Assert.Equal(0, reset.Failures);
-        Assert.Null(reset.NextTryAt);
+        var after = (await DestinationAsync(_factory, EventDelivery.CallbackDestination(slowAddress)))!;
+        Assert.Equal(1, after.Failures);
+        Assert.Equal(2, after.FastInARow);
+    }
+
+    // ---- Re-check S1: slow and fast answers by turns ----
+
+    [Fact]
+    public async Task T17_12_AReceiverThatAnswersSlowlyAndQuicklyByTurns_KeepsItsStrikes_AndOnlyThreeFastInARowClearThem()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var (owner, altAddress) = await WithAddressAsync(env, "owner", "alt");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        var buyers = new List<ListingParty>();
+        for (var i = 0; i < 8; i++)
+            buyers.Add(await RegisterAsync(env.Host, $"buyer{i}"));
+        await QuietAsync(env.Host);
+        var destination = EventDelivery.CallbackDestination(altAddress);
+        var slowly = new Queue<bool>([true, false, true, false, true]);
+        var hooks = new Dealoware.Api.Events.EventDeliveryPassTestHooks(
+            ExtraSendTime: d => d.Destination == destination && slowly.TryDequeue(out var slow) && slow
+                ? EventDelivery.SlowAnswer + TimeSpan.FromSeconds(1)
+                : TimeSpan.Zero);
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender, hooks: hooks);
+        foreach (var buyer in buyers)
+            await StartIdAsync(buyer.Client, listing);
+        var now = DateTimeOffset.UtcNow;
+
+        // Slow: struck once.
+        await PassAsync(host, now);
+        Assert.Equal(1, (await DestinationAsync(_factory, destination))!.Failures);
+
+        // After the pause: fast, then slow. The fast answer did not clear the strike, so the
+        // pause grows to the second step.
+        var second = now + EventDelivery.RetryAfter(1) + TimeSpan.FromSeconds(30);
+        await PassAsync(host, second);
+        var twice = (await DestinationAsync(_factory, destination))!;
+        Assert.Equal(2, twice.Failures);
+        Assert.Equal(0, twice.FastInARow);
+        Assert.True(twice.NextTryAt >= second + EventDelivery.RetryAfter(2));
+
+        // And again: the third step.
+        var third = second + EventDelivery.RetryAfter(2) + TimeSpan.FromSeconds(30);
+        await PassAsync(host, third);
+        var thrice = (await DestinationAsync(_factory, destination))!;
+        Assert.Equal(3, thrice.Failures);
+        Assert.True(thrice.NextTryAt >= third + EventDelivery.RetryAfter(3));
+        Assert.Equal(5, sender.Urls.Count);
+
+        // Three fast answers in a row clear it.
+        await PassAsync(host, third + EventDelivery.RetryAfter(3) + TimeSpan.FromSeconds(30));
+        var cleared = (await DestinationAsync(_factory, destination))!;
+        Assert.Equal(0, cleared.Failures);
+        Assert.Null(cleared.NextTryAt);
+        Assert.Equal(8, sender.Urls.Count);
+        Assert.All(await DeliveriesToAsync(_factory, destination), d => Assert.NotNull(d.DeliveredAt));
+    }
+
+    [Fact]
+    public async Task T17_12_DestinationsStruckInTheLastHour_GoAfterTheOthers_AndGetAtMost20SecondsAPass()
+    {
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        var (clean, cleanAddress) = await WithAddressAsync(env, "clean", "clean");
+        var struck = new List<(ListingParty Party, Guid Address)>();
+        for (var i = 0; i < 3; i++)
+            struck.Add(await WithAddressAsync(env, $"struck{i}", $"struck{i}"));
+        await QuietAsync(env.Host);
+        var now = DateTimeOffset.UtcNow;
+        var struckDestinations = struck.Select(s => EventDelivery.CallbackDestination(s.Address)).ToList();
+        var cleanDestination = EventDelivery.CallbackDestination(cleanAddress);
+
+        // Struck half an hour ago, and tried longer ago than the clean one, which a plain
+        // last-tried order would send first.
+        await ReadAsync(_factory, async db =>
+        {
+            foreach (var destination in struckDestinations)
+                db.DeliveryDestinations.Add(DeliveryDestination.Failed(destination, now.AddMinutes(-30)));
+            db.DeliveryDestinations.Add(DeliveryDestination.New(cleanDestination));
+            await db.SaveChangesAsync();
+            return await db.DeliveryDestinations.Where(x => x.Destination == cleanDestination)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastTriedAt, now.AddMinutes(-1)));
+        });
+        var hooks = new Dealoware.Api.Events.EventDeliveryPassTestHooks(
+            ExtraSendTime: d => struckDestinations.Contains(d.Destination) ? TimeSpan.FromSeconds(10) : TimeSpan.Zero);
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender, hooks: hooks);
+        await StartIdAsync(clean.Client, listing);
+        foreach (var (party, _) in struck)
+            await StartIdAsync(party.Client, listing);
+
+        await PassAsync(host, now);
+
+        Assert.Equal(UrlFor("clean"), sender.Urls[0]);
+        Assert.Equal(3, sender.Urls.Count);
+        var untried = 0;
+        foreach (var destination in struckDestinations)
+        {
+            var delivery = Assert.Single(await DeliveriesToAsync(_factory, destination));
+            if (delivery.AttemptCount == 0)
+                untried++;
+        }
+
+        Assert.Equal(1, untried);
     }
 
     [Fact]

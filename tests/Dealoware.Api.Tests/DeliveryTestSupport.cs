@@ -56,11 +56,18 @@ internal static class DeliveryTestSupport
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.DroppedAt, now));
         await db.DeliveryDestinations.ExecuteUpdateAsync(s => s
             .SetProperty(x => x.Failures, 0)
-            .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null));
+            .SetProperty(x => x.NextTryAt, (DateTimeOffset?)null)
+            .SetProperty(x => x.FastInARow, 0)
+            .SetProperty(x => x.LastStrikeAt, (DateTimeOffset?)null));
         await FreeLeaseAsync(db);
         await SetPlatformFromAsync(db, now.AddDays(-30));
+        await SetPlatformSeenAsync(db, null);
         return 0;
     });
+
+    /// <summary>When a copy with the Platform set was last seen (null: none).</summary>
+    public static Task<int> SetPlatformSeenAsync(Dealoware.Infrastructure.Persistence.DealowareDbContext db, DateTimeOffset? seen)
+        => db.EventDeliveryLease.ExecuteUpdateAsync(s => s.SetProperty(l => l.PlatformSeenAt, seen));
 
     /// <summary>The Platform's start time on the lease row (null: not yet seen).</summary>
     public static Task<int> SetPlatformFromAsync(Dealoware.Infrastructure.Persistence.DealowareDbContext db, DateTimeOffset? from)
@@ -129,10 +136,15 @@ internal static class DeliveryTestSupport
     /// <paramref name="sender"/>, with its logs collected in <paramref name="logs"/> when given.
     /// </summary>
     public static WebApplicationFactory<Program> HostWithSender(
-        CallbackEnvironment env, IOutboundSender sender, CollectingLoggerProvider? logs = null)
+        CallbackEnvironment env, IOutboundSender sender, CollectingLoggerProvider? logs = null, EventDeliveryPassTestHooks? hooks = null)
         => env.Host.WithWebHostBuilder(b =>
         {
-            b.ConfigureTestServices(s => s.AddSingleton(sender));
+            b.ConfigureTestServices(s =>
+            {
+                s.AddSingleton(sender);
+                if (hooks is not null)
+                    s.AddSingleton(hooks);
+            });
             if (logs is not null)
                 b.ConfigureLogging(l => l.AddProvider(logs));
         });

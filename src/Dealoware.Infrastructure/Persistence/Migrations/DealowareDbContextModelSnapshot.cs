@@ -952,6 +952,12 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<int>("Failures")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("FastInARow")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("LastStrikeAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("LastTriedAt")
                         .HasColumnType("TEXT");
 
@@ -1159,6 +1165,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PlatformDeliveriesFrom")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlatformSeenAt")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
