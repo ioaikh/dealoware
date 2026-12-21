@@ -9,7 +9,8 @@ namespace Dealoware.Domain.Artifacts;
 /// <list type="bullet">
 /// <item><see cref="Bytes"/>: the UTF-8 bytes of all its text: the intent and the city; each
 /// entity's name, description and facts; each property's name, type and value; each value's
-/// currency and amount (as invariant text); each free-text location; each time period's start
+/// currency and amount (as invariant text without trailing zeros, so the amount as written and as
+/// read back from either database counts the same); each free-text location; each time period's start
 /// and end (as round-trip text).</item>
 /// <item><see cref="Parts"/>: the things a load reads and builds: entities, properties, facts,
 /// values, locations and time periods. Entities, properties, values and periods are rows of their
@@ -50,7 +51,7 @@ public readonly record struct ListingStoredSize(long Bytes, int Parts)
         foreach (var value in values)
         {
             parts++;
-            bytes += Utf8(value.Currency) + Utf8(value.Amount.ToString(CultureInfo.InvariantCulture));
+            bytes += Utf8(value.Currency) + Utf8(value.Amount.ToString(AmountFormat, CultureInfo.InvariantCulture));
         }
 
         foreach (var location in locations)
@@ -67,6 +68,9 @@ public readonly record struct ListingStoredSize(long Bytes, int Parts)
 
         return new ListingStoredSize(bytes, parts);
     }
+
+    /// <summary>An amount with no trailing zeros: 10, 10.0 and 10.00 count as "10".</summary>
+    private const string AmountFormat = "0.############################";
 
     private static int Utf8(string? text) => text is null ? 0 : Encoding.UTF8.GetByteCount(text);
 }
