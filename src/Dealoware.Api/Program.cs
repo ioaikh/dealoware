@@ -1,6 +1,7 @@
 using Dealoware.Api;
 using Dealoware.Api.Admin;
 using Dealoware.Api.Endpoints;
+using Dealoware.Api.Events;
 using Dealoware.Api.Observability;
 using Dealoware.Infrastructure;
 using Dealoware.Infrastructure.Admin;
@@ -157,6 +158,7 @@ catch (InvalidOperationException ex)
 
 builder.Services.AddSingleton(eventSigningKeys);
 builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
+builder.Services.AddEventServices(builder.Configuration);
 
 var jwtSettings = new JwtSettings
 {
@@ -478,6 +480,7 @@ using (var scope = app.Services.CreateScope())
 // out, both with the release's short commit hash. See HealthEndpoints.
 app.MapHealthEndpoints();
 app.MapEventKeysEndpoints();
+app.MapCallbackEndpoints();
 
 app.MapAuthEndpoints();
 app.MapArtifactEndpoints();
