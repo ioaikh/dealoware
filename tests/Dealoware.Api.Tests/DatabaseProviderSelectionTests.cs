@@ -171,6 +171,31 @@ public class DatabaseProviderSelectionTests
         Assert.False(csb.IncludeErrorDetail);
     }
 
+    /// <summary>T18 (task document §2.4): strict mode sets the main pool's size explicitly; tests and Development keep Npgsql's.</summary>
+    [Fact]
+    public void T18_Strict_SetsTheMainPoolSize_ExceptWhereTheStringNamesOne_AndNonStrictKeepsNpgsqlsDefault()
+    {
+        var fromEnv = DatabaseProviderSelector.Select(
+            null, Env(("DB_HOST", "db.example"), ("DB_NAME", "dealoware")), strictNonDevelopment: true,
+            fileExistsCheck: _ => true, certLoadCheck: _ => true);
+        Assert.Equal(DatabaseProviderSelector.StrictMainPoolMaxSize, new NpgsqlConnectionStringBuilder(fromEnv.ConnectionString).MaxPoolSize);
+        Assert.Equal(20, DatabaseProviderSelector.StrictMainPoolMaxSize);
+
+        var fromString = DatabaseProviderSelector.Select(
+            "Host=localhost;Database=dealoware", Env(), strictNonDevelopment: true,
+            fileExistsCheck: _ => true, certLoadCheck: _ => true);
+        Assert.Equal(DatabaseProviderSelector.StrictMainPoolMaxSize, new NpgsqlConnectionStringBuilder(fromString.ConnectionString).MaxPoolSize);
+
+        var named = DatabaseProviderSelector.Select(
+            "Host=localhost;Database=dealoware;Maximum Pool Size=12", Env(), strictNonDevelopment: true,
+            fileExistsCheck: _ => true, certLoadCheck: _ => true);
+        Assert.Equal(12, new NpgsqlConnectionStringBuilder(named.ConnectionString).MaxPoolSize);
+
+        var development = DatabaseProviderSelector.Select(
+            null, Env(("DB_HOST", "db.example")), strictNonDevelopment: false);
+        Assert.Equal(new NpgsqlConnectionStringBuilder().MaxPoolSize, new NpgsqlConnectionStringBuilder(development.ConnectionString).MaxPoolSize);
+    }
+
     [Fact]
     public void Strict_HostConnectionString_IncludeErrorDetailTrue_IsForcedOff()
     {
