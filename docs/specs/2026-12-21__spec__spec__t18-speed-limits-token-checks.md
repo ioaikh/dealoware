@@ -319,6 +319,37 @@ The owner answered the seven questions on 21 December 2026. Section 2 is written
 - Every row of 5.1 is a deviation from the 13 Dec code, as are: changes and searches per participant; each copy's memory of counts; the token records and the revoke fix; the listing cap and the page budget (question 4 (a)); the settings on the page.
 - The limits that stay are listed in question 6.
 
+Deviations of the build from this document, each the safest reading found against the code (recorded at the build, 21 December 2026):
+
+- **Settings with no row.** As 2.12, no row is seeded. `GET` of a speed setting with no row answers the default at version 0; the first `PATCH` (with version 0) inserts the row, and a second one racing it gets 409, as a stale version does. A configuration section, `SpeedLimits:Defaults:<key>`, may name another default for a setting with no row (a value outside 1 to 1,000,000 is ignored); the shipped settings leave it empty and the development settings raise every default, as they already do for the two auth limits, so tests run with high limits and each limit test sets its own.
+- **The counter's own reads.** The counter statement and the once-a-minute read of the five settings run as plain SQL on the counter's own data source (2.4), built from the main connection string, not through the EF Core context, so they never take a connection of the main pool.
+- **The main pool.** 2.4 asks for the main pool's `Maximum Pool Size` to be set explicitly. The build sets it to 20 in strict mode (every environment but Development), on both the `DB_*` path and a connection string with `Host=`, unless the string names its own size; Development and tests keep Npgsql's default of 100, since CI's parallel PostgreSQL tests open more. Each copy then holds at most 20 + 16 = 36 connections, two copies at once (a deploy overlap) at most 72, plus the migrate step and the restore check. The release must check that sum against the database server's connection limit.
+- **Clock skew.** The full token check keeps `main`'s one minute of skew. A kept entry never outlives the token's own expiry, so in that last minute every request with the token is checked in full and no kept result serves it (2.8).
+- **Parts.** Facts and locations are items of a stored JSON list, not rows; each is counted as a part, as 2.11 and review S4 count them.
+- **The sizes on a page.** The stored sizes are read in a separate statement only when the find returned more than one listing (one listing is always kept). A listing that is gone between the find and that read weighs nothing.
+- **An amount's text** counts without trailing zeros (`10`, `10.0` and `10.00` are all two bytes), so the size written at an edit and the size the refill computes from the stored row agree on both databases.
+- **Body sizes.** A body sent in chunks, with no `Content-Length`, is cut at the same 1,048,576 bytes; when the endpoint's own reading of the body fails because of the cut (the binding wraps the error), the answer is still 413 with the body of 2.7, not 400.
+- **T11-55.** Its largest listing no longer fits the 1 MB cap. The test now makes the largest listing that fits under the cap with each text at its own cap, checks create and edit, and checks that one byte over the cap is 413 on both.
+- **Test hosts outside Development.** Every request now writes a counter, so a test host started as Production or Staging on SQLite gets the schema made for it (it had none and answered only routes with no database work); the PostgreSQL test hosts that count delete the counter rows left by earlier tests when the first of them starts.
+
+### 5.5 The measurement for question 4
+
+`T18_26_OnPostgres_APageAtEitherBudget_LoadsWithinHalfTheSearchLimit_TheMeasurement` creates twelve listings at the validator's limits with short texts (the many-row case: 50 entities, 2,500 properties, 5,000 facts, 20 values, 50 locations and 50 periods, 7,670 parts, about 36 KB of text each) and four listings of about 1 MB, then times the search page's load (`LoadSearchPageAsync`, the median of three) of the first k of them. The test fails if a page at either budget takes over 1 second, half the search's 2-second limit.
+
+| Page | Local PostgreSQL 16 | CI (PostgreSQL job) |
+|------|---------------------|---------------------|
+| 1 many-row listing (7,670 parts) | 23 ms | CI_1 |
+| 2 (15,340 parts) | 38 ms | CI_2 |
+| 4 (30,680 parts) | 94 ms | CI_4 |
+| 6 (46,020 parts) | 221 ms | CI_6 |
+| 8 (61,360 parts) | 202 ms | CI_8 |
+| 12 (92,040 parts) | 301 ms | CI_12 |
+| 1 listing of 1 MB | 18 ms | CI_B1 |
+| 2 of 1 MB | 27 ms | CI_B2 |
+| 4 of 1 MB | 57 ms | CI_B4 |
+
+The load grows about linearly with the parts, some 25 ms per 7,670 parts on a local machine. The numbers chosen: **40,000 parts** (five many-row listings, about 0.15 s locally) and **4 MiB** (four listings at the cap, about 0.06 s locally). Both leave a margin of more than five times for a slower production database and its network before a page nears 1 second, and keep a page of the old largest listings' kind (some 26 MB each, 1.1 to 2.1 seconds) impossible for any listing made or edited after the release. The byte budget did not need lowering.
+
 ## 6. What T18 does not include
 
 | Left out | Step |

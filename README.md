@@ -158,7 +158,11 @@ curl -X POST http://localhost:5287/auth/revoke \
   -H "Authorization: ApiKey dlw_CurrentKey_..." \
   -H "Content-Type: application/json" \
   -d '{"tokenJti": "jwt-id-from-token"}'
+# Returns 204 for every jti. Only a token issued to the caller, or the token the caller is
+# presenting, is revoked; any other jti changes nothing, and the answer does not say which.
 ```
+
+A token issued from a key stops working when that key is revoked or rotated away. A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
 
 #### OIDC Principal Mapping
 
@@ -169,6 +173,40 @@ The Participant `sub` claim is OIDC-shaped and maps directly to `Artifact.OwnerP
 | `sub` | Participant registration | `participant:550e8400-e29b-41d4-a716-446655440000` |
 | `iss` | Always | `dealoware` |
 | `aud` | Always | `dealoware-api` |
+
+### Speed Limits (T18)
+
+Every route except `GET /health` is counted. The limits hold across all copies of the engine (the counters are in the database). The operator can change the five numbers marked "setting" on the engine settings page, without a release; a change applies within a minute.
+
+| Limit | Counted per | Applies to | Window | Default |
+|-------|-------------|------------|--------|---------|
+| Calls (setting) | API key (a token counts against the key it was issued from) | Every signed-in request | 1 minute | 600 |
+| Changing calls (setting) | Participant | `POST`, `PUT`, `PATCH`, `DELETE` with a valid credential | 1 minute | 120 |
+| Searches (setting) | Participant | `GET /search/artifacts` | 1 minute | 30 |
+| Calls (setting) | Address | Every counted request, signed in or not (the admin console too) | 1 minute | 3,000 |
+| Sign-up | Address | `POST /auth/register` | 1 minute | 10 |
+| Tokens | Address | `POST /auth/token` | 1 minute | 30 |
+| Negotiation starts (setting) | Participant | `POST /negotiations` that stores a start | Any 24 hours | 100 |
+
+Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only.
+
+```text
+# Over a limit: 429, Retry-After in whole seconds (at least 1), and
+{"error":"rate_limited","message":"Too many requests. Retry after the number of seconds in the Retry-After header.","retryAfterSeconds":N}
+
+# Over the negotiation start limit: 429, Retry-After until enough starts are 24 hours old, and
+{"error":"start_limit","message":"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.","retryAfterSeconds":N}
+
+# The counters cannot be reached: 503, Retry-After: 5, and
+{"error":"Try again shortly."}
+
+# A request body over 1,048,576 bytes, on any route (a listing's create and edit too): 413, and
+{"error":"The request body is too large."}
+```
+
+The body does not say which limit was reached. Answers that pass carry no `RateLimit-*` headers. A repeat with the same `Idempotency-Key` is a request like any other and is counted, but it is not a new start.
+
+A search page may hold fewer listings than `limit` asks for: a page stops once its listings reach about 4 MB of text or a fixed number of stored parts (entities, properties, facts, values, locations, periods). Keep following `nextCursor` until it is null; nothing is skipped or repeated.
 
 ### Artifact API (PoC)
 
@@ -238,6 +276,8 @@ curl http://localhost:5287/health
 - **401 Unauthorized**: Missing or invalid `Authorization` header
 - **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency)
 - **404 Not Found**: Artifact not found or not owned by requester (authn ≠ authz)
+- **413 Payload Too Large**: A body over 1,048,576 bytes; a listing's create and edit too
+- **429 Too Many Requests** and **503 Service Unavailable**: see [Speed Limits](#speed-limits-t18)
 
 ### Negotiation API (PoC - D7-D10)
 
@@ -561,6 +601,8 @@ For comprehensive scenario coverage and interactive testing:
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
 3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed.
 
+The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit).
+
 #### Negotiation Error Responses
 
 - **401 Unauthorized**: Missing or invalid `Authorization` header
@@ -583,7 +625,8 @@ curl -X POST http://localhost:5287/callbacks \
 # 400 { "error": "A callback address must be an https address with a host name." } for the form,
 # 400 { "error": "This address cannot be used." } for every other refusal (a name that does not resolve too)
 # 409 for the same address twice, or a sixth (checked before any name lookup); 429 with Retry-After over
-#   10 add attempts per participant per hour that reach the name lookup (refused ones counted);
+#   10 add attempts per participant per hour that reach the name lookup (refused ones counted),
+#   with the body of the speed limits (see Speed Limits);
 #   503 with Retry-After: 5 when the engine is busy with other adds
 # Every callback route: 401 without a valid sign-in or for a suspended participant; 413 for a body over 4096 bytes;
 #   400 for a body that is not JSON of the route's form
@@ -593,7 +636,8 @@ curl -X POST http://localhost:5287/callbacks/<id>/challenge -H "Authorization: A
 # Returns 200 { id, challengeSentAt }; the message: { kind: "dealoware.challenge", id, time,
 #   formatVersion, callbackId, recipient, code }
 # 409 if already proved; 422 if the rule refuses the address or it does not answer 2xx
-# 429 with Retry-After over 5 challenges per address or 10 per participant per hour;
+# 429 with Retry-After over 5 challenges per address or 10 per participant per hour, with the body of the
+#   speed limits;
 # 503 with Retry-After: 5 when the engine is busy with other challenges
 
 # ... and the caller sends the code back (it lasts one hour; 5 wrong codes void it)
