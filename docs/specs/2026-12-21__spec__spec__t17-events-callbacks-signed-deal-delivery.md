@@ -417,6 +417,13 @@ As built (21 December 2026):
 - **HTTP/1.1 only.** With one protocol the sender offers no ALPN list; a receiver that offers HTTP/2 first still talks HTTP/1.1 to it (`PinnedHttpsSenderTests`).
 - **Postman.** The collections do not yet cover the callback routes or `GET /events/keys`: a challenge needs a receiver the collection cannot provide. The README lists the routes (known limit, as T16's).
 
+Known limits recorded at the final re-checks (commit `16926e0`), left as they are in T17:
+
+- **A receiver that answers just under 5 seconds** never gets a strike, and adds about 5 seconds to each round it is in. Harmless while the Platform is off; before T25 turns the Platform on, the Platform needs its own lane or parallel sends, or a send-time budget per owner, or a lower slow threshold (a T25 prerequisite).
+- **The 20 seconds for struck destinations** are checked before each send, so one send can run past them: up to about 30 seconds a pass.
+- **T25 prerequisites from the concurrency re-check.** A copy with the Platform setting off must not take or renew the lease while a copy with it on was seen in the last 10 minutes, and must log a warning when it leaves events: today a copy with it off that holds the lease stalls those order groups for the whole overlap, and for ever if both kinds of copy keep running. And the Platform's start time and `PlatformSeenAt` must be read again inside each expansion's transaction, after the lease is renewed: today an event recorded within seconds of the switch-on can miss its Platform delivery.
+- **The 24-hour release of a failing expansion** logs "marked expanded with no delivery" even when another copy expanded the event first (a wording nit).
+
 ### 5.5 The review of pull request #128
 
 Three independent reviews of the built branch (commit `cb639d9`: security, concurrency, the specification and its tests) each said: merge after fixes.
