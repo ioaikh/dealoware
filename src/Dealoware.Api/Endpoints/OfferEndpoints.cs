@@ -123,7 +123,8 @@ public static class OfferEndpoints
         OfferStatus? status = null;
         if (statusText is not null)
         {
-            if (!Enum.TryParse<OfferStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            // A comma list (or a repeated status=) would parse as the OR of two values: refused.
+            if (statusText.Contains(',') || !Enum.TryParse<OfferStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
                 return Results.BadRequest(new { error = "status is not an offer status." });
             status = parsed;
         }

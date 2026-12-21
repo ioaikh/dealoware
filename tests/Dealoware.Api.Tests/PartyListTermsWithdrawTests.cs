@@ -100,6 +100,13 @@ public class PartyListTermsWithdrawTests
 
         using (var bad = await buyer.GetAsync("/negotiations?status=nope"))
             await NegotiationStartHelper.AssertErrorAsync(bad, HttpStatusCode.BadRequest, "status is not a negotiation status.");
+        // Two statuses would parse as their OR (Closed|Expired = Paused): refused, as is a repeated status=.
+        using (var commaList = await buyer.GetAsync("/negotiations?status=Closed,Expired"))
+            await NegotiationStartHelper.AssertErrorAsync(commaList, HttpStatusCode.BadRequest, "status is not a negotiation status.");
+        using (var repeated = await buyer.GetAsync("/negotiations?status=Closed&status=Expired"))
+            await NegotiationStartHelper.AssertErrorAsync(repeated, HttpStatusCode.BadRequest, "status is not a negotiation status.");
+        using (var offerCommaList = await buyer.GetAsync("/offers?status=Accepted,Declined"))
+            await NegotiationStartHelper.AssertErrorAsync(offerCommaList, HttpStatusCode.BadRequest, "status is not an offer status.");
         using (var badCursor = await buyer.GetAsync("/negotiations?cursor=not-a-cursor"))
             await NegotiationStartHelper.AssertErrorAsync(badCursor, HttpStatusCode.BadRequest, "The cursor is not valid.");
 

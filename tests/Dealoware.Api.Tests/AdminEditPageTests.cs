@@ -169,7 +169,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task Participant_DisplayNameAndActiveOrSuspended_AllHidden_WithTheReadsOwnEditToken()
     {
-        var prefix = $"ep1-{Guid.NewGuid():N}";
+        var prefix = $"ep1-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -224,7 +224,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task Artifact_SubjectEntityNameAndDescription_AndOwner_PickTheEntityWhenThereAreSeveral()
     {
-        var prefix = $"ep2-{Guid.NewGuid():N}";
+        var prefix = $"ep2-{TestIds.Letters()}";
         var g = await SeedAsync(prefix, description: "\nstarts on a new line");
         var session = await SessionAsync();
 
@@ -258,7 +258,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task Negotiation_EndsAtInET_CloseAndExpireWithTheServersCount_OnlyWhileOpen()
     {
-        var prefix = $"ep3-{Guid.NewGuid():N}";
+        var prefix = $"ep3-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -307,7 +307,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task Offer_CanOnlyBeCancelled_NeverItsAmountCurrencyOrTerms()
     {
-        var prefix = $"ep4-{Guid.NewGuid():N}";
+        var prefix = $"ep4-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -340,7 +340,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task ASoftDeletedRecord_ShowsNoEditControl_AndLoadsNoEditScript()
     {
-        var prefix = $"ep5-{Guid.NewGuid():N}";
+        var prefix = $"ep5-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
         // An artifact and an open negotiation that would each have controls, soft-deleted.
@@ -377,7 +377,7 @@ public class AdminEditPageTests
     [Fact]
     public async Task EveryValue_IsEncoded_AndNoCredentialIsInThePage()
     {
-        var prefix = $"ep6-{Guid.NewGuid():N}";
+        var prefix = $"ep6-{TestIds.Letters()}";
         const string hostile = "<script>alert(1)</script>\"'&<img src=x>";
         var g = await SeedAsync(prefix, alphaName: hostile + prefix, entityName: hostile + "e", description: hostile + "d");
         var session = await SessionAsync();

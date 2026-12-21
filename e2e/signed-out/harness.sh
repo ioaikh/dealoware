@@ -244,6 +244,9 @@ start_app_behind_proxy() {
   # (seed_entities.py), so the task would close the seeded Paused negotiation at any
   # moment of the run; the .NET tests prove the task.
   export DEALOWARE_PAUSE_LIMIT_DISABLED=true
+  # T15: the end-time task stays off for the same reason: the seeded 'lapsed' negotiation
+  # is Open with an end time in the past, and a pass would expire it mid-test.
+  export DEALOWARE_EXPIRY_DISABLED=true
 
   # Stand-in for Cloudflare siteverify. Loopback only. Success needs the
   # run-time secret and the run-time pass token; anything else is a failure.

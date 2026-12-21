@@ -122,7 +122,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task NegotiationAndOfferRows_CarryNames_AndOffersTheirArtifact()
     {
-        var prefix = $"n1-{Guid.NewGuid():N}";
+        var prefix = $"n1-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -161,7 +161,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task ParticipantListRows_CarryNoEmail_TheDetailDoes()
     {
-        var prefix = $"n2-{Guid.NewGuid():N}";
+        var prefix = $"n2-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -183,7 +183,7 @@ public class AdminReadApiNamesTests
     [InlineData("Active,Suspended", true, true)]
     public async Task ParticipantStatusFilter_Filters(string status, bool expectActive, bool expectSuspended)
     {
-        var prefix = $"n3-{Guid.NewGuid():N}";
+        var prefix = $"n3-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -216,7 +216,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task AStatusFilter_TakesSeveralStatuses()
     {
-        var prefix = $"n4-{Guid.NewGuid():N}";
+        var prefix = $"n4-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -238,7 +238,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task TheDefaultOrder_IsUpdatedNewestFirst()
     {
-        var prefix = $"n5-{Guid.NewGuid():N}";
+        var prefix = $"n5-{TestIds.Letters()}";
         var older = Participant.Create($"{prefix}-CreatedLater");
         var newer = Participant.Create($"{prefix}-UpdatedLater");
         using (var scope = _factory.Services.CreateScope())
@@ -268,7 +268,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task ASoftDeletedRecordsDetail_NeedsTheToggle()
     {
-        var prefix = $"n6-{Guid.NewGuid():N}";
+        var prefix = $"n6-{TestIds.Letters()}";
         var g = await SeedAsync(prefix);
         var session = await SessionAsync();
 
@@ -299,7 +299,7 @@ public class AdminReadApiNamesTests
     [Fact]
     public async Task ADeletedRecordsName_ShowsOnlyWithTheToggle_ItsDeletedMarkAlways()
     {
-        var prefix = $"n7-{Guid.NewGuid():N}";
+        var prefix = $"n7-{TestIds.Letters()}";
         var alpha = Participant.Create($"{prefix}-Alpha");
         var gone = Participant.Create($"{prefix}-GonePerson");
         var goneThing = Artifact.Create(gone.Sub, [SubjectEntity.Create($"{prefix}-GoneThing", "d")], "sell");

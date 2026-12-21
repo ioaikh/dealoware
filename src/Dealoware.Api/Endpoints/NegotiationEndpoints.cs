@@ -136,7 +136,9 @@ public static class NegotiationEndpoints
         NegotiationStatus? status = null;
         if (statusText is not null)
         {
-            if (!Enum.TryParse<NegotiationStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
+            // A comma list (or a repeated status=, which arrives joined by a comma) would parse
+            // as the bitwise OR of two values and name a third status: refused.
+            if (statusText.Contains(',') || !Enum.TryParse<NegotiationStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
                 return Results.BadRequest(new { error = "status is not a negotiation status." });
             status = parsed;
         }

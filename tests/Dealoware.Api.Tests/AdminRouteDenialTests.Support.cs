@@ -382,7 +382,7 @@ public partial class AdminRouteDenialTests
             await db.SaveChangesAsync();
         }
 
-        var tag = "rec" + Guid.NewGuid().ToString("N")[..10];
+        var tag = "rec" + TestIds.Letters(10);
 
         var party = Participant.Create($"{tag}-Alpha");
         party.UpdateLoginEmail($"{tag}-login@example.test");
