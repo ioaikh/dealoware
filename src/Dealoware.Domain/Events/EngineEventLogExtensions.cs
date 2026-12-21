@@ -8,21 +8,24 @@ public static class EngineEventLogExtensions
     /// <summary>
     /// One <c>negotiation-expired</c> per expired ID (by the engine: the end time moved it), one
     /// <c>negotiation-closed</c> per closed ID with <paramref name="closedReason"/>, and one
-    /// <c>negotiation-resumed</c> per resumed ID, the last two by <paramref name="actor"/>.
+    /// <c>negotiation-resumed</c> per resumed ID, the last two by <paramref name="actor"/>; the
+    /// close by <paramref name="closedActor"/> instead when given (the reopen's pause-limit close
+    /// is the engine's, as the pause-limit task's is).
     /// </summary>
     public static void StageMoved(
         this IEngineEventLog log,
         NegotiationsMoved moved,
         DateTimeOffset at,
         string actor,
-        string closedReason)
+        string closedReason,
+        string? closedActor = null)
     {
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(moved);
         foreach (var id in moved.Expired)
             log.Stage(EngineEvent.Record(EngineEvent.NegotiationExpired, at, EngineEvent.ActorEngine, negotiationId: id));
         foreach (var id in moved.Closed)
-            log.Stage(EngineEvent.Record(EngineEvent.NegotiationClosed, at, actor, negotiationId: id, reason: closedReason));
+            log.Stage(EngineEvent.Record(EngineEvent.NegotiationClosed, at, closedActor ?? actor, negotiationId: id, reason: closedReason));
         foreach (var id in moved.Resumed)
             log.Stage(EngineEvent.Record(EngineEvent.NegotiationResumed, at, actor, negotiationId: id));
     }

@@ -484,8 +484,9 @@ public static class ArtifactEndpoints
                 var limitDays = EngineSetting.PauseLimitDaysFrom(
                     await settings.GetValueAsync(EngineSetting.PauseLimitKey, ct));
                 var moved = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
-                // T17 (E7.1): those paused past the limit close with the pause-limit reason.
-                eventLog.StageMoved(moved, now, owner, EngineEvent.ReasonPauseLimit);
+                // T17 (E7.1): those paused past the limit close with the pause-limit reason, by the
+                // engine (the limit closed them, as the pause-limit task does); the resumed by the owner.
+                eventLog.StageMoved(moved, now, owner, EngineEvent.ReasonPauseLimit, closedActor: EngineEvent.ActorEngine);
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync(
                     moved.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, ct);
                 if (!artifact.Reopen(now))

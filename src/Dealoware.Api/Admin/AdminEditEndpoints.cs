@@ -678,7 +678,7 @@ public static partial class AdminEditEndpoints
                 {
                     db.EngineEvents.Add(EngineEvent.Record(
                         EngineEvent.OfferCancelled, now, EngineEvent.ActorOperator, negotiationId: id, offerId: offer.Id,
-                        reason: EngineEvent.ReasonOperator));
+                        reason: EngineEvent.ReasonOperator, amount: offer.Amount, currency: offer.Currency));
                 }
             },
             () => AdminReadEndpoints.ReadNegotiationAsync(
@@ -778,7 +778,7 @@ public static partial class AdminEditEndpoints
                 // T17 (E7.1): the operator's cancel, staged after both claims.
                 db.EngineEvents.Add(EngineEvent.Record(
                     EngineEvent.OfferCancelled, now, EngineEvent.ActorOperator, negotiationId: negotiationId, offerId: id,
-                    reason: EngineEvent.ReasonOperator));
+                    reason: EngineEvent.ReasonOperator, amount: offer.Amount, currency: offer.Currency));
             },
             () => AdminReadEndpoints.ReadOfferAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),

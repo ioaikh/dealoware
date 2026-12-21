@@ -9,9 +9,16 @@ namespace Dealoware.Api.Events;
 /// T17 (E7.2, E7.3, task document 2.3): the body of one event message, for one recipient. Built
 /// once and signed once at expansion, then sent unchanged on every try. It holds IDs, the
 /// recipient's own sub, who moved as seen by that recipient, and (question 5) the amount and
-/// currency of an offer and the end time of the warning: never the other party's sub, name,
-/// email or callback address, and never text a user wrote. The deal message carries the signed
-/// deal as its exact text, with its signature and key ID.
+/// currency of every offer message (none when the offer has no amount) and the end time of the
+/// warning: never the other party's sub, name, email or callback address, and never text a user
+/// wrote.
+/// <para>
+/// The one exception is the deal message. It carries the signed deal as its exact text, with
+/// its signature and key ID, because HLS E4.4 requires a fixed copy of what was agreed: the
+/// parties, their contact emails, the listing's description and facts and the terms, all text
+/// users wrote. It is written only after an accept, and goes only to the two parties' proved
+/// callback addresses and to the Platform (task document 2.3, 2.8).
+/// </para>
 /// </summary>
 public static class EventMessages
 {

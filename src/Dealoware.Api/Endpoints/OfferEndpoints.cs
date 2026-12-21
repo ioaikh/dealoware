@@ -559,6 +559,8 @@ public static class OfferEndpoints
 
             var negotiationId = negotiation.Id;
             var offerVersion = offer.Version;
+            var offerAmount = offer.Amount;
+            var offerCurrency = offer.Currency;
             var declined = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
@@ -570,7 +572,9 @@ public static class OfferEndpoints
                         return false;
                     }
 
-                    eventLog.Stage(EngineEvent.Record(EngineEvent.OfferDeclined, now, sub, negotiationId: negotiationId, offerId: id));
+                    eventLog.Stage(EngineEvent.Record(
+                        EngineEvent.OfferDeclined, now, sub, negotiationId: negotiationId, offerId: id,
+                        amount: offerAmount, currency: offerCurrency));
 
                     DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, negotiationId, id);
                     return true;
@@ -791,6 +795,8 @@ public static class OfferEndpoints
 
             var negotiationId = negotiation.Id;
             var offerVersion = offer.Version;
+            var offerAmount = offer.Amount;
+            var offerCurrency = offer.Currency;
             var withdrawn = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
@@ -802,7 +808,9 @@ public static class OfferEndpoints
                         return false;
                     }
 
-                    eventLog.Stage(EngineEvent.Record(EngineEvent.OfferWithdrawn, now, sub, negotiationId: negotiationId, offerId: id));
+                    eventLog.Stage(EngineEvent.Record(
+                        EngineEvent.OfferWithdrawn, now, sub, negotiationId: negotiationId, offerId: id,
+                        amount: offerAmount, currency: offerCurrency));
 
                     DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, negotiationId, id);
                     return true;

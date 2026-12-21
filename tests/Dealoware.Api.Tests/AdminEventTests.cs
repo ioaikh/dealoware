@@ -45,8 +45,8 @@ public class AdminEventTests
             status == "Closed"
                 ? new Ev(EngineEvent.NegotiationClosed, deal.Negotiation, null, null, EngineEvent.ReasonOperator, Operator)
                 : new Ev(EngineEvent.NegotiationExpired, deal.Negotiation, null, null, null, Operator),
-            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonOperator, Operator),
-            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, buyersOwn, null, EngineEvent.ReasonOperator, Operator));
+            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonOperator, Operator, 500m, "USD"),
+            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, buyersOwn, null, EngineEvent.ReasonOperator, Operator, 450m, "USD"));
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class AdminEventTests
 
         AssertEvents(
             await EventsOfListingAsync(_factory, deal.Listing, mark),
-            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonOperator, Operator));
+            new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonOperator, Operator, 500m, "USD"));
     }
 
     [Fact]

@@ -94,9 +94,9 @@ public class EventWriteTests
                     new Ev(EngineEvent.ListingReserved, null, null, deal.Listing, null, buyer),
                     new Ev(EngineEvent.NegotiationPaused, paused.Negotiation, null, null, null, buyer),
                     new Ev(EngineEvent.NegotiationExpired, lapsed.Negotiation, null, null, null, Engine),
-                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine),
+                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 480m, "USD"),
                     new Ev(EngineEvent.OfferAccepted, deal.Negotiation, deal.Offer, null, null, buyer, 500m, "USD"),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, spare, null, EngineEvent.ReasonOtherOfferAccepted, Engine));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, spare, null, EngineEvent.ReasonOtherOfferAccepted, Engine, 450m, "USD"));
                 break;
             }
             case "decline":
@@ -106,7 +106,7 @@ public class EventWriteTests
                 await OkAsync(DeclineAsync(deal.Buyer.Client, deal.Offer));
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
-                    new Ev(EngineEvent.OfferDeclined, deal.Negotiation, deal.Offer, null, null, deal.Buyer.Sub));
+                    new Ev(EngineEvent.OfferDeclined, deal.Negotiation, deal.Offer, null, null, deal.Buyer.Sub, 500m, "USD"));
                 break;
             }
             case "withdraw":
@@ -116,7 +116,7 @@ public class EventWriteTests
                 await OkAsync(deal.Owner.Client.PostAsync($"/offers/{deal.Offer}/withdraw", null));
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
-                    new Ev(EngineEvent.OfferWithdrawn, deal.Negotiation, deal.Offer, null, null, deal.Owner.Sub));
+                    new Ev(EngineEvent.OfferWithdrawn, deal.Negotiation, deal.Offer, null, null, deal.Owner.Sub, 500m, "USD"));
                 break;
             }
             case "close":
@@ -127,7 +127,7 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationClosed, deal.Negotiation, null, null, EngineEvent.ReasonParty, deal.Owner.Sub),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, deal.Owner.Sub));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, deal.Owner.Sub, 500m, "USD"));
                 break;
             }
             case "material-edit":
@@ -138,7 +138,7 @@ public class EventWriteTests
                 await EditOkAsync(deal.Owner.Client, deal.Listing, Body(name: "Another item"), version);
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonListingChanged, deal.Owner.Sub));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonListingChanged, deal.Owner.Sub, 500m, "USD"));
                 break;
             }
             case "removal":
@@ -155,8 +155,8 @@ public class EventWriteTests
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, lapsed.Negotiation, null, null, null, Engine),
                     new Ev(EngineEvent.NegotiationClosed, deal.Negotiation, null, null, EngineEvent.ReasonListingRemoved, owner),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonListingRemoved, owner),
-                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonListingRemoved, owner),
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonListingRemoved, owner, 500m, "USD"),
+                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonListingRemoved, owner, 480m, "USD"),
                     new Ev(EngineEvent.ListingRemoved, null, null, deal.Listing, null, owner));
                 break;
             }
@@ -176,8 +176,8 @@ public class EventWriteTests
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, lapsed.Negotiation, null, null, null, Engine),
                     new Ev(EngineEvent.NegotiationClosed, paused.Negotiation, null, null, EngineEvent.ReasonListingCompleted, owner),
-                    new Ev(EngineEvent.OfferCancelled, paused.Negotiation, paused.Offer, null, EngineEvent.ReasonNegotiationEnded, owner),
-                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, owner),
+                    new Ev(EngineEvent.OfferCancelled, paused.Negotiation, paused.Offer, null, EngineEvent.ReasonNegotiationEnded, owner, 480m, "USD"),
+                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, owner, 480m, "USD"),
                     new Ev(EngineEvent.ListingCompleted, null, null, deal.Listing, null, owner));
                 break;
             }
@@ -198,10 +198,10 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, lapsed.Negotiation, null, null, null, Engine),
-                    new Ev(EngineEvent.NegotiationClosed, pausedLong.Negotiation, null, null, EngineEvent.ReasonPauseLimit, owner),
+                    new Ev(EngineEvent.NegotiationClosed, pausedLong.Negotiation, null, null, EngineEvent.ReasonPauseLimit, Engine),
                     new Ev(EngineEvent.NegotiationResumed, resumed.Negotiation, null, null, null, owner),
-                    new Ev(EngineEvent.OfferCancelled, pausedLong.Negotiation, pausedLong.Offer, null, EngineEvent.ReasonNegotiationEnded, owner),
-                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, owner),
+                    new Ev(EngineEvent.OfferCancelled, pausedLong.Negotiation, pausedLong.Offer, null, EngineEvent.ReasonNegotiationEnded, owner, 480m, "USD"),
+                    new Ev(EngineEvent.OfferCancelled, lapsed.Negotiation, lapsed.Offer, null, EngineEvent.ReasonNegotiationEnded, owner, 480m, "USD"),
                     new Ev(EngineEvent.ListingReopened, null, null, deal.Listing, null, owner));
                 break;
             }
@@ -217,7 +217,7 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, deal.Negotiation, null, null, null, Engine),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 500m, "USD"));
                 break;
             }
             case "pause-limit-pass-close":
@@ -240,7 +240,7 @@ public class EventWriteTests
                     expire
                         ? new Ev(EngineEvent.NegotiationExpired, paused.Negotiation, null, null, null, Engine)
                         : new Ev(EngineEvent.NegotiationClosed, paused.Negotiation, null, null, EngineEvent.ReasonPauseLimit, Engine),
-                    new Ev(EngineEvent.OfferCancelled, paused.Negotiation, paused.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine));
+                    new Ev(EngineEvent.OfferCancelled, paused.Negotiation, paused.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 480m, "USD"));
                 break;
             }
             case "expiry-on-read":
@@ -255,7 +255,7 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, deal.Negotiation, null, null, null, Engine),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 500m, "USD"));
                 break;
             }
             case "expiry-on-a-move":
@@ -272,7 +272,7 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing, mark),
                     new Ev(EngineEvent.NegotiationExpired, deal.Negotiation, null, null, null, Engine),
-                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine));
+                    new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 500m, "USD"));
                 break;
             }
             default:

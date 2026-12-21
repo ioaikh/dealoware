@@ -70,7 +70,8 @@ public static class ExpiryOnRead
                 {
                     db.EngineEvents.Add(EngineEvent.Record(
                         EngineEvent.OfferCancelled, now, EngineEvent.ActorEngine, negotiationId: negotiation.Id,
-                        offerId: offer.Id, reason: EngineEvent.ReasonNegotiationEnded));
+                        offerId: offer.Id, reason: EngineEvent.ReasonNegotiationEnded,
+                        amount: offer.Amount, currency: offer.Currency));
                 }
 
                 await db.SaveChangesAsync(cancellationToken);

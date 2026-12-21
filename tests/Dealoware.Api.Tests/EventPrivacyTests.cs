@@ -23,9 +23,9 @@ public class EventPrivacyTests
         [EngineEvent.OfferPlaced] = ["negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.OfferCountered] = ["negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
         [EngineEvent.OfferAccepted] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferDeclined] = ["negotiationId", "offerId"],
-        [EngineEvent.OfferWithdrawn] = ["negotiationId", "offerId"],
-        [EngineEvent.OfferCancelled] = ["negotiationId", "offerId", "reason"],
+        [EngineEvent.OfferDeclined] = ["negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferWithdrawn] = ["negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferCancelled] = ["negotiationId", "offerId", "reason", "amount", "currency"],
         [EngineEvent.NegotiationClosed] = ["negotiationId", "reason"],
         [EngineEvent.NegotiationExpired] = ["negotiationId"],
         [EngineEvent.NegotiationExpiring] = ["negotiationId", "endsAt"],
@@ -49,6 +49,27 @@ public class EventPrivacyTests
     public void T17_08_EveryTypeOfTheDocument_HasItsFields()
     {
         Assert.Equal(EngineEvent.Types.Order(), Fields.Keys.Order());
+    }
+
+    [Theory]
+    [InlineData(EngineEvent.OfferDeclined)]
+    [InlineData(EngineEvent.OfferWithdrawn)]
+    [InlineData(EngineEvent.OfferCancelled)]
+    public void T17_08_AnOfferWithNoAmount_SendsNeitherAmountNorCurrency(string type)
+    {
+        var negotiation = Guid.NewGuid();
+        var withNone = EngineEvent.Record(type, DateTimeOffset.UtcNow, EngineEvent.ActorEngine, negotiationId: negotiation, offerId: Guid.NewGuid());
+        var withAmount = EngineEvent.Record(
+            type, DateTimeOffset.UtcNow, EngineEvent.ActorEngine, negotiationId: negotiation, offerId: Guid.NewGuid(),
+            amount: 12.5m, currency: "EUR");
+
+        var none = JsonDocument.Parse(EventMessages.Build(Guid.NewGuid(), withNone, "sub-a", "sub-b", null)).RootElement;
+        var some = JsonDocument.Parse(EventMessages.Build(Guid.NewGuid(), withAmount, "sub-a", "sub-b", null)).RootElement;
+
+        Assert.False(none.TryGetProperty("amount", out _));
+        Assert.False(none.TryGetProperty("currency", out _));
+        Assert.Equal(12.5m, some.GetProperty("amount").GetDecimal());
+        Assert.Equal("EUR", some.GetProperty("currency").GetString());
     }
 
     [Fact]
@@ -158,6 +179,23 @@ public class EventPrivacyTests
         var placedMessage = messages.First(m => m.EventId == placed.Id);
         Assert.Equal(500m, placedMessage.Body.GetProperty("amount").GetDecimal());
         Assert.Equal("USD", placedMessage.Body.GetProperty("currency").GetString());
+
+        // Review A2 (question 5): every offer message carries them, the declined, withdrawn and
+        // cancelled included; every offer of the scenario has an amount.
+        string[] offerTypes =
+        [
+            EngineEvent.OfferPlaced, EngineEvent.OfferCountered, EngineEvent.OfferAccepted,
+            EngineEvent.OfferDeclined, EngineEvent.OfferWithdrawn, EngineEvent.OfferCancelled
+        ];
+        var offerMessages = messages.Where(m => offerTypes.Contains(m.Type)).ToList();
+        Assert.Equal(offerTypes.Order(), offerMessages.Select(m => m.Type).Distinct().Order());
+        Assert.All(offerMessages, m =>
+        {
+            Assert.True(m.Body.GetProperty("amount").GetDecimal() > 0, m.Type);
+            Assert.Equal("USD", m.Body.GetProperty("currency").GetString());
+        });
+        var declined = messages.First(m => m.Type == EngineEvent.OfferDeclined);
+        Assert.Equal(450m, declined.Body.GetProperty("amount").GetDecimal());
     }
 
     private static void AssertTheDeal(EventScenario s, List<ReceivedMessage> messages)

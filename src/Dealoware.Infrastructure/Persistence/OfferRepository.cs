@@ -203,7 +203,8 @@ public class OfferRepository : IOfferRepository
             if (eventReason is not null)
             {
                 _context.EngineEvents.Add(EngineEvent.Record(
-                    EngineEvent.OfferCancelled, at, actor, negotiationId: row.NegotiationId, offerId: row.Id, reason: eventReason));
+                    EngineEvent.OfferCancelled, at, actor, negotiationId: row.NegotiationId, offerId: row.Id, reason: eventReason,
+                    amount: row.Amount, currency: row.Currency));
             }
         }
     }
