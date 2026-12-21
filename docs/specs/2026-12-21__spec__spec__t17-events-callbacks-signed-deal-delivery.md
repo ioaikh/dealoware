@@ -415,7 +415,7 @@ As built (21 December 2026):
 - **The lease on PostgreSQL** is taken by one raw `UPDATE` with `now()`; on SQLite (tests only) by the same condition through EF with the engine's clock.
 - **The Platform's host in the operator's list** is the host of the address set now; with the setting removed, a Platform row shows no host.
 - **HTTP/1.1 only.** With one protocol the sender offers no ALPN list; a receiver that offers HTTP/2 first still talks HTTP/1.1 to it (`PinnedHttpsSenderTests`).
-- **Postman.** The collections do not yet cover the callback routes or `GET /events/keys`: a challenge needs a receiver the collection cannot provide. The README lists the routes (known limit, as T16's).
+- **Postman.** Closed after T17: the negotiations collection's `14-Callbacks-and-Event-Keys` covers the callback routes and `GET /events/keys`. It sends no challenge that reaches an address, as a run has no receiver to read the code; the folder's description says how to prove an address by hand.
 
 Known limits recorded at the final re-checks (commit `16926e0`), left as they are in T17:
 

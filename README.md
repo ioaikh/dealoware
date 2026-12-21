@@ -559,7 +559,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed.
 
 #### Negotiation Error Responses
 
@@ -632,7 +632,7 @@ The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (t
 | `DEALOWARE_ADDRESS_RULE_REFUSED_HOSTS` | Extra host names the engine never calls, comma separated; empty by default |
 | `DEALOWARE_EVENT_DELIVERY_DISABLED` | `true` stops the delivery task (tests); events are still written |
 
-The Postman collections do not cover these routes yet: a challenge needs a receiver the collection cannot provide (known limit).
+The Postman collection's `14-Callbacks-and-Event-Keys` covers these routes and `GET /events/keys`. It sends no challenge that reaches an address, as a run has no receiver to read the code; the folder's description says how to prove an address by hand.
 
 ### Identity Seal (PoC Stub)
 
