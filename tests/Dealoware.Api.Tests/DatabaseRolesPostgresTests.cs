@@ -196,6 +196,63 @@ public class DatabaseRolesPostgresTests
         Assert.Contains($"the login is {DatabaseRoles.AppRole}: failed", output.ToString(), StringComparison.Ordinal);
     }
 
+    // T16 (E3.7, review S5): the offer history may not change for the API's login (its rights:
+    // read and add; RuntimeLoginPrivilegeGuard keeps it a plain login) nor for the owner of the
+    // table, the migrate login, which the trigger stops: only a login that disables the trigger
+    // first could change a row.
+    [PostgresOnlyFact]
+    public async Task OfferHistory_TheAppLoginAndTheOwnerLogin_MayAddButNotChangeOrRemove()
+    {
+        var setup = await NewDatabaseAsync();
+        Assert.True((await ApplyAsync(setup)).Ok);
+        Assert.True((await MigrateAsync(setup)).Ok);
+
+        var id = Guid.NewGuid();
+        await using (var app = new NpgsqlConnection(setup.ConnectionString(DatabaseRoles.AppRole, setup.AppPassword)))
+        {
+            await app.OpenAsync();
+            await using (var insert = new NpgsqlCommand(
+                             "INSERT INTO \"OfferHistory\" (\"Id\", \"NegotiationId\", \"OfferId\", \"Action\", \"Actor\", \"Amount\", \"Currency\", \"Terms\", \"CreatedAt\") "
+                             + "VALUES (@id, @n, @o, 'placed', 'engine', 10.50, 'USD', 'as sent', now())", app))
+            {
+                insert.Parameters.AddWithValue("id", id);
+                insert.Parameters.AddWithValue("n", Guid.NewGuid());
+                insert.Parameters.AddWithValue("o", Guid.NewGuid());
+                Assert.Equal(1, await insert.ExecuteNonQueryAsync());
+            }
+
+            foreach (var sql in ChangesOf(id))
+                Assert.IsType<PostgresException>(await Record.ExceptionAsync(() => RunAsync(app, sql)));
+        }
+
+        await using (var owner = new NpgsqlConnection(setup.ConnectionString(DatabaseRoles.MigrateRole, setup.MigratePassword)))
+        {
+            await owner.OpenAsync();
+            foreach (var sql in ChangesOf(id))
+            {
+                var refused = Assert.IsType<PostgresException>(await Record.ExceptionAsync(() => RunAsync(owner, sql)));
+                Assert.Contains("OfferHistory is append-only", refused.MessageText, StringComparison.Ordinal);
+            }
+        }
+
+        await using var super = await OpenSuperAsync(Database);
+        Assert.Equal("placed", await ScalarAsync<string>(super, $"SELECT \"Action\" FROM \"OfferHistory\" WHERE \"Id\" = '{id}'"));
+        Assert.Equal(1L, await ScalarAsync<long>(super, "SELECT count(*) FROM \"OfferHistory\""));
+    }
+
+    private static string[] ChangesOf(Guid id) =>
+    [
+        $"UPDATE \"OfferHistory\" SET \"Terms\" = 'changed' WHERE \"Id\" = '{id}'",
+        $"DELETE FROM \"OfferHistory\" WHERE \"Id\" = '{id}'",
+        "TRUNCATE TABLE \"OfferHistory\""
+    ];
+
+    private static async Task RunAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var cmd = new NpgsqlCommand(sql, connection);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
     [PostgresOnlyFact]
     public async Task MigrateLoginCheck_RefusesTheMasterAndASuperuser_AndAllowsDealowareMigrate()
     {

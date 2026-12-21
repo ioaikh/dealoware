@@ -91,6 +91,7 @@ public static class DependencyInjection
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IListingReservationRepository, ListingReservationRepository>();
+        services.AddScoped<IRequestReceiptRepository, RequestReceiptRepository>();
 
         // T13 (spec §10): the engine's own after-deal rule, which never makes a repeatable
         // listing single. Registered by default; T21 replaces it with the strategy's.
