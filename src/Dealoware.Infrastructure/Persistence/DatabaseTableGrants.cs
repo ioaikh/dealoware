@@ -26,6 +26,12 @@ public static class DatabaseTableGrants
     /// <summary>T16 (E3.7): the offer history: the API may only read it and add to it.</summary>
     public const string OfferHistoryTable = "OfferHistory";
 
+    /// <summary>T17 (E7.2): every try of a delivery: the API may only read it and add to it.</summary>
+    public const string DeliveryAttemptsTable = "DeliveryAttempts";
+
+    /// <summary>T17 (E4.4): the signed deals: the API may only read them and add to them.</summary>
+    public const string DealRecordsTable = "DealRecords";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -34,8 +40,14 @@ public static class DatabaseTableGrants
         "ApiKeyCredentials",
         "Artifacts",
         "ArtifactValues",
+        "CallbackAddresses",
+        "CallbackChallengeWindows",
+        "DeliveryDestinations",
+        "EngineEvents",
         "EngineSettings",
         "EntityProperties",
+        "EventDeliveries",
+        "EventDeliveryLease",
         "ListingReservations",
         "Negotiations",
         "OfferOpenSlots",
@@ -70,5 +82,7 @@ public static class DatabaseTableGrants
     [
         AuditTable,
         OfferHistoryTable,
+        DeliveryAttemptsTable,
+        DealRecordsTable,
     ];
 }

@@ -1,3 +1,4 @@
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Persistence;
@@ -111,22 +112,33 @@ public static class NegotiationPauseLimitPass
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var written = await Due(db.Negotiations.Where(n => n.Id == id), at, cutoff)
-                .ExecuteUpdateAsync(
-                    s => s
-                        .SetProperty(
-                            n => n.Status,
-                            n => n.EndsAt != null && n.EndsAt <= at ? NegotiationStatus.Expired : NegotiationStatus.Closed)
-                        .SetProperty(n => n.Version, n => n.Version + 1)
-                        .SetProperty(n => n.UpdatedAt, at),
-                    cancellationToken).ConfigureAwait(false);
+            // T17 (task document 2.1): one conditional write per outcome, the lapsed one first, so
+            // the write that matched names the outcome of the row this transaction now holds.
+            var outcome = NegotiationStatus.Expired;
+            var written = await EndAsync(
+                Due(db.Negotiations.Where(n => n.Id == id), at, cutoff).Where(n => n.EndsAt != null && n.EndsAt <= at),
+                outcome, at, cancellationToken).ConfigureAwait(false);
+            if (written == 0)
+            {
+                outcome = NegotiationStatus.Closed;
+                written = await EndAsync(
+                    Due(db.Negotiations.Where(n => n.Id == id), at, cutoff).Where(n => n.EndsAt == null || n.EndsAt > at),
+                    outcome, at, cancellationToken).ConfigureAwait(false);
+            }
+
             if (written != 1)
             {
                 await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
                 return false;
             }
 
-            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync([id], null, at, OfferHistoryEntry.EngineActor, cancellationToken).ConfigureAwait(false);
+            db.EngineEvents.Add(outcome == NegotiationStatus.Expired
+                ? EngineEvent.Record(EngineEvent.NegotiationExpired, at, EngineEvent.ActorEngine, negotiationId: id)
+                : EngineEvent.Record(
+                    EngineEvent.NegotiationClosed, at, EngineEvent.ActorEngine, negotiationId: id, reason: EngineEvent.ReasonPauseLimit));
+
+            await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync(
+                [id], null, at, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, cancellationToken).ConfigureAwait(false);
 
             // T16 (E3.7): the cancelled entries, saved before the commit.
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
@@ -139,6 +151,14 @@ public static class NegotiationPauseLimitPass
             throw;
         }
     }
+
+    private static Task<int> EndAsync(IQueryable<Negotiation> row, NegotiationStatus to, DateTimeOffset at, CancellationToken cancellationToken)
+        => row.ExecuteUpdateAsync(
+            s => s
+                .SetProperty(n => n.Status, to)
+                .SetProperty(n => n.Version, n => n.Version + 1)
+                .SetProperty(n => n.UpdatedAt, at),
+            cancellationToken);
 }
 
 /// <summary>What one pass did: how many negotiations it ended, and how many faulted.</summary>

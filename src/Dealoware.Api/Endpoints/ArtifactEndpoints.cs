@@ -3,6 +3,7 @@ using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -301,7 +302,7 @@ public static class ArtifactEndpoints
                     // so it sees every offer whose write held the listing before. T16 (E3.7): a
                     // cancelled entry by the owner for each offer cancelled.
                     if (change == ListingChange.Material)
-                        await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, ct);
+                        await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, EngineEvent.ReasonListingChanged, ct);
 
                     await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
                     return true;
@@ -433,14 +434,23 @@ public static class ArtifactEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
         => ReservedMoveAsync(
             context, id, NotCompletable,
             async (artifact, now, ct) =>
             {
+                // T17 (E7.1): the events in the order of the moves; the owner moved them, the
+                // end time the lapsed ones.
+                var owner = artifact.OwnerParticipantId;
                 var ended = await negotiationRepository.EndPausedOfListingAsync(artifact.Id, now, ct);
-                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, artifact.OwnerParticipantId, ct);
-                return artifact.Complete(now);
+                eventLog.StageMoved(ended, now, owner, EngineEvent.ReasonListingCompleted);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(
+                    ended.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, ct);
+                if (!artifact.Complete(now))
+                    return false;
+                eventLog.StageListing(EngineEvent.ListingCompleted, artifact.Id, now, owner);
+                return true;
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
@@ -463,17 +473,26 @@ public static class ArtifactEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
         => ReservedMoveAsync(
             context, id, NotReopenable,
             async (artifact, now, ct) =>
             {
+                var owner = artifact.OwnerParticipantId;
                 await reservationRepository.ReleaseHoldingAsync(artifact.Id, now, ct);
                 var limitDays = EngineSetting.PauseLimitDaysFrom(
                     await settings.GetValueAsync(EngineSetting.PauseLimitKey, ct));
-                var ended = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
-                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, artifact.OwnerParticipantId, ct);
-                return artifact.Reopen(now);
+                var moved = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
+                // T17 (E7.1): those paused past the limit close with the pause-limit reason, by the
+                // engine (the limit closed them, as the pause-limit task does); the resumed by the owner.
+                eventLog.StageMoved(moved, now, owner, EngineEvent.ReasonPauseLimit, closedActor: EngineEvent.ActorEngine);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(
+                    moved.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, ct);
+                if (!artifact.Reopen(now))
+                    return false;
+                eventLog.StageListing(EngineEvent.ListingReopened, artifact.Id, now, owner);
+                return true;
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
@@ -566,6 +585,7 @@ public static class ArtifactEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -591,9 +611,14 @@ public static class ArtifactEndpoints
                 await ListingClaims.ForOwnerRemovalAsync(artifactRepository, id, sub, version, ct);
 
                 var now = DateTimeOffset.UtcNow;
-                await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
-                await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, ct);
-                return artifact.MarkRemoved(now);
+                // T17 (E7.1): the events in the order of the moves.
+                var ended = await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
+                eventLog.StageMoved(ended, now, sub, EngineEvent.ReasonListingRemoved);
+                await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, EngineEvent.ReasonListingRemoved, ct);
+                if (!artifact.MarkRemoved(now))
+                    return false;
+                eventLog.StageListing(EngineEvent.ListingRemoved, id, now, sub);
+                return true;
             },
             cancellationToken);
 

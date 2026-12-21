@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Admin;
@@ -664,6 +665,21 @@ public static partial class AdminEditEndpoints
                 {
                     throw new StaleEditException();
                 }
+
+                // T17 (E7.1): the events, staged once every row is claimed, so none is numbered
+                // before its row is taken; saved with the change and the audit rows. A change of
+                // the end time alone writes none.
+                db.EngineEvents.Add(wantedStatus == NegotiationStatus.Closed
+                    ? EngineEvent.Record(
+                        EngineEvent.NegotiationClosed, now, EngineEvent.ActorOperator, negotiationId: id,
+                        reason: EngineEvent.ReasonOperator)
+                    : EngineEvent.Record(EngineEvent.NegotiationExpired, now, EngineEvent.ActorOperator, negotiationId: id));
+                foreach (var offer in cancelled)
+                {
+                    db.EngineEvents.Add(EngineEvent.Record(
+                        EngineEvent.OfferCancelled, now, EngineEvent.ActorOperator, negotiationId: id, offerId: offer.Id,
+                        reason: EngineEvent.ReasonOperator, amount: offer.Amount, currency: offer.Currency));
+                }
             },
             () => AdminReadEndpoints.ReadNegotiationAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
@@ -758,6 +774,11 @@ public static partial class AdminEditEndpoints
                 await db.OfferOpenSlots
                     .Where(s => s.ReleasedAt == null && s.OfferId == id)
                     .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, now), ct);
+
+                // T17 (E7.1): the operator's cancel, staged after both claims.
+                db.EngineEvents.Add(EngineEvent.Record(
+                    EngineEvent.OfferCancelled, now, EngineEvent.ActorOperator, negotiationId: negotiationId, offerId: id,
+                    reason: EngineEvent.ReasonOperator, amount: offer.Amount, currency: offer.Currency));
             },
             () => AdminReadEndpoints.ReadOfferAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),

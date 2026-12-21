@@ -1,0 +1,132 @@
+using Dealoware.Api.Negotiations;
+using Dealoware.Domain.Events;
+using Microsoft.EntityFrameworkCore;
+using static Dealoware.Api.Tests.DeliveryTestSupport;
+using static Dealoware.Api.Tests.ListingTestHarness;
+using static Dealoware.Api.Tests.NegotiationDealHelper;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>A participant of the scenario, with everything that must never reach another party before the accept.</summary>
+public sealed record ScenarioParty(ListingParty Party, Guid Callback, string CallbackPath, string ContactEmail, string LoginEmail, string DisplayName)
+{
+    public string Sub => Party.Sub;
+
+    public HttpClient Client => Party.Client;
+}
+
+/// <summary>
+/// T17 (T17-08, T17-24): one run through the engine that writes every event type of the task
+/// document's 2.2, among an owner and four buyers, each with a proved callback address, a
+/// contact email and a login email. The owner's listings carry a name the owner wrote, and
+/// every offer carries the harness's terms text.
+/// </summary>
+public sealed class EventScenario
+{
+    public const string ListingName = "Road bike, only the owner wrote this";
+
+    private EventScenario(ScenarioParty owner, ScenarioParty[] buyers)
+    {
+        Owner = owner;
+        Buyers = buyers;
+    }
+
+    public ScenarioParty Owner { get; }
+
+    public ScenarioParty[] Buyers { get; }
+
+    public IEnumerable<ScenarioParty> Everyone => Buyers.Prepend(Owner);
+
+    /// <summary>The first listing: reserved, reopened, then removed.</summary>
+    public Guid Main { get; private set; }
+
+    /// <summary>The second listing: reserved and completed.</summary>
+    public Guid Second { get; private set; }
+
+    /// <summary>The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired, [3] warned, [4] on the second listing.</summary>
+    public Guid[] Negotiations { get; } = new Guid[5];
+
+    /// <summary>The offer accepted on the main listing.</summary>
+    public Guid Accepted { get; private set; }
+
+    public static async Task<EventScenario> RunAsync(CallbackEnvironment env)
+    {
+        var tag = TestIds.Letters(10);
+        async Task<ScenarioParty> PartyAsync(string role)
+        {
+            var path = $"cb-{role}-{tag}";
+            var (party, callback) = await WithAddressAsync(env, role, path);
+            var contact = $"{role}-{tag}@contact.example";
+            var login = $"{role}-{tag}@login.example";
+            await SetContactAsync(party.Client, contact, login);
+            var name = await ReadAsync(env.Host, db => db.Participants.AsNoTracking()
+                .Where(p => p.Sub == party.Sub).Select(p => p.DisplayName).SingleAsync());
+            return new ScenarioParty(party, callback, "/" + path, contact, login, name!);
+        }
+
+        var owner = await PartyAsync("owner");
+        var buyers = new ScenarioParty[4];
+        for (var i = 0; i < buyers.Length; i++)
+            buyers[i] = await PartyAsync($"buyer{i + 1}");
+        var s = new EventScenario(owner, buyers);
+        await QuietAsync(env.Host);
+        await s.PlayAsync(env);
+        return s;
+    }
+
+    private async Task PlayAsync(CallbackEnvironment env)
+    {
+        var host = env.Host;
+        var o = Owner.Client;
+        Main = await CreateIdAsync(o, Body(ListingName));
+
+        // Started, placed, countered, declined, placed again.
+        var n1 = Negotiations[0] = await StartIdAsync(Buyers[0].Client, Main);
+        var p1 = await CreatedIdAsync(PlaceAsync(o, n1, 500m));
+        var c1 = await CreatedIdAsync(CounterAsync(Buyers[0].Client, p1, 450m));
+        await OkAsync(DeclineAsync(o, c1));
+        Accepted = await CreatedIdAsync(PlaceAsync(o, n1, 480m));
+
+        // Withdrawn, and an open offer left in a negotiation the accept pauses.
+        var n2 = Negotiations[1] = await StartIdAsync(Buyers[1].Client, Main);
+        var q1 = await CreatedIdAsync(PlaceAsync(o, n2, 470m));
+        await OkAsync(o.PostAsync($"/offers/{q1}/withdraw", null));
+        await CreatedIdAsync(PlaceAsync(o, n2, 460m));
+
+        // A negotiation past its end, which the accept expires, with its offer cancelled.
+        var n3 = Negotiations[2] = await StartIdAsync(Buyers[2].Client, Main);
+        await CreatedIdAsync(PlaceAsync(o, n3, 440m));
+        await SetEndsAtAsync(host, n3, DateTimeOffset.UtcNow.AddMinutes(-2));
+
+        // A spare offer the accept cancels; then the accept: reserved, paused, expired,
+        // cancelled, accepted, cancelled, and the deal.
+        await CreatedIdAsync(PlaceAsync(Buyers[0].Client, n1, 300m));
+        await OkAsync(AcceptAsync(Buyers[0].Client, Accepted));
+
+        // Reopened, with the paused negotiation resumed; then a party's close.
+        await OkAsync(ReopenAsync(o, Main));
+        await OkAsync(CloseAsync(Buyers[1].Client, n2));
+
+        // The warning, for a negotiation that ends within 24 hours.
+        var n4 = Negotiations[3] = await StartIdAsync(Buyers[3].Client, Main);
+        await SetEndsAtAsync(host, n4, DateTimeOffset.UtcNow.AddHours(2));
+        await ReadAsync(host, db => NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
+
+        // Completed: a second listing reserved and completed.
+        Second = await CreateIdAsync(o, Body(ListingName + " (second)"));
+        var n5 = Negotiations[4] = await StartIdAsync(Buyers[3].Client, Second);
+        var second = await CreatedIdAsync(PlaceAsync(o, n5, 200m));
+        await OkAsync(AcceptAsync(Buyers[3].Client, second));
+        await OkAsync(CompleteAsync(o, Second));
+
+        // Removed: the main listing, closing the warned negotiation.
+        await RemoveOkAsync(o, Main);
+    }
+
+    /// <summary>Every event of the scenario's listings and their negotiations, in number order.</summary>
+    public async Task<List<EngineEvent>> EventsAsync(CallbackEnvironment env)
+        => (await EventTestSupport.EventsOfListingAsync(env.Host, Main))
+            .Concat(await EventTestSupport.EventsOfListingAsync(env.Host, Second))
+            .OrderBy(e => e.Sequence)
+            .ToList();
+}

@@ -45,8 +45,9 @@ public interface IOfferRepository
     /// of last change; nothing else on it changes. Returns how many it changed.
     /// T16 (E3.7): a <c>cancelled</c> history entry by <paramref name="actor"/> for each, saved
     /// by the caller's save before its commit.
+    /// T17 (E7.1): and an <c>offer-cancelled</c> event for each, with <paramref name="reason"/>.
     /// </summary>
-    Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, CancellationToken cancellationToken = default);
+    Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, string reason, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, step 6; §6.1): moves one offer from Open to <paramref name="to"/>
@@ -94,12 +95,14 @@ public interface IOfferRepository
     /// T16 (E3.7): a <c>cancelled</c> history entry by <paramref name="actor"/> for each, saved
     /// by the caller's save before its commit. The offers are held first and then read by ID, so
     /// the entries name exactly the offers this call cancelled.
+    /// T17 (E7.1): and an <c>offer-cancelled</c> event for each, with <paramref name="reason"/>.
     /// </summary>
     Task<int> CancelOpenOffersOfNegotiationsAsync(
         IReadOnlyCollection<Guid> negotiationIds,
         Guid? exceptOfferId,
         DateTimeOffset now,
         string actor,
+        string reason,
         CancellationToken cancellationToken = default);
 
     /// <summary>

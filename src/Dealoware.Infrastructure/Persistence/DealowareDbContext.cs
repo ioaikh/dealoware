@@ -1,6 +1,7 @@
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Budget;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -122,6 +123,30 @@ public class DealowareDbContext : DbContext
     /// <summary>T16 (E3.4): the receipts of deal actions sent with an Idempotency-Key.</summary>
     public DbSet<RequestReceipt> RequestReceipts => Set<RequestReceipt>();
 
+    /// <summary>T17 (E7.1): the events, written with the changes that caused them.</summary>
+    public DbSet<EngineEvent> EngineEvents => Set<EngineEvent>();
+
+    /// <summary>T17 (E7.2): one message per event, recipient and destination.</summary>
+    public DbSet<EventDelivery> EventDeliveries => Set<EventDelivery>();
+
+    /// <summary>T17 (E7.2): every try of a delivery, read and add only.</summary>
+    public DbSet<DeliveryAttempt> DeliveryAttempts => Set<DeliveryAttempt>();
+
+    /// <summary>T17 (E4.2): the participants' callback addresses.</summary>
+    public DbSet<CallbackAddress> CallbackAddresses => Set<CallbackAddress>();
+
+    /// <summary>T17 (E4.2): each participant's challenges in the current hour.</summary>
+    public DbSet<CallbackChallengeWindow> CallbackChallengeWindows => Set<CallbackChallengeWindow>();
+
+    /// <summary>T17 (E7.2): the pause of each destination after a failure.</summary>
+    public DbSet<DeliveryDestination> DeliveryDestinations => Set<DeliveryDestination>();
+
+    /// <summary>T17 (E4.4): the signed deals, read and add only.</summary>
+    public DbSet<DealRecord> DealRecords => Set<DealRecord>();
+
+    /// <summary>T17 (S3): the delivery task's lease, one row.</summary>
+    public DbSet<EventDeliveryLease> EventDeliveryLease => Set<EventDeliveryLease>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -216,6 +241,16 @@ public class DealowareDbContext : DbContext
         // T16: the offer history and the receipts of deal actions sent with a key
         modelBuilder.ApplyConfiguration(new OfferHistoryEntityConfiguration());
         modelBuilder.ApplyConfiguration(new RequestReceiptEntityConfiguration());
+
+        // T17: events, deliveries, callback addresses, the signed deal, the delivery lease
+        modelBuilder.ApplyConfiguration(new EngineEventEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new EventDeliveryEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DeliveryAttemptEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CallbackAddressEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new CallbackChallengeWindowEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DeliveryDestinationEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DealRecordEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new EventDeliveryLeaseEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

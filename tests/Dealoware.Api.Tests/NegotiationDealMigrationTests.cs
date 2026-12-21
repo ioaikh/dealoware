@@ -50,11 +50,12 @@ public class NegotiationDealMigrationTests
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         Assert.Contains(MigrationId, migrations.Keys);
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T15's and T16's migrations come after it.
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^1]);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^2]);
-        Assert.Equal(MigrationId, ordered[^3]);
-        Assert.Equal(MigrationBefore, ordered[^4]);
+        // T15's, T16's and T17's migrations come after it.
+        Assert.Equal(T17Events.MigrationId, ordered[^1]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^2]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^3]);
+        Assert.Equal(MigrationId, ordered[^4]);
+        Assert.Equal(MigrationBefore, ordered[^5]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

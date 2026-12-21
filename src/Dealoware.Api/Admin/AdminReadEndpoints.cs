@@ -45,7 +45,7 @@ public static class AdminReadEndpoints
         group.MapGet("/stats", GetStats).WithName("AdminGetStats");
     }
 
-    private static bool TryCoreOwner(HttpContext context, out IResult? deny)
+    internal static bool TryCoreOwner(HttpContext context, out IResult? deny)
     {
         var email = context.User.FindFirstValue(ClaimTypes.Email)
                     ?? context.User.FindFirstValue(ClaimTypes.Name)

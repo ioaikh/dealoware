@@ -1,6 +1,7 @@
 using Dealoware.Api;
 using Dealoware.Api.Admin;
 using Dealoware.Api.Endpoints;
+using Dealoware.Api.Events;
 using Dealoware.Api.Observability;
 using Dealoware.Infrastructure;
 using Dealoware.Infrastructure.Admin;
@@ -131,6 +132,40 @@ catch (InvalidOperationException ex)
 
     throw;
 }
+
+// T17 (task document 2.9): the event signing key, read and checked once, after the token key and
+// in the same way. Outside Development a missing or wrong key exits with 1 when running as the
+// real Dealoware.Api process; Development makes its own key when none is set. The one-shot
+// commands above return before this and need no key.
+Dealoware.Infrastructure.Events.EventSigningKeys eventSigningKeys;
+EventDeliverySettings eventDeliverySettings;
+try
+{
+    eventSigningKeys = Dealoware.Infrastructure.Events.EventSigningKeyValidator.Load(
+        key => builder.Configuration[key],
+        builder.Environment.IsDevelopment());
+    // T17 (task document 2.4): the Platform's address, its form only, no lookup at start.
+    eventDeliverySettings = EventDeliverySettings.From(
+        key => builder.Configuration[key],
+        Dealoware.Domain.Events.AddressRule.RefusedHostsFrom(
+            builder.Configuration[Dealoware.Domain.Events.AddressRule.RefusedHostsSetting]));
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddSingleton(eventSigningKeys);
+builder.Services.AddSingleton(eventDeliverySettings);
+builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
+builder.Services.AddEventServices(builder.Configuration);
 
 var jwtSettings = new JwtSettings
 {
@@ -309,6 +344,16 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
+// T17: the signing key in use, by its ID; a Development key made at start is said to be one.
+if (eventSigningKeys.Generated)
+    app.Logger.LogWarning("Events: no signing key is set; Development made key {KeyId} for this run", eventSigningKeys.CurrentKeyId);
+else
+    app.Logger.LogInformation("Events: signing with key {KeyId}", eventSigningKeys.CurrentKeyId);
+if (eventDeliverySettings.PlatformHost is { } platformHost)
+    app.Logger.LogInformation("Events: the Platform is at host {Host}", platformHost);
+else
+    app.Logger.LogInformation("Events: no Platform address is set; no Platform deliveries are written");
+
 // The rate limits, said once at start-up (a JSON log line like every other).
 app.Logger.LogInformation(
     "[RateLimiting] AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s",
@@ -445,6 +490,8 @@ using (var scope = app.Services.CreateScope())
 // /health (the process is up) and /health/ready (and the database answers), both signed
 // out, both with the release's short commit hash. See HealthEndpoints.
 app.MapHealthEndpoints();
+app.MapEventKeysEndpoints();
+app.MapCallbackEndpoints();
 
 app.MapAuthEndpoints();
 app.MapArtifactEndpoints();
@@ -459,6 +506,7 @@ app.MapInboundConnectorEndpoints();
 app.MapAdminMeEndpoints();
 app.MapAdminSessionEndpoints();
 app.MapAdminReadEndpoints();
+app.MapAdminEventEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminDeleteEndpoints();
 app.MapAdminAuthEndpoints();

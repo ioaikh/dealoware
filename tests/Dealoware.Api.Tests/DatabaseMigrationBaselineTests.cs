@@ -44,7 +44,8 @@ public class DatabaseMigrationBaselineTests
         NegotiationOwnerIntentLength.MigrationId,
         NegotiationDealAndReservations.MigrationId,
         T15OfferOpenSlots.MigrationId,
-        T16OfferHistory.MigrationId
+        T16OfferHistory.MigrationId,
+        T17Events.MigrationId
     ];
 
     [Fact]
@@ -749,7 +750,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(NegotiationDealAndReservations.MigrationId, migrations[17]);
         Assert.Equal(T15OfferOpenSlots.MigrationId, migrations[18]);
         Assert.Equal(T16OfferHistory.MigrationId, migrations[19]);
-        Assert.Equal(20, migrations.Count);
+        Assert.Equal(T17Events.MigrationId, migrations[20]);
+        Assert.Equal(21, migrations.Count);
     }
 
     [Fact]

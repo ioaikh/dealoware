@@ -47,8 +47,10 @@ public interface INegotiationRepository
     /// <c>PausedAt</c> is kept and nothing else on it changes. Their open offers, the frozen
     /// ones included, are the caller's to cancel, in the same transaction. Returns how many it
     /// changed.
+    /// T17 (task document 2.1): the rows are held first, then read, then moved by ID, one
+    /// statement per outcome. Returns the IDs it expired and closed.
     /// </summary>
-    Task<int> EndLiveNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<NegotiationsMoved> EndLiveNegotiationsOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, step 3): the accept's write of its negotiation to Agreed, one
@@ -62,14 +64,16 @@ public interface INegotiationRepository
     /// T13 (spec §4.3, step 5.4): pauses every other negotiation on the listing that is Open,
     /// not soft-deleted and not lapsed at <paramref name="now"/>, in one conditional statement:
     /// Paused, <c>PausedAt</c> and the time of change <paramref name="now"/>, the next version.
-    /// Their offers are not touched. Returns how many it paused.
+    /// Their offers are not touched. T17: held first, read, then paused by ID; returns the IDs it
+    /// paused.
     /// </summary>
-    Task<int> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<Guid>> PauseOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, step 5.5): expires every other negotiation on the listing that is Open,
     /// not soft-deleted and lapsed at <paramref name="now"/>: Expired, the next version, the time
-    /// of change. Returns the IDs it expired, whose open offers the caller cancels.
+    /// of change. Returns the IDs it expired, whose open offers the caller cancels. T17: held
+    /// first, read, then expired by ID; a row another writer expired first is not reported.
     /// </summary>
     Task<IReadOnlyList<Guid>> ExpireLapsedOthersOnListingAsync(Guid artifactId, Guid agreedId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
@@ -77,9 +81,9 @@ public interface INegotiationRepository
     /// T13 (spec §7.2, step 3): the complete ends every Paused negotiation on the listing that is
     /// not soft-deleted: lapsed at <paramref name="now"/> → Expired, otherwise → Closed; the next
     /// version, the time of change, <c>PausedAt</c> kept. One that is no longer Paused is left as
-    /// it is. Returns the IDs it ended, whose open offers the caller cancels.
+    /// it is. Returns the IDs it expired and closed, whose open offers the caller cancels.
     /// </summary>
-    Task<IReadOnlyList<Guid>> EndPausedOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<NegotiationsMoved> EndPausedOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §7.3, step 3): the reopen's move of every Paused negotiation on the listing that
@@ -87,10 +91,10 @@ public interface INegotiationRepository
     /// <paramref name="pauseLimitDays"/> or more, or with no <c>PausedAt</c> → Closed, with
     /// <c>PausedAt</c> kept; otherwise → Open, <c>PausedAt</c> cleared, its frozen offers left as
     /// they are. Each with the next version and the time of change. One that is no longer Paused
-    /// is left as it is. Returns the IDs it ended (Expired or Closed), whose open offers the
-    /// caller cancels.
+    /// is left as it is. Returns the IDs it expired, closed and resumed; the caller cancels the
+    /// open offers of the ended ones.
     /// </summary>
-    Task<IReadOnlyList<Guid>> ResumePausedOfListingAsync(Guid artifactId, DateTimeOffset now, int pauseLimitDays, CancellationToken cancellationToken = default);
+    Task<NegotiationsMoved> ResumePausedOfListingAsync(Guid artifactId, DateTimeOffset now, int pauseLimitDays, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §6.1): the claim that place, counter and decline make on their negotiation:
