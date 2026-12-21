@@ -48,7 +48,7 @@ Code: `DealIdempotency` and `DealKey` (`src/Dealoware.Api/Endpoints/DealIdempote
 - **The receipt is written inside the action's transaction** (decision 1, review S1, B1). Its claim (caller, key, route name, route values, body hash, time) is the first statement of the action's transaction, so a twin request with the same caller and key waits on the unique index `IX_RequestReceipts_Caller_Key` until the first ends. The answer (status, body, `Location`, the negotiation and offer it names) is filled in before the commit. The claim commits or rolls back with the action.
 - **Refusals are not stored** (decision 3). A refused or failed action rolls back with its claim, so a repeat of a refused request is judged again, by the rules as they stand then.
 - **Two twins at once.** The second either waits on the claim and then breaks the unique index, or runs its checks after the first committed and is refused by them (the open-offer rule, a conditional write that matches nothing, the engine's write conflict). In each case `DealIdempotency.RunAsync` looks for the first one's receipt and answers with it. Only if the index is broken and no receipt can be read is the answer 409, `{"error":"This request is already in progress."}`.
-- **The accept's receipt holds no contact email** (decision 4). The stored copy of an accept's answer has `counterpartyContactEmail` empty. A repeated accept fills the other party's contact again by T14's rule (`ContactRelease.ForAcceptedOfferAsync`: the accept grant and the field policy, as `GET /offers/{id}` reads it): released, the current contact email; not released, the answer sealed (`identitySealed` true, `includesContactEmail` false, no email); the other party deleted, its display name withheld too.
+- **The accept's receipt holds neither the other party's contact email nor its display name** (decision 4; the display name by the review of pull request #127, as it is a person's name). The stored copy of an accept's answer has `counterpartyContactEmail` and `counterpartyDisplayName` empty. A repeated accept fills both again: the contact by T14's rule (`ContactRelease.ForAcceptedOfferAsync`: the accept grant and the field policy, as `GET /offers/{id}` reads it): released, the current contact email; not released, the answer sealed (`identitySealed` true, `includesContactEmail` false, no email). The display name by the field policy, as the first answer read it; the other party deleted, none.
 - **The receipts table may change** (decision 5): it is on the API's may-change list (the claim is filled in), and its rows are kept without a time limit for now. No clean-up job.
 - **Answers built without saving the read copies** (review B1). The accept, decline, withdraw and close answers are built from the read copies with the new status written into the answer only; the tracked rows are not changed, so the unit of work's save before the commit never writes them a second time (the 13 Dec code's second save tripped the offer's concurrency token and answered a committed accept with 409).
 
@@ -70,15 +70,16 @@ Every path that adds, ends or removes an offer writes its entries in the same tr
 | Withdraw | `withdrawn` | the maker |
 | A party's close | `cancelled`, for each open offer | the closer |
 | The end-time task (T15, `NegotiationExpiryPass`) | `cancelled` | `engine` |
-| The expiry on read: `GET /negotiations/{id}`, the party moves that find the end time passed, the inbound connector routes | `cancelled` | `engine` |
+| The expiry on read (`ExpiryOnRead`): `GET /negotiations/{id}`, the party moves that find the end time passed, the inbound connector routes | `cancelled` | `engine` |
 | T13's pause-limit task (`NegotiationPauseLimitPass`) | `cancelled` | `engine` |
 | T13's complete and reopen, for the paused negotiations they end | `cancelled` | the listing's owner |
 | A material listing edit; the listing's removal | `cancelled` | the listing's owner |
 | The operator's close or expiry of a negotiation | `cancelled`, for each open offer | `operator` |
 | The operator's cancel of one offer | `operator-correction` | `operator` |
-| The operator's delete of an offer, a negotiation, a participant or a listing (Spec §11.2's cascade) | `removed`, for each live offer it removes | `operator` |
+| The operator's delete of an offer, a negotiation or a participant (Spec §11.2's cascade); a listing's delete removes no offer itself, as it is refused while any of its negotiations is not deleted: the delete of its last negotiation, which comes first, removes them | `removed`, for each live offer it removes | `operator` |
 
 - **Which offers a bulk cancel changed** (review N2). The two cancel methods first hold the open offers they will cancel (a conditional update that changes nothing but takes the row locks), then read those offers' IDs, then cancel exactly those IDs and write one entry for each. No offer is matched by its time of change.
+- **The expiry on read writes once** (review of pull request #127). The expiry on read moves the version (the concurrency token) and the time of change of the negotiation and of each offer it cancels, as the end-time task's write does, and saves them with the entries in one save. The save is therefore a conditional write: of two readers that loaded the same lapsed negotiation, the second's save matches nothing and rolls back with its entries, and the entries are written once. That reader gets the engine's 409, as any write that lost to another does, and as a read whose expiry another write got ahead of already did; read again, it gets the Expired negotiation. Before, the expiry moved no version, so both readers saved and each offer got two `cancelled` entries. The fix keeps the read's own save (rather than the task's separate statements), so the existing race tests that stop the read at its save still hold.
 - **Saved before the commit** (review S7). The end-time task and the pause-limit task save their entries before they commit, as the actions' unit of work does.
 - **Order.** Entries are read oldest first: by `CreatedAt`, then by the order of the moves at one time (`placed`, `superseded`, `countered`, the party's decision, then `cancelled` and `operator-correction`, then `removed`), then by `Id`.
 
@@ -128,19 +129,19 @@ No foreign keys. On PostgreSQL only, the migration adds the function `dealoware_
 | T16-03 | Each of the seven actions repeated with the same key: the same status, body, content type and `Location`; nothing done twice | `DealRetryKeyTests`: `Start_…`, `Place_…`, `Counter_…`, `Accept_…`, `Decline_…`, `Withdraw_…`, `Close_Keyed_RepeatGetsTheSameAnswer_…` |
 | T16-04 | The same key on another request (body, route values or route): 409 with its sentence; nothing done | `Start_…AnotherBodyRefused`, `Place_…AnotherAmountRefused`, `Counter_…AnotherBodyRefused` (also another route), `Close_…AnotherNegotiationRefused` |
 | T16-05 | A refused first call is not stored; its repeat is judged again | `Place_Keyed_ARefusedFirstCall_…`, `Accept_Keyed_ARefusedFirstCall_…`; `Withdraw_Keyed_…` (a 404 stores nothing) |
-| T16-06 | A repeated accept: the contact read again by T14's rule; the receipt holds no contact; a deleted other party seals the answer | `Accept_Keyed_RepeatGetsTheSameAnswer_TheContactReadAgain_TheReceiptHoldsNone` |
+| T16-06 | A repeated accept: the contact and display name read again; the receipt holds neither; a deleted other party seals the answer | `Accept_Keyed_RepeatGetsTheSameAnswer_TheContactReadAgain_TheReceiptHoldsNone` |
 | T16-07 | Access before a replay: a repeat naming a negotiation or offer the caller no longer sees is 404 | `Start_Keyed_ARepeatAfterTheNegotiationWasRemoved_Is404`, `Decline_Keyed_ARepeatByOneWhoNoLongerSeesTheOffer_Is404` |
 | T16-08 | The same key from another caller is another key; a GUID in another case is the same request | `Place_Keyed_…` (the buyer's own offer), `Decline_Keyed_…TheIdInAnyCase_…` |
 | T16-09 | Two twins at once: one change, the same answer twice (PostgreSQL) | `Place_TwoKeyedTwinsAtOnce_…`, `Accept_TwoKeyedTwinsAtOnce_…` |
 | T16-10 | Place, counter, accept with the other offers cancelled: their entries, in order, with actor and values | `OfferHistoryLogTests.PlaceCounterAccept_EachMoveHasItsEntry_InOrder_WithItsActorAndValues` |
 | T16-11 | Accept on a single listing: the lapsed negotiations' offers | `Accept_OnASingleListing_ExpiredOthers_GetEngineEntries` |
 | T16-12 | Decline, withdraw, a party's close | `DeclineWithdrawClose_EachHasItsEntry_ByThePartyThatMoved` |
-| T16-13 | The expiry on read (a read and an action) | `ExpiryOnRead_TheReadThatExpiresTheNegotiation_WritesTheEntries` |
+| T16-13 | The expiry on read (a read and an action); two overlapping readers write one set of entries (also two at once, PostgreSQL) | `ExpiryOnRead_TheReadThatExpiresTheNegotiation_WritesTheEntries`, `ExpiryOnRead_TwoOverlappingReaders_WriteOneSetOfEntries`, `ExpiryOnRead_TwoReadersAtOnce_WriteOneSetOfEntries`; the admin's token after it, `AdminEditApiTests.E12_APartysReadCancelsTheOfferByExpiry_MovesItsVersion_AdminCancel409` |
 | T16-14 | The end-time task, once each | `ExpiryPass_WritesTheEntries_OnceEach` |
 | T16-15 | The pause-limit task | `PauseLimitPass_WritesTheEntries` |
 | T16-16 | Complete and reopen | `CompleteAndReopen_WriteTheEntries_ByTheOwner` |
 | T16-17 | A material listing edit and the listing's removal | `ListingMaterialEditAndRemove_WriteTheEntries_ByTheOwner` |
-| T16-18 | The operator's close, expiry, cancel and deletes: one entry per offer ended or removed; a refused action writes none | `AdminOfferHistoryTests.T16_AnOperatorAction_WritesOneEntryForEachOfferItEndsOrRemoves` (theory), `T16_ARefusedOperatorAction_WritesNoEntry` |
+| T16-18 | The operator's close, expiry, cancel and deletes (offer, open and closed negotiation, participant, listing): one entry per offer ended or removed; a refused action writes none | `AdminOfferHistoryTests.T16_AnOperatorAction_WritesOneEntryForEachOfferItEndsOrRemoves` (theory), `T16_ARefusedOperatorAction_WritesNoEntry` |
 | T16-19 | Parties read the history; a stranger 404, no sign-in 401; removed offers' terms withheld, the entries kept | `PlaceCounterAccept_…`, `PartyRead_WithholdsTheTermsOfARemovedOffer_TheEntryStays` |
 | T16-20 | The operator reads every entry, removed offers' terms too; the "Show deleted" rule; unknown 404 | `AdminOfferHistoryTests.T16_TheOperatorsRead_ShowsEveryEntry_TheTermsOfARemovedOfferToo` |
 | T16-21 | PostgreSQL: the API's login may add but not change, remove or empty; the owner login is stopped by the trigger | `DatabaseRolesPostgresTests.OfferHistory_TheAppLoginAndTheOwnerLogin_MayAddButNotChangeOrRemove`; the rights by `Migrate_GivesTheAppExactlyTheListedRights_…` |
@@ -168,6 +169,8 @@ CI's PostgreSQL job runs `DealRetryKeyTests`, `OfferHistoryLogTests` and `OfferH
 | N3 | The admin history route follows the admin read rules | Field policy projection and `includeDeleted` (2.3) |
 | N4 | A replayed answer has the content type of a normal one | 2.1 |
 
+The review of pull request #127 (merge after fixes) found that two overlapping expiries on read wrote each offer's `cancelled` entry twice; that the accept's receipt kept the other party's display name; and that no test covered the listing's delete. All three are met (2.1, 2.2, section 4); its three notes on receipts' terms, the body fingerprint and the operator's clock are in 5.3.
+
 ### 5.2 The owner's decisions of 20 December 2026
 
 | No. | Question | Answer | Built |
@@ -192,6 +195,10 @@ CI's PostgreSQL job runs `DealRetryKeyTests`, `OfferHistoryLogTests` and `OfferH
 - The history holds offers only. A negotiation's start, a close or an expiry with no open offer, a pause and the agreement itself (beside the `accepted` entry) are not entries.
 - No paging on either read; no console page; the Postman collection names neither the header nor the history routes.
 - `DatabaseRoles.VerifyAsync` does not check the history's trigger by name; the read-and-add rights are checked as for every table of its list.
+- Receipts keep the stored answers, offer amounts, currencies and terms included, with no time limit (decision 5); only the other party's contact email and display name are left out.
+- The body fingerprint is taken over the request as bound and written again as JSON, so numbers keep their written scale: an amount sent as `500` and one sent as `500.00` are two requests, and the second is refused under the first's key. A retry must send the same JSON numbers.
+- The operator's entries take their time from the admin clock (`IAdminClock`, cut to the millisecond, as the admin edits' times are); the parties' and the engine's entries from the engine's clock.
+- During a deploy overlap or after a rollback, the previous release's expiry on read still moves no version (2.2); its writes carry no entries at all (section 3).
 
 ## 6. Changing actions without a key (deviation, decision 1)
 
