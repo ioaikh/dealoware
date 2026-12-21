@@ -740,7 +740,7 @@ public partial class AdminListPageTests
     [Fact]
     public async Task EachStatsTotal_LinksToItsListFiltered_WhoseTotalIsTheSame_AndRefreshCountsAgain()
     {
-        await SeedAsync($"lp10-{Guid.NewGuid():N}");
+        await SeedAsync($"lp10-{TestIds.Letters()}");
         var session = await SessionAsync();
         var (_, stats) = await PageAsync("/admin/", session);
 
