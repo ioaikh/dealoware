@@ -8,7 +8,7 @@
 | Depends on | T10 to T18. On `main` (`ea4deba`): T10 to T17, T17 merged as pull request #128. T18 is under review on its own branch; the run must live within its limits (2.6) |
 | Form | One short document in place of the architecture step, the specification and the plan, as for T14 to T18 |
 | Source | The General Plan's Stage 1 exit test; the local test `Stage1ExitRun` of the 13 December build (commit `2e21a4f`), which passed locally on 13 December and was never run live, checked against `main` as it is now (section 5.1) |
-| Status | Written 21 December 2026. Not built. Reviewed independently on 21 December 2026 against `main` and T18's branch, corrected, and re-checked the same day (section 5.2). Waiting for the owner's answers to the questions at the end |
+| Status | Written 21 December 2026. Not built. Reviewed independently on 21 December 2026 against `main` and T18's branch, corrected, and re-checked the same day (section 5.2). The owner answered all five questions on 21 December 2026 (section 5.3) |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14. **The 13 Dec test** is `tests/Dealoware.Api.Tests/Stage1ExitRun.cs` at commit `2e21a4f`. **The run** is one execution of the exit-run tool against the live engine. **The tool** is the program that performs the run (2.1). **The receiver** is the HTTPS address that takes the engine's callback messages during the run (2.3). **Run ID** is a random 8-character hex value made at the start of each run. **Seller**, **buyer** and **second buyer** are the run's three test participants (2.2, question 2). **Sub** is a participant's public ID (`participant:{uuid}`). **Key** is a participant's API key. **Request key** is T16's `Idempotency-Key`.
@@ -233,7 +233,13 @@ Questions 3, 4 and 5 were completed (R3, R7, and the listing's minutes in live s
 
 ### 5.3 The owner's decisions
 
-Not yet made: the questions below.
+The owner answered on 21 December 2026, choosing the recommended option in each question:
+
+1. **The receiver:** (a), a small receiver in AWS in a stack of its own, apart from the engine's, with its own public HTTPS address not under `dealoware.com`; it keeps what it receives for 7 days and gives it back only to a caller holding a read secret. It ships in its own infrastructure release, with the owner's OK.
+2. **Participants:** (a), three: the seller, the buyer who makes the deal, and a second buyer whose negotiation is paused, then closed.
+3. **After the run:** (a), the owner deletes the three participants and then the listing in the admin console after the run.
+4. **The OK for the live run:** (a), one OK covers up to three runs of the same tool version against the same engine version within 7 days, each with new test participants; a new engine release or a change to the tool needs a new OK.
+5. **S7 scope:** (a), T19 tests every channel that exists in Stage 1 and has its check (section 2.7); the unchecked listing text and intent, and the channels not yet built, are tested by the Stage 2 exit run (T38).
 
 ### 5.4 Deviations and limits, as planned
 
