@@ -78,13 +78,26 @@ public static class SearchTextRefill
     /// <summary>
     /// One round's read (spec §9.4, point 1). On PostgreSQL index 7 serves it. The ID is
     /// named <c>Value</c>, as EF Core reads a list of single values.
+    /// T18 (task document §2.11): the rows stale for the texts or for the sizes
+    /// (<see cref="ListingSearchRules.RefillCondition"/>), read as the first
+    /// <see cref="RoundSize"/> IDs of each condition apart, merged, and the first
+    /// <see cref="RoundSize"/> of the merge kept. That is the same set as one read with the
+    /// two conditions joined by <c>OR</c>, but each part is served in ID order by its own
+    /// partial index (index 7, and <see cref="ListingSearchRules.SizeStaleIndex"/>): with the
+    /// <c>OR</c>, PostgreSQL walks the whole primary key instead.
     /// </summary>
-    public static readonly string RoundSql =
-        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.RefillCondition} ORDER BY \"Id\" LIMIT {RoundSize}";
+    public static readonly string RoundSql = Round(string.Empty);
 
     /// <summary>A later round of a sweep: the same read, after the ID <c>{0}</c>.</summary>
-    public static readonly string LaterRoundSql =
-        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.RefillCondition} AND \"Id\" > {{0}} ORDER BY \"Id\" LIMIT {RoundSize}";
+    public static readonly string LaterRoundSql = Round(" AND \"Id\" > {0}");
+
+    private static string Round(string after)
+    {
+        string Part(string condition, string alias)
+            => $"SELECT \"Id\" FROM (SELECT \"Id\" FROM \"{ListingSearchRules.Table}\" WHERE {condition}{after} ORDER BY \"Id\" LIMIT {RoundSize}) AS {alias}";
+        return $"SELECT \"Id\" AS \"Value\" FROM ({Part(ListingSearchRules.StaleCondition, "t")} UNION {Part(ListingSearchRules.SizeStaleCondition, "s")}) AS r "
+            + $"ORDER BY \"Id\" LIMIT {RoundSize}";
+    }
 
     /// <summary>
     /// The conditional write of one listing's texts and mark: <c>{0}</c> to <c>{2}</c> the
