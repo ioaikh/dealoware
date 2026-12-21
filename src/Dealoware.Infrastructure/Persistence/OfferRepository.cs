@@ -72,11 +72,22 @@ public class OfferRepository : IOfferRepository
     /// T15 (E3.8): then, in the same transaction, the slots of the listing's offers that are no
     /// longer Open are released.
     /// T17 (E7.1): and one <c>offer-cancelled</c> event per offer cancelled, with
-    /// <paramref name="reason"/>, beside its history entry.
+    /// <paramref name="reason"/>, beside its history entry. T17 (review B3): before the offers,
+    /// the listing's Open and Paused negotiations that have an open offer are held (their
+    /// version set to itself), so the lock order is listing, negotiations, offers, as on every
+    /// other path that moves offers, and each negotiation's events are numbered in its commit
+    /// order (task document 2.1).
     /// </remarks>
     public async Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, string reason, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
+        await _context.Negotiations
+            .Where(n => n.ArtifactId == artifactId
+                        && n.DeletedAt == null
+                        && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)
+                        && _context.Offers.Any(o => o.NegotiationId == n.Id && o.Status == OfferStatus.Open && o.DeletedAt == null))
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+
         IQueryable<Offer> OpenOfListing() => _context.Offers
             .Where(o => o.Status == OfferStatus.Open
                         && o.DeletedAt == null
