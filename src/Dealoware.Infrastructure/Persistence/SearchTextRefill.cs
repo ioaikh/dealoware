@@ -53,6 +53,15 @@ public sealed record SearchTextRefillResult(int Listings, int StaleLeft, int Sta
 /// Its callers: the migrate step (<c>DatabaseMigrateCommand</c>), right after the
 /// migrations, and the engine's background service, at start and every 5 minutes.
 /// It reads the text columns; nothing else in the engine does (spec §9.5).
+/// <para>
+/// T18 (task document §2.11): the pass also fills a listing's two stored sizes and their mark
+/// (<see cref="ListingStoredSize"/>). Its rounds read the rows stale for the texts or for the
+/// sizes (<see cref="ListingSearchRules.RefillCondition"/>; on PostgreSQL index 7 and the sizes'
+/// own stale-rows index serve it), and its one conditional write sets the texts, the sizes and
+/// both marks, still only while the version is the one read. So every listing is filled after
+/// the release, and a listing the previous release edits (its version moved, its sizes not
+/// made again) is corrected. The pass's counts stay those of the texts.
+/// </para>
 /// </summary>
 public static class SearchTextRefill
 {
@@ -71,21 +80,24 @@ public static class SearchTextRefill
     /// named <c>Value</c>, as EF Core reads a list of single values.
     /// </summary>
     public static readonly string RoundSql =
-        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.StaleCondition} ORDER BY \"Id\" LIMIT {RoundSize}";
+        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.RefillCondition} ORDER BY \"Id\" LIMIT {RoundSize}";
 
     /// <summary>A later round of a sweep: the same read, after the ID <c>{0}</c>.</summary>
     public static readonly string LaterRoundSql =
-        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.StaleCondition} AND \"Id\" > {{0}} ORDER BY \"Id\" LIMIT {RoundSize}";
+        $"SELECT \"Id\" AS \"Value\" FROM \"{ListingSearchRules.Table}\" WHERE {ListingSearchRules.RefillCondition} AND \"Id\" > {{0}} ORDER BY \"Id\" LIMIT {RoundSize}";
 
     /// <summary>
     /// The conditional write of one listing's texts and mark: <c>{0}</c> to <c>{2}</c> the
-    /// texts, <c>{3}</c> the version read, <c>{4}</c> the listing's ID. Nothing else of
-    /// the row is set.
+    /// texts, <c>{3}</c> the version read, <c>{4}</c> the listing's ID; T18: <c>{5}</c> and
+    /// <c>{6}</c> the stored bytes and parts, with the sizes' mark the version read. Nothing
+    /// else of the row is set.
     /// </summary>
     internal static readonly string WriteSql =
         $"UPDATE \"{ListingSearchRules.Table}\" SET \"{ListingSearchRules.NamesColumn}\" = {{0}}, "
         + $"\"{ListingSearchRules.DescriptionsColumn}\" = {{1}}, \"{ListingSearchRules.PropertiesColumn}\" = {{2}}, "
-        + $"\"{ListingSearchRules.MarkColumn}\" = {{3}} WHERE \"Id\" = {{4}} AND \"Version\" = {{3}}";
+        + $"\"{ListingSearchRules.MarkColumn}\" = {{3}}, "
+        + $"\"{ListingSearchRules.StoredBytesColumn}\" = {{5}}, \"{ListingSearchRules.StoredPartsColumn}\" = {{6}}, "
+        + $"\"{ListingSearchRules.StoredSizeVersionColumn}\" = {{3}} WHERE \"Id\" = {{4}} AND \"Version\" = {{3}}";
 
     /// <summary>
     /// Runs the pass on <paramref name="db"/> to its end; the rows already written stay
@@ -207,15 +219,18 @@ public static class SearchTextRefill
 
         // The version first, then the content: an edit landing between the two moves the
         // version, and the write below then matches nothing.
-        var version = await db.Artifacts.AsNoTracking()
+        // T18: with it, what the sizes need of the row itself.
+        var row = await db.Artifacts.AsNoTracking()
             .Where(a => a.Id == id)
-            .Select(a => (uint?)a.Version)
+            .Select(a => new { a.Version, a.Intent, a.LocationCity, Locations = EF.Property<List<string>>(a, "_locations") })
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
-        if (version is not { } read)
+        if (row is null)
         {
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
             return false;
         }
+
+        var read = row.Version;
 
         // The entities by one statement and their properties by another: joined, each
         // property row would repeat its entity's columns, its facts included. The builder
@@ -227,10 +242,19 @@ public static class SearchTextRefill
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         var texts = ListingSearchText.Build(entities);
 
+        // T18: the values and the time periods, for the sizes.
+        var values = await db.ArtifactValues.AsNoTracking()
+            .Where(v => EF.Property<Guid?>(v, "ArtifactId") == id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var periods = await db.TimePeriods.AsNoTracking()
+            .Where(p => EF.Property<Guid?>(p, "ArtifactId") == id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var size = ListingStoredSize.Of(row.Intent, row.LocationCity, entities, values, row.Locations ?? [], periods);
+
         // Fixed text; every value is a parameter. The version as the column's own type (bigint on PostgreSQL).
         var written = await db.Database.ExecuteSqlRawAsync(
             WriteSql,
-            [texts.Names, texts.Descriptions, texts.Properties, (long)read, id],
+            [texts.Names, texts.Descriptions, texts.Properties, (long)read, id, size.Bytes, size.Parts],
             cancellationToken).ConfigureAwait(false);
 
         await tx.CommitAsync(cancellationToken).ConfigureAwait(false);

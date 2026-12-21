@@ -177,6 +177,16 @@ public interface IArtifactRepository
         IReadOnlyList<Guid> ids,
         string callerParticipantId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T18 (task document §2.11, owner's decision 4 (a)): the stored sizes of the listings
+    /// <see cref="FindSearchPageAsync"/> returned, by ID, before the page is loaded: one read of
+    /// the listing rows, in the search's own read transaction. A listing whose sizes are stale (no
+    /// mark, or a mark that is not its version) has null sizes. A listing not found is left out.
+    /// </summary>
+    Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
+        IReadOnlyList<Guid> ids,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>T12 (spec §6.1): a listing's owner and its intent, as stored.</summary>

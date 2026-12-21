@@ -463,14 +463,20 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
 
     // ---- T11-55: the largest listing the engine accepts -----------------------------------------
 
+    /// <summary>
+    /// T11-55, changed by T18 (task document §2.11, owner's decision 4 (a)): a listing's body is at
+    /// most 1,048,576 bytes, so the largest listing the engine accepts is one under that cap with
+    /// each search text at its own cap; a body one byte over it is refused with 413 on create and
+    /// on edit, and nothing is stored or changed (T18-25 checks every route).
+    /// </summary>
     [Fact]
-    public async Task T11_55_TheLargestListing_IsCreatedAndEdited_WithEachTextAtItsCap_AndNoCutInsideACharacterOfTwoUnits()
+    public async Task T11_55_TheLargestListing_UnderTheBodyCap_IsCreatedAndEdited_WithEachTextAtItsCap_AndNoCutInsideACharacterOfTwoUnits()
     {
         var owner = await RegisterAsync(_factory, "owner");
         var words = new WordMaker();
 
         var created = Largest(words);
-        Assert.True(Encoding.UTF8.GetByteCount(created.Json) < 30_000_000, "The largest listing does not fit Kestrel's default body limit.");
+        Assert.InRange(Encoding.UTF8.GetByteCount(created.Json), 700_000, Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes);
         var logged = _factory.LogCollector.Lines.Count;
 
         var id = await CreateIdAsync(owner.Client, created.Json);
@@ -488,8 +494,8 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var found = Assert.Single(page.GetProperty("results").EnumerateArray(), r => r.GetProperty("id").GetGuid() == id);
         var entities = found.GetProperty("entities").EnumerateArray().ToList();
         Assert.Equal(50, entities.Count);
-        Assert.All(entities, e => Assert.Equal(50, e.GetProperty("properties").GetArrayLength()));
-        Assert.All(entities, e => Assert.Equal(100, e.GetProperty("facts").GetArrayLength()));
+        Assert.All(entities, e => Assert.Equal(2, e.GetProperty("properties").GetArrayLength()));
+        Assert.All(entities, e => Assert.Equal(1, e.GetProperty("facts").GetArrayLength()));
         Assert.Equal(20, found.GetProperty("values").GetArrayLength());
         Assert.Equal(50, found.GetProperty("timePeriods").GetArrayLength());
         Assert.Equal(50, found.GetProperty("locations").GetArrayLength());
@@ -499,8 +505,20 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
         var before = Largest(words);
         var editedId = await CreateIdAsync(owner.Client, before.Json);
         var edited = Largest(words);
-        Assert.True(Encoding.UTF8.GetByteCount(edited.Json) < 30_000_000);
+        Assert.True(Encoding.UTF8.GetByteCount(edited.Json) <= Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes);
         await EditOkAsync(owner.Client, editedId, edited.Json, version: 0);
+        await AssertAtTheCapsAsync(editedId, edited, version: 1);
+
+        // One byte over the cap: 413 on create and on edit, nothing stored, nothing changed.
+        var over = Largest(words).Json;
+        over = over[..^1] + new string(' ', (int)Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes + 1 - Encoding.UTF8.GetByteCount(over)) + "}";
+        Assert.Equal(Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes + 1, Encoding.UTF8.GetByteCount(over));
+        var listingsBefore = await ReadAsync(_factory, db => db.Artifacts.CountAsync());
+        using (var tooLarge = await PostJsonAsync(owner.Client, "/artifacts", over))
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        Assert.Equal(listingsBefore, await ReadAsync(_factory, db => db.Artifacts.CountAsync()));
+        using (var tooLargeEdit = await EditAsync(owner.Client, editedId, over, Tag(1)))
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, tooLargeEdit.StatusCode);
         await AssertAtTheCapsAsync(editedId, edited, version: 1);
 
         // Reaching a cap is not an error and writes nothing to the log: no line at Error or
@@ -543,11 +561,12 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
     internal sealed record LargestListing(string Json, IReadOnlyList<string> Names, IReadOnlyList<string> Descriptions, IReadOnlyList<string> Properties);
 
     /// <summary>
-    /// Every field at the validator's largest (spec §9.1; plan §9): 50 entities with a name and a
-    /// description of 4,096 characters, 50 properties each with a name, a type and a value of
-    /// 1,024 characters, and 100 facts of 4,096; 50 free-text locations of 4,096; 20 values; 50
-    /// time periods. Every word is different. Plain ASCII, so it fits Kestrel's body limit, but
-    /// for one character of two units in the second name, where the names' cap falls.
+    /// The largest listing under T18's body cap of 1,048,576 bytes with each search text past its
+    /// own cap (before T18, every field at the validator's largest, about 26 MB): 50 entities with
+    /// a name and a description of 4,096 characters, 2 properties each with a name, a type and a
+    /// value of 1,024 characters, and 1 fact of 1,024; 50 free-text locations of 1,024; 20 values;
+    /// 50 time periods. Every word is different. Plain ASCII, but for one character of two units
+    /// in the second name, where the names' cap falls.
     /// </summary>
     internal static LargestListing Largest(WordMaker words)
     {
@@ -578,7 +597,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
                 json.WriteString("name", name);
                 json.WriteString("description", description);
                 json.WriteStartArray("properties");
-                for (var p = 0; p < 50; p++)
+                for (var p = 0; p < 2; p++)
                 {
                     var propertyName = words.Text($"{p:D2} ", 1024);
                     var value = words.Text(string.Empty, 1024);
@@ -592,8 +611,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
 
                 json.WriteEndArray();
                 json.WriteStartArray("facts");
-                for (var f = 0; f < 100; f++)
-                    json.WriteStringValue(words.Text(string.Empty, 4096));
+                json.WriteStringValue(words.Text(string.Empty, 1024));
                 json.WriteEndArray();
                 json.WriteEndObject();
             }
@@ -612,7 +630,7 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
             json.WriteEndArray();
             json.WriteStartArray("locations");
             for (var l = 0; l < 50; l++)
-                json.WriteStringValue(words.Text(string.Empty, 4096));
+                json.WriteStringValue(words.Text(string.Empty, 1024));
             json.WriteEndArray();
             json.WriteStartArray("timePeriods");
             for (var t = 0; t < 50; t++)
@@ -635,7 +653,10 @@ public class ListingSearchTextTests : IClassFixture<ListingSearchWebApplicationF
     /// <summary>Makes words that are all different: a letter run from a counter, never repeated.</summary>
     internal sealed class WordMaker
     {
-        private long _next = 26 * 26 * 26;
+        // T18: every word of five letters from the start. The listing under the body cap uses
+        // too few words to reach five letters from four; with every word of one length and all
+        // different, no word before a cap can hold T11-55's word beyond the names' cap.
+        private long _next = 26 * 26 * 26 * 26;
 
         public string Text(string start, int length)
         {
