@@ -30,6 +30,9 @@ public sealed class EngineEvent
 
     public const string DedupeIndexName = "IX_EngineEvents_DedupeKey";
 
+    /// <summary>The dedupe index's column, as SQLite names it in a unique violation.</summary>
+    public const string DedupeSqliteColumns = TableName + "." + nameof(DedupeKey);
+
     // ---- Types (task document 2.2) ----
 
     public const string NegotiationStarted = "negotiation-started";

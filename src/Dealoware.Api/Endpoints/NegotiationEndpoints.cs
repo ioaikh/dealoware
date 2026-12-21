@@ -3,6 +3,7 @@ using Dealoware.Api.Auth;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
@@ -167,6 +168,7 @@ public static class NegotiationEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -182,7 +184,7 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, cancellationToken), cancellationToken);
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -193,6 +195,7 @@ public static class NegotiationEndpoints
         IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
@@ -241,6 +244,8 @@ public static class NegotiationEndpoints
                     return false;
 
                 await negotiationRepository.AddAsync(negotiation!, ct);
+                eventLog.Stage(EngineEvent.Record(
+                    EngineEvent.NegotiationStarted, DateTimeOffset.UtcNow, sub, negotiationId: negotiation!.Id));
                 response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);
                 DealIdempotency.Fill(key, StatusCodes.Status201Created, response, $"/negotiations/{negotiation!.Id}", negotiation.Id, null);
                 return true;
@@ -434,6 +439,7 @@ public static class NegotiationEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -524,6 +530,9 @@ public static class NegotiationEndpoints
                         await offerRepository.ReleaseStaleOpenSlotAsync(offer!.NegotiationId, offer.FromParticipantId, now, ct);
                         offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(offer.NegotiationId, offer.FromParticipantId, offer.Id, now));
                         offerRepository.RecordHistory(offer, OfferHistoryEntry.Placed, sub, now);
+                        eventLog.Stage(EngineEvent.Record(
+                            EngineEvent.OfferPlaced, now, sub, negotiationId: offer.NegotiationId, offerId: offer.Id,
+                            amount: offer.Amount, currency: offer.Currency));
                         DealIdempotency.Fill(key, StatusCodes.Status201Created, response, location, offer.NegotiationId, offer.Id);
                         return true;
                     },
@@ -565,6 +574,7 @@ public static class NegotiationEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -606,7 +616,9 @@ public static class NegotiationEndpoints
                     var now = DateTimeOffset.UtcNow;
                     if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
                         return false;
-                    await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, ct);
+                    eventLog.Stage(EngineEvent.Record(
+                        EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty));
+                    await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, EngineEvent.ReasonNegotiationEnded, ct);
 
                     // The answer, as built: the read copy, shown closed with its open offers
                     // cancelled, at the write's time, which the write found not lapsed. Built on the

@@ -443,7 +443,7 @@ public class DatabaseCheckPostgresTests
 
         await using var tx = await db.Database.BeginTransactionAsync();
         Assert.Equal(1, await listings.ClaimForOwnerEditAsync(id, owner, listing.Version));
-        await new OfferRepository(db).CancelOpenOffersOfListingAsync(id, at, owner);
+        await new OfferRepository(db).CancelOpenOffersOfListingAsync(id, at, owner, Dealoware.Domain.Events.EngineEvent.ReasonListingChanged);
         Assert.Equal(ListingChange.Material, await listings.ReplaceContentAsync(listing, content, at));
         await db.SaveChangesAsync();
         await tx.CommitAsync();

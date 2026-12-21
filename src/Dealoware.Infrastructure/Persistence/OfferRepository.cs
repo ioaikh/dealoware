@@ -1,3 +1,4 @@
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Microsoft.EntityFrameworkCore;
 
@@ -70,8 +71,10 @@ public class OfferRepository : IOfferRepository
     /// exactly the offers cancelled here; no time is matched.
     /// T15 (E3.8): then, in the same transaction, the slots of the listing's offers that are no
     /// longer Open are released.
+    /// T17 (E7.1): and one <c>offer-cancelled</c> event per offer cancelled, with
+    /// <paramref name="reason"/>, beside its history entry.
     /// </remarks>
-    public async Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, CancellationToken cancellationToken = default)
+    public async Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, string reason, CancellationToken cancellationToken = default)
     {
         var at = now.ToUniversalTime();
         IQueryable<Offer> OpenOfListing() => _context.Offers
@@ -86,7 +89,7 @@ public class OfferRepository : IOfferRepository
                         && _context.Negotiations.Any(n => n.Id == s.NegotiationId && n.ArtifactId == artifactId)
                         && _context.Offers.Any(o => o.Id == s.OfferId && o.Status != OfferStatus.Open))
             .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, at), cancellationToken);
-        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, cancellationToken);
         return changed;
     }
 
@@ -111,7 +114,7 @@ public class OfferRepository : IOfferRepository
         if (changed == 1)
         {
             await ReleaseOpenSlotsOfOffersAsync([id], at, cancellationToken);
-            await StageHistoryAsync([id], OfferHistoryEntry.ActionFor(to), actor, at, cancellationToken);
+            await StageHistoryAsync([id], OfferHistoryEntry.ActionFor(to), actor, at, eventReason: null, cancellationToken);
         }
 
         return changed;
@@ -122,9 +125,11 @@ public class OfferRepository : IOfferRepository
         Guid? exceptOfferId,
         DateTimeOffset now,
         string actor,
+        string reason,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (negotiationIds.Count == 0)
             return 0;
 
@@ -138,7 +143,7 @@ public class OfferRepository : IOfferRepository
             cancellationToken);
         var changed = await CancelHeldAsync(held, at, cancellationToken);
         await ReleaseOpenSlotsAsync(ids, at, cancellationToken);
-        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, cancellationToken);
         return changed;
     }
 
@@ -172,9 +177,17 @@ public class OfferRepository : IOfferRepository
 
     /// <summary>
     /// T16 (E3.7): one history entry for each of these offers, with its values as stored, added to
-    /// the context; the caller's save before its commit writes them.
+    /// the context; the caller's save before its commit writes them. T17 (E7.1): with an
+    /// <paramref name="eventReason"/>, an <c>offer-cancelled</c> event for each too, in the same
+    /// order (a single move's own event is its caller's to stage).
     /// </summary>
-    private async Task StageHistoryAsync(List<Guid> offerIds, string action, string actor, DateTimeOffset at, CancellationToken cancellationToken)
+    private async Task StageHistoryAsync(
+        List<Guid> offerIds,
+        string action,
+        string actor,
+        DateTimeOffset at,
+        string? eventReason,
+        CancellationToken cancellationToken)
     {
         if (offerIds.Count == 0)
             return;
@@ -187,6 +200,11 @@ public class OfferRepository : IOfferRepository
         {
             _context.OfferHistory.Add(OfferHistoryEntry.Record(
                 row.NegotiationId, row.Id, action, actor, row.Amount, row.Currency, row.Terms, at));
+            if (eventReason is not null)
+            {
+                _context.EngineEvents.Add(EngineEvent.Record(
+                    EngineEvent.OfferCancelled, at, actor, negotiationId: row.NegotiationId, offerId: row.Id, reason: eventReason));
+            }
         }
     }
 

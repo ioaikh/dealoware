@@ -963,8 +963,9 @@ public class ListingPauseRemoveTests
 
             return Point switch
             {
-                // The second of the two: the Expired one has run, the Closed one has not.
-                FaultPoint.BetweenTheNegotiationStatements => _negotiationStatements == 2,
+                // T17 (task document 2.1): the rows are held first, then expired, then closed, by
+                // ID. The third: the Expired one has run, the Closed one has not.
+                FaultPoint.BetweenTheNegotiationStatements => _negotiationStatements == 3,
                 FaultPoint.BeforeTheOffersAreCancelled => sql.Contains("UPDATE \"Offers\"", StringComparison.Ordinal),
                 FaultPoint.BeforeTheListingIsSaved => sql.Contains("UPDATE \"Artifacts\" SET", StringComparison.Ordinal)
                                                       && sql.Contains("\"DeletedAt\" = @", StringComparison.Ordinal),

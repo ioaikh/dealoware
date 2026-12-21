@@ -89,6 +89,7 @@ public static class DependencyInjection
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
+        services.AddScoped<Dealoware.Domain.Events.IEngineEventLog, EngineEventLog>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IListingReservationRepository, ListingReservationRepository>();
         services.AddScoped<IRequestReceiptRepository, RequestReceiptRepository>();
