@@ -37,11 +37,11 @@ public class EventSigningTests
         Assert.Equal("P-256", key.GetProperty("crv").GetString());
         Assert.Equal("ES256", key.GetProperty("alg").GetString());
         Assert.Equal("sig", key.GetProperty("use").GetString());
-        Assert.Equal(SearchTextRefillOffForTests.TestEventKeyId, key.GetProperty("kid").GetString());
+        Assert.Equal(TestEventSigningKey.KeyId, key.GetProperty("kid").GetString());
         Assert.False(key.TryGetProperty("d", out _));
 
         var signer = _factory.Services.GetRequiredService<EventSigner>();
-        Assert.Equal(SearchTextRefillOffForTests.TestEventKeyId, signer.KeyId);
+        Assert.Equal(TestEventSigningKey.KeyId, signer.KeyId);
         var body = Encoding.UTF8.GetBytes("""{"kind":"dealoware.event","id":"x"}""");
         var signature = signer.Sign(body);
         var published = FromJwk(key);

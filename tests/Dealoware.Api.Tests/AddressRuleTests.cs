@@ -76,7 +76,7 @@ public class AddressRuleTests
     [InlineData("https://hooks.receiver.example.org/a/b?c=d", "hooks.receiver.example.org")]
     [InlineData("https://b\u00fccher.example/hook", "xn--bcher-kva.example")]
     [InlineData("https://xn--bcher-kva.example/hook", "xn--bcher-kva.example")]
-    [InlineData("https://notdealoware.com/hook", "notdealoware.com")]
+    [InlineData("https://notdealoware.example/hook", "notdealoware.example")]
     [InlineData("https://dealoware.com.example.net/hook", "dealoware.com.example.net")]
     [InlineData("https://a1.example/hook", "a1.example")]
     public void T17_20_AnAddressOfTheRightForm_IsAllowed_WithItsNameAsCompared(string url, string host)

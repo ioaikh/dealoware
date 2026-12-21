@@ -297,7 +297,7 @@ public class CallbackAddressTests
 
         // The headers, and the signature over the exact bytes sent.
         Assert.Equal(message.GetProperty("id").GetGuid().ToString("D"), request.Headers[EventHeaders.MessageId]);
-        Assert.Equal(SearchTextRefillOffForTests.TestEventKeyId, request.Headers[EventHeaders.KeyId]);
+        Assert.Equal(TestEventSigningKey.KeyId, request.Headers[EventHeaders.KeyId]);
         var signer = env.Host.Services.GetRequiredService<EventSigner>();
         Assert.True(EventSigner.Verify(Encoding.UTF8.GetBytes(request.Body), request.Headers[EventHeaders.Signature], signer.Keys.Published[0].PublicKey));
 
