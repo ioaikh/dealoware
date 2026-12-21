@@ -8,7 +8,7 @@
 | Depends on | T13, T14, T15 and T16, all on `main` (`3f053f1`, T16 merged as pull request #127) |
 | Form | One short document in place of the architecture step, the specification and the plan, as for T16 |
 | Source | The T17 part of the 13 December build (commit `2e21a4f`, migration `20261213154258_T17Events`), corrected where it fails an HLS item, and rebuilt on `main` |
-| Status | To be built on branch `claude/t17-events`. Section 2 is the design to build. Section 5 lists where the 13 Dec code falls short and the review of this document. Section 8 holds the questions for the owner. Where a question is open, section 2 describes the recommended answer and says so; nothing that depends on an open question is built before he answers |
+| Status | Built on branch `claude/t17-events`. Section 2 is the design to build. Section 5 lists where the 13 Dec code falls short, the review of this document, and the owner's decisions of 21 December 2026, which took the recommended answer to each of the five questions of section 8 |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14. **The 13 Dec code** is commit `2e21a4f`. **Event** is a row of the new table `EngineEvents`: one fact, written with the change that caused it. **Message** is what one recipient receives about one event. **Delivery** is one message on its way to one destination: the Platform, or one callback address. **Sub** is a participant's public ID. **Party** is one of the two participants of a negotiation. **Hold** is a conditional update that changes nothing (`Version` set to itself) but takes the row locks, as T13's `HoldPausedOfListingAsync` and T16's offer cancels do.
@@ -358,9 +358,15 @@ The re-check of the second version (commit `f317768`) said: accept after fixes.
 | R2 again | Say exactly what `ForGrantAsync` calls; test a deleted grantor | It calls the unchanged `FromGrantorAsync` with the grantee as principal (2.8); T17-26 |
 | Nits | Codes compared in fixed time and wrong codes counted by a conditional update; the plain code never stored or logged; the same sentence for an unresolvable name at challenge time; a challenge on a proved address; 200 for the challenge; the window row's insert race; the boundary burst; no amount field for an offer without one; the reasons for the reopen's close and the operator's cancels, with a `reason` parameter on the cancel methods; "no bulk path" reads its status again; how the paths that save by version keep the order; question 1's network sentence; question 4's line on E4.2 | 2.1, 2.2, 2.3, 2.7, 2.8; section 8; T17-18, T17-19 |
 
-### 5.3 The owner's decisions
+### 5.3 The owner's decisions of 21 December 2026
 
-None yet. The five questions are in section 8. Until they are answered, T17 builds everything that does not depend on them, and the release waits for question 1.
+| No. | Question (section 8) | Answer | Built |
+|-----|----------------------|--------|-------|
+| 1 | Where does the signing key live in production? | (a) A Secrets Manager secret (recommended). The hosting change (the secret, its entry in the task definition, the start-up role's read permission) is a separate later step, with the owner's OK; T17 changes no infrastructure. In the engine: the private key is read from configuration at start, as the token key is; outside Development the API process refuses to start without a valid key; the migrate, roles, check and setup-link commands need none; tests and Development use a generated key | 2.9 |
+| 2 | Delivery to the Platform before T25 | (a) A deployment setting for the Platform's address, off until set; built and tested now with a test receiver (recommended) | 2.4 |
+| 3 | Close T17 without the approval, held, released and suspended events? | (a) Yes: later steps add them (recommended) | Section 6 |
+| 4 | How a callback address is proved | (b) A fresh code sent to the address, read back by the caller: `POST /callbacks/{id}/challenge`, then `POST /callbacks/{id}/prove` with `{"code"}`; only the code's hash is kept, for one hour (recommended) | 2.7 |
+| 5 | What a message says besides IDs | (b) IDs, plus the amount and currency on offer messages and the end time on the warning; no text a user wrote (recommended) | 2.3 |
 
 ### 5.4 Deviations and limits
 
