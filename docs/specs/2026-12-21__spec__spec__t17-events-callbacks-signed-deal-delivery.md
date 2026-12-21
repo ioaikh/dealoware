@@ -8,7 +8,7 @@
 | Depends on | T13, T14, T15 and T16, all on `main` (`3f053f1`, T16 merged as pull request #127) |
 | Form | One short document in place of the architecture step, the specification and the plan, as for T16 |
 | Source | The T17 part of the 13 December build (commit `2e21a4f`, migration `20261213154258_T17Events`), corrected where it fails an HLS item, and rebuilt on `main` |
-| Status | Built on branch `claude/t17-events`. Section 2 is the design to build. Section 5 lists where the 13 Dec code falls short, the review of this document, and the owner's decisions of 21 December 2026, which took the recommended answer to each of the five questions of section 8 |
+| Status | Built on branch `claude/t17-events`. Section 2 is the design as built. Section 5 lists where the 13 Dec code falls short, the review of this document, the owner's decisions of 21 December 2026 (the recommended answer to each of the five questions of section 8), and the deviations and notes as built (5.4) |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14. **The 13 Dec code** is commit `2e21a4f`. **Event** is a row of the new table `EngineEvents`: one fact, written with the change that caused it. **Message** is what one recipient receives about one event. **Delivery** is one message on its way to one destination: the Platform, or one callback address. **Sub** is a participant's public ID. **Party** is one of the two participants of a negotiation. **Hold** is a conditional update that changes nothing (`Version` set to itself) but takes the row locks, as T13's `HoldPausedOfListingAsync` and T16's offer cancels do.
@@ -265,38 +265,38 @@ No foreign keys, no raw SQL, no row security, no trigger. `DatabaseTableGrants`:
 
 ## 4. Tests
 
-| No. | Requirement | Proved by (planned) |
+| No. | Requirement | Proved by |
 |-----|-------------|---------------------|
-| T17-01 | Each event of 2.2 is written by each of its paths (every row of 2.1's table and every single-row path), once, in the change's transaction, with the right reason; a refused or rolled-back move writes none | `EventWriteTests` (a theory over every path) |
-| T17-02 | The operator's close, expiry and cancel write their events; the operator's deletes and the owner's listing pause and resume write none | `AdminEventTests`, `EventWriteTests` |
-| T17-03 | A move repeated with the same `Idempotency-Key` writes no second event | `EventWriteTests.AKeyedRepeat_WritesNoSecondEvent` |
-| T17-04 | A counter's event names the new offer and the one it replaces | `EventWriteTests.Counter_…` |
-| T17-05 | PostgreSQL races on the bulk paths: each moved row gets exactly one event. The accept's expiry of lapsed others against the end-time task and against the expiry on read; the removal against a party's close; complete and reopen against the pause-limit task; two overlapping expiries on read | `EventRacePostgresTests` |
-| T17-06 | `negotiation-expiring` once per end time, with two passes at once, and not at all when a move claims the negotiation first | `ExpiryWarningPostgresTests` |
-| T17-07 | Events staged in one change get ascending `Sequence` in staging order, on both databases | `EventOrderTests` |
-| T17-08 | No message before accept holds the other party's sub, name, email or callback address, nor any user-written text; `by` is right per recipient, including `engine` for a sub not a party to that negotiation | `EventPrivacyTests` (every type, both recipients) |
+| T17-01 | Each event of 2.2 is written by each of its paths (every row of 2.1's table and every single-row path), once, in the change's transaction, with the right reason; a refused or rolled-back move writes none | `EventWriteTests.T17_01_EachPath_WritesItsEvents_Once_InTheOrderOfItsMoves` (a theory over 16 paths), `T17_01_ARefusedOrRolledBackMove_WritesNoEvent` |
+| T17-02 | The operator's close, expiry and cancel write their events; the operator's deletes and the owner's listing pause and resume write none | `AdminEventTests.T17_02_TheOperatorsCloseAndExpiry_WriteTheirEvents`, `T17_02_TheOperatorsCancelOfAnOffer_WritesItsEvent`, `T17_02_AnEndTimeChange_ARefusedAction_AndTheDeletes_WriteNoEvent`; `EventWriteTests.T17_02_TheOwnersPauseAndResumeOfAListing_AndAPlainEdit_WriteNoEvent` |
+| T17-03 | A move repeated with the same `Idempotency-Key` writes no second event | `EventWriteTests.T17_03_AKeyedRepeat_WritesNoSecondEvent` |
+| T17-04 | A counter's event names the new offer and the one it replaces | `EventWriteTests.T17_04_Counter_NamesTheNewOffer_AndTheOneItReplaces` |
+| T17-05 | PostgreSQL races on the bulk paths: each moved row gets exactly one event. The accept's expiry of lapsed others against the end-time task and against the expiry on read; the removal against a party's close; complete and reopen against the pause-limit task; two overlapping expiries on read | `EventRacePostgresTests` (six races, five rounds each) |
+| T17-06 | `negotiation-expiring` once per end time, with two passes at once, and not at all when a move claims the negotiation first | `ExpiryWarningPostgresTests.T17_06_TwoPassesAtOnce_WriteTheWarningOnce`, `T17_06_AMoveThatClaimsTheNegotiationFirst_LeavesNoWarning`; `EventWriteTests.T17_06_TheWarning_OncePerEndTime_OnlyWithin24Hours` |
+| T17-07 | Events staged in one change get ascending `Sequence` in staging order, on both databases | `EventOrderTests` (both databases) |
+| T17-08 | No message before accept holds the other party's sub, name, email or callback address, nor any user-written text; `by` is right per recipient, including `engine` for a sub not a party to that negotiation | `EventPrivacyTests` (a scenario writing every type, both recipients, the Platform and callback addresses) |
 | T17-09 | Expansion: the Platform (when set) and each proved address, per recipient; none for a pending or removed address or a deleted recipient | `EventExpansionTests` |
 | T17-10 | Expansion stays single: two passes at once, and a copy that lost its lease, write each delivery once | `EventDeliveryPostgresTests` |
-| T17-11 | Platform address empty: no Platform deliveries; a bad form: the API does not start; no name lookup at start | `EventExpansionTests`, `EventStartupTests` |
-| T17-12 | Order per (order group, destination); one failing address does not hold back the other party; a dead destination is tried at most once per pass and others still go; a dead destination with many order groups is not tried again before its own next-try time, across passes, on the 1, 2, 4, 8, 16, 30-minute steps, and a success resets it; listing events ordered per listing | `EventDeliveryOrderTests` |
-| T17-13 | Before a send: a removed address, an unproved one or a deleted recipient drops the delivery | `EventDeliveryOrderTests` |
-| T17-14 | Retry steps; no try after 24 hours; waiting deliveries given up too; a give-up unblocks the next; every attempt recorded | `EventRetryTests` (test clock) |
+| T17-11 | Platform address empty: no Platform deliveries; a bad form: the API does not start; no name lookup at start | `EventExpansionTests.T17_11_…`; `EventStartupTests.T17_11_…` (the form, and the process exiting 1) |
+| T17-12 | Order per (order group, destination); one failing address does not hold back the other party; a dead destination is tried at most once per pass and others still go; a dead destination with many order groups is not tried again before its own next-try time, across passes, on the 1, 2, 4, 8, 16, 30-minute steps, and a success resets it; listing events ordered per listing | `EventDeliveryOrderTests.T17_12_…` |
+| T17-13 | Before a send: a removed address, an unproved one or a deleted recipient drops the delivery | `EventDeliveryOrderTests.T17_13_…` |
+| T17-14 | Retry steps; no try after 24 hours; waiting deliveries given up too; a give-up unblocks the next; every attempt recorded | `EventRetryTests.T17_14_…` (test clock) |
 | T17-15 | The operator's list: given-up deliveries only, the host and never the full address; CoreOwner only | `AdminUndeliveredEventsTests` |
 | T17-16 | The lease: one holder on the database clock; a lapsed lease is taken over; a pass that loses it stops and records nothing more | `DeliveryLeasePostgresTests` |
-| T17-17 | Callback routes: add, challenge, prove, list, remove; 401, 404, the 409s, the limit of 5 | `CallbackAddressTests` |
-| T17-18 | Proof: the code sent proves; a wrong, expired or replaced code does not; 5 wrong codes void it, also under parallel guesses; a challenge on a proved address is 409; the challenge is refused by the rule at challenge time, an unresolvable name included, with its 422; the plain code is in no table and no log | `CallbackAddressTests` (test receiver) |
-| T17-19 | Challenge limits: 5 per address and 10 per participant per hour, held under 10 parallel requests and under add and remove churn; two first challenges at once create one window row; 4 at once per copy | `CallbackChallengeLimitPostgresTests` |
-| T17-20 | The address rule's form: http, user info, IP hosts in every number form, percent-encoded and IDN hosts, single-label names, bracketed IPv6, a port other than 443, own names with case and a final dot | `AddressRuleTests` (theory) |
-| T17-21 | The ranges: every refused IPv4 and IPv6 range of 2.10, mapped forms, and allowed public examples | `AddressRuleTests` (theory) |
-| T17-22 | A name resolving to a refused address is refused at add and at delivery; a name that changes to a refused address after proof is refused on the next call; the socket's address is checked | `PinnedHttpsSenderTests` (test resolver) |
-| T17-23 | HTTP/1.1 with the exact policy, never HTTP/2 or 3; no redirect followed; a time-out after 10 seconds; no body read; no proxy; no reused connection; the full address never logged | `PinnedHttpsSenderTests` (local test receiver, allowed by a resolver injected by the test host only) |
-| T17-24 | The HLS E7 finish line: every change of 2.2 produces one signed message that reaches a test receiver set as the Platform and the right callback addresses, and a receiver down for one hour gets every message, in order, once it is back | `EventRetryTests.AReceiverDownForAnHour_…`, `EventEndToEndTests` |
-| T17-25 | Signatures check with the published key; a changed byte fails; `kind` differs per kind; the key ID is sent; retired keys are listed | `EventSigningTests` |
-| T17-26 | The deal: stored at accept with its signature and key ID; both parties' emails present, by T14's rule; a grantor deleted before the accept's commit gives a null email for that party; the listing copy, the offer, both subs; never a callback address, login email or display name; sent to both parties' proved addresses | `DealRecordTests` |
-| T17-27 | Start-up: the API refuses a missing, wrong-curve or ID-less key outside Development; the one-shot commands run without it; Development makes its own key | `EventStartupTests` |
-| T17-28 | The migration: last in every pinned list; the lease row seeded; no pending model change; the grants; the routes pinned | The migration-pin tests (count 21), `DatabasePendingModelChangesTests`, `DatabaseRolesPostgresTests`, `AdminRouteTable` |
+| T17-17 | Callback routes: add, challenge, prove, list, remove; 401, 404, the 409s, the limit of 5 | `CallbackAddressTests.T17_17_…` |
+| T17-18 | Proof: the code sent proves; a wrong, expired or replaced code does not; 5 wrong codes void it, also under parallel guesses; a challenge on a proved address is 409; the challenge is refused by the rule at challenge time, an unresolvable name included, with its 422; the plain code is in no table and no log | `CallbackAddressTests.T17_18_…` (test receiver) |
+| T17-19 | Challenge limits: 5 per address and 10 per participant per hour, held under 10 parallel requests and under add and remove churn; two first challenges at once create one window row; 4 at once per copy | `CallbackChallengeLimitPostgresTests` (the limits one at a time and the gate on both databases; the parallel races on PostgreSQL, against three copies of the engine) |
+| T17-20 | The address rule's form: http, user info, IP hosts in every number form, percent-encoded and IDN hosts, single-label names, bracketed IPv6, a port other than 443, own names with case and a final dot | `AddressRuleTests.T17_20_…` (theories) |
+| T17-21 | The ranges: every refused IPv4 and IPv6 range of 2.10, mapped forms, and allowed public examples | `AddressRuleTests.T17_21_…` (theories) |
+| T17-22 | A name resolving to a refused address is refused at add and at delivery; a name that changes to a refused address after proof is refused on the next call; the socket's address is checked | `PinnedHttpsSenderTests.T17_22_…` (test resolver); `CallbackAddressTests` (at add and at challenge time) |
+| T17-23 | HTTP/1.1 with the exact policy, never HTTP/2 or 3; no redirect followed; a time-out after 10 seconds; no body read; no proxy; no reused connection; the full address never logged | `PinnedHttpsSenderTests.T17_23_…` (local test receiver, reached only through the hooks and the resolver a test puts in); the full address never logged: `CallbackAddressTests.T17_18_ThePlainCode_IsInNoTableAndNoLog_AndTheLogHoldsTheHostOnly` |
+| T17-24 | The HLS E7 finish line: every change of 2.2 produces one signed message that reaches a test receiver set as the Platform and the right callback addresses, and a receiver down for one hour gets every message, in order, once it is back | `EventEndToEndTests.T17_24_EveryChange_ReachesThePlatform_AndTheRightAddresses_Once_Signed_InOrder`, `EventRetryTests.T17_24_AReceiverDownForAnHour_…` |
+| T17-25 | Signatures check with the published key; a changed byte fails; `kind` differs per kind; the key ID is sent; retired keys are listed | `EventSigningTests`; the `kind` per kind and the headers in `EventPrivacyTests` and `CallbackAddressTests` |
+| T17-26 | The deal: stored at accept with its signature and key ID; both parties' emails present, by T14's rule; a grantor deleted before the accept's commit gives a null email for that party; the listing copy, the offer, both subs; never a callback address, login email or display name; sent to both parties' proved addresses | `DealRecordTests` (both databases); its delivery in `EventEndToEndTests.T17_26_TheDeal_IsSentToBothPartiesProvedAddresses_AsTheStoredSignedText` |
+| T17-27 | Start-up: the API refuses a missing, wrong-curve or ID-less key outside Development; the one-shot commands run without it; Development makes its own key | `EventStartupTests.T17_27_…` |
+| T17-28 | The migration: last in every pinned list; the lease row seeded; no pending model change; the grants; the routes pinned | `EventsMigrationTests`, the migration-pin tests (count 21), `DatabasePendingModelChangesTests`, `DatabaseRolesPostgresTests`, `AdminRouteTable` |
 
-CI's PostgreSQL job adds `EventRacePostgresTests`, `ExpiryWarningPostgresTests`, `EventDeliveryPostgresTests`, `DeliveryLeasePostgresTests`, `CallbackChallengeLimitPostgresTests`, `EventOrderTests` and `DealRecordTests` to its filter (`DatabaseRolesPostgresTests` is already in it).
+CI's PostgreSQL job adds `EventRacePostgresTests`, `ExpiryWarningPostgresTests`, `EventDeliveryPostgresTests`, `DeliveryLeasePostgresTests`, `CallbackChallengeLimitPostgresTests`, `EventOrderTests`, `DealRecordTests` and `EventsMigrationTests` to its filter (`DatabaseRolesPostgresTests` is already in it).
 
 **What "reaches the Platform" means in T17.** E7's finish line says each event reaches the Platform. The Platform does not exist until T25. T17 proves it with a test receiver set as the Platform's address (T17-24). The check against the real Platform waits for T25 and the Stage 2 exit run (T38).
 
@@ -379,6 +379,23 @@ The re-check of the second version (commit `f317768`) said: accept after fixes.
 - One copy delivers, one send at a time. Enough for Stage 1; a later step can send in parallel per destination.
 - Events recorded before the Platform's address is set are never sent to it.
 - During a deploy overlap or after a rollback, the previous release writes no events.
+
+As built (21 December 2026):
+
+- **Commit order.** Signing and the signed deal were built before callbacks and delivery, because a delivery and a challenge are signed.
+- **The pause-limit task** decides each negotiation's outcome by one conditional write per outcome (lapsed: expired; otherwise: closed), not by reading the row again after one update. Each write matches only a row still in the state it read, so each moved row gets exactly one event of its outcome.
+- **The operator's close, expiry and cancel** stage their events after the row claims, in the one save of their change (the rows are already held), not in a second save.
+- **The expiry on read** saves the change and then its events in a second save, in one transaction that on SQLite is begun deferred (`LateTransaction`): a plain begin on SQLite takes the write lock at once, which held other writers back for the whole read and broke three race tests. PostgreSQL takes a normal transaction.
+- **Prove counts every try,** the right code included, before it compares (2.7 counts wrong codes). The count is taken by the conditional update first, so parallel guesses cannot pass the limit and the compare never runs without a counted try. The right code on the fifth try still proves; after five tries the code is void.
+- **The add looks the name up before its transaction,** so no row is held during a lookup; the participant's row is then held while the count and the duplicate are checked.
+- **A percent-encoded host is refused as the form.** .NET's URL parser does not take a percent-encoded name as a DNS name, so `https://%64ealoware.com/` is refused with the form's sentence rather than decoded and compared. This refuses more than 2.10, never less.
+- **The connect limit** is applied inside the connection callback, so the handler's own connect time-out is the lookup's 5 seconds plus the connect's 5; the call's 10 seconds still bound the whole call.
+- **Destinations within a round** go in the order of the chosen delivery's own last try (none first), an approximation of "last tried longest ago" that needs no extra column.
+- **Events older than 24 hours** that were never expanded (the task was off) are expanded like any other and their deliveries are then given up by the same pass; they appear in the operator's list.
+- **The lease on PostgreSQL** is taken by one raw `UPDATE` with `now()`; on SQLite (tests only) by the same condition through EF with the engine's clock.
+- **The Platform's host in the operator's list** is the host of the address set now; with the setting removed, a Platform row shows no host.
+- **HTTP/1.1 only.** With one protocol the sender offers no ALPN list; a receiver that offers HTTP/2 first still talks HTTP/1.1 to it (`PinnedHttpsSenderTests`).
+- **Postman.** The collections do not yet cover the callback routes or `GET /events/keys`: a challenge needs a receiver the collection cannot provide. The README lists the routes (known limit, as T16's).
 
 ## 6. Events left to later steps
 
