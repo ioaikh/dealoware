@@ -143,15 +143,16 @@ public class NegotiationDealOneAtATimeTests
         Assert.True(grants > offerWrite, $"grants {grants}, offer write {offerWrite}");
 
         // The two grants are the last writes, saved with the move's offer history entries (T16,
-        // E3.7: the lapsed negotiation's offer and the buyer's own cancelled, the offer accepted)
-        // and its events (T17): nothing but those inserts from the first grant on.
+        // E3.7: the lapsed negotiation's offer and the buyer's own cancelled, the offer accepted),
+        // its events and the signed deal (T17): nothing but those inserts from the first grant on.
         // Npgsql may send the inserts in one command, so the writes are counted within each
         // command text.
         var writesFromTheGrants = statements.Skip(grants).SelectMany(WritesIn).ToList();
         Assert.Equal(2, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"AcceptGrants\"", StringComparison.Ordinal)));
         Assert.Equal(3, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"OfferHistory\"", StringComparison.Ordinal)));
+        Assert.Equal(1, writesFromTheGrants.Count(w => w.StartsWith("INSERT INTO \"DealRecords\"", StringComparison.Ordinal)));
         Assert.Contains(writesFromTheGrants, w => w.StartsWith("INSERT INTO \"EngineEvents\"", StringComparison.Ordinal));
-        string[] saved = ["INSERT INTO \"AcceptGrants\"", "INSERT INTO \"OfferHistory\"", "INSERT INTO \"EngineEvents\""];
+        string[] saved = ["INSERT INTO \"AcceptGrants\"", "INSERT INTO \"OfferHistory\"", "INSERT INTO \"DealRecords\"", "INSERT INTO \"EngineEvents\""];
         Assert.All(writesFromTheGrants, w => Assert.True(saved.Any(t => w.StartsWith(t, StringComparison.Ordinal)), w));
 
         // The entries rolled back with the move: only the places' entries are there.

@@ -122,6 +122,8 @@ start_api() {
         DB_USERNAME="$user" DB_PASSWORD="$password" \
         DEALOWARE_RDS_CERT_PATH="$CA" \
         DEALOWARE_JWT_SIGNING_KEY="$(openssl rand -hex 32)" \
+        DEALOWARE_EVENT_SIGNING_KEY="$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256)" \
+        DEALOWARE_EVENT_SIGNING_KEY_ID="rehearsal" \
         DEALOWARE_ADMIN_IP_HMAC_KEY="$(openssl rand -base64 32)" \
         DEALOWARE_ADMIN_RECOVERY_HMAC_KEY="$(openssl rand -base64 32)" \
         DEALOWARE_ADMIN_TOTP_KEY="$(openssl rand -base64 32)" \

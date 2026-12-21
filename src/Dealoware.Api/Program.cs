@@ -132,6 +132,32 @@ catch (InvalidOperationException ex)
     throw;
 }
 
+// T17 (task document 2.9): the event signing key, read and checked once, after the token key and
+// in the same way. Outside Development a missing or wrong key exits with 1 when running as the
+// real Dealoware.Api process; Development makes its own key when none is set. The one-shot
+// commands above return before this and need no key.
+Dealoware.Infrastructure.Events.EventSigningKeys eventSigningKeys;
+try
+{
+    eventSigningKeys = Dealoware.Infrastructure.Events.EventSigningKeyValidator.Load(
+        key => builder.Configuration[key],
+        builder.Environment.IsDevelopment());
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddSingleton(eventSigningKeys);
+builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
+
 var jwtSettings = new JwtSettings
 {
     SigningKey = signingKey,
@@ -309,6 +335,12 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
+// T17: the signing key in use, by its ID; a Development key made at start is said to be one.
+if (eventSigningKeys.Generated)
+    app.Logger.LogWarning("Events: no signing key is set; Development made key {KeyId} for this run", eventSigningKeys.CurrentKeyId);
+else
+    app.Logger.LogInformation("Events: signing with key {KeyId}", eventSigningKeys.CurrentKeyId);
+
 // The rate limits, said once at start-up (a JSON log line like every other).
 app.Logger.LogInformation(
     "[RateLimiting] AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s",
@@ -445,6 +477,7 @@ using (var scope = app.Services.CreateScope())
 // /health (the process is up) and /health/ready (and the database answers), both signed
 // out, both with the release's short commit hash. See HealthEndpoints.
 app.MapHealthEndpoints();
+app.MapEventKeysEndpoints();
 
 app.MapAuthEndpoints();
 app.MapArtifactEndpoints();

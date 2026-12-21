@@ -179,6 +179,11 @@ public class ArtifactRepository : IArtifactRepository
         => _context.Artifacts
             .FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
 
+    public Task<Artifact?> GetForDealCopyAsync(Guid id, CancellationToken cancellationToken = default)
+        => WithContent()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
+
     public Task<uint?> GetContentVersionAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts
             .AsNoTracking()

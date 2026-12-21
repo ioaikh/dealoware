@@ -9,6 +9,7 @@ using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -204,6 +205,7 @@ public static class OfferEndpoints
         IRequestReceiptRepository receipts,
         DealowareDbContext db,
         IEngineEventLog eventLog,
+        EventSigner signer,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -262,6 +264,7 @@ public static class OfferEndpoints
             var offeror = offer.FromParticipantId;
             var amount = offer.Amount;
             var currency = offer.Currency;
+            var terms = offer.Terms;
             string? refusal = null;
             object? answer = null;
 
@@ -341,6 +344,16 @@ public static class OfferEndpoints
                         // 8: the two contact grants, saved by the unit of work before it commits.
                         var (acceptorToOfferor, offerorToAcceptor) = AcceptGrant.CreatePair(offerId, negotiationId, sub, offeror);
                         await acceptGrantRepository.AddRangeAsync(new[] { acceptorToOfferor, offerorToAcceptor }, ct);
+
+                        // T17 (E4.4): the signed deal and its event, with the emails the grants
+                        // just made release.
+                        await SignedDeal.StageAsync(
+                            db, eventLog, signer, artifactRepository, participantRepository, fieldPolicy,
+                            new SignedDeal.Accepted(
+                                negotiationId, offerId, artifactId, now, amount, currency, terms,
+                                partyA, partyB, listing.OwnerParticipantId, sub),
+                            [acceptorToOfferor, offerorToAcceptor],
+                            ct);
 
                         // The answer, built before the commit so a key's receipt holds it; the stored
                         // copy without the other party's contact email.
