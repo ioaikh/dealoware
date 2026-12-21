@@ -166,6 +166,17 @@ public static class AdminRouteTable
         Api(Patch, AdminEngineSettingsEndpoints.ListingLimitPath),
         Api(Get, AdminEngineSettingsEndpoints.PauseLimitPath),
         Api(Patch, AdminEngineSettingsEndpoints.PauseLimitPath),
+        // T18 (task document §2.12): the five speed limits.
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-key-per-minute"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-key-per-minute"]),
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-address-per-minute"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-address-per-minute"]),
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-participant-changes-per-minute"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-participant-changes-per-minute"]),
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-participant-searches-per-minute"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-participant-searches-per-minute"]),
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["negotiation-starts-per-day"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["negotiation-starts-per-day"]),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),

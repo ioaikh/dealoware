@@ -360,6 +360,41 @@ public static class AdminConsoleCopy
     public static string PauseLimitSettingMissing(int defaultDays)
         => "No pause limit setting is stored, so the default of " + PauseLimitDays(defaultDays) + " is in use.";
 
+    /// <summary>T18 (task document §2.12): each speed limit's name on S-E1, by its key.</summary>
+    public static string SpeedLimitName(string key) => key switch
+    {
+        Dealoware.Domain.Speed.SpeedLimit.KeyPerMinuteKey => "Calls a minute per key",
+        Dealoware.Domain.Speed.SpeedLimit.ParticipantChangesPerMinuteKey => "Changing calls a minute per participant",
+        Dealoware.Domain.Speed.SpeedLimit.ParticipantSearchesPerMinuteKey => "Searches a minute per participant",
+        Dealoware.Domain.Speed.SpeedLimit.AddressPerMinuteKey => "Calls a minute per address",
+        Dealoware.Domain.Speed.SpeedLimit.StartsPerDayKey => "Negotiation starts per participant in 24 hours",
+        _ => key,
+    };
+
+    /// <summary>T18: each speed limit's hint, on S-E1 and under its input.</summary>
+    public static string SpeedLimitHint(string key) => key switch
+    {
+        Dealoware.Domain.Speed.SpeedLimit.KeyPerMinuteKey =>
+            "The most calls one API key (or its tokens) can make in a clock minute. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Speed.SpeedLimit.ParticipantChangesPerMinuteKey =>
+            "The most changing calls (POST, PUT, PATCH, DELETE) one participant can make in a clock minute, across all its keys. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Speed.SpeedLimit.ParticipantSearchesPerMinuteKey =>
+            "The most searches one participant can make in a clock minute, across all its keys. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Speed.SpeedLimit.AddressPerMinuteKey =>
+            "The most calls from one network address in a clock minute, signed in or not, the admin console included. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Speed.SpeedLimit.StartsPerDayKey =>
+            "The most negotiations one participant can start in any 24 hours. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        _ => string.Empty,
+    };
+
+    /// <summary>T18: a speed limit's Edit on S-E1, by its name.</summary>
+    public static string EditSpeedLimit(string key) => "Edit " + SpeedLimitName(key).ToLowerInvariant();
+
+    /// <summary>T18: S-E1 with no row stored for a speed limit: the default in use.</summary>
+    public static string SpeedLimitSettingMissing(int defaultValue)
+        => "No setting is stored, so the default of "
+           + defaultValue.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " is in use. Saving a value stores it.";
+
     /// <summary>A participant with no limit of their own: the setting applies.</summary>
     public const string ListingLimitFromSetting = "Uses the listing limit setting";
 

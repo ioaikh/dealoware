@@ -32,6 +32,13 @@ namespace Dealoware.Api.Admin;
 /// (<see cref="IEngineSettingRepository"/>): one handle, so the
 /// console always shows and changes the value the engine uses.
 /// </para>
+/// <para>
+/// T18 (task document §2.12): the five speed limits at <c>BasePath/{key}</c>
+/// (<see cref="SpeedPaths"/>), built as the two above, each a whole number from 1 to 1,000,000.
+/// No row is seeded: while there is none, the read gives the default the engine uses, with the
+/// edit token of a row at version 0, and the first change stores the row (version 1) with its
+/// audit row; a second first change at once finds the row stored and is 409.
+/// </para>
 /// </summary>
 public static class AdminEngineSettingsEndpoints
 {
@@ -40,6 +47,10 @@ public static class AdminEngineSettingsEndpoints
 
     /// <summary>T13 (spec §11.4): the pause limit's read and change.</summary>
     public const string PauseLimitPath = BasePath + "/pause-limit";
+
+    /// <summary>T18 (task document §2.12): each speed limit's read and change, by its key.</summary>
+    public static readonly IReadOnlyDictionary<string, string> SpeedPaths =
+        Dealoware.Domain.Speed.SpeedLimit.Keys.ToDictionary(key => key, key => BasePath + "/" + key, StringComparer.Ordinal);
 
     /// <summary>The audit row's record type, as the audit viewer offers it.</summary>
     public const string AuditEntityType = "EngineSetting";
@@ -51,26 +62,48 @@ public static class AdminEngineSettingsEndpoints
     };
 
     /// <summary>One setting of S-E1: its key, its rule, its refusal and its projection.</summary>
+    /// <param name="MissingRowId">
+    /// T18: set for a setting with no seeded row; a missing row then reads as the default and the
+    /// first change stores it under this id. Null: a missing row is 404, as before.
+    /// </param>
     private sealed record Kind(
         string Key,
         Func<JsonElement, int?> Parse,
         string Invalid,
         Func<int, string> Text,
-        Func<EngineSetting, IFieldPolicy, FieldPrincipal, Dictionary<string, object?>> Project);
+        Func<EngineSetting, IFieldPolicy, FieldPrincipal, IServiceProvider, Dictionary<string, object?>> Project,
+        Guid? MissingRowId = null);
 
     private static readonly Kind ListingLimit = new(
         EngineSetting.ListingLimitKey,
         value => AdminEditEndpoints.TryListingLimit(value, out var limit) ? limit : null,
         AdminEditCopy.ListingLimitInvalid,
         EngineSetting.ListingLimitText,
-        AdminReadProjection.ListingLimitSetting);
+        (setting, policy, principal, _) => AdminReadProjection.ListingLimitSetting(setting, policy, principal));
 
     private static readonly Kind PauseLimit = new(
         EngineSetting.PauseLimitKey,
         value => AdminEditEndpoints.TryPauseLimit(value, out var days) ? days : null,
         AdminEditCopy.PauseLimitInvalid,
         EngineSetting.PauseLimitText,
-        AdminReadProjection.PauseLimitSetting);
+        (setting, policy, principal, _) => AdminReadProjection.PauseLimitSetting(setting, policy, principal));
+
+    /// <summary>T18: the five speed limits, by key.</summary>
+    private static readonly IReadOnlyDictionary<string, Kind> SpeedKinds = Dealoware.Domain.Speed.SpeedLimit.Keys.ToDictionary(
+        key => key,
+        key => new Kind(
+            key,
+            value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && Dealoware.Domain.Speed.SpeedLimit.IsLimit(limit) ? limit : null,
+            AdminEditCopy.SpeedLimitInvalid,
+            Dealoware.Domain.Speed.SpeedLimit.Text,
+            (setting, policy, principal, services) => AdminReadProjection.SpeedSetting(
+                setting,
+                Dealoware.Domain.Speed.SpeedLimit.Parse(setting.Value)
+                    ?? services.GetRequiredService<Dealoware.Infrastructure.Speed.SpeedSettings>().DefaultOf(key),
+                policy,
+                principal),
+            Dealoware.Domain.Speed.SpeedLimit.RowIds[key]),
+        StringComparer.Ordinal);
 
     public static void MapAdminEngineSettings(this WebApplication app)
     {
@@ -82,6 +115,18 @@ public static class AdminEngineSettingsEndpoints
         api.MapPatch("/listing-limit", PatchListingLimit).WithName("AdminPatchListingLimit");
         api.MapGet("/pause-limit", GetPauseLimit).WithName("AdminGetPauseLimit");
         api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
+
+        // T18 (task document §2.12): the five speed limits.
+        foreach (var kind in SpeedKinds.Values)
+        {
+            api.MapGet("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
+                    => GetAsync(kind, context, db, fieldPolicy, cancellationToken))
+                .WithName("AdminGetSetting-" + kind.Key);
+            api.MapPatch("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, IAdminAuditUnitOfWork unitOfWork,
+                        IAdminAuditRecorder recorder, IAdminClock clock, CancellationToken cancellationToken)
+                    => PatchAsync(kind, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken))
+                .WithName("AdminPatchSetting-" + kind.Key);
+        }
     }
 
     private static Task<IResult> GetListingLimit(HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
@@ -104,7 +149,7 @@ public static class AdminEngineSettingsEndpoints
             return AdminDeny.UnauthorizedResult();
 
         return AdminReadEndpoints.DetailResult(
-            context, await ReadAsync(kind, db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), cancellationToken));
+            context, await ReadAsync(kind, db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), context.RequestServices, cancellationToken));
     }
 
     /// <summary>
@@ -118,7 +163,7 @@ public static class AdminEngineSettingsEndpoints
         IFieldPolicy fieldPolicy,
         FieldPrincipal principal,
         CancellationToken cancellationToken)
-        => ReadAsync(ListingLimit, db, fieldPolicy, principal, cancellationToken);
+        => ReadAsync(ListingLimit, db, fieldPolicy, principal, services: null, cancellationToken);
 
     /// <summary>T13 (spec §11.4): the pause limit, as <see cref="ReadListingLimitAsync"/>.</summary>
     internal static Task<AdminReadEndpoints.Detail?> ReadPauseLimitAsync(
@@ -126,22 +171,38 @@ public static class AdminEngineSettingsEndpoints
         IFieldPolicy fieldPolicy,
         FieldPrincipal principal,
         CancellationToken cancellationToken)
-        => ReadAsync(PauseLimit, db, fieldPolicy, principal, cancellationToken);
+        => ReadAsync(PauseLimit, db, fieldPolicy, principal, services: null, cancellationToken);
+
+    /// <summary>
+    /// T18 (task document §2.12): a speed limit, as <see cref="ReadListingLimitAsync"/>; never null:
+    /// with no row, the default the engine uses, and the edit token of a row at version 0.
+    /// </summary>
+    internal static async Task<AdminReadEndpoints.Detail> ReadSpeedLimitAsync(
+        string key,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        FieldPrincipal principal,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+        => (await ReadAsync(SpeedKinds[key], db, fieldPolicy, principal, services, cancellationToken))!;
 
     private static async Task<AdminReadEndpoints.Detail?> ReadAsync(
         Kind kind,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
         FieldPrincipal principal,
+        IServiceProvider? services,
         CancellationToken cancellationToken)
     {
         var setting = await db.EngineSettings.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Key == kind.Key, cancellationToken);
+        if (setting is null && kind.MissingRowId is { } missingId)
+            setting = EngineSetting.Unsaved(missingId, kind.Key);
         if (setting is null)
             return null;
 
         return new AdminReadEndpoints.Detail(
-            kind.Project(setting, fieldPolicy, principal),
+            kind.Project(setting, fieldPolicy, principal, services!),
             AdminReadProjection.CanReadEditToken(fieldPolicy, principal) ? AdminEditToken.For(setting) : null);
     }
 
@@ -189,6 +250,8 @@ public static class AdminEngineSettingsEndpoints
 
         var setting = await db.EngineSettings
             .FirstOrDefaultAsync(s => s.Key == kind.Key, cancellationToken);
+        if (setting is null && kind.MissingRowId is { } missingId)
+            return await PatchMissingAsync(kind, missingId, parsed, request, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken);
         if (setting is null)
             return AdminDeny.NotFoundResult();
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
@@ -229,7 +292,61 @@ public static class AdminEngineSettingsEndpoints
                                 && s.Value == hadValue
                                 && s.UpdatedAt == wasUpdatedAt)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.Version, x => x.Version), ct)),
-            () => ReadAsync(kind, db, fieldPolicy, request.Principal, cancellationToken),
+            () => ReadAsync(kind, db, fieldPolicy, request.Principal, context.RequestServices, cancellationToken),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// T18 (task document §2.12): the first change of a setting with no row. The token must be the
+    /// one the read gave for the missing row (version 0); the row is stored at version 1 with its
+    /// audit row, whose before holds no value. A row stored meanwhile by another change makes the
+    /// insert fail on the row's fixed id: 409, nothing written.
+    /// </summary>
+    private static async Task<IResult> PatchMissingAsync(
+        Kind kind,
+        Guid id,
+        int parsed,
+        AdminEditEndpoints.EditRequest request,
+        HttpContext context,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        IAdminAuditUnitOfWork unitOfWork,
+        IAdminAuditRecorder recorder,
+        IAdminClock clock,
+        CancellationToken cancellationToken)
+    {
+        var setting = EngineSetting.Unsaved(id, kind.Key);
+        if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
+            return AdminDeny.ConflictResult();
+
+        var value = kind.Text(parsed);
+        var now = AdminEditEndpoints.EditTime(clock);
+        setting.Edit(value, now);
+        db.EngineSettings.Add(setting);
+        var audit = AdminEditEndpoints.Audit(
+            context, request, recorder, fieldPolicy, AuditEntityType, id,
+            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = null },
+            0,
+            new Dictionary<FieldClass, object?> { [FieldClass.EngineSettingValue] = value },
+            setting.Version,
+            correlationId: null,
+            now);
+
+        try
+        {
+            return await AdminEditEndpoints.SaveAsync(
+                context,
+                db,
+                unitOfWork,
+                [audit],
+                _ => Task.CompletedTask,
+                () => ReadAsync(kind, db, fieldPolicy, request.Principal, context.RequestServices, cancellationToken),
+                cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            db.ChangeTracker.Clear();
+            return AdminDeny.ConflictResult();
+        }
     }
 }

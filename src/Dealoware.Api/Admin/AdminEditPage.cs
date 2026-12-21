@@ -57,9 +57,10 @@ public static class AdminEditPage
         bool CancelOffer,
         bool ListingLimit = false,
         bool PauseLimit = false,
-        string Suffix = "")
+        string Suffix = "",
+        string? SpeedLimitKey = null)
     {
-        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit;
+        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit || SpeedLimitKey is not null;
 
         public bool Any => Fields || Close || Expire || CancelOffer;
     }
@@ -445,10 +446,10 @@ public static class AdminEditPage
     /// The script sends the digits as a number and an empty box as null, and
     /// anything else as typed, which the server answers with its rule.
     /// </summary>
-    private static string LimitInput(string key, string hint, string? value, string label = AdminConsoleCopy.ListingLimit, string x = "")
+    private static string LimitInput(string key, string hint, string? value, string label = AdminConsoleCopy.ListingLimit, string x = "", int maxLength = 5)
         => $"<label for=\"edit-{key}{x}\">{E(label)}</label>"
            + $"<p id=\"edit-{key}-hint{x}\" class=\"hint\">{E(hint)}</p>"
-           + $"<input type=\"text\" id=\"edit-{key}{x}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"5\""
+           + $"<input type=\"text\" id=\"edit-{key}{x}\" data-key=\"{key}\" data-number inputmode=\"numeric\" maxlength=\"{maxLength}\""
            + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-{key}-hint{x} edit-{key}-error{x}\" value=\"{E(value)}\">"
            + Error(key, x);
 
@@ -473,6 +474,13 @@ public static class AdminEditPage
     internal static string? PauseLimitSetting(Plan plan, int days)
         => plan.PauseLimit
             ? Edit(LimitInput("value", AdminConsoleCopy.PauseLimitHint, days.ToString(CultureInfo.InvariantCulture), AdminConsoleCopy.PauseLimit, plan.Suffix))
+            : null;
+
+    /// <summary>T18 (task document §2.12): a speed limit, up to 1,000,000 (seven digits), on S-E1.</summary>
+    internal static string? SpeedLimitSetting(Plan plan, int value)
+        => plan.SpeedLimitKey is { } key
+            ? Edit(LimitInput("value", AdminConsoleCopy.SpeedLimitHint(key), value.ToString(CultureInfo.InvariantCulture),
+                AdminConsoleCopy.SpeedLimitName(key), plan.Suffix, maxLength: 7))
             : null;
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>
