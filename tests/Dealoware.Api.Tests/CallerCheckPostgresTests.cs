@@ -59,6 +59,39 @@ public sealed class CallerCheckPostgresTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await onSecond.GetAsync(Route)).StatusCode);
     }
 
+    /// <summary>Review fix (nit 5): the operator's deactivation on one copy, honoured by the other within the bound.</summary>
+    [Fact]
+    public async Task T18_19_AParticipantDeactivatedByTheOperatorOnOneCopy_IsRefusedByTheOther_Within50SecondsOfItsCheck()
+    {
+        await using var first = new SpeedWebApplicationFactory();
+        await using var second = new SpeedWebApplicationFactory(first);
+        var party = await RegisterAsync(first);
+        using var onSecond = second.ClientFrom();
+        onSecond.DefaultRequestHeaders.Add("Authorization", $"ApiKey {party.ApiKey}");
+        Assert.Equal(HttpStatusCode.OK, (await onSecond.GetAsync(Route)).StatusCode);
+
+        var session = await AdminSessionAsync(first);
+        string etag;
+        using (var read = await AdminSendAsync(first, HttpMethod.Get, $"/admin/api/participants/{party.Id}", session))
+        {
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            etag = read.Headers.ETag!.ToString();
+        }
+
+        using (var deactivate = await AdminSendAsync(first, HttpMethod.Patch, $"/admin/api/participants/{party.Id}", session,
+                   body: System.Text.Json.JsonSerializer.Serialize(new { isActive = false }), headers: new Dictionary<string, string> { ["If-Match"] = etag }))
+        {
+            var text = await deactivate.Content.ReadAsStringAsync();
+            Assert.True(deactivate.StatusCode == HttpStatusCode.OK, $"{(int)deactivate.StatusCode}: {text}");
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await party.Client.GetAsync(Route)).StatusCode);
+        // The other copy serves its entry for at most 50 seconds from the check that filled it.
+        Assert.Equal(HttpStatusCode.OK, (await onSecond.GetAsync(Route)).StatusCode);
+        second.Clock.Move(Dealoware.Api.Auth.CallerCheck.Keep);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await onSecond.GetAsync(Route)).StatusCode);
+    }
+
     [Fact]
     public async Task T18_21_RotateAndRevoke_WithAKeyCancelledOnAnotherHost_Are401AtOnce_AndNoNewKeyIsMade()
     {

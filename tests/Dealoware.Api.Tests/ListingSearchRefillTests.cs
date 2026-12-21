@@ -313,7 +313,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         logs.Clear();
         Assert.Equal(new SearchTextRefillResult(faulty, 0, 0), await service.RunOnceAsync(CancellationToken.None));
         Assert.Equal(
-            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings={faulty}, StaleLeft=0, StaleNew=0||",
+            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings={faulty}, StaleLeft=0, StaleNew=0, SizesStale=0||",
             Assert.Single(logs.Lines));
 
         // A run that fills nothing writes no line.
@@ -382,7 +382,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         var output = new StringWriter(CultureInfo.InvariantCulture);
 
         Assert.Equal(0, await DatabaseMigrateCommand.RefillSearchTextAsync(db, output));
-        Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=0" + Environment.NewLine, output.ToString());
+        Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=0, SizesStale=0" + Environment.NewLine, output.ToString());
     }
 
     [Fact]
@@ -424,7 +424,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         var output = new StringWriter(CultureInfo.InvariantCulture);
 
         Assert.Equal(1, await DatabaseMigrateCommand.RefillSearchTextAsync(db2, output));
-        Assert.Equal("Search text refilled: Listings=0, StaleLeft=1, StaleNew=0" + Environment.NewLine, output.ToString());
+        Assert.Equal("Search text refilled: Listings=0, StaleLeft=1, StaleNew=0, SizesStale=1" + Environment.NewLine, output.ToString());
         Assert.Equal(SearchTextRefill.MostRoundsWithNothingFilled, hook.Seen);
     }
 
@@ -448,7 +448,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         {
             var output = new StringWriter(CultureInfo.InvariantCulture);
             Assert.Equal(0, await DatabaseMigrateCommand.RefillSearchTextAsync(db, output));
-            Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=1" + Environment.NewLine, output.ToString());
+            Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=1, SizesStale=1" + Environment.NewLine, output.ToString());
         }
 
         // The next pass, as the engine's own, fills it.

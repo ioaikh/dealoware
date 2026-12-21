@@ -21,8 +21,11 @@ public sealed record SearchTextRefillResult(int Listings, int StaleLeft, int Sta
     /// </summary>
     public Guid? StoppedAfter { get; init; }
 
+    /// <summary>T18 (review fix N7): the listings whose stored sizes are still stale when the pass ends.</summary>
+    public int SizesStale { get; init; }
+
     /// <summary>The pass's one line. It holds counts and nothing of the text.</summary>
-    public string Line => $"Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}";
+    public string Line => $"Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}, SizesStale={SizesStale}";
 }
 
 /// <summary>
@@ -216,8 +219,10 @@ public static class SearchTextRefill
             .Where(a => a.SearchTextVersion == null || a.SearchTextVersion != a.Version);
         var staleLeft = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) < startedAt, cancellationToken).ConfigureAwait(false);
         var staleNew = await stale.CountAsync(a => (a.UpdatedAt ?? a.CreatedAt) >= startedAt, cancellationToken).ConfigureAwait(false);
+        var sizesStale = await db.Artifacts.AsNoTracking()
+            .CountAsync(a => a.StoredSizeVersion == null || a.StoredSizeVersion != a.Version, cancellationToken).ConfigureAwait(false);
 
-        return new SearchTextRefillResult(filled, staleLeft, staleNew) { Failed = failed.Count, StoppedAfter = stoppedAfter };
+        return new SearchTextRefillResult(filled, staleLeft, staleNew) { Failed = failed.Count, StoppedAfter = stoppedAfter, SizesStale = sizesStale };
     }
 
     private static Task<List<Guid>> StaleIdsAsync(DealowareDbContext db, Guid? after, CancellationToken cancellationToken)
