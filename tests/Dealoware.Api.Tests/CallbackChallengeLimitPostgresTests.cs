@@ -88,6 +88,43 @@ public class CallbackChallengeLimitPostgresTests
     }
 
     [Fact]
+    public async Task T17_17_FourAddLookupsAtOncePerCopy_TheFifthIs503_AndNotCounted()
+    {
+        // Re-check S2: the add's lookup has its own per-copy gate, as the challenge's call has.
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        for (var i = 0; i <= CallbackAddGate.MostAtOnce; i++)
+            env.Resolver.Hold($"held{i}.{TestReceiver.Name}", release.Task);
+
+        var held = Enumerable.Range(0, CallbackAddGate.MostAtOnce)
+            .Select(i => AddAsync(owner.Client, $"https://held{i}.{TestReceiver.Name}/hook"))
+            .ToList();
+        await WaitUntilAsync(() => Enumerable.Range(0, CallbackAddGate.MostAtOnce)
+            .All(i => env.Resolver.LookupsOf($"held{i}.{TestReceiver.Name}") == 1));
+
+        var last = $"held{CallbackAddGate.MostAtOnce}.{TestReceiver.Name}";
+        using (var refused = await AddAsync(owner.Client, $"https://{last}/hook"))
+        {
+            await AssertErrorAsync(refused, HttpStatusCode.ServiceUnavailable, CallbackEndpoints.TryAgainShortly);
+            Assert.Equal(5, RetryAfterSeconds(refused));
+        }
+
+        Assert.Equal(0, env.Resolver.LookupsOf(last));
+        Assert.Equal(CallbackAddGate.MostAtOnce, (await WindowAsync(_factory, owner.Sub))!.Adds);
+
+        release.SetResult();
+        foreach (var answer in await Task.WhenAll(held))
+        {
+            using (answer)
+                Assert.Equal(HttpStatusCode.Created, answer.StatusCode);
+        }
+
+        using var fifth = await AddAsync(owner.Client, $"https://{last}/hook");
+        Assert.Equal(HttpStatusCode.Created, fifth.StatusCode);
+    }
+
+    [Fact]
     public async Task T17_19_FourCallsAtOncePerCopy_TheFifthIs503_AndNotCounted()
     {
         await using var env = CallbackEnvironment.Start(_factory);

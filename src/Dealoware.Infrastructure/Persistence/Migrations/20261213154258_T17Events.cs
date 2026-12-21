@@ -135,7 +135,9 @@ public partial class T17Events : Migration
             {
                 OwnerSub = table.Column<string>(maxLength: 200, nullable: false),
                 Challenges = table.Column<int>(nullable: false),
-                WindowStart = table.Column<DateTimeOffset>(nullable: false)
+                WindowStart = table.Column<DateTimeOffset>(nullable: false),
+                Adds = table.Column<int>(nullable: false),
+                AddWindowStart = table.Column<DateTimeOffset>(nullable: false)
             },
             constraints: table =>
             {

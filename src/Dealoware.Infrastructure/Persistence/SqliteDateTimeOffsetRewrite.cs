@@ -72,6 +72,7 @@ public static class SqliteDateTimeOffsetRewrite
         ("CallbackAddresses", "CreatedAt"),
         ("CallbackAddresses", "ProvedAt"),
         ("CallbackAddresses", "RemovedAt"),
+        ("CallbackChallengeWindows", "AddWindowStart"),
         ("CallbackChallengeWindows", "WindowStart"),
         ("DealRecords", "CreatedAt"),
         ("DeliveryAttempts", "At"),

@@ -284,6 +284,7 @@ public sealed class TestHostResolver : IHostResolver
     private readonly ConcurrentDictionary<string, IPAddress[]> _names = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _lookups = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SocketError> _failing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Task> _held = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A resolver where <see cref="TestReceiver.Name"/> and every name under it resolve to loopback.</summary>
     public static TestHostResolver ForReceiver()
@@ -300,21 +301,26 @@ public sealed class TestHostResolver : IHostResolver
     /// <summary>The name's lookups fail with <paramref name="error"/> (a server fault, not "no such name").</summary>
     public void Fail(string name, SocketError error) => _failing[name] = error;
 
+    /// <summary>The name's lookups wait for <paramref name="release"/> before they answer.</summary>
+    public void Hold(string name, Task release) => _held[name] = release;
+
     public int LookupsOf(string name) => _lookups.TryGetValue(name, out var n) ? n : 0;
 
-    public Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
+    public async Task<IPAddress[]> ResolveAsync(string host, CancellationToken cancellationToken)
     {
         _lookups.AddOrUpdate(host, 1, (_, n) => n + 1);
+        if (_held.TryGetValue(host, out var release))
+            await release.WaitAsync(cancellationToken);
         if (_failing.TryGetValue(host, out var error))
             throw new SocketException((int)error);
         if (_names.TryGetValue(host, out var exact))
-            return Task.FromResult(exact);
+            return exact;
 
         // A name under one that was set resolves as that one, unless set itself.
         foreach (var (name, addresses) in _names)
         {
             if (host.EndsWith("." + name, StringComparison.OrdinalIgnoreCase))
-                return Task.FromResult(addresses);
+                return addresses;
         }
 
         throw new SocketException((int)SocketError.HostNotFound);

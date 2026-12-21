@@ -119,7 +119,7 @@ public static class DatabaseCheck
             ["ApiKeyCredentials"] = ["RevokedAt"],
             ["Artifacts"] = ["UpdatedAt", "DeletedAt"],
             ["CallbackAddresses"] = ["ProvedAt", "RemovedAt", "ChallengeWindowStart"],
-            ["CallbackChallengeWindows"] = ["WindowStart"],
+            ["CallbackChallengeWindows"] = ["WindowStart", "AddWindowStart"],
             ["EngineEvents"] = ["ExpandedAt"],
             ["EngineSettings"] = ["UpdatedAt"],
             ["EventDeliveries"] = ["LastTriedAt", "DeliveredAt", "GaveUpAt", "DroppedAt"],

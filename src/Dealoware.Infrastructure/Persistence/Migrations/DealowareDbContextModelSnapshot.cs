@@ -860,6 +860,12 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset>("AddWindowStart")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Adds")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("Challenges")
                         .HasColumnType("INTEGER");
 

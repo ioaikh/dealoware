@@ -167,9 +167,32 @@ public class CallbackAddressTests
             await ReadAsync(_factory, db => db.CallbackAddresses.CountAsync(c => c.OwnerSub == owner.Sub)));
 
         // An hour on, the window has moved: the adds made then no longer count.
-        await ReadAsync(_factory, db => db.CallbackAddresses.Where(c => c.OwnerSub == owner.Sub)
-            .ExecuteUpdateAsync(x => x.SetProperty(c => c.CreatedAt, DateTimeOffset.UtcNow.AddMinutes(-61))));
+        await ReadAsync(_factory, db => db.CallbackChallengeWindows.Where(w => w.OwnerSub == owner.Sub)
+            .ExecuteUpdateAsync(x => x.SetProperty(w => w.AddWindowStart, DateTimeOffset.UtcNow.AddMinutes(-61))));
         await AddedAsync(owner.Client, "https://eleventh.receiver.test/hook");
+    }
+
+    [Fact]
+    public async Task T17_17_AddsTheLookupRefuses_CountToo_TheEleventhIs429_WithNoLookup()
+    {
+        // Re-check S2: random names under someone else's domain, none resolving, cost one lookup
+        // each and then no more.
+        await using var env = CallbackEnvironment.Start(_factory);
+        var owner = await RegisterAsync(env.Host, "owner");
+        for (var i = 0; i < CallbackAddress.AddsPerParticipant; i++)
+        {
+            using var refused = await AddAsync(owner.Client, $"https://n{i}.victim.example/hook");
+            await AssertErrorAsync(refused, HttpStatusCode.BadRequest, AddressRule.CannotBeUsed);
+            Assert.Equal(1, env.Resolver.LookupsOf($"n{i}.victim.example"));
+        }
+
+        using var eleventh = await AddAsync(owner.Client, "https://n10.victim.example/hook");
+
+        await AssertErrorAsync(eleventh, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyAdds);
+        Assert.InRange(RetryAfterSeconds(eleventh), 1, 3600);
+        Assert.Equal(0, env.Resolver.LookupsOf("n10.victim.example"));
+        Assert.Equal(CallbackAddress.AddsPerParticipant, (await WindowAsync(_factory, owner.Sub))!.Adds);
+        Assert.Equal(0, await ReadAsync(_factory, db => db.CallbackAddresses.CountAsync(c => c.OwnerSub == owner.Sub)));
     }
 
     [Fact]

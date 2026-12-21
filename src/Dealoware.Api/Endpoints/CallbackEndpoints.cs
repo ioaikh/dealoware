@@ -35,7 +35,7 @@ public static class CallbackEndpoints
 
     public const string TooManyChallenges = "Too many challenges. Try again later.";
 
-    /// <summary>Review C1: more than <see cref="CallbackAddress.AddsPerParticipant"/> adds in the window.</summary>
+    /// <summary>Review C1, re-check S2: more than <see cref="CallbackAddress.AddsPerParticipant"/> add attempts in the window.</summary>
     public const string TooManyAdds = "Too many callback addresses added. Try again later.";
 
     /// <summary>Review C2: the largest body the add and the proof read.</summary>
@@ -60,6 +60,7 @@ public static class CallbackEndpoints
         DealowareDbContext db,
         IOutboundSender sender,
         AddressRuleSettings rule,
+        CallbackAddGate gate,
         IParticipantRepository participants,
         IApiKeyRepository apiKeys,
         JwtService jwt,
@@ -85,8 +86,28 @@ public static class CallbackEndpoints
         // participant at a limit cannot make the engine look names up. Read again, with the
         // participant's row held, in the transaction below.
         var url = form.Url!.AbsoluteUri;
-        if (await AddRefusalAsync(context, db, sub, url, DateTimeOffset.UtcNow, cancellationToken) is { } early)
+        if (await AddRefusalAsync(db, sub, url, cancellationToken) is { } early)
             return early;
+
+        // Re-check S2: at most a few lookups at once on this copy (over that: 503, nothing
+        // counted); then the attempt is counted, by a conditional update on the participant's
+        // window row, before the lookup, so adds the lookup refuses count too.
+        using var slot = gate.TryEnter();
+        if (slot is null)
+        {
+            context.Response.Headers.RetryAfter = "5";
+            return Results.Json(new { error = TryAgainShortly }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var attemptedAt = DateTimeOffset.UtcNow;
+        await OpenWindowAsync(db, sub, attemptedAt, cancellationToken);
+        if (await TakeAddAsync(db, sub, attemptedAt, cancellationToken) is { } wait)
+        {
+            if (wait == TimeSpan.MinValue)
+                return Results.NotFound();
+            context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.Json(new { error = TooManyAdds }, statusCode: StatusCodes.Status429TooManyRequests);
+        }
 
         // Then the fresh lookup, before any row is held.
         if (await sender.CheckAsync(url, cancellationToken) != AddressRule.Verdict.Allowed)
@@ -103,7 +124,7 @@ public static class CallbackEndpoints
                 if (await participants.ClaimForNewListingAsync(sub, ct) != 1)
                     return false;
                 var now = DateTimeOffset.UtcNow;
-                refusal = await AddRefusalAsync(context, db, sub, url, now, ct);
+                refusal = await AddRefusalAsync(db, sub, url, ct);
                 if (refusal is not null)
                     return false;
 
@@ -128,13 +149,11 @@ public static class CallbackEndpoints
     }
 
     /// <summary>
-    /// What the participant's rows refuse: the same address already added (409), the most live
-    /// addresses (409), or more than <see cref="CallbackAddress.AddsPerParticipant"/> adds in the
-    /// last <see cref="CallbackAddress.AddWindow"/>, removed ones counted (429, with
-    /// <c>Retry-After</c>). Null: none.
+    /// What the participant's rows refuse: the same address already added (409), or the most live
+    /// addresses (409). Null: none.
     /// </summary>
     private static async Task<IResult?> AddRefusalAsync(
-        HttpContext context, DealowareDbContext db, string sub, string url, DateTimeOffset now, CancellationToken cancellationToken)
+        DealowareDbContext db, string sub, string url, CancellationToken cancellationToken)
     {
         var live = await db.CallbackAddresses.AsNoTracking()
             .Where(c => c.OwnerSub == sub && c.RemovedAt == null)
@@ -144,18 +163,42 @@ public static class CallbackEndpoints
             return Results.Conflict(new { error = AlreadyAdded });
         if (live.Count >= CallbackAddress.MostPerParticipant)
             return Results.Conflict(new { error = TooMany });
+        return null;
+    }
 
-        var windowOpened = now - CallbackAddress.AddWindow;
-        var recent = await db.CallbackAddresses.AsNoTracking()
-            .Where(c => c.OwnerSub == sub && c.CreatedAt > windowOpened)
-            .Select(c => c.CreatedAt)
-            .ToListAsync(cancellationToken);
-        if (recent.Count < CallbackAddress.AddsPerParticipant)
+    /// <summary>
+    /// Re-check S2: one add attempt counted on the participant's window row, before the lookup:
+    /// a new window when the last one is over, otherwise one more while below
+    /// <see cref="CallbackAddress.AddsPerParticipant"/>; only while the participant is active and
+    /// not deleted. Null when counted; otherwise how long to wait (<see cref="TimeSpan.MinValue"/>:
+    /// the participant is no longer active).
+    /// </summary>
+    private static async Task<TimeSpan?> TakeAddAsync(
+        DealowareDbContext db, string sub, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var windowOpenedBefore = now - CallbackAddress.AddWindow;
+        IQueryable<CallbackChallengeWindow> Row() => db.CallbackChallengeWindows
+            .Where(w => w.OwnerSub == sub && db.Participants.Any(p => p.Sub == sub && p.IsActive && p.DeletedAt == null));
+
+        var counted = await Row()
+            .Where(w => w.AddWindowStart <= windowOpenedBefore)
+            .ExecuteUpdateAsync(s => s.SetProperty(w => w.Adds, 1).SetProperty(w => w.AddWindowStart, now), cancellationToken);
+        if (counted == 0)
+        {
+            counted = await Row()
+                .Where(w => w.AddWindowStart > windowOpenedBefore && w.Adds < CallbackAddress.AddsPerParticipant)
+                .ExecuteUpdateAsync(s => s.SetProperty(w => w.Adds, w => w.Adds + 1), cancellationToken);
+        }
+
+        if (counted == 1)
             return null;
-
-        var wait = recent.Min() + CallbackAddress.AddWindow - now;
-        context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        return Results.Json(new { error = TooManyAdds }, statusCode: StatusCodes.Status429TooManyRequests);
+        if (!await db.Participants.AsNoTracking().AnyAsync(p => p.Sub == sub && p.IsActive && p.DeletedAt == null, cancellationToken))
+            return TimeSpan.MinValue;
+        var start = await db.CallbackChallengeWindows.AsNoTracking()
+            .Where(w => w.OwnerSub == sub)
+            .Select(w => (DateTimeOffset?)w.AddWindowStart)
+            .FirstOrDefaultAsync(cancellationToken);
+        return (start ?? now) + CallbackAddress.AddWindow - now;
     }
 
     /// <summary>
@@ -294,7 +337,7 @@ public static class CallbackEndpoints
 
     /// <summary>
     /// The participant's window row, inserted in a step of its own when it is missing. Of two
-    /// first challenges at once, the one that breaks the key goes on with the row the other made.
+    /// first challenges or adds at once, the one that breaks the key goes on with the row the other made.
     /// </summary>
     private static async Task OpenWindowAsync(DealowareDbContext db, string sub, DateTimeOffset now, CancellationToken cancellationToken)
     {

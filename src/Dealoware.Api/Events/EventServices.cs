@@ -11,6 +11,7 @@ public static class EventServices
         services.AddSingleton<IHostResolver, DnsHostResolver>();
         services.AddSingleton<IOutboundSender, PinnedHttpsSender>();
         services.AddSingleton<CallbackChallengeGate>();
+        services.AddSingleton<CallbackAddGate>();
         services.AddSingleton<DeliveryLease>();
         services.AddScoped<EventDeliveryPass>();
         services.AddHostedService<EventDeliveryService>();
@@ -50,11 +51,30 @@ public sealed record EventDeliverySettings(string? PlatformUrl, string? Platform
 /// T17 (task document 2.7): at most <see cref="MostAtOnce"/> challenge calls at once on one copy
 /// of the engine. Over that the caller gets 503 and nothing is counted.
 /// </summary>
-public sealed class CallbackChallengeGate : IDisposable
+public sealed class CallbackChallengeGate : CallGate
 {
     public const int MostAtOnce = 4;
 
-    private readonly SemaphoreSlim _slots = new(MostAtOnce, MostAtOnce);
+    public CallbackChallengeGate() : base(MostAtOnce) { }
+}
+
+/// <summary>
+/// T17 (task document 2.7, re-check S2): at most <see cref="MostAtOnce"/> adds' lookups at once
+/// on one copy of the engine. Over that the caller gets 503 and nothing is counted.
+/// </summary>
+public sealed class CallbackAddGate : CallGate
+{
+    public const int MostAtOnce = 4;
+
+    public CallbackAddGate() : base(MostAtOnce) { }
+}
+
+/// <summary>A fixed number of slots on one copy of the engine, taken without waiting.</summary>
+public abstract class CallGate : IDisposable
+{
+    private readonly SemaphoreSlim _slots;
+
+    protected CallGate(int slots) => _slots = new SemaphoreSlim(slots, slots);
 
     /// <summary>A slot, or null when all are taken. Disposing the slot gives it back.</summary>
     public IDisposable? TryEnter() => _slots.Wait(0) ? new Slot(_slots) : null;

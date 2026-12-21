@@ -140,6 +140,8 @@ public class CallbackChallengeWindowEntityConfiguration : IEntityTypeConfigurati
         builder.Property(w => w.OwnerSub).HasMaxLength(CallbackAddress.MaxOwnerLength).ValueGeneratedNever();
         builder.Property(w => w.Challenges).IsRequired();
         builder.Property(w => w.WindowStart).IsRequired();
+        builder.Property(w => w.Adds).IsRequired();
+        builder.Property(w => w.AddWindowStart).IsRequired();
     }
 }
 
