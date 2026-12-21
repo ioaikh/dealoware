@@ -43,8 +43,10 @@ public interface IOfferRepository
     /// offer accepted meanwhile stays Accepted. Each offer it changes becomes
     /// Cancelled with the next version and <paramref name="now"/> as its time
     /// of last change; nothing else on it changes. Returns how many it changed.
+    /// T16 (E3.7): a <c>cancelled</c> history entry by <paramref name="actor"/> for each, saved
+    /// by the caller's save before its commit.
     /// </summary>
-    Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<int> CancelOpenOffersOfListingAsync(Guid artifactId, DateTimeOffset now, string actor, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §4.3, step 6; §6.1): moves one offer from Open to <paramref name="to"/>
@@ -52,8 +54,10 @@ public interface IOfferRepository
     /// statement: its ID, Open, at <paramref name="version"/>, not soft-deleted. Sets the next
     /// version and <paramref name="now"/> as its time of change. Returns the rows changed, 1 or 0.
     /// T15 (E3.8): when it changed the row, the offer's open-offer slot is released in the same call.
+    /// T16 (E3.7): and a history entry of the move by <paramref name="actor"/> is added, saved by
+    /// the caller's save before its commit.
     /// </summary>
-    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, CancellationToken cancellationToken = default);
 
     /// <summary>T15 (E3.8): records the party's open-offer slot for a new offer. Saved with the offer.</summary>
     void HoldOpenSlot(OfferOpenSlot slot);
@@ -87,12 +91,29 @@ public interface IOfferRepository
     /// T13 (spec §4.3, steps 5.5 and 7; §6.1): cancels the open, not soft-deleted offers of the
     /// negotiations named, but <paramref name="exceptOfferId"/>, in one conditional statement:
     /// Cancelled, the next version, the time of change. Returns how many it cancelled.
+    /// T16 (E3.7): a <c>cancelled</c> history entry by <paramref name="actor"/> for each, saved
+    /// by the caller's save before its commit. The offers are held first and then read by ID, so
+    /// the entries name exactly the offers this call cancelled.
     /// </summary>
     Task<int> CancelOpenOffersOfNegotiationsAsync(
         IReadOnlyCollection<Guid> negotiationIds,
         Guid? exceptOfferId,
         DateTimeOffset now,
+        string actor,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T16 (E3.7): adds a history entry with the offer's own values, saved by the caller's next
+    /// save: for a new offer (<c>placed</c>, <c>countered</c>) and for an offer the domain moved
+    /// on a loaded copy (the expiry on read).
+    /// </summary>
+    void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now);
+
+    /// <summary>
+    /// T16 (E3.7): every history entry of the negotiation, with whether its offer is now
+    /// soft-deleted; by time, then by <see cref="OfferHistoryEntry.RankOf"/>, then by ID. Not tracked.
+    /// </summary>
+    Task<IReadOnlyList<OfferHistoryRead>> ListHistoryAsync(Guid negotiationId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Adds a new offer.

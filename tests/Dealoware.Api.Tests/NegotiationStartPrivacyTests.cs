@@ -174,6 +174,7 @@ public class NegotiationStartPrivacyTests
                 "GET /assistant/capabilities GetAssistantCapabilities",
                 "GET /negotiations/ ListNegotiations",
                 "GET /negotiations/{id:guid} GetNegotiation",
+                "GET /negotiations/{id:guid}/history GetNegotiationHistory",
                 "POST /assistant/invoke InvokeAssistant",
                 "POST /negotiations/ CreateNegotiation",
                 "POST /negotiations/{id:guid}/close CloseNegotiation",

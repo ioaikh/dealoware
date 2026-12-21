@@ -335,6 +335,44 @@ public static class AdminReadProjection
         return dto;
     }
 
+    /// <summary>
+    /// T16 (E3.7): one entry of a negotiation's offer history, for the operator: every entry, with
+    /// the terms of an offer since removed too (decision 8 of 20 December 2026), marked
+    /// <c>offerDeleted</c>. Each value passes the policy under the class of the offer's own field;
+    /// the action under the offer status's, the time under the entity times'.
+    /// </summary>
+    public static Dictionary<string, object?> HistoryEntry(
+        OfferHistoryRead row,
+        Negotiation negotiation,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+    {
+        var entry = row.Entry;
+        var ctx = FieldResourceContext.ForNegotiation(negotiation.PartyAParticipantId, negotiation.PartyBParticipantId);
+        const FieldAction action = FieldAction.Read;
+        var dto = new Dictionary<string, object?>
+        {
+            ["id"] = entry.Id,
+            ["offerId"] = entry.OfferId,
+            ["actor"] = entry.Actor
+        };
+
+        if (Can(policy, principal, FieldClass.OfferStatus, action, ctx))
+            dto["action"] = entry.Action;
+        if (Can(policy, principal, FieldClass.OfferAmount, action, ctx))
+            dto["amount"] = entry.Amount;
+        if (Can(policy, principal, FieldClass.OfferCurrency, action, ctx))
+            dto["currency"] = entry.Currency;
+        if (Can(policy, principal, FieldClass.OfferTerms, action, ctx))
+            dto["terms"] = entry.Terms;
+        if (Can(policy, principal, FieldClass.EntityCreatedAt, action, ctx))
+            dto["createdAt"] = entry.CreatedAt;
+        if (row.OfferRemoved && Can(policy, principal, FieldClass.SoftDeletedAt, action, ctx))
+            dto["offerDeleted"] = true;
+
+        return dto;
+    }
+
     public static object ListPage(int offset, int limit, int total, IEnumerable<object> items)
         => new { offset, limit, total, items };
 

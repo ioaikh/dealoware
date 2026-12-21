@@ -222,6 +222,11 @@ public static partial class AdminDeleteEndpoints
                     await CheckNothingJoinedAsync(db, plan, ct);
                     plan.SoftDeleteAll(at);
 
+                    // T16 (E3.7): each offer removed, alone or with what it belongs to (Spec §11.2),
+                    // gets a removed entry, saved with the audit rows in the same transaction.
+                    foreach (var offer in plan.Offers)
+                        db.OfferHistory.Add(OfferHistoryEntry.Of(offer, OfferHistoryEntry.Removed, OfferHistoryEntry.OperatorActor, at));
+
                     // T15 (E3.8): a removed offer gives back its open-offer slot.
                     var removedOffers = plan.Offers.Select(o => o.Id).ToList();
                     if (removedOffers.Count > 0)

@@ -298,9 +298,10 @@ public static class ArtifactEndpoints
                     var now = DateTimeOffset.UtcNow;
 
                     // R6: the listing first, then the offers. The cancel runs after the claim,
-                    // so it sees every offer whose write held the listing before.
+                    // so it sees every offer whose write held the listing before. T16 (E3.7): a
+                    // cancelled entry by the owner for each offer cancelled.
                     if (change == ListingChange.Material)
-                        await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
+                        await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, ct);
 
                     await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
                     return true;
@@ -438,7 +439,7 @@ public static class ArtifactEndpoints
             async (artifact, now, ct) =>
             {
                 var ended = await negotiationRepository.EndPausedOfListingAsync(artifact.Id, now, ct);
-                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, artifact.OwnerParticipantId, ct);
                 return artifact.Complete(now);
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
@@ -471,7 +472,7 @@ public static class ArtifactEndpoints
                 var limitDays = EngineSetting.PauseLimitDaysFrom(
                     await settings.GetValueAsync(EngineSetting.PauseLimitKey, ct));
                 var ended = await negotiationRepository.ResumePausedOfListingAsync(artifact.Id, now, limitDays, ct);
-                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, ct);
+                await offerRepository.CancelOpenOffersOfNegotiationsAsync(ended, null, now, artifact.OwnerParticipantId, ct);
                 return artifact.Reopen(now);
             },
             artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
@@ -591,7 +592,7 @@ public static class ArtifactEndpoints
 
                 var now = DateTimeOffset.UtcNow;
                 await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
-                await offerRepository.CancelOpenOffersOfListingAsync(id, now, ct);
+                await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, ct);
                 return artifact.MarkRemoved(now);
             },
             cancellationToken);

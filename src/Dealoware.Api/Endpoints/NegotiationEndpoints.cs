@@ -98,6 +98,12 @@ public static class NegotiationEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
 
+        group.MapGet("/{id:guid}/history", GetNegotiationHistory)
+            .WithName("GetNegotiationHistory")
+            .Produces<List<OfferHistoryEntryResponse>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
+
         group.MapPost("/{id:guid}/offers", PlaceOffer)
             .WithName("PlaceOffer")
             .Produces<OfferResponse>(StatusCodes.Status201Created)
@@ -160,6 +166,7 @@ public static class NegotiationEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IRequestReceiptRepository receipts,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -168,6 +175,28 @@ public static class NegotiationEndpoints
 
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
+
+        // T16 (E3.4): the key, then a stored answer, before every other check. The start names no
+        // record yet; the stored answer's negotiation is checked to be still the caller's.
+        if (DealIdempotency.Begin(context, sub, request, receipts, out var key) is { } badKey)
+            return badKey;
+
+        return await DealIdempotency.RunAsync(key, () => StartAsync(
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, cancellationToken), cancellationToken);
+    }
+
+    private static async Task<IResult> StartAsync(
+        CreateNegotiationRequest request,
+        string sub,
+        DealKey? key,
+        INegotiationRepository negotiationRepository,
+        IArtifactRepository artifactRepository,
+        IParticipantRepository participantRepository,
+        IEngineUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
+            return replay;
 
         // Row 2: the retired fields, before anything else is read (decision 79).
         var retired = RetiredFieldErrors(request);
@@ -188,10 +217,13 @@ public static class NegotiationEndpoints
         // writer of the owner or the intent claims it first, so what is read after it cannot
         // change before the commit. A refusal rolls back; nothing is stored.
         Negotiation? negotiation = null;
+        NegotiationResponse? response = null;
         IResult? refusal = null;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
             {
+                // T16 (E3.4): a key's claim comes first, so a twin of this request waits on it.
+                await DealIdempotency.ClaimAsync(key, ct);
                 if (await artifactRepository.ClaimForNewNegotiationAsync(request.ArtifactId, ct) != 1)
                     return false;
 
@@ -209,6 +241,8 @@ public static class NegotiationEndpoints
                     return false;
 
                 await negotiationRepository.AddAsync(negotiation!, ct);
+                response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);
+                DealIdempotency.Fill(key, StatusCodes.Status201Created, response, $"/negotiations/{negotiation!.Id}", negotiation.Id, null);
                 return true;
             },
             cancellationToken);
@@ -225,7 +259,6 @@ public static class NegotiationEndpoints
                 : Results.NotFound(new { error = ArtifactNotFound });
         }
 
-        var response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);
         return Results.Created($"/negotiations/{negotiation!.Id}", response);
     }
 
@@ -355,6 +388,7 @@ public static class NegotiationEndpoints
         HttpContext context,
         Guid id,
         INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
         IAcceptGrantRepository acceptGrantRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
@@ -372,7 +406,7 @@ public static class NegotiationEndpoints
         if (negotiation is null)
             return Results.NotFound();
 
-        negotiation.CheckAndApplyExpiration();
+        ExpiryOnRead.Apply(negotiation, offerRepository);
         await negotiationRepository.SaveChangesAsync(cancellationToken);
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
@@ -394,6 +428,7 @@ public static class NegotiationEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IRequestReceiptRepository receipts,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -402,92 +437,108 @@ public static class NegotiationEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
-        if (negotiation is null)
-            return Results.NotFound();
+        // T16 (E3.4): the key, before every other check.
+        if (DealIdempotency.Begin(context, sub, request, receipts, out var key) is { } badKey)
+            return badKey;
 
-        if (negotiation.CheckAndApplyExpiration())
+        return await DealIdempotency.RunAsync(key, async () =>
         {
-            await negotiationRepository.SaveChangesAsync(cancellationToken);
-            return Results.Conflict(new { error = "Negotiation has expired" });
-        }
+            var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
+            if (negotiation is null)
+                return Results.NotFound();
 
-        if (OfferEndpoints.StatusRefusal(negotiation.Status) is { } statusRefusal)
-            return Results.Conflict(new { error = statusRefusal });
+            // T16 (E3.4): a stored answer, once the caller is known to see the negotiation.
+            if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
+                return replay;
 
-        if (negotiation.Status != NegotiationStatus.Open)
-            return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot place offer" });
+            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            {
+                await negotiationRepository.SaveChangesAsync(cancellationToken);
+                return Results.Conflict(new { error = "Negotiation has expired" });
+            }
 
-        if (negotiation.HasOpenOfferFrom(sub))
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    { "errors", new[] { "You already have an open offer in this negotiation" } }
-                });
+            if (OfferEndpoints.StatusRefusal(negotiation.Status) is { } statusRefusal)
+                return Results.Conflict(new { error = statusRefusal });
 
-        var toParticipantId = negotiation.GetOtherParty(sub)!;
+            if (negotiation.Status != NegotiationStatus.Open)
+                return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot place offer" });
 
-        // T10 (spec §5.8, §11.3): the offer records the listing's content version it is made
-        // against, and that version is what its transaction claims on the listing row.
-        var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
+            if (negotiation.HasOpenOfferFrom(sub))
+                return Results.ValidationProblem(
+                    new Dictionary<string, string[]>
+                    {
+                        { "errors", new[] { "You already have an open offer in this negotiation" } }
+                    });
 
-        var (offer, errors) = Offer.Create(
-            negotiation.Id,
-            sub,
-            toParticipantId,
-            request.Amount,
-            request.Currency,
-            request.Terms,
-            contentVersion);
+            var toParticipantId = negotiation.GetOtherParty(sub)!;
 
-        if (errors.Count > 0)
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    { "errors", errors.ToArray() }
-                });
+            // T10 (spec §5.8, §11.3): the offer records the listing's content version it is made
+            // against, and that version is what its transaction claims on the listing row.
+            var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
 
-        // One transaction whose first statement claims the listing at that content version. A
-        // material edit that got in first makes the claim match nothing: the transaction rolls
-        // back and the engine answers 409 (ListingClaims). One that comes after waits for this
-        // commit, and its cancel then sees this offer. T13 (spec §6.1): then the negotiation is
-        // claimed while Open and not lapsed, so no offer gets into a negotiation that has just
-        // become Agreed or Paused; matching nothing, it rolls back and the answer is read again
-        // from the negotiation (§6.2). T15 (E3.8): the offer holds the party's open-offer slot in
-        // the same transaction, after freeing a slot the previous release left held for an offer
-        // no longer Open; a second offer that passed the check above at the same time breaks the
-        // slot's unique index and gets the check's answer.
-        bool placed;
-        try
-        {
-            placed = await unitOfWork.ExecuteAsync(
-                async ct =>
-                {
-                    await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
-                    var now = DateTimeOffset.UtcNow;
-                    if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, now, ct) != 1)
-                        return false;
-                    await offerRepository.AddAsync(offer!, ct);
-                    await offerRepository.ReleaseStaleOpenSlotAsync(offer!.NegotiationId, offer.FromParticipantId, now, ct);
-                    offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(offer.NegotiationId, offer.FromParticipantId, offer.Id, now));
-                    return true;
-                },
-                cancellationToken);
-        }
-        catch (Exception ex) when (OfferEndpoints.IsOpenSlotTaken(ex))
-        {
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    { "errors", new[] { "You already have an open offer in this negotiation" } }
-                });
-        }
+            var (offer, errors) = Offer.Create(
+                negotiation.Id,
+                sub,
+                toParticipantId,
+                request.Amount,
+                request.Currency,
+                request.Terms,
+                contentVersion);
 
-        if (!placed)
-            return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, negotiation.Id, OfferEndpoints.PausedRefusal, cancellationToken) });
+            if (errors.Count > 0)
+                return Results.ValidationProblem(
+                    new Dictionary<string, string[]>
+                    {
+                        { "errors", errors.ToArray() }
+                    });
 
-        var response = NegotiationMapper.ToOfferResponse(offer!);
-        return Results.Created($"/offers/{offer!.Id}", response);
+            // One transaction whose first statement claims the listing at that content version. A
+            // material edit that got in first makes the claim match nothing: the transaction rolls
+            // back and the engine answers 409 (ListingClaims). One that comes after waits for this
+            // commit, and its cancel then sees this offer. T13 (spec §6.1): then the negotiation is
+            // claimed while Open and not lapsed, so no offer gets into a negotiation that has just
+            // become Agreed or Paused; matching nothing, it rolls back and the answer is read again
+            // from the negotiation (§6.2). T15 (E3.8): the offer holds the party's open-offer slot in
+            // the same transaction, after freeing a slot the previous release left held for an offer
+            // no longer Open; a second offer that passed the check above at the same time breaks the
+            // slot's unique index and gets the check's answer. T16: a key's claim comes before the
+            // listing's; the offer's placed entry and the key's answer are saved with the offer.
+            var response = NegotiationMapper.ToOfferResponse(offer!);
+            var location = $"/offers/{offer!.Id}";
+            bool placed;
+            try
+            {
+                placed = await unitOfWork.ExecuteAsync(
+                    async ct =>
+                    {
+                        await DealIdempotency.ClaimAsync(key, ct);
+                        await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
+                        var now = DateTimeOffset.UtcNow;
+                        if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, now, ct) != 1)
+                            return false;
+                        await offerRepository.AddAsync(offer!, ct);
+                        await offerRepository.ReleaseStaleOpenSlotAsync(offer!.NegotiationId, offer.FromParticipantId, now, ct);
+                        offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(offer.NegotiationId, offer.FromParticipantId, offer.Id, now));
+                        offerRepository.RecordHistory(offer, OfferHistoryEntry.Placed, sub, now);
+                        DealIdempotency.Fill(key, StatusCodes.Status201Created, response, location, offer.NegotiationId, offer.Id);
+                        return true;
+                    },
+                    cancellationToken);
+            }
+            catch (Exception ex) when (OfferEndpoints.IsOpenSlotTaken(ex))
+            {
+                return Results.ValidationProblem(
+                    new Dictionary<string, string[]>
+                    {
+                        { "errors", new[] { "You already have an open offer in this negotiation" } }
+                    });
+            }
+
+            if (!placed)
+                return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, negotiation.Id, OfferEndpoints.PausedRefusal, cancellationToken) });
+
+            return Results.Created(location, response);
+        }, cancellationToken);
     }
 
     /// <summary>
@@ -497,6 +548,7 @@ public static class NegotiationEndpoints
     /// its open, not soft-deleted offers cancelled, the frozen ones of a Paused negotiation
     /// included. A write that matches nothing rolls back and is answered by reading the
     /// negotiation again (§6.2): Agreed → row 4, anything else → the engine's 409.
+    /// T16: a <c>cancelled</c> entry by the closer for each offer cancelled; a key's claim first.
     /// </summary>
     private static async Task<IResult> CloseNegotiation(
         HttpContext context,
@@ -507,6 +559,7 @@ public static class NegotiationEndpoints
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IRequestReceiptRepository receipts,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -515,44 +568,108 @@ public static class NegotiationEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
-        if (negotiation is null)
-            return Results.NotFound();
+        if (DealIdempotency.Begin(context, sub, null, receipts, out var key) is { } badKey)
+            return badKey;
 
-        if (negotiation.CheckAndApplyExpiration())
+        return await DealIdempotency.RunAsync(key, async () =>
         {
-            await negotiationRepository.SaveChangesAsync(cancellationToken);
-            return Results.Conflict(new { error = "Negotiation has expired" });
+            var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
+            if (negotiation is null)
+                return Results.NotFound();
+
+            if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
+                return replay;
+
+            if (ExpiryOnRead.Apply(negotiation, offerRepository))
+            {
+                await negotiationRepository.SaveChangesAsync(cancellationToken);
+                return Results.Conflict(new { error = "Negotiation has expired" });
+            }
+
+            if (negotiation.Status == NegotiationStatus.Agreed)
+                return Results.Conflict(new { error = OfferEndpoints.AgreedRefusal });
+
+            if (!NegotiationMoves.IsAllowed(negotiation.Status, NegotiationStatus.Closed))
+                return Results.Conflict(new { error = $"Cannot close negotiation in status {negotiation.Status}" });
+
+            var statusRead = negotiation.Status;
+            var version = negotiation.Version;
+            NegotiationResponse? response = null;
+            var closed = await unitOfWork.ExecuteAsync(
+                async ct =>
+                {
+                    await DealIdempotency.ClaimAsync(key, ct);
+                    var now = DateTimeOffset.UtcNow;
+                    if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
+                        return false;
+                    await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, ct);
+
+                    // The answer, as built: the read copy, shown closed with its open offers
+                    // cancelled, at the write's time, which the write found not lapsed. Built on the
+                    // answer, not on the tracked copy, which nothing saves again.
+                    response = ClosedAnswer(negotiation);
+                    DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, id, null);
+                    return true;
+                },
+                cancellationToken);
+            if (!closed)
+                return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, id, null, cancellationToken) });
+
+            return Results.Ok(response);
+        }, cancellationToken);
+    }
+
+    /// <summary>The close's answer: the negotiation as read, Closed, its open offers Cancelled.</summary>
+    private static NegotiationResponse ClosedAnswer(Negotiation negotiation)
+    {
+        var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
+        response.Status = nameof(NegotiationStatus.Closed);
+        foreach (var offer in response.Offers ?? [])
+        {
+            if (offer.Status == nameof(OfferStatus.Open))
+                offer.Status = nameof(OfferStatus.Cancelled);
         }
 
-        if (negotiation.Status == NegotiationStatus.Agreed)
-            return Results.Conflict(new { error = OfferEndpoints.AgreedRefusal });
+        return response;
+    }
 
-        if (!NegotiationMoves.IsAllowed(negotiation.Status, NegotiationStatus.Closed))
-            return Results.Conflict(new { error = $"Cannot close negotiation in status {negotiation.Status}" });
+    /// <summary>
+    /// T16 (E3.7): a party's read of the negotiation's offer history. Sign-in (401); the
+    /// negotiation the caller's and not soft-deleted (404, no body). Every entry, oldest first
+    /// (time, then the order of one move's entries, then ID). An entry of an offer the operator
+    /// has since removed stays, without its terms (<c>termsWithheld</c>).
+    /// </summary>
+    private static async Task<IResult> GetNegotiationHistory(
+        HttpContext context,
+        Guid id,
+        INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
+        IParticipantRepository participantRepository,
+        IApiKeyRepository apiKeyRepository,
+        JwtService jwtService,
+        CancellationToken cancellationToken)
+    {
+        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
+            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
 
-        var statusRead = negotiation.Status;
-        var version = negotiation.Version;
-        var now = DateTimeOffset.UtcNow;
-        var closed = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                now = DateTimeOffset.UtcNow;
-                if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
-                    return false;
-                await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, ct);
-                return true;
-            },
-            cancellationToken);
-        if (!closed)
-            return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, id, null, cancellationToken) });
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
 
-        // The answer, as built: the read copy shows it closed and its open offers cancelled.
-        // Nothing saves it again. At the write's time, which the write found not lapsed, so the
-        // copy says Closed as the row does, even if its end time has passed since.
-        negotiation.Close(now);
+        if (await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken) is null)
+            return Results.NotFound();
 
-        var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
-        return Results.Ok(response);
+        var rows = await offerRepository.ListHistoryAsync(id, cancellationToken);
+        return Results.Ok(rows.Select(r => new OfferHistoryEntryResponse
+        {
+            Id = r.Entry.Id,
+            OfferId = r.Entry.OfferId,
+            Action = r.Entry.Action,
+            Actor = r.Entry.Actor,
+            Amount = r.Entry.Amount,
+            Currency = r.Entry.Currency,
+            Terms = r.OfferRemoved ? null : r.Entry.Terms,
+            TermsWithheld = r.OfferRemoved,
+            CreatedAt = r.Entry.CreatedAt
+        }).ToList());
     }
 }

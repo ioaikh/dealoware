@@ -67,6 +67,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         GrokConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -89,7 +90,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
+        ExpiryOnRead.Apply(negotiation, offerRepository);
         await negotiationRepository.SaveChangesAsync(cancellationToken);
 
         var response = new GrokConnectorResponse
@@ -114,6 +115,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         MuseConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -143,7 +145,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
+        ExpiryOnRead.Apply(negotiation, offerRepository);
         await negotiationRepository.SaveChangesAsync(cancellationToken);
 
         var result = request.Operation.ToLowerInvariant() switch
@@ -185,6 +187,7 @@ public static class InboundConnectorEndpoints
         HttpContext context,
         DotConnectorRequest request,
         INegotiationRepository negotiationRepository,
+        IOfferRepository offerRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -214,7 +217,7 @@ public static class InboundConnectorEndpoints
         if (negotiation is null)
             return Results.NotFound(new { error = "Negotiation not found or access denied" });
 
-        negotiation.CheckAndApplyExpiration();
+        ExpiryOnRead.Apply(negotiation, offerRepository);
         await negotiationRepository.SaveChangesAsync(cancellationToken);
 
         var actionResult = request.PluginAction.ToLowerInvariant() switch
