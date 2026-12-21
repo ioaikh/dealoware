@@ -90,7 +90,8 @@ public static class NegotiationEndpoints
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status409Conflict);
+            .Produces(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status429TooManyRequests);
 
         group.MapGet("/{id:guid}", GetNegotiation)
             .WithName("GetNegotiation")
@@ -167,6 +168,7 @@ public static class NegotiationEndpoints
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
+        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -182,7 +184,7 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, cancellationToken), cancellationToken);
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, speedSettings, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -193,6 +195,7 @@ public static class NegotiationEndpoints
         IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
         IEngineUnitOfWork unitOfWork,
+        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         CancellationToken cancellationToken)
     {
         if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
@@ -219,11 +222,30 @@ public static class NegotiationEndpoints
         Negotiation? negotiation = null;
         NegotiationResponse? response = null;
         IResult? refusal = null;
+        var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 // T16 (E3.4): a key's claim comes first, so a twin of this request waits on it.
                 await DealIdempotency.ClaimAsync(key, ct);
+
+                // T18 (NEG-9, task document §2.5): the caller's participant row is held (the hold
+                // a new listing takes), then its starts of the last 24 hours are counted, so two
+                // starts by one caller count one after the other. Then the listing's claim: the
+                // order of a listing create (participant, then listing).
+                if (await participantRepository.ClaimForNewListingAsync(sub, ct) != 1)
+                {
+                    // Deactivated or removed since its credential was checked.
+                    refusal = Results.Unauthorized();
+                    return false;
+                }
+
+                if (await StartLimitWaitAsync(negotiationRepository, sub, startsPerDay, DateTimeOffset.UtcNow, ct) is { } wait)
+                {
+                    refusal = Speed.SpeedLimited.StartLimited(wait);
+                    return false;
+                }
+
                 if (await artifactRepository.ClaimForNewNegotiationAsync(request.ArtifactId, ct) != 1)
                     return false;
 
@@ -260,6 +282,27 @@ public static class NegotiationEndpoints
         }
 
         return Results.Created($"/negotiations/{negotiation!.Id}", response);
+    }
+
+    /// <summary>The window of the daily start limit (NEG-9): any 24 hours.</summary>
+    public static readonly TimeSpan StartWindow = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// T18 (NEG-9, task document §2.5): null when the caller may start one more negotiation;
+    /// otherwise the whole seconds (at least 1) until enough of its starts are 24 hours old. With
+    /// C starts counted in the last 24 hours and a limit of L, that is until the (C - L + 1)-th
+    /// oldest of them is 24 hours old: usually the oldest; a later one when the operator lowered
+    /// the limit below C. Removed negotiations count; a refused start stored nothing.
+    /// </summary>
+    public static async Task<int?> StartLimitWaitAsync(
+        INegotiationRepository negotiations, string sub, int limit, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var since = now - StartWindow;
+        var count = await negotiations.CountStartsSinceAsync(sub, since, cancellationToken);
+        if (count < limit)
+            return null;
+        var decisive = await negotiations.StartTimeSinceAsync(sub, since, count - limit, cancellationToken) ?? now;
+        return Math.Max(1, (int)Math.Ceiling((decisive + StartWindow - now).TotalSeconds));
     }
 
     /// <summary>
