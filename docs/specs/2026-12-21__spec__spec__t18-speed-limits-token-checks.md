@@ -8,7 +8,7 @@
 | Depends on | T12, on `main`. Written on `main` at `3f053f1` (T14, T15 and T16 merged). T17 (pull request #128) is not merged yet; section 2.10 says how T18 covers its routes |
 | Form | One short document in place of the architecture step, the specification and the plan, as for T14 to T16 |
 | Source | The T18 part of the 13 December build (commit `2e21a4f`, migration `20261213171329_T18SpeedLimits`), checked against E6.5 and E6.6 and corrected where it falls short (section 5.1) |
-| Status | Written from the 13 Dec code, then revised after an independent review (section 5.2). Not built. The questions at the end wait for the owner's answers; section 2 gives the recommended answer where a question decides it |
+| Status | Written from the 13 Dec code, then revised after an independent review (section 5.2). The owner answered the questions on 21 December 2026 (section 5.3); being built on branch `claude/t18-speed-limits` |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14. **The 13 Dec code** is commit `2e21a4f`. **Key** is a participant's API key (`dlw_...`). **Token** is a signed token from `POST /auth/token`. **Credential** is either. **Address** is the caller's network address as the engine sees it (2.2). **Copy** is one running engine process; production runs more than one against one database. **Counter** is a row of the new table `SpeedWindows`. **The cache** is the store of checked credentials of E6.6 (2.8).
@@ -302,7 +302,17 @@ The re-check of the second version (commit `3688141`) said: accept after fixes.
 
 ### 5.3 The owner's decisions
 
-None yet. The questions below are open; section 2 is written to the recommended answers.
+The owner answered the seven questions on 21 December 2026. Section 2 is written to these answers.
+
+| Question | Answer |
+|----------|--------|
+| 1. The numbers | (a), the balanced set: per key 600 calls a minute; per participant, across all its keys, 120 changing calls and 30 searches a minute; per address 3,000 calls a minute; sign-up 10 and tokens 30 a minute per address, as today; 100 negotiation starts per participant in any rolling 24 hours. Each changeable by the operator on the engine settings page |
+| 2. What callers see | (a): the README publishes the numbers; a refused call gets 429 with `Retry-After`; nothing on calls that pass |
+| 3. What is left out | (a): only `/health`. The admin console is counted per address only, and keeps its sign-in lockout |
+| 4. T11 limit 1 | (a): a 1 MB cap on a listing at create and edit, and a search page budget of about 4 MB or a number of stored parts. The parts number is set from a measurement of the many-row case on PostgreSQL; the byte budget is lowered if the measurement says so; the measurement is recorded (section 5.5) |
+| 5. An edge limit | (a): no WAF rate rule in T18 |
+| 6. The limits that stay | (a): all ten of question 6 accepted, as listed there |
+| 7. Revoking a token that is not the caller's | (b): `POST /auth/revoke` with a token ID answers 204 for every token ID, as today, but revokes only the caller's own (issued to them, as `IssuedTokens` records, or the token they present) |
 
 ### 5.4 Deviations from the 13 Dec code, and limits as planned
 
