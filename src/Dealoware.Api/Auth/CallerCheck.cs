@@ -136,7 +136,7 @@ public sealed class CallerCheck : IDisposable
 
         var caller = isApiKey
             ? await CheckKeyAsync(credential, services, cancellationToken)
-            : await CheckTokenAsync(credential, services, cancellationToken);
+            : await CheckTokenAsync(credential, fresh, services, cancellationToken);
         if (caller is null)
             return null;
 
@@ -202,7 +202,7 @@ public sealed class CallerCheck : IDisposable
         return new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true);
     }
 
-    private static async Task<CheckedCaller?> CheckTokenAsync(string token, IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<CheckedCaller?> CheckTokenAsync(string token, bool fresh, IServiceProvider services, CancellationToken cancellationToken)
     {
         var jwt = services.GetRequiredService<JwtService>();
         var (isValid, principal, _) = await jwt.ValidateTokenAsync(token, cancellationToken);
@@ -221,8 +221,14 @@ public sealed class CallerCheck : IDisposable
 
         // A token from T18 on names its key; it stops working with the key. A token issued before
         // T18's release names none and is counted under its participant only until it expires.
+        // Review fix (security S1): such a token cannot be checked against its key, so a route
+        // that always checks in full (a new key, a callback address) refuses it; otherwise a
+        // cancelled key's old token could make itself a new key that outlives it.
         Guid? keyId = null;
-        if (principal.FindFirst(KeyClaim)?.Value is { } keyText)
+        var keyClaim = principal.FindFirst(KeyClaim)?.Value;
+        if (keyClaim is null && fresh)
+            return null;
+        if (keyClaim is { } keyText)
         {
             if (!Guid.TryParse(keyText, out var parsed))
                 return null;

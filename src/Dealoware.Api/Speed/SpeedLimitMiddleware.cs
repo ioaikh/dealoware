@@ -34,6 +34,9 @@ public sealed class SpeedLimitMiddleware
 
     public const int UnavailableRetryAfterSeconds = 5;
 
+    /// <summary>The per-key counter's subject for a token that names no key: its participant's ID after this.</summary>
+    public const string OldTokenSubjectPrefix = "participant:";
+
     private readonly RequestDelegate _next;
     private readonly ILogger<SpeedLimitMiddleware> _logger;
     private readonly AuthRateLimitOptions _authLimits;
@@ -99,6 +102,10 @@ public sealed class SpeedLimitMiddleware
             var participant = caller.ParticipantId.ToString("D");
             if (caller.KeyId is { } keyId)
                 asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.KeyKind, keyId.ToString("D"), MinuteSeconds), limits.KeyPerMinute, SpeedLimit.KeyPerMinuteKey));
+            else
+                // Review fix (security N2): a token issued before T18 names no key; its every call
+                // counts under its participant, with the per-key number (task document 2.2).
+                asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.KeyKind, OldTokenSubjectPrefix + participant, MinuteSeconds), limits.KeyPerMinute, SpeedLimit.KeyPerMinuteKey));
             if (IsChanging(context.Request.Method))
                 asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.ChangesKind, participant, MinuteSeconds), limits.ChangesPerMinute, SpeedLimit.ParticipantChangesPerMinuteKey));
             if (endpoint?.Metadata.GetMetadata<SpeedSearchMetadata>() is not null)
@@ -119,6 +126,7 @@ public sealed class SpeedLimitMiddleware
         }
         catch (SpeedCounterUnavailableException ex)
         {
+            memory.Unsend(asks);
             WarnAtMostOnceAMinute(clock, ex);
             await SpeedLimited.WriteUnavailableAsync(context);
             return;
@@ -213,6 +221,35 @@ public static class SpeedLimited
         response.StatusCode = StatusCodes.Status429TooManyRequests;
         response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
         await response.WriteAsJsonAsync(new RateLimitRejectedResponse(error, message, retryAfterSeconds), context.RequestAborted);
+    }
+
+    /// <summary>
+    /// Review fix (security N3): one call counted against a key that the endpoint itself checked
+    /// (<c>POST /auth/token</c>, whose key sits in the body): null when it passes, otherwise the
+    /// 429 or the 503 to answer.
+    /// </summary>
+    public static async Task<IResult?> TakeKeyAsync(ISpeedCounter counter, SpeedSettings settings, Guid keyId, CancellationToken cancellationToken)
+    {
+        var limits = await settings.CurrentAsync(cancellationToken);
+        IReadOnlyList<SpeedCount> counts;
+        try
+        {
+            counts = await counter.TakeAsync(
+                [new SpeedTake(Dealoware.Domain.Speed.SpeedWindow.KeyKind, keyId.ToString("D"), SpeedLimitMiddleware.MinuteSeconds)],
+                cancellationToken);
+        }
+        catch (SpeedCounterUnavailableException)
+        {
+            return new UnavailableResult();
+        }
+
+        var count = counts.Single();
+        return count.Count > limits.KeyPerMinute ? RateLimited(count.SecondsLeft) : null;
+    }
+
+    private sealed class UnavailableResult : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext) => WriteUnavailableAsync(httpContext);
     }
 
     /// <summary>503, <c>Retry-After: 5</c>, <c>{"error":"Try again shortly."}</c>.</summary>

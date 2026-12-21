@@ -141,9 +141,12 @@ public sealed class SpeedLimitTests
     {
         await using var host = new SpeedWebApplicationFactory(Limits(key: 3));
         var party = await RegisterAsync(host, peer: "198.51.100.41");
+        // Ten tokens naming the key, made directly: since review fix N3 an issue through
+        // POST /auth/token counts against the key too.
+        var keyId = await host.ReadAsync(db => db.ApiKeyCredentials.Where(k => k.ParticipantId == party.Id).Select(k => k.Id).SingleAsync());
         var tokens = new List<string>();
         for (var i = 0; i < 10; i++)
-            tokens.Add(await TokenAsync(host, party.ApiKey, peer: "198.51.100.42"));
+            tokens.Add(TokenWith(host, party.Sub, keyId, DateTimeOffset.UtcNow.AddMinutes(30)));
         await AwayFromWindowEdgeAsync(host);
 
         var statuses = new List<HttpStatusCode>();
@@ -157,17 +160,19 @@ public sealed class SpeedLimitTests
         Assert.Equal(3, statuses.Count(s => s == HttpStatusCode.OK));
         Assert.Equal(7, statuses.Count(s => s == HttpStatusCode.TooManyRequests));
         var key = Assert.Single(await CountersAsync(host, SpeedWindow.KeyKind));
-        Assert.Equal(await host.ReadAsync(db => db.ApiKeyCredentials.Where(k => k.ParticipantId == party.Id).Select(k => k.Id).SingleAsync()),
-            Guid.Parse(key.Subject));
+        Assert.Equal(keyId, Guid.Parse(key.Subject));
 
         // A token issued before T18 names no key: it passes (the key's counter is not its) and is
-        // counted under its participant: its changing call is the participant's.
+        // counted under its participant: every call under the per-key number (review fix N2),
+        // its changing call as the participant's.
         using var old = Bearer(host, OldToken(host, party.Sub), Peer);
         using (var read = await old.GetAsync("/negotiations"))
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
         using (var change = await ListingTestHarness.PostJsonAsync(old, "/artifacts", ListingTestHarness.Body("Old token lamp")))
             Assert.Equal(HttpStatusCode.Created, change.StatusCode);
-        Assert.Single(await CountersAsync(host, SpeedWindow.KeyKind));
+        Assert.Equal(
+            new[] { Dealoware.Api.Speed.SpeedLimitMiddleware.OldTokenSubjectPrefix + party.Id.ToString("D"), keyId.ToString("D") }.Order(StringComparer.Ordinal),
+            (await CountersAsync(host, SpeedWindow.KeyKind)).Select(c => c.Subject).Order(StringComparer.Ordinal));
         Assert.Equal(party.Id.ToString("D"), Assert.Single(await CountersAsync(host, SpeedWindow.ChangesKind)).Subject);
     }
 

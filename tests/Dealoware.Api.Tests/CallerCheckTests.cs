@@ -183,5 +183,70 @@ public sealed class CallerCheckTests
         Assert.Equal(3, host.CallerCheck.Count);
     }
 
+    // ---- Review fixes -----------------------------------------------------------------------------
+
+    /// <summary>
+    /// Review fix (security S1): a token that names no key (issued before T18) cannot be checked
+    /// against its key, so the routes that always check in full refuse it: its key cancelled, it
+    /// cannot make itself a new key or a callback address. Other routes still serve it.
+    /// </summary>
+    [Fact]
+    public async Task T18_ReviewS1_ATokenNamingNoKey_IsRefusedOnTheRoutesThatCheckInFull_EvenWithItsKeyCancelled()
+    {
+        await using var host = new SpeedWebApplicationFactory();
+        var party = await RegisterAsync(host);
+        using var old = Bearer(host, TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30)));
+
+        // Its key still valid: served where a kept check may be used, refused where it may not.
+        Assert.Equal(HttpStatusCode.OK, (await old.GetAsync(Route)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await old.PostAsync("/auth/rotate-key", null)).StatusCode);
+
+        await CancelKeysElsewhereAsync(host, party);
+        using (var rotate = await old.PostAsync("/auth/rotate-key", null))
+            Assert.Equal(HttpStatusCode.Unauthorized, rotate.StatusCode);
+        using (var add = await old.PostAsJsonAsync("/callbacks", new { url = "https://receiver.example.com/hook" }))
+            Assert.Equal(HttpStatusCode.Unauthorized, add.StatusCode);
+        Assert.False(await host.ReadAsync(db => db.ApiKeyCredentials.AnyAsync(k => k.ParticipantId == party.Id && k.RevokedAt == null)));
+        Assert.False(await host.ReadAsync(db => db.CallbackAddresses.AnyAsync(c => c.OwnerSub == party.Sub)));
+    }
+
+    /// <summary>
+    /// Review fix (security N2): every call of a token that names no key counts under its
+    /// participant, with the per-key number (task document 2.2), a reading call too.
+    /// </summary>
+    [Fact]
+    public async Task T18_ReviewN2_ATokenNamingNoKey_CountsEveryCallUnderItsParticipant_WithThePerKeyNumber()
+    {
+        await using var host = new SpeedWebApplicationFactory(Limits(key: 3));
+        var party = await RegisterAsync(host);
+        using var old = Bearer(host, TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30)));
+        await AwayFromWindowEdgeAsync(host);
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(HttpStatusCode.OK, (await old.GetAsync(Route)).StatusCode);
+        await AssertRateLimitedAsync(await old.GetAsync(Route));
+
+        // A second token of the same participant, naming no key either, shares the count.
+        using var other = Bearer(host, TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30)));
+        await AssertRateLimitedAsync(await other.GetAsync(Route));
+    }
+
+    /// <summary>
+    /// Review fix (security N3): <c>POST /auth/token</c> carries its key in the body; once the key
+    /// is checked, the call counts against the key's per-key limit.
+    /// </summary>
+    [Fact]
+    public async Task T18_ReviewN3_ATokenRequest_CountsAgainstItsKey()
+    {
+        await using var host = new SpeedWebApplicationFactory(Limits(key: 3, token: 1000));
+        var party = await RegisterAsync(host);
+        await AwayFromWindowEdgeAsync(host);
+        for (var i = 0; i < 3; i++)
+            await TokenAsync(host, party.ApiKey);
+        using var client = host.ClientFrom(null);
+        await AssertRateLimitedAsync(await client.PostAsJsonAsync("/auth/token", new Dealoware.Application.Auth.Dtos.TokenRequest { ApiKey = party.ApiKey }));
+        // The key's own calls share the count.
+        await AssertRateLimitedAsync(await party.Client.GetAsync(Route));
+    }
+
     private static readonly TimeSpan CallerCheckKeep = Dealoware.Api.Auth.CallerCheck.Keep;
 }

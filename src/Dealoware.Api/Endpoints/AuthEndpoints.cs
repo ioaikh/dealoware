@@ -112,6 +112,8 @@ public static class AuthEndpoints
         IIssuedTokenRepository issuedTokenRepository,
         JwtService jwtService,
         ILoggerFactory loggerFactory,
+        Dealoware.Infrastructure.Speed.ISpeedCounter speedCounter,
+        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger("Dealoware.Api.Auth.Token");
@@ -137,6 +139,14 @@ public static class AuthEndpoints
         if (participant is null || key is null)
         {
             return Results.Unauthorized();
+        }
+
+        // Review fix (security N3): the key sits in the body, so the counting step could not count
+        // it; once it is checked, this call counts against the key's own per-key limit too.
+        var keyLimit = await Speed.SpeedLimited.TakeKeyAsync(speedCounter, speedSettings, key.Id, cancellationToken);
+        if (keyLimit is not null)
+        {
+            return keyLimit;
         }
 
         // T18 (task document §2.2, §2.8): the token names its key, and is recorded as issued to the

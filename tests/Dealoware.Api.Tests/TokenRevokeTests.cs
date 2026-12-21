@@ -54,16 +54,25 @@ public sealed class TokenRevokeTests
     {
         await using var host = new SpeedWebApplicationFactory();
         var party = await RegisterAsync(host);
-        // A token issued before T18: no record, and no key named.
-        var old = TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30));
-        Assert.False(await host.ReadAsync(db => db.IssuedTokens.AnyAsync(t => t.Jti == JtiOf(old))));
-        using var bearer = Bearer(host, old);
+        // A token with no record (made outside POST /auth/token), naming its key.
+        var keyId = await host.ReadAsync(db => db.ApiKeyCredentials.Where(k => k.ParticipantId == party.Id).Select(k => k.Id).SingleAsync());
+        var unrecorded = TokenWith(host, party.Sub, keyId, DateTimeOffset.UtcNow.AddMinutes(30));
+        Assert.False(await host.ReadAsync(db => db.IssuedTokens.AnyAsync(t => t.Jti == JtiOf(unrecorded))));
+        using var bearer = Bearer(host, unrecorded);
         Assert.Equal(HttpStatusCode.OK, (await bearer.GetAsync(Route)).StatusCode);
 
-        using (var revoke = await bearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(old) }))
+        using (var revoke = await bearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(unrecorded) }))
             await AssertNoContentAsync(revoke);
-        Assert.True(await IsRevokedAsync(host, JtiOf(old)));
+        Assert.True(await IsRevokedAsync(host, JtiOf(unrecorded)));
         Assert.Equal(HttpStatusCode.Unauthorized, (await bearer.GetAsync(Route)).StatusCode);
+
+        // Review fix (security S1): a token issued before T18 names no key, so the revoke route,
+        // which always checks in full, refuses it (401); it expires within 61 minutes.
+        var old = TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30));
+        using var oldBearer = Bearer(host, old);
+        using (var refused = await oldBearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(old) }))
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.False(await IsRevokedAsync(host, JtiOf(old)));
     }
 
     [Fact]
