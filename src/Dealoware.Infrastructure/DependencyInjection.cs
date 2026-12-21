@@ -87,6 +87,16 @@ public static class DependencyInjection
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
+        // T18 (task document §2.8): each token recorded at issue, so a revoke by its ID is the owner's.
+        services.AddScoped<IIssuedTokenRepository, IssuedTokenRepository>();
+
+        // T18 (task document §2.4): the speed counters on their own data source, the copy's memory
+        // of them, the limits read once a minute.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<Speed.SpeedCounter>();
+        services.AddSingleton<Speed.ISpeedCounter>(provider => provider.GetRequiredService<Speed.SpeedCounter>());
+        services.AddSingleton(provider => new Speed.SpeedMemory(provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<Speed.SpeedSettings>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();

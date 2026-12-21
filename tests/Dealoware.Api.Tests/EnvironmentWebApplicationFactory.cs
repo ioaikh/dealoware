@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using Dealoware.Api.Admin;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace Dealoware.Api.Tests;
@@ -59,5 +61,24 @@ public sealed class EnvironmentWebApplicationFactory : IsolatedWebApplicationFac
                 "Host=127.0.0.1;Port=5432;Database=dealoware_test;Username=test;Password=test");
             builder.UseSetting(ForwardedHeadersTrust.ConfigurationKey, TestKnownNetworks);
         }
+    }
+
+    /// <summary>
+    /// T18: outside Development the engine makes no schema at start (the release's migrate step
+    /// does, before the engine runs), and since T18 every request but <c>GET /health</c> writes its
+    /// speed counter, so a host with no tables answers 503. The test store is given the schema a
+    /// released engine's database has. On PostgreSQL the shared test database has it already.
+    /// </summary>
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var host = base.CreateHost(builder);
+        if (SqliteConnectionString is not null
+            && !string.Equals(_environment, Environments.Development, StringComparison.OrdinalIgnoreCase))
+        {
+            using var scope = host.Services.CreateScope();
+            scope.ServiceProvider.GetRequiredService<DealowareDbContext>().Database.EnsureCreated();
+        }
+
+        return host;
     }
 }

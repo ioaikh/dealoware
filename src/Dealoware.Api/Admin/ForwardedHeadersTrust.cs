@@ -13,6 +13,15 @@ namespace Dealoware.Api.Admin;
 /// IPv4 must be RFC 1918 and /16 or narrower. IPv6 must be ULA (fc00::/7)
 /// and /48 or narrower. Loopback, unspecified, link-local, and public
 /// ranges are refused.
+/// <para>
+/// T18 (task document §2.2): the speed limits count each request under this address. The load
+/// balancer appends the address it saw as the last entry of <c>X-Forwarded-For</c>; with
+/// ForwardLimit 1 only that entry is read, so entries a caller writes itself (to the left) are never
+/// read, and a request from outside the trusted networks keeps its own peer address. This holds
+/// while only the load balancer can reach the engine. If a content network or a second proxy is
+/// ever put in front, ForwardLimit and the trusted networks must change in the same release, or
+/// every caller is counted as the proxy's few addresses.
+/// </para>
 /// </summary>
 public static class ForwardedHeadersTrust
 {

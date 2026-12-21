@@ -246,7 +246,7 @@ public static partial class AdminEditEndpoints
             context, request, recorder, fieldPolicy, "Participant", participant.Id,
             before, version, after, participant.Version, correlationId: null, now);
 
-        return await SaveAsync(
+        var saved = await SaveAsync(
             context,
             db,
             unitOfWork,
@@ -263,6 +263,14 @@ public static partial class AdminEditEndpoints
             () => AdminReadEndpoints.ReadParticipantAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
+
+        // T18 (E6.6, task document §2.8): a deactivated participant's kept credential checks stop
+        // on this copy at once, after the write (other copies within 50 seconds). A drop after a
+        // write that failed only costs a full check.
+        if (isActive == false && wasActive)
+            context.RequestServices.GetRequiredService<Dealoware.Api.Auth.CallerCheck>().DropParticipant(participant.Id);
+
+        return saved;
     }
 
     // ---- Artifact: E3 name, E4 description, E5 owner ------------------------
@@ -390,7 +398,8 @@ public static partial class AdminEditEndpoints
             return NoChanges(db);
 
         var now = EditTime(clock);
-        artifact.MarkEdited(now);
+        // T18: a name or a description changed leaves the stored sizes for the refill pass.
+        artifact.MarkEdited(now, contentChanged: request.Has("name") || request.Has("description"));
         var audit = Audit(
             context, request, recorder, fieldPolicy, "Artifact", artifact.Id,
             before, version, after, artifact.Version, correlationId: null, now);
