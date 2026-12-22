@@ -578,8 +578,15 @@ public class StageCThinAssistantTests
             return Task.CompletedTask;
         }
 
-        public void Update(Strategy strategy) { }
-        public Task SaveChangesAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        // T21a: the repository's counting and conditional writes; this fake's tests never call them.
+        public Task<int> CountKeptAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
+            => Task.FromResult(_strategies.Count(s => s.OwnerParticipantId == ownerParticipantId && s.IsActive));
+
+        public Task<int> SaveEditAsync(Strategy edited, uint expectedVersion, CancellationToken cancellationToken = default)
+            => Task.FromResult(0);
+
+        public Task<int> DeleteAsync(Guid id, string ownerParticipantId, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => Task.FromResult(0);
     }
 
     #endregion

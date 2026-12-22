@@ -47,7 +47,8 @@ public class DatabaseMigrationBaselineTests
         T16OfferHistory.MigrationId,
         T17Events.MigrationId,
         T18SpeedLimits.MigrationId,
-        T20PlatformCaller.MigrationId
+        T20PlatformCaller.MigrationId,
+        T21StrategyGuardrails.MigrationId
     ];
 
     [Fact]
@@ -755,7 +756,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(T17Events.MigrationId, migrations[20]);
         Assert.Equal(T18SpeedLimits.MigrationId, migrations[21]);
         Assert.Equal(T20PlatformCaller.MigrationId, migrations[22]);
-        Assert.Equal(23, migrations.Count);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, migrations[23]);
+        Assert.Equal(24, migrations.Count);
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Dealoware.Application.Strategies.Dtos;
 
 /// <summary>
@@ -42,4 +44,39 @@ public class StrategyResponse
     /// When this strategy was last updated.
     /// </summary>
     public DateTimeOffset UpdatedAt { get; set; }
+
+    /// <summary>T21 (question 7): the version to send back with an edit.</summary>
+    public uint Version { get; set; }
+
+    /// <summary>
+    /// T21: the eight guardrails (FieldClass StrategyGuardrails); null where the caller may not
+    /// read them.
+    /// </summary>
+    public StrategyGuardrailsDto? Guardrails { get; set; }
+
+    /// <summary>
+    /// T21: the live copies made from this original (FieldClass StrategyAttachment); null where
+    /// the caller may not read them.
+    /// </summary>
+    public List<StrategyCopyLinkResponse>? Copies { get; set; }
+}
+
+/// <summary>
+/// T21 (task document 3.2): one live copy of an original, as the original's answer lists it:
+/// the copy's ID, its target (a listing or a negotiation, only the one that applies is written),
+/// when it was attached, and when it was last edited (null when never).
+/// </summary>
+public class StrategyCopyLinkResponse
+{
+    public Guid CopyId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ListingId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NegotiationId { get; set; }
+
+    public DateTimeOffset AttachedAt { get; set; }
+
+    public DateTimeOffset? UpdatedAt { get; set; }
 }

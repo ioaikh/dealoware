@@ -55,6 +55,8 @@ public static class DatabaseCheck
             ["ApiKeyCredentials"] = "CreatedAt",
             ["Artifacts"] = "CreatedAt",
             ["ArtifactValues"] = null,
+            // T21: a copy is made once, at its attach.
+            ["AttachedStrategies"] = "AttachedAt",
             ["Bots"] = "CreatedAt",
             ["CallbackAddresses"] = "CreatedAt",
             ["CallbackChallengeWindows"] = null,
@@ -126,6 +128,9 @@ public static class DatabaseCheck
         {
             ["ApiKeyCredentials"] = ["RevokedAt"],
             ["Artifacts"] = ["UpdatedAt", "DeletedAt"],
+            // T21: a copy's edit sets UpdatedAt, its detach (and its replace) DetachedAt. An
+            // original's every edit and its delete move Strategies.UpdatedAt; an attach does not.
+            ["AttachedStrategies"] = ["UpdatedAt", "DetachedAt"],
             // T20: a key replace and a cancel set UpdatedAt (the cancel with CancelledAt).
             ["Bots"] = ["UpdatedAt"],
             ["CallbackAddresses"] = ["ProvedAt", "RemovedAt", "ChallengeWindowStart"],

@@ -11,14 +11,23 @@ public static class StrategyMapper
 {
     /// <summary>
     /// Maps a Strategy to a StrategyResponse with field ACL projection.
-    /// StrategyBody is only included if the principal has Read access.
+    /// StrategyBody is only included if the principal has Read access; T21: the guardrails only
+    /// with Read on StrategyGuardrails, and the copies only with Read on StrategyAttachment.
     /// </summary>
-    public static StrategyResponse ToResponse(Strategy strategy, FieldPrincipal principal, IFieldPolicy fieldPolicy)
+    public static StrategyResponse ToResponse(
+        Strategy strategy,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy,
+        IReadOnlyList<StrategyCopyLinkResponse>? copies = null)
     {
         var resourceContext = FieldResourceContext.ForSelfProfile(strategy.OwnerParticipantId);
 
         var canReadStrategyBody = fieldPolicy.Evaluate(
             principal, FieldClass.StrategyBody, FieldAction.Read, resourceContext);
+        var canReadGuardrails = fieldPolicy.Evaluate(
+            principal, FieldClass.StrategyGuardrails, FieldAction.Read, resourceContext);
+        var canReadCopies = fieldPolicy.Evaluate(
+            principal, FieldClass.StrategyAttachment, FieldAction.Read, resourceContext);
 
         return new StrategyResponse
         {
@@ -28,7 +37,41 @@ public static class StrategyMapper
             StrategyBody = canReadStrategyBody ? strategy.StrategyBody : null,
             IncludesStrategyBody = canReadStrategyBody,
             CreatedAt = strategy.CreatedAt,
-            UpdatedAt = strategy.UpdatedAt
+            UpdatedAt = strategy.UpdatedAt,
+            Version = strategy.Version,
+            Guardrails = canReadGuardrails ? ToDto(strategy.Guardrails) : null,
+            Copies = canReadCopies ? (copies ?? []).ToList() : null
         };
     }
+
+    /// <summary>T21: the guardrails as an answer carries them, all eight members set.</summary>
+    public static StrategyGuardrailsDto ToDto(StrategyGuardrails guardrails)
+    {
+        ArgumentNullException.ThrowIfNull(guardrails);
+        return new StrategyGuardrailsDto
+        {
+            LowestValue = guardrails.LowestValue,
+            HighestValue = guardrails.HighestValue,
+            Currency = guardrails.Currency,
+            MaxRounds = guardrails.MaxRounds,
+            LatestEndAt = guardrails.LatestEndAt,
+            AcceptNeedsOwner = guardrails.AcceptNeedsOwner,
+            AcceptedTerms = guardrails.AcceptedTerms.Entries.Select(t => (string?)t).ToList(),
+            StricterAfterDeal = guardrails.StricterAfterDeal
+        };
+    }
+
+    /// <summary>T21: a request's guardrails as the validator takes them; null when the member was left out.</summary>
+    public static StrategyGuardrailsInput? ToInput(StrategyGuardrailsDto? dto)
+        => dto is null
+            ? null
+            : new StrategyGuardrailsInput(
+                dto.LowestValue,
+                dto.HighestValue,
+                dto.Currency,
+                dto.MaxRounds,
+                dto.LatestEndAt,
+                dto.AcceptNeedsOwner,
+                dto.AcceptedTerms,
+                dto.StricterAfterDeal);
 }

@@ -1,17 +1,27 @@
 namespace Dealoware.Domain.Strategies;
 
 /// <summary>
-/// Negotiation Strategy entity bound to owning Participant.
+/// Negotiation Strategy entity bound to owning Participant: an original, as its owner keeps it
+/// under <c>/strategies</c>.
 /// MVP Stage B minimal CRUD (P3 partial) - opaque/text StrategyBody.
-/// 
+/// <para>
+/// T21 (E5.1, task document 2.2, 3.6): the eight guardrails, each with a database default, and
+/// <see cref="Version"/>, a concurrency token as <c>Artifacts.Version</c>, which every edit and
+/// the delete move. Copies made from it (<see cref="AttachedStrategy"/>) stand alone: nothing
+/// done here changes them.
+/// </para>
+///
 /// Ownership: OwnerParticipantId == principal sub (query-plane enforced).
 /// FieldClass ACL: StrategyBody - User R/W; OwnAgent R/W; Counterparty/Stranger/Unauth Deny.
-/// 
+/// StrategyGuardrails - User R/W; OwnAgent Read; everyone else Deny.
+///
 /// OUT: Free-form condition engine (V1); Strategy sandbox A5 (V4);
 ///      Assistant runtime (Stage C/X1).
 /// </summary>
 public sealed class Strategy
 {
+    public const string TableName = "Strategies";
+
     /// <summary>
     /// Internal database identifier.
     /// </summary>
@@ -31,7 +41,7 @@ public sealed class Strategy
     /// <summary>
     /// The strategy body content (opaque/text for MVP).
     /// FieldClass: StrategyBody - User R/W; OwnAgent R/W; Counterparty/Stranger Deny.
-    /// 
+    ///
     /// MVP delivers minimal CRUD only, not full free-form evaluation engine.
     /// Free-form conditions → V1; sandbox (A5) → V4.
     /// </summary>
@@ -52,6 +62,44 @@ public sealed class Strategy
     /// </summary>
     public bool IsActive { get; private set; } = true;
 
+    /// <summary>T21: the lowest acceptable value, in <see cref="Currency"/>; null when none.</summary>
+    public decimal? LowestValue { get; private set; }
+
+    /// <summary>T21: the highest acceptable value, in <see cref="Currency"/>; null when none.</summary>
+    public decimal? HighestValue { get; private set; }
+
+    /// <summary>T21: the one unit of the values (AST-2), three letters upper-cased; null when none.</summary>
+    public string? Currency { get; private set; }
+
+    /// <summary>T21: the most rounds the side's assistant may make in one negotiation; null when none.</summary>
+    public int? MaxRounds { get; private set; }
+
+    /// <summary>T21: after it the assistant makes no move; null when none.</summary>
+    public DateTimeOffset? LatestEndAt { get; private set; }
+
+    /// <summary>T21: whether a doorway accept waits for the owner. Database default true.</summary>
+    public bool AcceptNeedsOwner { get; private set; } = true;
+
+    /// <summary>T21: the accepted terms as stored, a JSON array of strings (column <c>AcceptedTerms</c>); null means none.</summary>
+    public string? AcceptedTermsJson { get; private set; }
+
+    /// <summary>T21: whether a deal on the owner's repeatable listing holds it as a single item. Database default false.</summary>
+    public bool StricterAfterDeal { get; private set; }
+
+    /// <summary>T21 (question 7): the concurrency token; every edit and the delete move it.</summary>
+    public uint Version { get; private set; }
+
+    /// <summary>The eight guardrails as one value.</summary>
+    public StrategyGuardrails Guardrails => new(
+        LowestValue,
+        HighestValue,
+        Currency,
+        MaxRounds,
+        LatestEndAt,
+        AcceptNeedsOwner,
+        AcceptedTerms.FromStored(AcceptedTermsJson),
+        StricterAfterDeal);
+
     private Strategy() { }
 
     /// <summary>
@@ -60,11 +108,15 @@ public sealed class Strategy
     /// <param name="ownerParticipantId">The owning participant's sub.</param>
     /// <param name="name">Optional name for the strategy.</param>
     /// <param name="strategyBody">Optional strategy body content.</param>
+    /// <param name="guardrails">The checked guardrails; null takes the defaults.</param>
+    /// <param name="now">The time of the create; null takes the clock's.</param>
     /// <returns>Tuple of (Strategy, Errors).</returns>
     public static (Strategy? Strategy, IList<string> Errors) Create(
         string ownerParticipantId,
         string? name = null,
-        string? strategyBody = null)
+        string? strategyBody = null,
+        StrategyGuardrails? guardrails = null,
+        DateTimeOffset? now = null)
     {
         var errors = new List<string>();
 
@@ -73,50 +125,55 @@ public sealed class Strategy
             errors.Add("OwnerParticipantId is required");
         }
 
+        errors.AddRange(StrategyRules.NameAndBodyFaults(name, strategyBody));
+
         if (errors.Count > 0)
         {
             return (null, errors);
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var at = now ?? DateTimeOffset.UtcNow;
         var strategy = new Strategy
         {
             Id = Guid.NewGuid(),
             OwnerParticipantId = ownerParticipantId,
             Name = name,
             StrategyBody = strategyBody,
-            CreatedAt = now,
-            UpdatedAt = now,
-            IsActive = true
+            CreatedAt = at,
+            UpdatedAt = at,
+            IsActive = true,
+            Version = 0
         };
+        strategy.SetGuardrails(guardrails ?? StrategyGuardrails.Default);
 
         return (strategy, errors);
     }
 
     /// <summary>
-    /// Updates the strategy name.
+    /// T21 (task document 2.8): this strategy as an edit leaves it, in memory only: the name, the
+    /// body and the guardrails given, the edit's time, and the version one past
+    /// <paramref name="expectedVersion"/>, the version the save checks. The repository's
+    /// conditional save writes exactly these values, or nothing.
     /// </summary>
-    public void UpdateName(string? name)
+    public void ApplyEdit(string? name, string? strategyBody, StrategyGuardrails guardrails, uint expectedVersion, DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(guardrails);
         Name = name;
-        UpdatedAt = DateTimeOffset.UtcNow;
-    }
-
-    /// <summary>
-    /// Updates the strategy body (owner-only operation).
-    /// </summary>
-    public void UpdateStrategyBody(string? strategyBody)
-    {
         StrategyBody = strategyBody;
-        UpdatedAt = DateTimeOffset.UtcNow;
+        SetGuardrails(guardrails);
+        UpdatedAt = now;
+        Version = expectedVersion + 1;
     }
 
-    /// <summary>
-    /// Deactivates this strategy.
-    /// </summary>
-    public void Deactivate()
+    private void SetGuardrails(StrategyGuardrails guardrails)
     {
-        IsActive = false;
-        UpdatedAt = DateTimeOffset.UtcNow;
+        LowestValue = guardrails.LowestValue;
+        HighestValue = guardrails.HighestValue;
+        Currency = guardrails.Currency;
+        MaxRounds = guardrails.MaxRounds;
+        LatestEndAt = guardrails.LatestEndAt;
+        AcceptNeedsOwner = guardrails.AcceptNeedsOwner;
+        AcceptedTermsJson = guardrails.AcceptedTerms.ToStored();
+        StricterAfterDeal = guardrails.StricterAfterDeal;
     }
 }
