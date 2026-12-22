@@ -856,6 +856,7 @@
 									"    pm.expect(jsonData.identitySealed).to.be.true;",
 									"    pm.expect(jsonData).to.not.have.property('loginEmail');",
 									"    pm.expect(jsonData).to.not.have.property('counterpartyContactEmail');",
+									"    pm.expect(jsonData).to.not.have.property('counterpartyContactEmailVerified');",
 									"});"
 								],
 								"type": "text/javascript"
@@ -990,6 +991,7 @@
 									"    pm.expect(jsonData.identitySealed).to.be.false;",
 									"    pm.expect(jsonData.includesContactEmail).to.be.true;",
 									"    pm.expect(jsonData).to.have.property('counterpartyContactEmail');",
+									"    pm.expect(jsonData.counterpartyContactEmailVerified).to.be.false;",
 									"    pm.expect(jsonData).to.have.property('counterpartyDisplayName');",
 									"});",
 									"",
@@ -1032,7 +1034,7 @@
 								"accept"
 							]
 						},
-						"description": "POST /offers/{id}/accept — recipient only. Auth: ApiKey {{sellerApiKey}}. Response AcceptOfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed (false when the Accept grant allows ShareOutbound ContactEmail), includesContactEmail, counterpartyContactEmail (offeror ContactEmail or null if unset), counterpartyDisplayName. loginEmail is never included. T13: the accept makes the deal: the negotiation becomes Agreed and its other open offers Cancelled. On this repeatable listing nothing else changes. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it."
+						"description": "POST /offers/{id}/accept — recipient only. Auth: ApiKey {{sellerApiKey}}. Response AcceptOfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed (false when the Accept grant allows ShareOutbound ContactEmail), includesContactEmail, counterpartyContactEmail (offeror ContactEmail or null if unset), counterpartyContactEmailVerified (T20: true only when the Platform verified that email; false on an engine with no Platform identity, as here), counterpartyDisplayName. loginEmail is never included. T13: the accept makes the deal: the negotiation becomes Agreed and its other open offers Cancelled. On this repeatable listing nothing else changes. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it."
 					},
 					"response": []
 				},
@@ -1063,6 +1065,7 @@
 									"    var jsonData = pm.response.json();",
 									"    pm.expect(jsonData.identitySealed).to.be.false;",
 									"    pm.expect(jsonData.includesContactEmail).to.be.true;",
+									"    pm.expect(jsonData.counterpartyContactEmailVerified).to.be.false;",
 									"    var raw = pm.response.text();",
 									"    pm.expect(raw.toLowerCase()).to.not.include('loginemail');",
 									"    var acceptedOffer = jsonData.offers.find(function (o) { return o.status === 'Accepted'; });",
@@ -1092,7 +1095,7 @@
 								"{{negotiationId}}"
 							]
 						},
-						"description": "GET /negotiations/{id} after accept. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Agreed (T13) and offers[] including the Accepted offer and no Open one. T14: this read, and a read of the accepted offer, carry the other party's contact email (counterpartyContactEmail, includesContactEmail, identitySealed false). The login email is never included. Offers that were not accepted stay sealed."
+						"description": "GET /negotiations/{id} after accept. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Agreed (T13) and offers[] including the Accepted offer and no Open one. T14: this read, and a read of the accepted offer, carry the other party's contact email (counterpartyContactEmail, includesContactEmail, identitySealed false) and, from T20, counterpartyContactEmailVerified (false here: no Platform identity). The login email is never included. Offers that were not accepted stay sealed."
 					},
 					"response": []
 				},

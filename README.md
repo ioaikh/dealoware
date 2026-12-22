@@ -187,6 +187,7 @@ Every route except `GET /health` is counted; static files (pages, scripts, style
 | Sign-up | Address | `POST /auth/register` | 1 minute | 10 |
 | Tokens | Address | `POST /auth/token` | 1 minute | 30 |
 | Negotiation starts (setting) | Participant | `POST /negotiations` that stores a start | Any 24 hours | 100 |
+| Platform calls (setting, T20) | The Platform | Every call with a valid `Dealoware-Platform` signature (counted here, not against its address) | 1 minute | 30,000 |
 
 Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only.
 
@@ -207,6 +208,57 @@ Windows are whole minutes of the database's clock, so up to twice a per-minute l
 The body does not say which limit was reached. Answers that pass carry no `RateLimit-*` headers. A repeat with the same `Idempotency-Key` is a request like any other and is counted, but it is not a new start.
 
 A search page may hold fewer listings than `limit` asks for: a page stops once its listings reach about 4 MB of text or a fixed number of stored parts (entities, properties, facts, values, locations, periods). Keep following `nextCursor` until it is null; nothing is skipped or repeated.
+
+### The Platform, Bots and Passes (T20)
+
+The Platform is the website that people use. It proves who it is with a signature on each call; the engine then lets it make participants, give them bots with their own keys, and act for a signed-in user with a short pass.
+
+#### Settings
+
+| Variable | Values | Default |
+|----------|--------|---------|
+| `DEALOWARE_PLATFORM_KEYS` | Empty, or one or two entries `kid:secret` separated by `;` (key ID `[a-z0-9-]`, 1 to 32 characters; secret in base64url, at least 32 bytes) | Empty: no Platform identity, every `/platform` route is 404 |
+| `DEALOWARE_OPEN_SIGNUP` | `on`, `off` | `on` |
+
+A Platform identity with open sign-up `on` (set or missing) stops the engine at start, as does a malformed value. When sign-up is `off`, `POST /auth/register` answers 403 `{"error":"Sign-up is closed. Participants are created through the Platform."}`. The start-up line names the key IDs, never a secret. Each deployment has its own secrets. Two entries let a secret be replaced without a pause.
+
+#### The signature
+
+```text
+Dealoware-Platform: kid=<key ID>,t=<unix seconds>,n=<nonce, 22 to 64 base64url characters>,sig=<base64url HMAC-SHA256>
+```
+
+The signed text is these lines joined by `\n`: `v1`, `t`, `n`, the method, the target as sent (path and query), the base64url SHA-256 of the body, the `Authorization` value (empty if none) and the `Idempotency-Key` value (empty if none). A call is refused with 401 (`WWW-Authenticate: Dealoware-Platform`) when the time is more than 60 seconds off, the key ID is unknown, the signature is wrong, the header is malformed or given twice, or the nonce was already used by a Platform route. With no Platform identity, the header is ignored on every route.
+
+#### Routes
+
+Each needs a signed call with no `Authorization` header. A participant in a path or body is one the Platform made.
+
+| Route | Body | Answer |
+|-------|------|--------|
+| `POST /platform/participants` | `{"platformRef","contactEmail","displayName"?}` | 201 with the participant, its contact email marked verified; 200 with only its sub and creation time when the `platformRef` exists; 409 when that participant is deleted |
+| `PUT /platform/participants/{sub}/contact` | `{"contactEmail"}` | 200, the email and its mark set together |
+| `POST /platform/participants/{sub}/bots` | `{"platformRef","name","scope"}` (`full` or `assistant`) | 201 with the bot's key, shown once; at most 50 bots per participant |
+| `POST /platform/bots/{botId}/key` | none | 200 with a new key, shown once; the old key stops at once |
+| `POST /platform/bots/{botId}/cancel` | none | 200; the bot's key stops; the same answer on a repeat |
+| `POST /platform/passes` | `{"participant","session"}` | 201 `{"pass","participant","expiresAt"}` |
+| `POST /platform/sessions/end` | `{"session"}` | 204; every pass of that session stops |
+
+The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass or session.
+
+#### Bots and scopes
+
+A bot's key works as any key (`ApiKey`, or exchanged at `POST /auth/token`; the token keeps the key's scope). A `full` bot acts as its owner. An `assistant` bot works only at `POST /assistant/invoke` and `GET /assistant/capabilities`; everywhere else it is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}`. `POST /auth/rotate-key` with a bot's key or token is 403: the Platform replaces a bot's key.
+
+#### Passes
+
+A pass acts for its participant for five minutes, and only on a call the Platform signed: send `Authorization: Bearer <pass>` with a `Dealoware-Platform` header whose signature covers that value. A pass cannot rotate or revoke a key or run the assistant (403 `{"error":"A pass cannot be used here."}`). It stops when its session is ended or when it is presented to `POST /auth/revoke`.
+
+#### The verified-email rule
+
+With a Platform identity set, a participant needs a verified contact email (the Platform's mark) to start a negotiation (403 without it) or accept an offer (403); a listing whose owner has no mark answers as one that takes no negotiations, and an offer whose maker has no mark cannot be accepted (409). Only verified emails are released at the accept. `PATCH /profile` with `contactEmail` is 403: the Platform sets the email.
+
+New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailVerifiedAt`; the negotiation and offer reads and the accept's answer have `counterpartyContactEmailVerified` beside `counterpartyContactEmail` (present only with `includesContactEmail`); in the signed deal each party has `contactEmailVerified` (format version still 1). With no Platform identity every email is marked not verified.
 
 ### Artifact API (PoC)
 
