@@ -85,6 +85,21 @@ public sealed class SpeedMemoryTests
         Assert.NotNull(memory.RefusesOrSendsOn([Ask("new-49")]));
     }
 
+    [Fact]
+    public void ARecordedWindowEnd_IsNeverMoreThanOneWindowAway()
+    {
+        // Re-check fix: the statement's now() from before a lock wait, 3 seconds before the start
+        // of the window the row was moved into; the memory's refusal still waits at most 60.
+        var clock = MidMinute();
+        var memory = new SpeedMemory(clock);
+        var ask = Ask("late", limit: 1);
+        var started = DateTimeOffset.FromUnixTimeSeconds(clock.GetUtcNow().ToUnixTimeSeconds() / 60 * 60 + 60);
+        memory.Record([ask], [new SpeedCount(ask.Take.Kind, ask.Take.Subject, 5, started, started.AddSeconds(-3), 60)]);
+        var wait = memory.Refuses([ask]);
+        Assert.NotNull(wait);
+        Assert.InRange(wait!.Value, 59, 60);
+    }
+
     [Theory]
     [InlineData(60, 0, 60)]
     [InlineData(60, 59.2, 1)]

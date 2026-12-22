@@ -31,8 +31,16 @@ public sealed record SpeedCount(string Kind, string Subject, int Count, DateTime
     public int SecondsLeft => Math.Clamp((int)Math.Ceiling((WindowEndsAt - DatabaseNow).TotalSeconds), 1, Math.Max(1, WindowSeconds));
 }
 
-/// <summary>The counter could not be written, or no counter connection was free in time.</summary>
-public sealed class SpeedCounterUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+/// <summary>
+/// The counter could not be written, or no counter connection was free in time.
+/// <see cref="StatementSent"/> is false only when no connection was obtained, so the statement
+/// never reached the database (re-check fix: only then may the copy's memory give the count back).
+/// </summary>
+public sealed class SpeedCounterUnavailableException(string message, Exception? inner = null, bool statementSent = true) : Exception(message, inner)
+{
+    /// <summary>False when no counter connection was obtained: the statement was never sent.</summary>
+    public bool StatementSent { get; } = statementSent;
+}
 
 /// <summary>
 /// T18 (E6.5, NFR-8, task document §2.4): the counters every copy shares, taken in one statement.
@@ -191,7 +199,8 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
 
     private async Task<IReadOnlyList<SpeedCount>> TakeOnPostgresAsync(IReadOnlyList<SpeedTake> ordered, CancellationToken cancellationToken)
     {
-        await using var command = _postgres!.CreateCommand(PostgresTakeSql);
+        await using var connection = await OpenOrNotSentAsync(() => _postgres!.OpenConnectionAsync(cancellationToken).AsTask(), cancellationToken);
+        await using var command = new NpgsqlCommand(PostgresTakeSql, connection);
         command.Parameters.Add(new NpgsqlParameter<string[]>("kinds", ordered.Select(t => t.Kind).ToArray()));
         command.Parameters.Add(new NpgsqlParameter<string[]>("subjects", ordered.Select(t => t.Subject).ToArray()));
         command.Parameters.Add(new NpgsqlParameter<int[]>("windows", ordered.Select(t => t.WindowSeconds).ToArray()));
@@ -208,7 +217,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
 
     private async Task<IReadOnlyList<SpeedCount>> TakeOnSqliteAsync(IReadOnlyList<SpeedTake> ordered, CancellationToken cancellationToken)
     {
-        await using var connection = await OpenSqliteAsync(cancellationToken);
+        await using var connection = await OpenOrNotSentAsync(() => OpenSqliteAsync(cancellationToken), cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = SqliteTakeSql(ordered.Count);
         for (var i = 0; i < ordered.Count; i++)
@@ -227,6 +236,23 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         }
 
         return counts;
+    }
+
+    /// <summary>
+    /// The statement's connection. When none is obtained (the pool's one-second wait ran out, or
+    /// the database cannot be reached), the statement was never sent, and the fault says so.
+    /// </summary>
+    private static async Task<TConnection> OpenOrNotSentAsync<TConnection>(Func<Task<TConnection>> open, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await open();
+        }
+        catch (Exception ex) when (ex is DbException or TimeoutException or InvalidOperationException
+                                       || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw new SpeedCounterUnavailableException("No speed counter connection was free in time.", ex, statementSent: false);
+        }
     }
 
     private static SpeedCount Read(IReadOnlyList<SpeedTake> ordered, string kind, string subject, int count, DateTimeOffset started, DateTimeOffset now)

@@ -137,6 +137,8 @@ public sealed class SpeedCounterSqlTests
             waited.Stop();
             Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(5));
             Assert.NotNull(refused.InnerException);
+            // No connection was obtained: the statement was never sent (re-check fix).
+            Assert.False(refused.StatementSent);
         }
         finally
         {
@@ -170,9 +172,11 @@ public sealed class SpeedCounterSqlTests
         }
 
         var waited = Stopwatch.StartNew();
-        await Assert.ThrowsAsync<SpeedCounterUnavailableException>(() =>
+        var timedOut = await Assert.ThrowsAsync<SpeedCounterUnavailableException>(() =>
             host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, subject, 60)], CancellationToken.None));
         Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(1.8), TimeSpan.FromSeconds(8));
+        // The statement was sent and timed out: the copy's memory keeps its count (re-check fix).
+        Assert.True(timedOut.StatementSent);
         await transaction.RollbackAsync();
     }
 }

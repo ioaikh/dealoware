@@ -126,7 +126,11 @@ public sealed class SpeedLimitMiddleware
         }
         catch (SpeedCounterUnavailableException ex)
         {
-            memory.Unsend(asks);
+            // Re-check fix: the count is given back only when no connection was obtained. A
+            // statement that was sent and then failed or timed out may have counted, and giving it
+            // back would let one subject keep the counter's connections full during an outage.
+            if (!ex.StatementSent)
+                memory.Unsend(asks);
             WarnAtMostOnceAMinute(clock, ex);
             await SpeedLimited.WriteUnavailableAsync(context);
             return;

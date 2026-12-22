@@ -89,8 +89,8 @@ public sealed class SpeedMemory
     }
 
     /// <summary>
-    /// The counter statement failed (review fix): the requests counted on by
-    /// <see cref="RefusesOrSendsOn"/> never reached the database, so the copy's own counts are
+    /// No counter connection was obtained (review fix; re-check: only then): the requests counted
+    /// on by <see cref="RefusesOrSendsOn"/> never reached the database, so the copy's own counts are
     /// lowered again and cannot refuse a request the database would pass.
     /// </summary>
     public void Unsend(IReadOnlyList<SpeedAsk> asks)
@@ -120,8 +120,12 @@ public sealed class SpeedMemory
                 var entry = EntryFor(ask.Take, now, create: true);
                 if (entry is null)
                     continue;
-                // The window's end in the copy's clock: now plus what the database said is left.
-                var endsAt = now + (count.WindowEndsAt - count.DatabaseNow);
+                // The window's end in the copy's clock: now plus what the database said is left,
+                // never more than one window (as SpeedCount.SecondsLeft, review fix N2: the
+                // statement's now() can be from before a lock wait).
+                var left = count.WindowEndsAt - count.DatabaseNow;
+                var window = TimeSpan.FromSeconds(Math.Max(1, count.WindowSeconds));
+                var endsAt = now + (left > window ? window : left);
                 entry.WindowEndsAt = endsAt;
                 if (count.Count > ask.Limit)
                     entry.OverUntil = endsAt;
