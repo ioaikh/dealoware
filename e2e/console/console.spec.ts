@@ -399,13 +399,16 @@ test('opening /admin/sign-out by its address signs nobody out', async ({ page, b
   await signIn(page);
   // The reply is a 405 with no body. Firefox (138 on) shows its own error page for
   // an empty 4xx or 5xx reply, and page.goto then fails with NS_ERROR_NET_EMPTY_RESPONSE
-  // although the reply came; so the status is read from the navigation's reply.
+  // although the reply came; so the status is read from the navigation's reply. That
+  // error page is committed at the sign-out address just after; it is waited for, or
+  // it would interrupt the next navigation.
   const reply = page.waitForResponse(
     (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === SIGN_OUT
   );
-  const opened = page.goto(SIGN_OUT).catch((error: Error) => {
-    if (browserName === 'firefox' && error.message.includes('NS_ERROR_NET_EMPTY_RESPONSE')) return null;
-    throw error;
+  const opened = page.goto(SIGN_OUT).catch(async (error: Error) => {
+    if (browserName !== 'firefox' || !error.message.includes('NS_ERROR_NET_EMPTY_RESPONSE')) throw error;
+    await page.waitForURL((url) => url.pathname === SIGN_OUT, { waitUntil: 'commit' });
+    return null;
   });
   const [response] = await Promise.all([reply, opened]);
   expect(response.status()).toBe(405);
