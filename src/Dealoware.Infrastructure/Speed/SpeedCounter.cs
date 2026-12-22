@@ -66,7 +66,7 @@ public interface ISpeedCounter
 /// The counter on a data source of its own (task document §2.4): the engine's database, with
 /// <c>synchronous_commit</c> off, at most <see cref="MaxConnections"/> connections and
 /// <see cref="ConnectionWaitSeconds"/> second to get one, and each statement limited to
-/// <see cref="StatementSeconds"/> seconds. The pool is the bound and the wait in one: at most 16
+/// <see cref="StatementSeconds"/> seconds. The pool is the bound and the wait in one: at most 8
 /// counting statements at once per copy, so the counter never takes a connection the endpoints
 /// need. Its statements run outside any transaction of the request, by ADO.NET, not EF Core, so
 /// they are not the endpoints' statements. The database is the one the engine's
@@ -76,7 +76,12 @@ public interface ISpeedCounter
 /// </summary>
 public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
 {
-    public const int MaxConnections = 16;
+    /// <summary>
+    /// The counter's pool per copy: 8 (16 before the owner's decision of 22 December 2026, option
+    /// (a): one copy and smaller pools, so that two copies at once fit a small database server;
+    /// <see cref="Persistence.DatabaseConnectionGate"/> reads this constant).
+    /// </summary>
+    public const int MaxConnections = 8;
 
     public const int ConnectionWaitSeconds = 1;
 
