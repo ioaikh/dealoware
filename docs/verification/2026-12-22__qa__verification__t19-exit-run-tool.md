@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Scope | General Plan step T19, the engine side: the exit-run tool (`tools/Dealoware.ExitRun`) and its offline tests T19-01 to T19-05, per HLS X10 and S7. The receiver (T19-06) is built and tested in the private infrastructure repository; the live run (T19-07) is not part of this record |
+| Scope | General Plan step T19, the engine side: the exit-run tool (`tools/Dealoware.ExitRun`) and its offline tests T19-01 to T19-05, per HLS X10 and S7. The receiver (T19-06) is built and tested in the private infrastructure repository; the live run (T19-07) is recorded below in "The live run (22 Dec 2026)" |
 | Task document | `docs/specs/2026-12-21__spec__spec__t19-stage-1-exit-run.md` (one short document for the step, as for T14 to T18); what the build added or settled is in its 5.4 |
 | Branch | `claude/t19-exit-run`, with `main` merged at `c3fd9cc` (T17 and T18); pull request #131; code head `8db7a78`, then this record (documents only; its own CI run is named in the pull request); the live run's section added in pull request #136 (documents only) |
 | Source | Rebuilt from the 13 Dec local test `Stage1ExitRun` (`2e21a4f`) as a console tool against the public API (task document 5.1) |
