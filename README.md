@@ -187,7 +187,7 @@ Every route except `GET /health` is counted; static files (pages, scripts, style
 | Sign-up | Address | `POST /auth/register` | 1 minute | 10 |
 | Tokens | Address | `POST /auth/token` | 1 minute | 30 |
 | Negotiation starts (setting) | Participant | `POST /negotiations` that stores a start | Any 24 hours | 100 |
-| Platform calls (setting, T20) | The Platform | Every call with a valid `Dealoware-Platform` signature (counted here, not against its address) | 1 minute | 30,000 |
+| Platform calls (setting, T20) | The Platform | Every call with a valid `Dealoware-Platform` signature (counted here, not against its address, so the address's limits above, `POST /auth/token`'s 30 among them, do not apply to it) | 1 minute | 30,000 |
 
 Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only.
 
