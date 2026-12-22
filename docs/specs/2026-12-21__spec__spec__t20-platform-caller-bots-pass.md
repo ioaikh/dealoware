@@ -8,7 +8,7 @@
 | Depends on | The General Plan row names T19. On `main` (`ea4deba`; since then `a7f206b`, which changes only the Postman collection and two records): T14 to T17. T18 (speed limits, the caller check and its cache, `IssuedTokens`, the revoke rule) is pull request #130 on branch `claude/t18-speed-limits` (`7bbff1f`) and merges before T20 is built; this document is written on top of it (2.10). T19 (the Stage 1 exit run) is not closed; its run uses the open sign-up, so T20's release must not close it before that run (question 5) |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T19 |
 | Source | The plan items above; `main` and T18's branch as they are now; the T20 part of the 13 December build (commit `2e21a4f`, migration `20261213175511_T20PlatformCaller`), used as reference only and checked against `main` (section 5.1) |
-| Status | Written 21 December 2026. Not built. Independent review 21 December 2026: accept after fixes, the fixes made (5.2). Re-check the same day: accept after fixes, the fixes made (5.2). Waiting for the owner's answers to section 5.6 |
+| Status | Written 21 December 2026. Not built. Independent review 21 December 2026: accept after fixes, the fixes made (5.2). Re-check the same day: accept after fixes, the fixes made (5.2). The owner answered all eight questions on 21 December 2026 (5.3) |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only. |
 
 Short names: **HLS** is the High Level Specification, version 14; **GA** the General architecture, version 14; **PRD** the Product requirements, version 15. **The 13 Dec draft** is the T20 part of commit `2e21a4f`. **T18** is T18 as built on its branch. **The Platform** is the private service that will hold accounts and the website (built from T25 on). **Platform identity** is the secret the engine is set up with to recognise the Platform (2.3). **Signed call** is a request that carries a valid Platform signature (2.3). **Pass** is the short-lived credential the Platform obtains to act for one participant (2.6). **Bot** is a named record under a participant with a permanent ID (2.5). **Scope** is `full` or `assistant`. **Participant key** is a key with no bot, as `/auth/register` and `/auth/rotate-key` make them on `main`. **Mark** is the verified mark on a participant's contact email (2.7). **The rule** is E3.1's refusal of a party with no verified email, with E4.1's "an unverified email is never shared" (2.7). **Sub** is a participant's public ID (`participant:{uuid}`). **Copy** is one running engine process. **The caller check** is T18's `CallerCheck`.
@@ -398,7 +398,20 @@ Checked and found true: the routes of `main` (`/auth/*`, `/assistant/invoke` and
 
 ### 5.3 The owner's decisions
 
-Not yet made: the questions in 5.6.
+The owner answered on 21 December 2026, choosing the recommended option in each question of 5.6:
+
+| Question | Answer |
+|----------|--------|
+| 1. When the verified-email rule applies | (a): whenever the engine has a Platform identity; without one it works as today and every shared email is labelled "not verified". On the live service from T25 (D1 accepted) |
+| 2. An accept while a party has no mark | (a): refused, nothing changes; a signed deal always carries both verified emails (D2 accepted) |
+| 3. Changing the contact email once the Platform exists | (a): only through the Platform, which sets the new email and its mark in one step; the engine's profile call stops changing the contact email where a Platform identity is set (D3 accepted) |
+| 4. How the Platform proves who it is | (a): signed calls with a nonce, two live secrets; one secret for the live service and one for the test copy in Secrets Manager, about $0.80 a month in all, set up at T25 with the owner's OK |
+| 5. When open sign-up is switched off on the live service | (a): at T25, in the release that gives the engine the Platform's identity |
+| 6. Bots' own callback addresses | (a): not in T20; Bot Passport (T30) decides (D4 accepted) |
+| 7. How the operator sees the Platform's uses | (a): an admin API read of the newest 200 uses, behind the admin sign-in; no console page in T20 (D5 accepted) |
+| 8. Bots per person | (a): at most 50 not cancelled, fixed in the engine |
+
+Before the pieces that D1 to D5 touch are built, the HLS items named in 5.4 are updated, and GA section 3 gets a Changed item for D3, as 5.4 says.
 
 ### 5.4 Deviations from the plan
 
