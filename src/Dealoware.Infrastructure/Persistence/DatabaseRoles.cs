@@ -649,6 +649,16 @@ public sealed class DatabaseStepWriter(TextWriter output, string prefix)
         }
     }
 
+    /// <summary>
+    /// Prints a step whose name is known only after its work (<see cref="DatabaseConnectionGate"/>):
+    /// <c>ok</c> when <paramref name="failedReason"/> is null, else <c>failed (reason)</c>. The
+    /// reason must be fixed text or <see cref="Describe"/>'s.
+    /// </summary>
+    public async Task ReportAsync(string step, string? failedReason)
+        => await output.WriteLineAsync(failedReason is null
+            ? $"{prefix}: {step}: ok"
+            : $"{prefix}: {step}: failed ({failedReason})").ConfigureAwait(false);
+
     public bool Finish(bool ok)
     {
         output.WriteLine(ok

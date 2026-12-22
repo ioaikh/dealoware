@@ -234,7 +234,7 @@ public sealed class SpeedLimitTests
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
     }
 
-    [PostgresOnlyFact("Holds every one of the counter's 16 connections; DB_HOST is not set.")]
+    [PostgresOnlyFact("Holds every one of the counter's 8 connections; DB_HOST is not set.")]
     public async Task T18_11_OnPostgres_NoCounterConnectionFreeWithinOneSecond_Is503()
     {
         await using var host = new SpeedWebApplicationFactory();

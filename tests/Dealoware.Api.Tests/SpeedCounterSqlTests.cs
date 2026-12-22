@@ -10,9 +10,9 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T18-10 (task document §2.4, review item B1): the counting statement and its data source. On
 /// both databases the statement takes its rows in one order and returns each count; on PostgreSQL
-/// its data source has <c>synchronous_commit</c> off (read back on its own connection), at most 16
-/// connections and a 1-second wait, so a 17th statement at once waits and is refused after about
-/// a second. In CI's PostgreSQL list by name.
+/// its data source has <c>synchronous_commit</c> off (read back on its own connection), at most 8
+/// connections (16 before the owner's decision of 22 December 2026, option (a)) and a 1-second
+/// wait, so a 9th statement at once waits and is refused after about a second. In CI's PostgreSQL list by name.
 /// </summary>
 public sealed class SpeedCounterSqlTests
 {
@@ -78,7 +78,7 @@ public sealed class SpeedCounterSqlTests
     }
 
     [PostgresOnlyFact("The counter's data source is PostgreSQL's; DB_HOST is not set.")]
-    public async Task T18_10_OnPostgres_TheDataSource_HasSynchronousCommitOff_16Connections_AndAOneSecondWait()
+    public async Task T18_10_OnPostgres_TheDataSource_HasSynchronousCommitOff_8Connections_AndAOneSecondWait()
     {
         await using var host = new SpeedWebApplicationFactory();
         await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
@@ -87,7 +87,7 @@ public sealed class SpeedCounterSqlTests
 
         var settings = new NpgsqlConnectionStringBuilder(source.ConnectionString);
         Assert.Equal(SpeedCounter.MaxConnections, settings.MaxPoolSize);
-        Assert.Equal(16, settings.MaxPoolSize);
+        Assert.Equal(8, settings.MaxPoolSize);
         Assert.Equal(1, settings.Timeout);
         Assert.Equal(2, settings.CommandTimeout);
 
@@ -101,14 +101,14 @@ public sealed class SpeedCounterSqlTests
         Assert.Equal("on", Assert.Single(engine));
     }
 
-    [PostgresOnlyFact("The counter's 16 connections are PostgreSQL's; DB_HOST is not set.")]
-    public async Task T18_10_OnPostgres_A17thStatementAtOnce_Waits_AndIsRefusedAfterOneSecond()
+    [PostgresOnlyFact("The counter's 8 connections are PostgreSQL's; DB_HOST is not set.")]
+    public async Task T18_10_OnPostgres_A9thStatementAtOnce_Waits_AndIsRefusedAfterOneSecond()
     {
         await using var host = new SpeedWebApplicationFactory();
         await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
         var source = host.Counter.PostgresDataSource!;
 
-        // Sixteen statements at once, each held open in a transaction on the same row, as a
+        // Eight statements at once (the whole pool), each held open in a transaction on the same row, as a
         // flood's statements queue on one address's row.
         var subject = "sql-" + TestIds.Letters(12);
         var held = new List<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)>();
