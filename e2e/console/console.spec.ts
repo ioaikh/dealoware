@@ -395,10 +395,20 @@ test('Sign out sends one POST with the anti-forgery header, lands on sign-in wit
   await expectSignedOut(page);
 });
 
-test('opening /admin/sign-out by its address signs nobody out', async ({ page }) => {
+test('opening /admin/sign-out by its address signs nobody out', async ({ page, browserName }) => {
   await signIn(page);
-  const response = await page.goto(SIGN_OUT);
-  expect(response!.status()).toBe(405);
+  // The reply is a 405 with no body. Firefox (138 on) shows its own error page for
+  // an empty 4xx or 5xx reply, and page.goto then fails with NS_ERROR_NET_EMPTY_RESPONSE
+  // although the reply came; so the status is read from the navigation's reply.
+  const reply = page.waitForResponse(
+    (r) => r.request().isNavigationRequest() && new URL(r.url()).pathname === SIGN_OUT
+  );
+  const opened = page.goto(SIGN_OUT).catch((error: Error) => {
+    if (browserName === 'firefox' && error.message.includes('NS_ERROR_NET_EMPTY_RESPONSE')) return null;
+    throw error;
+  });
+  const [response] = await Promise.all([reply, opened]);
+  expect(response.status()).toBe(405);
   expect((await page.request.get(API_ME)).status()).toBe(200);
   await page.goto(HOME);
   await expectShell(page, 'Stats · Dealoware admin', 'Stats', HOME);
