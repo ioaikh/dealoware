@@ -1,0 +1,112 @@
+using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Strategies;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T21-07 (task document 2.2, 3.3, question 5): the accepted terms. Normalising (trim, every run
+/// of white space made one space, case ignored); <see cref="AcceptedTerms.Lists"/> for T22; and
+/// the validator's refusals: a duplicate after normalising, an entry an offer could not carry
+/// (contact details, over 2,000 characters), an empty entry, more than 20 entries.
+/// </summary>
+public class StrategyAcceptedTermsTests
+{
+    private static readonly DateTimeOffset Now = new(2027, 1, 5, 14, 0, 0, TimeSpan.Zero);
+
+    private static readonly AcceptedTerms Listed = new(["Pick-up only", "Cash on collection, no returns"]);
+
+    [Theory]
+    [InlineData("  Pick-up   only ", "Pick-up only")]
+    [InlineData("Pick-up\r\n\tonly", "Pick-up only")]
+    [InlineData("\u00A0Pick-up\u2003only\u00A0", "Pick-up only")]
+    [InlineData("one", "one")]
+    public void T21_07_Normalise_TrimsAndMakesEveryRunOfWhiteSpaceOneSpace(string text, string expected)
+        => Assert.Equal(expected, AcceptedTerms.Normalise(text));
+
+    [Theory]
+    [InlineData("Pick-up only")]
+    [InlineData("PICK-UP ONLY")]
+    [InlineData("  pick-up    Only  ")]
+    [InlineData("pick-up\nonly")]
+    [InlineData("Cash on collection,   NO returns")]
+    public void T21_07_Lists_TermsThatDifferOnlyInCaseAndSpacing(string terms)
+        => Assert.True(Listed.Lists(terms));
+
+    [Theory]
+    [InlineData("Pick-up onlx")]
+    [InlineData("Pick-up only please")]
+    [InlineData("Pickup only")]
+    [InlineData("Cash on collection no returns")]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public void T21_07_DoesNotList_NearMisses_OrEmptyTerms(string? terms)
+        => Assert.False(Listed.Lists(terms));
+
+    [Fact]
+    public void T21_07_NoListedTerms_ListsNothing()
+    {
+        Assert.False(AcceptedTerms.None.Lists("Pick-up only"));
+        Assert.False(AcceptedTerms.None.Lists(""));
+    }
+
+    [Fact]
+    public void T21_07_ADuplicateAfterNormalising_IsRefused()
+    {
+        var (guardrails, errors) = Validate("Pick-up only", "Cash", "  PICK-UP\tonly ");
+
+        Assert.Null(guardrails);
+        Assert.Equal([StrategyRules.TermRepeated(2, 0)], errors);
+    }
+
+    [Theory]
+    [InlineData("Write to me at buyer@example.com")]
+    [InlineData("Terms at https://example.org/terms")]
+    [InlineData("See www.example.net")]
+    [InlineData("Phone +1 (555) 123-4567")]
+    public void T21_07_AnEntryWithContactDetails_IsRefused_WithTheOfferTermsMessage(string entry)
+        => Assert.Equal([StrategyRules.TermRefused(1, OfferTerms.ContactDetails)], Validate("Fine", entry).Errors);
+
+    [Fact]
+    public void T21_07_AnEntryOf2001Characters_IsRefused_2000Pass()
+    {
+        Assert.Equal([StrategyRules.TermRefused(0, OfferTerms.TooLong)], Validate(new string('t', 2001)).Errors);
+        // Counted after trimming, as an offer's terms are.
+        Assert.Empty(Validate("  " + new string('t', 2000) + "  ").Errors);
+    }
+
+    [Fact]
+    public void T21_07_AnEmptyEntry_IsRefused()
+    {
+        Assert.Equal([StrategyRules.TermEmpty(0), StrategyRules.TermEmpty(2)], Validate("", "Fine", " \n ").Errors);
+        Assert.Equal([StrategyRules.TermEmpty(0)], Validate((string?)null).Errors);
+    }
+
+    [Fact]
+    public void T21_07_TwentyOneEntries_AreRefused_TwentyPass()
+    {
+        string[] Terms(int n) => Enumerable.Range(1, n).Select(i => $"Term number {i}").ToArray();
+
+        Assert.Equal([StrategyRules.TooManyAcceptedTerms], Validate(Terms(21)).Errors);
+        var (twenty, errors) = Validate(Terms(20));
+        Assert.Empty(errors);
+        Assert.Equal(Terms(20), twenty!.AcceptedTerms.Entries);
+    }
+
+    [Fact]
+    public void T21_07_TheEntriesAreKeptAsSent_AndStoredAsAJsonArray_NullWhenNone()
+    {
+        var (guardrails, _) = Validate("  Pick-up only ", "Cash \"exact\"");
+
+        Assert.Equal(["  Pick-up only ", "Cash \"exact\""], guardrails!.AcceptedTerms.Entries);
+        var stored = guardrails.AcceptedTerms.ToStored();
+        Assert.Equal("""["  Pick-up only ","Cash \u0022exact\u0022"]""", stored);
+        Assert.Equal(guardrails.AcceptedTerms, AcceptedTerms.FromStored(stored));
+        Assert.Null(AcceptedTerms.None.ToStored());
+        Assert.Same(AcceptedTerms.None, AcceptedTerms.FromStored(null));
+        Assert.Same(AcceptedTerms.None, AcceptedTerms.FromStored("[]"));
+    }
+
+    private static (StrategyGuardrails? Guardrails, IReadOnlyList<string> Errors) Validate(params string?[] terms)
+        => StrategyRules.Validate(new StrategyGuardrailsInput(AcceptedTerms: terms), Now, stored: null);
+}

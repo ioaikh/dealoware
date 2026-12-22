@@ -163,6 +163,56 @@ public class StrategyCrudTests
 
     #endregion
 
+    #region T21-08: the exit run's calls (T19, step 5), unchanged
+
+    /// <summary>
+    /// T21-08 (task document 2.9, the T19 row): the calls T19's exit-run tool makes, as it makes
+    /// them: <c>POST</c>, <c>PUT</c> with a name and a body only, <c>GET</c>, another
+    /// participant's <c>GET</c> (404), <c>DELETE</c>, then <c>GET</c> (404). Each answers as on
+    /// <c>main</c>; the <c>PUT</c> leaves the guardrails at their defaults; the new members are
+    /// additions.
+    /// </summary>
+    [Fact]
+    public async Task T21_08_TheExitRunsCalls_AnswerAsBefore()
+    {
+        var (client, sub, _) = await CreateAuthenticatedClientAsync($"exit-run-{Guid.NewGuid()}");
+        var (other, _, _) = await CreateAuthenticatedClientAsync($"exit-run-other-{Guid.NewGuid()}");
+
+        var created = await client.PostAsJsonAsync("/strategies", new { name = "TEST exit run", strategyBody = "Open at the asking price." });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<StrategyResponse>())!.Id;
+        Assert.Equal($"/strategies/{id}", created.Headers.Location?.OriginalString);
+
+        var put = await client.PutAsJsonAsync($"/strategies/{id}", new { name = "TEST exit run, edited", strategyBody = "Hold at the asking price." });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        var putBody = await put.Content.ReadAsStringAsync();
+        using (var json = JsonDocument.Parse(putBody))
+        {
+            var root = json.RootElement;
+            Assert.Equal(
+                ["id", "ownerParticipantId", "name", "strategyBody", "includesStrategyBody", "createdAt", "updatedAt", "version", "guardrails", "copies"],
+                root.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(sub, root.GetProperty("ownerParticipantId").GetString());
+            Assert.Equal("TEST exit run, edited", root.GetProperty("name").GetString());
+            Assert.Equal(1u, root.GetProperty("version").GetUInt32());
+            StrategyTestSupport.AssertDefaults(root.GetProperty("guardrails"));
+            Assert.Equal(0, root.GetProperty("copies").GetArrayLength());
+        }
+
+        var get = await client.GetAsync($"/strategies/{id}");
+        Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+        Assert.Equal("Hold at the asking price.", (await get.Content.ReadFromJsonAsync<StrategyResponse>())!.StrategyBody);
+
+        var othersGet = await other.GetAsync($"/strategies/{id}");
+        Assert.Equal(HttpStatusCode.NotFound, othersGet.StatusCode);
+        Assert.Equal(string.Empty, await othersGet.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync($"/strategies/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/strategies/{id}")).StatusCode);
+    }
+
+    #endregion
+
     #region Stranger/IDOR Deny Tests (Security points 3, 5)
 
     [Fact]
