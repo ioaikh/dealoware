@@ -194,23 +194,47 @@ public static partial class ReleaseMigrationRules
     /// <summary>
     /// T20: the columns this release adds that the previous release leaves NULL: nullable, with no
     /// default, no default SQL and not computed, as <c>Table.Column</c> keys (all providers). A
-    /// column that any provider adds otherwise is left out.
+    /// column is left out when any provider adds it otherwise, when any column change in the
+    /// release gives it a default, default SQL or computed SQL or makes it required, or when raw
+    /// SQL in the release names it with <c>SET DEFAULT</c> (review fix L2).
     /// </summary>
     public static IReadOnlySet<string> NewNullableColumnsOf(IEnumerable<ReleaseMigration> migrations)
     {
-        var adds = migrations
-            .SelectMany(m => m.OperationsByProvider.SelectMany(ops => ops))
-            .OfType<AddColumnOperation>()
+        var ops = migrations
+            .SelectMany(m => m.OperationsByProvider.SelectMany(o => o))
             .ToList();
+        var adds = ops.OfType<AddColumnOperation>().ToList();
         var notNull = adds
             .Where(c => !(c.IsNullable && c.DefaultValue is null && c.DefaultValueSql is null && c.ComputedColumnSql is null))
             .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
+            .Concat(ops.OfType<AlterColumnOperation>()
+                .Where(a => !a.IsNullable || a.DefaultValue is not null || a.DefaultValueSql is not null || a.ComputedColumnSql is not null)
+                .Select(a => ColumnKey(a.Schema, a.Table, a.Name)))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var defaultsInSql = ops.OfType<SqlOperation>()
+            .Where(o => SetDefault().IsMatch(o.Sql))
+            .Select(o => o.Sql)
+            .ToList();
         return adds
+            .Where(c => !notNull.Contains(ColumnKey(c.Schema, c.Table, c.Name)))
+            .Where(c => !defaultsInSql.Any(sql => NamesColumn(sql, c.Name)))
             .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
-            .Where(k => !notNull.Contains(k))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
+
+    private static bool NamesColumn(string sql, string column)
+        => Regex.IsMatch(sql, $@"(?<![A-Za-z0-9_]){Regex.Escape(column)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex(@"\bSET\s+DEFAULT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SetDefault();
+
+    /// <summary>
+    /// A unique index whose NULLs do not collide: every index but one made with PostgreSQL's
+    /// <c>NULLS NOT DISTINCT</c> (<c>Npgsql:NullsDistinct</c> false), where the previous release's
+    /// NULLs would.
+    /// </summary>
+    private static bool NullsDistinct(CreateIndexOperation index)
+        => index.FindAnnotation("Npgsql:NullsDistinct")?.Value is not false;
 
     private static string ColumnKey(string? schema, string table, string column) => $"{TableKey(schema, table)}.{column}";
 
@@ -258,7 +282,7 @@ public static partial class ReleaseMigrationRules
 
             case CreateIndexOperation i when i.IsUnique
                                              && !IsNew(i.Schema, i.Table)
-                                             && !i.Columns.All(c => newNullableColumns.Contains(ColumnKey(i.Schema, i.Table, c))):
+                                             && !(NullsDistinct(i) && i.Columns.All(c => newNullableColumns.Contains(ColumnKey(i.Schema, i.Table, c)))):
                 yield return ("narrowed", $"unique index {i.Name} added to {i.Table}");
                 yield break;
 
