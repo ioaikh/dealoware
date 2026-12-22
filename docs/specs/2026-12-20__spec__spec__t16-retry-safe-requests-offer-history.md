@@ -193,7 +193,7 @@ The review of pull request #127 (merge after fixes) found that two overlapping e
 - Entries at one time are ordered by the order of the moves (2.2), not by their random IDs.
 - The parties' read adds `termsWithheld`; the operator's read answers `{"items":[...]}`.
 - The history holds offers only. A negotiation's start, a close or an expiry with no open offer, a pause and the agreement itself (beside the `accepted` entry) are not entries.
-- No paging on either read; no console page; the Postman collection names neither the header nor the history routes.
+- No paging on either read; no console page. The Postman collection now sends the header and reads the parties' history route (`13-Request-Keys-and-History`, added after T17); the operator's route stays out of it, as every admin route.
 - `DatabaseRoles.VerifyAsync` does not check the history's trigger by name; the read-and-add rights are checked as for every table of its list.
 - Receipts keep the stored answers, offer amounts, currencies and terms included, with no time limit (decision 5); only the other party's contact email and display name are left out.
 - The body fingerprint is taken over the request as bound and written again as JSON, so numbers keep their written scale: an amount sent as `500` and one sent as `500.00` are two requests, and the second is refused under the first's key. A retry must send the same JSON numbers.

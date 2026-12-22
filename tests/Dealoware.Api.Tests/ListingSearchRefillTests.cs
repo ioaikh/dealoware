@@ -313,7 +313,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         logs.Clear();
         Assert.Equal(new SearchTextRefillResult(faulty, 0, 0), await service.RunOnceAsync(CancellationToken.None));
         Assert.Equal(
-            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings={faulty}, StaleLeft=0, StaleNew=0||",
+            $"{typeof(SearchTextRefillService).FullName}|Information|Search text refilled: Listings={faulty}, StaleLeft=0, StaleNew=0, SizesStale=0||",
             Assert.Single(logs.Lines));
 
         // A run that fills nothing writes no line.
@@ -382,7 +382,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         var output = new StringWriter(CultureInfo.InvariantCulture);
 
         Assert.Equal(0, await DatabaseMigrateCommand.RefillSearchTextAsync(db, output));
-        Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=0" + Environment.NewLine, output.ToString());
+        Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=0, SizesStale=0" + Environment.NewLine, output.ToString());
     }
 
     [Fact]
@@ -424,7 +424,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         var output = new StringWriter(CultureInfo.InvariantCulture);
 
         Assert.Equal(1, await DatabaseMigrateCommand.RefillSearchTextAsync(db2, output));
-        Assert.Equal("Search text refilled: Listings=0, StaleLeft=1, StaleNew=0" + Environment.NewLine, output.ToString());
+        Assert.Equal("Search text refilled: Listings=0, StaleLeft=1, StaleNew=0, SizesStale=1" + Environment.NewLine, output.ToString());
         Assert.Equal(SearchTextRefill.MostRoundsWithNothingFilled, hook.Seen);
     }
 
@@ -448,7 +448,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         {
             var output = new StringWriter(CultureInfo.InvariantCulture);
             Assert.Equal(0, await DatabaseMigrateCommand.RefillSearchTextAsync(db, output));
-            Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=1" + Environment.NewLine, output.ToString());
+            Assert.Equal("Search text refilled: Listings=0, StaleLeft=0, StaleNew=1, SizesStale=1" + Environment.NewLine, output.ToString());
         }
 
         // The next pass, as the engine's own, fills it.
@@ -475,6 +475,9 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
     }
 
     // ---- (PG) The pass finds its rows through index 7 ----------------------------------------------
+    // T18 (task document 2.11): the pass also reads the rows whose sizes are stale, through
+    // IX_Artifacts_Size_Stale; the rows in step for both carry their sizes' mark, as every row
+    // written after T18 does, and a few rows are stale for one or the other.
 
     [PostgresOnlyFact(PostgresOnly)]
     public async Task T11_54_OnPostgres_ThePassFindsItsRowsThroughTheStaleRowsIndex()
@@ -484,8 +487,10 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         await connection.OpenAsync();
         foreach (var sql in new[]
                  {
-                     "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\", \"SearchTextVersion\", \"Version\") "
-                     + "SELECT md5('t11a-stale-' || i)::uuid, 'owner', 'sell', now(), '[]', CASE WHEN i % 100 = 0 THEN NULL ELSE 0 END, 0 "
+                     "INSERT INTO \"Artifacts\" (\"Id\", \"OwnerParticipantId\", \"Intent\", \"CreatedAt\", \"Locations\", \"SearchTextVersion\", \"Version\", "
+                     + "\"StoredBytes\", \"StoredParts\", \"StoredSizeVersion\") "
+                     + "SELECT md5('t11a-stale-' || i)::uuid, 'owner', 'sell', now(), '[]', CASE WHEN i % 100 = 0 THEN NULL ELSE 0 END, 0, "
+                     + "10, 1, CASE WHEN i % 100 = 50 THEN NULL ELSE 0 END "
                      + "FROM generate_series(1, 5000) AS i",
                      "ANALYZE \"Artifacts\"",
                  })
@@ -503,6 +508,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         }
 
         Assert.Contains(plan, l => l.Contains(ListingSearchRules.StaleIndex, StringComparison.Ordinal));
+        Assert.Contains(plan, l => l.Contains(ListingSearchRules.SizeStaleIndex, StringComparison.Ordinal));
         Assert.DoesNotContain(plan, l => l.Contains("Seq Scan", StringComparison.Ordinal));
 
         // A later round of a sweep, after an ID, too.
@@ -516,6 +522,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         }
 
         Assert.Contains(laterPlan, l => l.Contains(ListingSearchRules.StaleIndex, StringComparison.Ordinal));
+        Assert.Contains(laterPlan, l => l.Contains(ListingSearchRules.SizeStaleIndex, StringComparison.Ordinal));
         Assert.DoesNotContain(laterPlan, l => l.Contains("Seq Scan", StringComparison.Ordinal));
     }
 

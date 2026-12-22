@@ -594,6 +594,8 @@ Import the [Postman collection](../../postman/Dealoware-PoC-Negotiations.postman
    - `10-Other-Intents`
    - `11-Optional-Rotate-and-Revoke`
    - `12-Single-Item-Deal` (two buyers on a single item: the accept reserves it, the other negotiation is Paused, then complete)
+   - `13-Request-Keys-and-History` (T16: deal actions repeated with an `Idempotency-Key`, then the offer history)
+   - `14-Callbacks-and-Event-Keys` (T17: the public signing keys; a callback address added, listed and removed)
 
 The collection uses Tests scripts to automatically capture and propagate IDs between requests.
 

@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`.\n\nEndpoint blobs on that commit:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nPOST /auth/register and POST /auth/token are fixed-window rate limited per client IP (see RateLimiting in appsettings). A throttled call returns HTTP 429 with a Retry-After header (whole seconds until the fixed window resets) and JSON body message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\" Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, and the deal on a single item (12-Single-Item-Deal).\n",
+		"description": "Core API negotiations collection aligned to main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`.\n\nEndpoint blobs on that commit:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nPOST /auth/register and POST /auth/token are fixed-window rate limited per client IP (see RateLimiting in appsettings). A throttled call returns HTTP 429 with a Retry-After header (whole seconds until the fixed window resets) and JSON body message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\" Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), and callback addresses and the event keys (14-Callbacks-and-Event-Keys).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -126,6 +126,21 @@
 		},
 		{
 			"key": "frozenOffer",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "requestRun",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "callbackUrl",
+			"value": "https://example.com/dealoware",
+			"type": "string"
+		},
+		{
+			"key": "callbackId",
 			"value": "",
 			"type": "string"
 		}
@@ -564,6 +579,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "start-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -575,7 +596,7 @@
 								"negotiations"
 							]
 						},
-						"description": "POST /negotiations/ — the buyer starts a 1:1 negotiation from the seller's listing (the caller is party A). Auth: ApiKey {{buyerApiKey}}. Body CreateNegotiationRequest: artifactId, callerIntent (buy, the partner of the listing's sell). The listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse: id, artifactId, partyA/B participant ids and intents, status, identitySealed, createdAt (offers omitted). Captures negotiationId.",
+						"description": "POST /negotiations/ — the buyer starts a 1:1 negotiation from the seller's listing (the caller is party A). Auth: ApiKey {{buyerApiKey}}. Body CreateNegotiationRequest: artifactId, callerIntent (buy, the partner of the listing's sell). The listing's owner, the seller, is party B with the listing's intent. Response NegotiationResponse: id, artifactId, partyA/B participant ids and intents, status, identitySealed, createdAt (offers omitted). Captures negotiationId. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
@@ -731,6 +752,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "place-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -744,7 +771,7 @@
 								"offers"
 							]
 						},
-						"description": "POST /negotiations/{id}/offers — place an offer. Auth: ApiKey {{sellerApiKey}}. Body CreateOfferRequest: amount, currency, terms (no contact PII). Response OfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed. Captures offerId.",
+						"description": "POST /negotiations/{id}/offers — place an offer. Auth: ApiKey {{sellerApiKey}}. Body CreateOfferRequest: amount, currency, terms (no contact PII). Response OfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed. Captures offerId. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"amount\": 22000.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Cash only, as-is condition\"\n}"
@@ -903,6 +930,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "counter-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -916,7 +949,7 @@
 								"counter"
 							]
 						},
-						"description": "POST /offers/{id}/counter — recipient creates a new offer and supersedes the prior one. Auth: ApiKey {{buyerApiKey}}. Body CounterOfferRequest: amount, currency, terms. Response OfferResponse for the new open offer. Captures counterOfferId.",
+						"description": "POST /offers/{id}/counter — recipient creates a new offer and supersedes the prior one. Auth: ApiKey {{buyerApiKey}}. Body CounterOfferRequest: amount, currency, terms. Response OfferResponse for the new open offer. Captures counterOfferId. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"amount\": 18000.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Financing available, inspection required\"\n}"
@@ -980,6 +1013,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "accept-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -993,7 +1032,7 @@
 								"accept"
 							]
 						},
-						"description": "POST /offers/{id}/accept — recipient only. Auth: ApiKey {{sellerApiKey}}. Response AcceptOfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed (false when the Accept grant allows ShareOutbound ContactEmail), includesContactEmail, counterpartyContactEmail (offeror ContactEmail or null if unset), counterpartyDisplayName. loginEmail is never included. T13: the accept makes the deal: the negotiation becomes Agreed and its other open offers Cancelled. On this repeatable listing nothing else changes."
+						"description": "POST /offers/{id}/accept — recipient only. Auth: ApiKey {{sellerApiKey}}. Response AcceptOfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed (false when the Accept grant allows ShareOutbound ContactEmail), includesContactEmail, counterpartyContactEmail (offeror ContactEmail or null if unset), counterpartyDisplayName. loginEmail is never included. T13: the accept makes the deal: the negotiation becomes Agreed and its other open offers Cancelled. On this repeatable listing nothing else changes. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it."
 					},
 					"response": []
 				},
@@ -1241,6 +1280,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "decline-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -1254,7 +1299,7 @@
 								"decline"
 							]
 						},
-						"description": "POST /offers/{id}/decline — recipient only. Auth: ApiKey {{buyerApiKey}}. Response OfferResponse with status Declined. Negotiation stays Open."
+						"description": "POST /offers/{id}/decline — recipient only. Auth: ApiKey {{buyerApiKey}}. Response OfferResponse with status Declined. Negotiation stays Open. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it."
 					},
 					"response": []
 				}
@@ -1452,6 +1497,12 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "close-1",
+								"description": "Optional (T16). Enable it to make this request safe to repeat: a repeat with the same value from the same caller returns the first answer and changes nothing more. At most 200 characters. 13-Request-Keys-and-History sends it.",
+								"disabled": true
 							}
 						],
 						"url": {
@@ -1465,7 +1516,7 @@
 								"close"
 							]
 						},
-						"description": "POST /negotiations/{id}/close — party closes the negotiation and cancels open offers. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed and offers[] (open ones Cancelled)."
+						"description": "POST /negotiations/{id}/close — party closes the negotiation and cancels open offers. Auth: ApiKey {{sellerApiKey}}. Response NegotiationResponse with status Closed and offers[] (open ones Cancelled). Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it."
 					},
 					"response": []
 				}
@@ -3340,6 +3391,1029 @@
 				}
 			],
 			"description": "The deal on a single item (T13): the seller lists one item, two buyers start on it, and the seller offers it to each. The first buyer accepts: the listing is Reserved, that negotiation Agreed, and the second buyer's Paused, its offer frozen. The second buyer's accept is refused with 409. The seller completes the listing: it is Completed, and the second buyer's negotiation Closed, its offer Cancelled. Requires seller and buyer ApiKeys from 01-Auth."
+		},
+		{
+			"name": "13-Request-Keys-and-History",
+			"description": "Request keys and the offer history (T16). The seven deal actions (start, place, counter, accept, decline, withdraw, close) take an optional Idempotency-Key header: a repeat with the same key from the same caller returns the first answer and changes nothing more; the same key on another request is 409; a key over 200 characters is 400; a refused request is not stored, so its repeat is judged again. The buyer starts and the seller places and withdraws an offer, each repeated with its key; then the history as a party reads it, and a stranger's 404. Requires seller and buyer ApiKeys from 01-Auth and observerApiKey from 08-Negative-Cases. Each key ends in {{requestRun}}, a fresh value the folder's first request sets, so a second run of this folder alone (with the same participants or a new listing) sends new requests, not repeats of the last run's.",
+			"item": [
+				{
+					"name": "Buyer Starts with a Request Key",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"exec": [
+									"// A fresh run value for this folder's Idempotency-Key headers: the repeats below reuse it,",
+									"// and a second run of the folder gets new keys.",
+									"pm.collectionVariables.set(\"requestRun\", pm.variables.replaceIn(\"{{$guid}}\"));"
+								],
+								"type": "text/javascript"
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Negotiation is Open, with its Location\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(pm.response.headers.get('Location')).to.include(jsonData.id);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);",
+									"console.log(\"Negotiation created with a request key\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-start-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations with the optional header Idempotency-Key (T16). Auth: ApiKey {{buyerApiKey}}. Body as in 03-Negotiation, on the repeatable sell listing (the earlier negotiations on it are Agreed, Closed or Expired). The key is stored with the answer in the action's transaction. Captures negotiationId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Repeat the Start with the Same Key → Same Answer",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The first answer again: the same negotiation, no second one\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.id).to.eql(pm.collectionVariables.get('negotiationId'));",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(pm.response.headers.get('Location')).to.include(jsonData.id);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-start-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations again, the same caller, key and body (a retry after a lost answer). Expect the stored status, body and Location; nothing runs again. Without the key this would be refused with 409, as the buyer already has an open negotiation on the listing.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Places Offer with a Request Key",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Offer is Open\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(jsonData.amount).to.eql(21000);",
+									"    pm.expect(jsonData.currency).to.eql('USD');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"offerId\", jsonData.id);",
+									"console.log(\"Offer placed with a request key\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-place-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/offers",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"offers"
+							]
+						},
+						"description": "POST /negotiations/{id}/offers with Idempotency-Key. Auth: ApiKey {{sellerApiKey}}. Captures offerId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"amount\": 21000.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Collection within a week\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Repeat the Offer with the Same Key → Same Answer",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The first answer again: the same offer, no second one\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.id).to.eql(pm.collectionVariables.get('offerId'));",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-place-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/offers",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"offers"
+							]
+						},
+						"description": "The same request repeated with the same key. Expect the first answer; no second offer (without the key, the one-open-offer-per-side rule would refuse it with 400). A retry must send the same JSON, numbers as written.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"amount\": 21000.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Collection within a week\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Same Key, Another Amount → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 409\", function () {",
+									"    pm.response.to.have.status(409);",
+									"});",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"The key names another request\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('This Idempotency-Key was already used for another request. Send a new key for a new request.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-place-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/offers",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"offers"
+							]
+						},
+						"description": "The same key with another body (another amount). Expect 409 with the sentence that asks for a new key; nothing is done. The key is matched to its request by route, route values and body.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"amount\": 20500.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Collection within a week\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Withdraws the Offer with a Request Key",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Offer is Withdrawn\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.id).to.eql(pm.collectionVariables.get('offerId'));",
+									"    pm.expect(jsonData.status).to.eql('Withdrawn');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-withdraw-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/offers/{{offerId}}/withdraw",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"offers",
+								"{{offerId}}",
+								"withdraw"
+							]
+						},
+						"description": "POST /offers/{id}/withdraw (T15) with Idempotency-Key. Auth: ApiKey {{sellerApiKey}}, the offer's maker (the receiver gets 404, as a stranger does). Response OfferResponse with status Withdrawn; the maker may then place a new offer."
+					},
+					"response": []
+				},
+				{
+					"name": "Repeat the Withdraw with the Same Key → Same Answer",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The first answer again\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.id).to.eql(pm.collectionVariables.get('offerId'));",
+									"    pm.expect(jsonData.status).to.eql('Withdrawn');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-withdraw-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/offers/{{offerId}}/withdraw",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"offers",
+								"{{offerId}}",
+								"withdraw"
+							]
+						},
+						"description": "The withdraw repeated with the same key. Expect the first answer (without the key, a withdrawn offer is refused with 409)."
+					},
+					"response": []
+				},
+				{
+					"name": "Read the Offer History (Buyer)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"One entry per move, oldest first; the repeats added none\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.be.an('array');",
+									"    pm.expect(jsonData.length).to.eql(2);",
+									"    var offerId = pm.collectionVariables.get('offerId');",
+									"    var sellerSub = pm.collectionVariables.get('sellerSub');",
+									"    pm.expect(jsonData[0].action).to.eql('placed');",
+									"    pm.expect(jsonData[1].action).to.eql('withdrawn');",
+									"    jsonData.forEach(function (entry) {",
+									"        pm.expect(entry).to.have.property('id');",
+									"        pm.expect(entry).to.have.property('createdAt');",
+									"        pm.expect(entry.offerId).to.eql(offerId);",
+									"        pm.expect(entry.actor).to.eql(sellerSub);",
+									"        pm.expect(entry.amount).to.eql(21000);",
+									"        pm.expect(entry.currency).to.eql('USD');",
+									"        pm.expect(entry.terms).to.eql('Collection within a week');",
+									"        pm.expect(entry.termsWithheld).to.be.false;",
+									"    });",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/history",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"history"
+							]
+						},
+						"description": "GET /negotiations/{id}/history (T16) — the negotiation's offer history, which the database keeps append-only. Auth: ApiKey {{buyerApiKey}} (either party). Response: a JSON array, oldest first, no paging; each entry id, offerId, action (placed, countered, superseded, accepted, declined, withdrawn, cancelled, operator-correction, removed), actor (a sub, engine or operator), amount, currency, terms, termsWithheld (true for an offer the operator removed; its terms are then null), createdAt. The operator's read, GET /admin/api/negotiations/{id}/history, is out of scope here."
+					},
+					"response": []
+				},
+				{
+					"name": "Non-Party Reads the History → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"console.log(\"Non-party history read returned 404\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{observerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/history",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"history"
+							]
+						},
+						"description": "GET /negotiations/{id}/history as a non-party. Auth: ApiKey {{observerApiKey}} from 08-Negative-Cases. Expect 404, no body, so existence is not leaked."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Closes with a Request Key",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							},
+							{
+								"key": "Idempotency-Key",
+								"value": "postman-close-{{requestRun}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close with Idempotency-Key. Auth: ApiKey {{buyerApiKey}}. Ends the folder's negotiation, so the listing takes the buyer's next start."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "14-Callbacks-and-Event-Keys",
+			"description": "Callback addresses and the event signing keys (T17). The engine signs each event (ES256) and sends it to the participant's proved callback addresses; the public keys are at GET /events/keys. This folder reads the keys, then adds a callback address for the seller ({{callbackUrl}}, https://example.com/dealoware by default; the add looks the name up, so it needs DNS), shows the add's refusals, lists it, shows the 404 for another participant's address and the prove's 422 before any challenge, removes it, and shows the 404 for the removed address.\n\nThe folder never sends a challenge that reaches an address: a challenge posts a signed code to the address, and a run has no receiver to read it (the known limit T17 recorded). To prove an address by hand: set callbackUrl to an https receiver you control, send Add a Callback Address, then POST /callbacks/{{callbackId}}/challenge with Authorization: ApiKey {{sellerApiKey}} (200 { id, challengeSentAt }; 422 if the address is refused or does not answer 2xx within 10 seconds; 429 over 5 challenges per address or 10 per participant per hour; 409 once proved), read the code in the message your receiver got ({ kind: dealoware.challenge, id, time, formatVersion, callbackId, recipient, code }), and send it as { code } to POST /callbacks/{{callbackId}}/prove. Requires seller and buyer ApiKeys from 01-Auth.",
+			"item": [
+				{
+					"name": "Event Signing Keys (No Auth)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Cacheable for 5 minutes\", function () {",
+									"    pm.expect(pm.response.headers.get('Cache-Control')).to.include('max-age=300');",
+									"});",
+									"",
+									"pm.test(\"A JSON Web Key Set of public P-256 keys\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.keys).to.be.an('array');",
+									"    pm.expect(jsonData.keys.length).to.be.at.least(1);",
+									"    jsonData.keys.forEach(function (k) {",
+									"        pm.expect(k.kty).to.eql('EC');",
+									"        pm.expect(k.crv).to.eql('P-256');",
+									"        pm.expect(k.alg).to.eql('ES256');",
+									"        pm.expect(k.use).to.eql('sig');",
+									"        pm.expect(k.kid).to.be.a('string');",
+									"        pm.expect(k).to.have.property('x');",
+									"        pm.expect(k).to.have.property('y');",
+									"        pm.expect(k).to.not.have.property('d');",
+									"    });",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/events/keys",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"events",
+								"keys"
+							]
+						},
+						"description": "GET /events/keys (T17) — the public keys that check every event message and signed deal. No Authorization. Response: a JSON Web Key Set, { keys: [{ kty, crv, alg, use, kid, x, y }] }, the current key first, then any retired key still published; Cache-Control: public, max-age=300. A receiver that meets an unknown Dealoware-Key-Id fetches it again. In Development, with no key set, the engine makes a new key at each start (kid dev-...)."
+					},
+					"response": []
+				},
+				{
+					"name": "Add a Callback Address (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The address is pending, with its Location\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData).to.have.property('createdAt');",
+									"    pm.expect(jsonData.url).to.eql(pm.collectionVariables.get('callbackUrl'));",
+									"    pm.expect(jsonData.status).to.eql('pending');",
+									"    pm.expect(pm.response.headers.get('Location')).to.eql('/callbacks/' + jsonData.id);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"callbackId\", jsonData.id);",
+									"console.log(\"Callback address added\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "POST /callbacks (T17) — add a callback address. Auth: ApiKey {{sellerApiKey}}. Body { url }: https, port 443, a host name (never an IP address) that resolves only to public addresses; the engine looks the name up, so this request needs DNS. Response 201 { id, url, status: pending, createdAt }, Location /callbacks/{id}. At most 5 per participant (409); 429 with Retry-After over 10 add attempts per hour that reach the lookup; 503 with Retry-After: 5 when the engine is busy with other adds; 413 for a body over 4096 bytes. Captures callbackId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"url\": \"{{callbackUrl}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Same Address Again → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 409\", function () {",
+									"    pm.response.to.have.status(409);",
+									"});",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"Already added\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('This callback address is already added.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "POST /callbacks with an address the seller already added. Expect 409, checked before any name lookup.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"url\": \"{{callbackUrl}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "An http Address → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The form is refused\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('A callback address must be an https address with a host name.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "POST /callbacks with an http address. Expect 400 with the form's sentence, before any lookup. Every other refusal (a refused or private address, a name that does not resolve) is 400 { error: This address cannot be used. }.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"url\": \"http://example.com/dealoware\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "List Callback Addresses (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The seller's address, still pending\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.be.an('array');",
+									"    var id = pm.collectionVariables.get('callbackId');",
+									"    var found = jsonData.find(function (c) { return c.id === id; });",
+									"    pm.expect(found).to.not.be.undefined;",
+									"    pm.expect(found.url).to.eql(pm.collectionVariables.get('callbackUrl'));",
+									"    pm.expect(found.status).to.eql('pending');",
+									"    pm.expect(found).to.have.property('createdAt');",
+									"    pm.expect(found.provedAt).to.be.null;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "GET /callbacks (T17) — the caller's addresses that are not removed, oldest first. Auth: ApiKey {{sellerApiKey}}. Response: an array of { id, url, status (pending or proved), createdAt, provedAt }. No one else ever sees an address."
+					},
+					"response": []
+				},
+				{
+					"name": "Another Participant's Address → 404 (Buyer Challenges)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"console.log(\"Challenge of another participant's address returned 404\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks/{{callbackId}}/challenge",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks",
+								"{{callbackId}}",
+								"challenge"
+							]
+						},
+						"description": "POST /callbacks/{id}/challenge (T17) on the seller's address with the buyer's key. Expect 404, no body, and no call to the address: another participant's, a removed or an unknown address is 404 on every callback route."
+					},
+					"response": []
+				},
+				{
+					"name": "Prove Before Any Challenge → 422",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 422\", function () {",
+									"    pm.response.to.have.status(422);",
+									"});",
+									"",
+									"if (pm.response.code !== 422) { return; }",
+									"",
+									"pm.test(\"No code to match\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('The code is wrong or has expired. Send a new challenge.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks/{{callbackId}}/prove",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks",
+								"{{callbackId}}",
+								"prove"
+							]
+						},
+						"description": "POST /callbacks/{id}/prove (T17) with a code, before any challenge was sent. Auth: ApiKey {{sellerApiKey}}. Body { code }. Expect 422: no code was sent to the address. With the code the address received after a challenge, within one hour: 200 { id, url, status: proved, provedAt }. A wrong or expired code, or one over 64 characters: 422; 5 wrong codes void the code.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"code\": \"0000\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Remove the Callback Address (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"console.log(\"Callback address removed\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks/{{callbackId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks",
+								"{{callbackId}}"
+							]
+						},
+						"description": "DELETE /callbacks/{id} (T17) — remove the address; its pending deliveries are dropped. Auth: ApiKey {{sellerApiKey}}. 204 No Content."
+					},
+					"response": []
+				},
+				{
+					"name": "Prove the Removed Address → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"console.log(\"Proof of a removed address returned 404\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks/{{callbackId}}/prove",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks",
+								"{{callbackId}}",
+								"prove"
+							]
+						},
+						"description": "POST /callbacks/{id}/prove on the address just removed, by its owner. Expect 404, no body. A proof sends nothing to the address, so this request cannot reach it even if the remove above failed.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"code\": \"0000\"\n}"
+						}
+					},
+					"response": []
+				}
+			]
 		}
 	]
 }

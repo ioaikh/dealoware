@@ -199,7 +199,26 @@ public sealed class ListingSearch
             if (limit.IsCancellationRequested)
                 return TimeLimitReached(query);
 
-            var page = found.Take(query.Limit).ToList();
+            // T18 (task document §2.11, owner's decision 4 (a)): the page keeps, in the find's
+            // order, the listings whose stored sizes fit the page's budgets of bytes and parts,
+            // always at least one; a listing with stale sizes counts as the whole of both, so it
+            // is loaded alone. The cursor is the place of the last listing kept (this changes T11
+            // spec §8.2, rules 2 and 7), so the next page starts right after it.
+            var candidates = found.Take(query.Limit).ToList();
+            var page = candidates;
+            if (candidates.Count > 1)
+            {
+                var sizes = (await _listings.ReadSearchSizesAsync(candidates.Select(p => p.Id).ToList(), joined.Token))
+                    .ToDictionary(s => s.Id);
+                if (limit.IsCancellationRequested)
+                    return TimeLimitReached(query);
+                // A listing gone since the find is not loaded either: it weighs nothing.
+                var kept = ListingPageBudget.Keep(candidates
+                    .Select(p => sizes.TryGetValue(p.Id, out var size) ? size : new ListingPageBudget.Size(p.Id, 0, 0))
+                    .ToList());
+                page = candidates.Take(kept).ToList();
+            }
+
             IReadOnlyList<Artifact> loaded = page.Count == 0
                 ? []
                 : await _listings.LoadSearchPageAsync(page.Select(p => p.Id).ToList(), callerParticipantId, joined.Token);
@@ -208,7 +227,7 @@ public sealed class ListingSearch
 
             var byId = loaded.ToDictionary(a => a.Id);
             var listings = page.Where(p => byId.ContainsKey(p.Id)).Select(p => byId[p.Id]).ToList();
-            var nextCursor = found.Count > query.Limit ? CursorFor(query.Order, page[^1]) : null;
+            var nextCursor = found.Count > query.Limit || page.Count < candidates.Count ? CursorFor(query.Order, page[^1]) : null;
             return ListingSearchResult.Found(listings, nextCursor);
         }
         catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

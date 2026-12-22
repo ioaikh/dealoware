@@ -65,6 +65,19 @@ public sealed class EngineSetting
     private EngineSetting() { }
 
     /// <summary>
+    /// T18 (task document §2.12): a setting with no row yet, as the console shows it: version 0, no
+    /// value, never changed. The first change stores it (version 1); its id is fixed in the code,
+    /// so every audit row of the setting points at one record.
+    /// </summary>
+    public static EngineSetting Unsaved(Guid id, string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        if (key.Length > MaxKeyLength)
+            throw new ArgumentException("A setting's key is at most 64 characters.", nameof(key));
+        return new EngineSetting { Id = id, Key = key, Value = string.Empty, Version = 0, UpdatedAt = null };
+    }
+
+    /// <summary>
     /// The admin edit: the new value, the next <see cref="Version"/> and the
     /// time of the change. The caller checks the value for its key, and that
     /// it differs from the one stored.

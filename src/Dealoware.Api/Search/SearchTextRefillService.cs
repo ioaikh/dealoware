@@ -106,8 +106,8 @@ public sealed class SearchTextRefillService : BackgroundService
                 LogSummary(faults, types);
             if (result.Listings != 0)
                 _logger.LogInformation(
-                    "Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}",
-                    result.Listings, result.StaleLeft, result.StaleNew);
+                    "Search text refilled: Listings={Listings}, StaleLeft={StaleLeft}, StaleNew={StaleNew}, SizesStale={SizesStale}",
+                    result.Listings, result.StaleLeft, result.StaleNew, result.SizesStale);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

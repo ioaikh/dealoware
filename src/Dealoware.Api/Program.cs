@@ -10,9 +10,7 @@ using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Dealoware.Api.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.OpenApi.Models;
-using System.Threading.RateLimiting;
 
 // One-shot migrate: same image/binary, separate process. Does not start the web host.
 // Operator injects migrations-capable DB_* into this task only — never into the long-lived API.
@@ -55,6 +53,9 @@ builder.AddDealowareObservability();
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
+    // T18 (task document §2.7): every route's body at most 1,048,576 bytes (BodySizeMiddleware
+    // answers 413 with its body; this is Kestrel's own bound behind it).
+    options.Limits.MaxRequestBodySize = Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes;
 });
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
@@ -101,6 +102,13 @@ builder.Services.AddHostedService<Dealoware.Api.Negotiations.NegotiationExpirySe
 
 // T11 (spec §10.2): the search's first-call work, done once at start.
 builder.Services.AddHostedService<Dealoware.Api.Search.ListingSearchWarmUpService>();
+
+// T18 (task document §2.4): the clean-up of old speed counters and issued-token records, every
+// 10 minutes on every copy.
+builder.Services.AddHostedService<Dealoware.Api.Speed.SpeedCleanupService>();
+
+// T18 (E6.6, task document §2.8): the copy's one store of checked credentials.
+builder.Services.AddSingleton(provider => new Dealoware.Api.Auth.CallerCheck(provider.GetRequiredService<TimeProvider>()));
 
 // T11 (spec §3.1, §10.2): the one search function, with its time limit (tests replace it).
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);
@@ -277,36 +285,9 @@ catch (InvalidOperationException ex)
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
     ForwardedHeadersTrust.Apply(options, forwardedNetworks));
 
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.OnRejected = AuthRateLimiting.CreateOnRejected(
-        fallbackRetryAfterSeconds: Math.Max(1, Math.Max(
-            rateLimitOptions.AuthRegister.WindowSeconds,
-            rateLimitOptions.AuthToken.WindowSeconds)));
-
-    options.AddPolicy(AuthRateLimitOptions.RegisterPolicy, httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: AuthRateLimiting.GetPartitionKey(httpContext),
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = Math.Max(1, rateLimitOptions.AuthRegister.PermitLimit),
-                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AuthRegister.WindowSeconds)),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            }));
-
-    options.AddPolicy(AuthRateLimitOptions.TokenPolicy, httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            partitionKey: AuthRateLimiting.GetPartitionKey(httpContext),
-            factory: _ => new FixedWindowRateLimiterOptions
-            {
-                PermitLimit = Math.Max(1, rateLimitOptions.AuthToken.PermitLimit),
-                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AuthToken.WindowSeconds)),
-                QueueLimit = 0,
-                AutoReplenishment = true
-            }));
-});
+// T18 (task document §2.1): the two auth limits are database counters now, read from the same
+// configuration keys (RateLimiting:AuthRegister:*, RateLimiting:AuthToken:*) by the counting step.
+builder.Services.Configure<AuthRateLimitOptions>(builder.Configuration.GetSection(AuthRateLimitOptions.SectionName));
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
@@ -354,11 +335,19 @@ if (eventDeliverySettings.PlatformHost is { } platformHost)
 else
     app.Logger.LogInformation("Events: no Platform address is set; no Platform deliveries are written");
 
-// The rate limits, said once at start-up (a JSON log line like every other).
+// The speed limits, said once at start-up (a JSON log line like every other), T18 (task document
+// §2.1): every limit, the engine settings' five as their defaults on this copy (a settings row
+// replaces its default within a minute), the two auth limits from configuration, and the body bound.
+var speedDefaults = app.Services.GetRequiredService<Dealoware.Infrastructure.Speed.SpeedSettings>().Defaults;
 app.Logger.LogInformation(
-    "[RateLimiting] AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s",
+    "[SpeedLimits] PerKey: {KeyLimit}/60s, PerParticipantChanges: {ChangesLimit}/60s, PerParticipantSearches: {SearchesLimit}/60s, " +
+    "PerAddress: {AddressLimit}/60s, NegotiationStarts: {StartsLimit}/24h (defaults; engine settings rows replace them), " +
+    "AuthRegister: {RegisterLimit}/{RegisterWindow}s, AuthToken: {TokenLimit}/{TokenWindow}s per address, Body: {BodyBytes} bytes",
+    speedDefaults.KeyPerMinute, speedDefaults.ChangesPerMinute, speedDefaults.SearchesPerMinute,
+    speedDefaults.AddressPerMinute, speedDefaults.StartsPerDay,
     rateLimitOptions.AuthRegister.PermitLimit, rateLimitOptions.AuthRegister.WindowSeconds,
-    rateLimitOptions.AuthToken.PermitLimit, rateLimitOptions.AuthToken.WindowSeconds);
+    rateLimitOptions.AuthToken.PermitLimit, rateLimitOptions.AuthToken.WindowSeconds,
+    Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes);
 
 // The search's settings, said once at start-up (spec §10.2): the release checks them here.
 var searchOptions = app.Services.GetRequiredService<Dealoware.Infrastructure.Persistence.ListingSearchOptions>();
@@ -396,8 +385,8 @@ if (CoreOwnerOptions.MissingEmailWarning(
 // The request ID first: every answer carries it, even one refused by a later gate.
 app.UseMiddleware<RequestIdMiddleware>();
 
-// Before everything else that reads the client: RemoteIpAddress is the client IP before rate
-// limiting and endpoints run.
+// Before everything else that reads the client: RemoteIpAddress is the client IP before the
+// speed limits (T18) and endpoints run.
 app.UseForwardedHeaders();
 
 // Admin-host-only headers wrap the host gate so 404s, errors, pages, APIs, and
@@ -430,7 +419,10 @@ app.UseWhen(
         branch.UseStaticFiles();
     });
 
-app.UseRateLimiter();
+// T18 (task document §2.7): every route's body bound, then the one counting step (E6.5): after the
+// forwarded headers, the admin host gate, the static files and routing, before the endpoint.
+app.UseMiddleware<Dealoware.Api.Speed.BodySizeMiddleware>();
+app.UseMiddleware<Dealoware.Api.Speed.SpeedLimitMiddleware>();
 
 // An engine request whose row another write changed first: 409, not 500.
 app.UseMiddleware<EngineWriteConflictMiddleware>();

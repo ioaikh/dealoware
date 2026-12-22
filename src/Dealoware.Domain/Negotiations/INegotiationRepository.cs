@@ -130,6 +130,20 @@ public interface INegotiationRepository
     Task<Guid?> FindLiveNegotiationAsync(Guid artifactId, string participantId, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T18 (NEG-9, task document §2.5): how many negotiations the participant started (as party
+    /// A) with a <c>CreatedAt</c> later than <paramref name="since"/>, removed ones included. One
+    /// index read (<c>IX_Negotiations_PartyAParticipantId_CreatedAt</c>).
+    /// </summary>
+    Task<int> CountStartsSinceAsync(string participantId, DateTimeOffset since, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T18 (NEG-9): the <c>CreatedAt</c> of the participant's start that has <paramref name="skip"/>
+    /// older ones among those later than <paramref name="since"/> (oldest first, then by ID), or
+    /// null when there are not that many.
+    /// </summary>
+    Task<DateTimeOffset?> StartTimeSinceAsync(string participantId, DateTimeOffset since, int skip, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Adds a new negotiation.
     /// </summary>
     Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default);

@@ -59,4 +59,4 @@ The PostgreSQL job's results file: 1660 tests, 1658 run, 1658 passed, 0 failed. 
 
 ## Known limits
 
-See the task document, 5.4: the events left to later steps; no event for the operator's deletes or the owner's pause and resume; no retention for events, deliveries, attempts and the deal's emails; one send at a time; the slow-answer threshold and a receiver just under it; the deploy overlap and the T25 prerequisites; a failing expansion's 24-hour release; the clocks; suspended recipients dropped; the Postman collections not covering the callback routes.
+See the task document, 5.4: the events left to later steps; no event for the operator's deletes or the owner's pause and resume; no retention for events, deliveries, attempts and the deal's emails; one send at a time; the slow-answer threshold and a receiver just under it; the deploy overlap and the T25 prerequisites; a failing expansion's 24-hour release; the clocks; suspended recipients dropped; the Postman collections not covering the callback routes (closed after T17: `14-Callbacks-and-Event-Keys`).
