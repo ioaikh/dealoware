@@ -50,9 +50,11 @@ Local: Windows, SQLite, the new classes and the migrate, roles and baseline clas
 At `7dc137f` (the code; the next commit adds only this record):
 
 - CI run 51045715135 (dispatched on the branch) and CI run 51048289093 (the pull request): every job passed (build and tests, PostgreSQL, the upgrade rehearsal from the last release, the new database rehearsal, the database changes since the last release, the image build).
-- Admin UI CI run 51048289135: webkit and firefox passed; chromium failed one sign-in page test (`sign-in.spec.ts:1432`, `page.goto: net::ERR_ABORTED` on loading the page; 40 of 41 passed, the same test passed on the other two browsers). Nothing here touches the admin console's pages; its failed job was run again.
+- Admin UI CI run 51048289135: webkit and firefox passed; chromium failed one sign-in page test (`sign-in.spec.ts:1432`, `page.goto: net::ERR_ABORTED` on loading the page; 40 of 41 passed, the same test passed on the other two browsers). Nothing here touches the admin console's pages. Its run again was cancelled by the next push; the runs at `87489d9` below passed on all three browsers.
 
-The results files (`.trx`), the same in both CI runs:
+At `87489d9` (this record added): CI run 51050683686 and Admin UI CI run 51050683714, every job passed, chromium included: the pull request's 9 checks.
+
+The results files (`.trx`), the same in all three CI runs (51045715135, 51048289093, 51050683686):
 
 | Job | Tests | Run | Passed | Failed |
 |-----|-------|-----|--------|--------|
