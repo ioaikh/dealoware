@@ -54,13 +54,13 @@ T19-01 on SQLite: all 21 checks pass; 156 requests to the engine (35 changing ca
 | Size | 170 requests to the engine and the receiver; no `429` or `503`, so nothing was sent again; 37 messages received from the engine; the deal signed with key `2026-12-22` |
 | Clean-up by the tool | The three callback addresses removed and each list then empty; the three keys revoked, and each refused (`401`) a minute later. The strategy had been deleted in step 5 (`204`, then `404` on a read); the listing was completed in the run, so it stays for the owner |
 | The record | Its JSON and summary are in the private operations records; neither holds a `[withheld]` mark or the receiver's address |
-| After it | The owner deleted the three test participants and then the listing in the admin console the same afternoon (question 3). Still to come: the receiver's write secret rotated or the receiver removed, with the owner's OK |
+| After it | The owner deleted the three test participants and then the listing in the admin console the same afternoon (question 3). Then the receiver was removed with the owner's OK (its stack, table, two secrets and log group), so the write secret left in the removed callback rows opens nothing |
 
 ## Open items for the owner
 
 - **Before the run (all met on 22 Dec):** the receiver released (an AWS release with the owner's OK); T17's release B, which publishes the signing key at `GET /events/keys` (the run's C01 stops before any write without an ES256 key there); T18's release; the owner's OK for the run.
 - **The speed limits (met on 22 Dec):** the run assumes T18's default limits on the live engine; the owner read the settings in the admin console before the run, at their defaults (task document 5.4).
-- **After the run:** the receiver's write secret stays in the live database in the removed callback rows, so the receiver's write secret is to be rotated, or the receiver removed, after T19. Either is an AWS write and needs the owner's OK. The owner deleted the three test participants and the listing on 22 Dec (question 3).
+- **After the run (done on 22 Dec):** the receiver's write secret stayed in the live database in the removed callback rows, so the receiver was removed after T19 closed, with the owner's OK (an AWS write); the secret now opens nothing. The owner deleted the three test participants and the listing on 22 Dec (question 3).
 - **The record (done on 22 Dec):** written outside every git work tree and copied into the private operations records after the run.
 
 ## Known limits
