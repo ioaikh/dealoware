@@ -1,4 +1,4 @@
-using Dealoware.Domain.Negotiations;
+﻿using Dealoware.Domain.Negotiations;
 
 namespace Dealoware.Domain.Strategies;
 
@@ -204,8 +204,11 @@ public static class StrategyRules
             errors.Add(ValueTooLarge(member));
     }
 
-    /// <summary>The same value with exactly two decimal places (80 becomes 80.00), as the column keeps it.</summary>
-    private static decimal TwoPlaces(decimal value) => decimal.Round(value, 2) + 0.00m;
+    /// <summary>
+    /// The same value with exactly two decimal places (80 becomes 80.00), as the column keeps it.
+    /// Answers use it too, so a value reads the same whichever database returned it.
+    /// </summary>
+    public static decimal TwoPlaces(decimal value) => decimal.Round(value, 2) + 0.00m;
 
     private static AcceptedTerms CheckTerms(IReadOnlyList<string?>? entries, List<string> errors)
     {

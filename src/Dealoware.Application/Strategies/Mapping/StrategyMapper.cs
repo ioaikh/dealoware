@@ -50,8 +50,8 @@ public static class StrategyMapper
         ArgumentNullException.ThrowIfNull(guardrails);
         return new StrategyGuardrailsDto
         {
-            LowestValue = guardrails.LowestValue,
-            HighestValue = guardrails.HighestValue,
+            LowestValue = guardrails.LowestValue is { } lowest ? StrategyRules.TwoPlaces(lowest) : null,
+            HighestValue = guardrails.HighestValue is { } highest ? StrategyRules.TwoPlaces(highest) : null,
             Currency = guardrails.Currency,
             MaxRounds = guardrails.MaxRounds,
             LatestEndAt = guardrails.LatestEndAt,
