@@ -50,15 +50,38 @@ public class UserPassPostgresTests
         await using var host = new PlatformTestHost();
         await using var other = new PlatformTestHost(host);
         var (sub, _) = await CreateParticipantAsync(host);
-        for (var round = 0; round < 5; round++)
+        var connectionString = await host.ReadAsync(db => Task.FromResult(db.Database.GetConnectionString()!));
+        foreach (var commit in new[] { false, true, false, true })
         {
             var session = NewSession();
             var passes = new[] { await IssuePassAsync(host, sub, session), await IssuePassAsync(host, sub, session) };
 
-            var ends = await Task.WhenAll(
+            // Rows for both passes' jtis, written and not committed, hold both ends at the key
+            // once both have read the session's passes (the rows are not visible to them). Rolled
+            // back, the two ends meet on the keys themselves; committed, each finds its row there.
+            await using var holder = new NpgsqlConnection(connectionString);
+            await holder.OpenAsync();
+            await using var hold = await holder.BeginTransactionAsync();
+            foreach (var pass in passes)
+            {
+                await using var insert = new NpgsqlCommand(
+                    "INSERT INTO \"RevokedTokens\" (\"Jti\", \"Sub\", \"RevokedAt\", \"ExpiresAt\") VALUES (@jti, @sub, now(), now() + interval '1 hour')",
+                    holder, hold);
+                insert.Parameters.AddWithValue("jti", new JwtSecurityTokenHandler().ReadJwtToken(pass).Id);
+                insert.Parameters.AddWithValue("sub", sub);
+                await insert.ExecuteNonQueryAsync();
+            }
+
+            var both = Task.WhenAll(
                 SignedAsync(host, HttpMethod.Post, "/platform/sessions/end", new { session }),
                 SignedAsync(other, HttpMethod.Post, "/platform/sessions/end", new { session }));
-            foreach (var end in ends)
+            await WaitForLockWaitersAsync(connectionString, 2);
+            if (commit)
+                await hold.CommitAsync();
+            else
+                await hold.RollbackAsync();
+
+            foreach (var end in await both)
             {
                 Assert.Equal(HttpStatusCode.NoContent, end.StatusCode);
                 end.Dispose();

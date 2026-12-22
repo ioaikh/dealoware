@@ -71,6 +71,7 @@ public class VerifiedEmailRuleTests
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal($"{{\"error\":\"{NegotiationEndpoints.VerifiedEmailNeededToStart}\"}}", await response.Content.ReadAsStringAsync());
         Assert.Equal(0, await NegotiationCountAsync(host, listing));
+        Assert.Equal(0, await StartsCountedAsync(host, buyer.Sub));
     }
 
     [Fact]
@@ -94,6 +95,7 @@ public class VerifiedEmailRuleTests
         Assert.Equal(row8.Content.Headers.ContentType?.ToString(), ownerUnmarked.Content.Headers.ContentType?.ToString());
         Assert.Equal($"{{\"error\":\"{NegotiationEndpoints.ListingNotTakingNegotiations}\"}}", text);
         Assert.Equal(0, await NegotiationCountAsync(host, listing));
+        Assert.Equal(0, await StartsCountedAsync(host, buyer.Sub));
     }
 
     [Fact]
@@ -274,6 +276,10 @@ public class VerifiedEmailRuleTests
         var listing = await CreateIdAsync(owner.Client);
         return (owner, buyer, await SideAsync(owner, buyer, listing));
     }
+
+    /// <summary>T18's start limit counts the caller's stored starts (removed ones too): a refusal adds none.</summary>
+    private static Task<int> StartsCountedAsync(SpeedWebApplicationFactory host, string callerSub)
+        => host.ReadAsync(db => db.Negotiations.IgnoreQueryFilters().CountAsync(n => n.PartyAParticipantId == callerSub));
 
     private static Task ClearMarkAsync(SpeedWebApplicationFactory host, string sub)
         => host.ReadAsync(db => db.Participants.Where(p => p.Sub == sub)

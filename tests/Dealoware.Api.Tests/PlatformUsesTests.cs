@@ -109,7 +109,10 @@ public class PlatformUsesTests
         await using var host = new PlatformTestHost();
         var (sub, id) = await CreateParticipantAsync(host);
         var bot = await CreateBotAsync(host, sub);
+        var session = NewSession();
+        var pass = await IssuePassAsync(host, sub, session);
         var before = await host.ReadAsync(db => db.Participants.AsNoTracking().SingleAsync(p => p.Id == id));
+        var passes = await host.ReadAsync(db => db.PlatformPasses.CountAsync(p => p.ParticipantId == id));
         var rows = await UsesSinceAsync(host);
         var platformRef = NewRef();
 
@@ -119,6 +122,10 @@ public class PlatformUsesTests
             await FailsAsync(host, Sign(host, HttpMethod.Put, $"/platform/participants/{sub}/contact", new { contactEmail = "never@example.com" }));
             await FailsAsync(host, Sign(host, HttpMethod.Post, "/platform/participants", new { platformRef, contactEmail = NewEmail() }));
             await FailsAsync(host, Sign(host, HttpMethod.Post, $"/platform/bots/{bot.BotId}/key"));
+            await FailsAsync(host, Sign(host, HttpMethod.Post, $"/platform/participants/{sub}/bots", new { platformRef = NewRef("bot"), name = "Never", scope = "full" }));
+            await FailsAsync(host, Sign(host, HttpMethod.Post, $"/platform/bots/{bot.BotId}/cancel"));
+            await FailsAsync(host, Sign(host, HttpMethod.Post, "/platform/passes", new { participant = sub, session = NewSession() }));
+            await FailsAsync(host, Sign(host, HttpMethod.Post, "/platform/sessions/end", new { session }));
         }
         finally
         {
@@ -130,9 +137,15 @@ public class PlatformUsesTests
         Assert.Equal(before.Version, after.Version);
         Assert.False(await host.ReadAsync(db => db.Participants.AnyAsync(p => p.PlatformRef == platformRef)));
         Assert.Equal(1, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.BotId == bot.BotId)));
+        Assert.Equal(1, await host.ReadAsync(db => db.Bots.CountAsync(b => b.ParticipantId == id)));
+        Assert.Null(await host.ReadAsync(db => db.Bots.Where(b => b.Id == bot.BotId).Select(b => b.CancelledAt).SingleAsync()));
+        Assert.Equal(passes, await host.ReadAsync(db => db.PlatformPasses.CountAsync(p => p.ParticipantId == id)));
         Assert.Equal(rows, await UsesSinceAsync(host));
         using var client = KeyClient(host, bot.ApiKey);
         using var profile = await client.GetAsync("/profile");
         Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        // The failed session end revoked nothing: the pass still works.
+        using var withPass = await WithPassAsync(host, pass, HttpMethod.Get, "/profile");
+        Assert.Equal(HttpStatusCode.OK, withPass.StatusCode);
     }
 }

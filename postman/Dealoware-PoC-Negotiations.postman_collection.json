@@ -3122,6 +3122,7 @@
 									"    var jsonData = pm.response.json();",
 									"    pm.expect(jsonData.status).to.eql('Accepted');",
 									"    pm.expect(jsonData.includesContactEmail).to.be.true;",
+									"    pm.expect(jsonData.counterpartyContactEmailVerified).to.be.false;",
 									"});"
 								],
 								"type": "text/javascript"

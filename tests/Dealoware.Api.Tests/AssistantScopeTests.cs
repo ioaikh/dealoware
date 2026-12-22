@@ -49,16 +49,27 @@ public class AssistantScopeTests
         var assistant = await CreateBotAsync(host, sub, "assistant");
         var token = await SpeedTestSupport.TokenAsync(host, assistant.ApiKey);
 
+        // The owner's strategy, made with the owner's full bot, and a stranger's: the assistant uses
+        // the owner's (it acts as the owner's OwnAgent) and never the stranger's.
+        var full = await CreateBotAsync(host, sub);
+        var own = await StrategyAsync(host, full.ApiKey, "Owner's strategy");
+        var (strangerSub, _) = await CreateParticipantAsync(host);
+        var strangers = await StrategyAsync(host, (await CreateBotAsync(host, strangerSub)).ApiKey, "Stranger's strategy");
+
         foreach (var client in new[] { KeyClient(host, assistant.ApiKey), SpeedTestSupport.Bearer(host, token) })
         {
             using (client)
             {
                 using var capabilities = await client.GetAsync("/assistant/capabilities");
                 Assert.Equal(HttpStatusCode.OK, capabilities.StatusCode);
-                using var invoke = await client.PostAsync("/assistant/invoke", new StringContent("{}", Encoding.UTF8, "application/json"));
+                using var invoke = await client.PostAsync("/assistant/invoke", new StringContent($"{{\"strategyId\":\"{own}\"}}", Encoding.UTF8, "application/json"));
                 var text = await invoke.Content.ReadAsStringAsync();
                 Assert.True(invoke.StatusCode == HttpStatusCode.OK, $"invoke: {(int)invoke.StatusCode} {text}");
-                Assert.Contains("\"success\":true", text, StringComparison.Ordinal);
+                var used = JsonDocument.Parse(text).RootElement;
+                Assert.True(used.GetProperty("success").GetBoolean());
+                Assert.Equal(own, used.GetProperty("strategyUsed").GetProperty("strategyId").GetGuid());
+                using var stranger = await client.PostAsync("/assistant/invoke", new StringContent($"{{\"strategyId\":\"{strangers}\"}}", Encoding.UTF8, "application/json"));
+                Assert.Equal(HttpStatusCode.NotFound, stranger.StatusCode);
             }
         }
 
@@ -159,6 +170,14 @@ public class AssistantScopeTests
             Assert.Contains(named, walked);
         Assert.Equal(3, walked.Count(w => w.Contains(" /connectors/", StringComparison.Ordinal)));
         Assert.Contains(walked, w => w.StartsWith("GET /search", StringComparison.Ordinal));
+    }
+
+    private static async Task<Guid> StrategyAsync(PlatformTestHost host, string fullKey, string name)
+    {
+        using var client = KeyClient(host, fullKey);
+        using var response = await client.PostAsync("/strategies", new StringContent(
+            JsonSerializer.Serialize(new { name, strategyBody = "Accept offers above $100" }), Encoding.UTF8, "application/json"));
+        return (await JsonOf(response, HttpStatusCode.Created)).GetProperty("id").GetGuid();
     }
 
     /// <summary>A concrete path for a route pattern: a new GUID for a <c>guid</c> parameter, 1 for a number, otherwise a word.</summary>

@@ -89,9 +89,13 @@ public class AdminPlatformUsesTests
         using var refused = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Get, Path, other.Id);
         using var signedOut = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Get, Path, Guid.NewGuid());
 
+        // Both with the admin routes' one generic 401 (H-7): a signed-in operator who is not the
+        // core owner learns no more than a caller with no session.
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
+        Assert.Equal(await signedOut.Content.ReadAsStringAsync(), await refused.Content.ReadAsStringAsync());
         foreach (var response in new[] { refused, signedOut })
         {
-            Assert.NotEqual(HttpStatusCode.OK, response.StatusCode);
             Assert.DoesNotContain("items", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
     }

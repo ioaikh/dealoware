@@ -93,6 +93,9 @@ public class BotKeyPostgresTests
         var (sub, id) = await CreateParticipantAsync(host);
 
         // The operator's delete holds the participant's row (its transaction not yet committed).
+        // A stand-in for the admin console's delete: that delete is the participant's soft delete
+        // (DeletedAt set and Version raised) through the entity, so this raw update makes the same
+        // row change, held open in a transaction so the bot create is seen to wait on it.
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         await using var tx = await db.Database.BeginTransactionAsync();
@@ -142,9 +145,12 @@ public class BotKeyPostgresTests
             var answers = await Task.WhenAll(creates);
             await delete;
 
+            var madeKeys = new List<string>();
             foreach (var answer in answers)
             {
                 Assert.Contains(answer.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.NotFound });
+                if (answer.StatusCode == HttpStatusCode.Created)
+                    madeKeys.Add(JsonDocument.Parse(await answer.Content.ReadAsStringAsync()).RootElement.GetProperty("apiKey").GetString()!);
                 answer.Dispose();
             }
 
@@ -155,6 +161,12 @@ public class BotKeyPostgresTests
             Assert.Equal(bots.Count, answers.Count(a => a.StatusCode == HttpStatusCode.Created));
             var keys = await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.ParticipantId == id));
             Assert.Equal(bots.Count, keys);
+            foreach (var key in madeKeys)
+            {
+                using var client = KeyClient(host, key);
+                using var add = await client.PostAsync("/callbacks", new StringContent("""{"url":"https://receiver.test.example/x"}""", System.Text.Encoding.UTF8, "application/json"));
+                Assert.Equal(HttpStatusCode.Unauthorized, add.StatusCode);
+            }
         }
     }
 
@@ -185,7 +197,8 @@ public class BotKeyPostgresTests
         using (var c = await SignedAsync(hostA, HttpMethod.Post, $"/platform/bots/{cancelled.BotId}/cancel"))
             Assert.Equal(HttpStatusCode.OK, c.StatusCode);
 
-        hostB.Clock.Move(TimeSpan.FromSeconds(51));
+        // Host B's cache entry for each lasts 50 seconds from the start of its check.
+        hostB.Clock.Move(TimeSpan.FromSeconds(50));
         foreach (var client in clients)
         {
             using var refused = await client.GetAsync("/profile");

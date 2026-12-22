@@ -69,7 +69,8 @@ public class PlatformMigrationTests
         Assert.Equal("At", DatabaseCheck.CreatedColumns["PlatformUses"]);
         Assert.Equal(["UpdatedAt"], DatabaseCheck.ChangedColumns["Bots"]);
         Assert.Contains("PlatformPasses", DatabaseCheck.HardDeleteTables);
-        // A contact set made after the restore test's cutoff moves UpdatedAt, which the compare reads.
+        // A contact set made after the restore test's cutoff moves UpdatedAt, the column the compare
+        // reads for Participants; DatabaseCheckPostgresTests runs the check before and after one.
         Assert.Contains("UpdatedAt", DatabaseCheck.ChangedColumns["Participants"]);
     }
 

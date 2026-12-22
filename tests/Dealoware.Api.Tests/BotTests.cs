@@ -231,6 +231,8 @@ public class BotTests
     [Theory]
     [InlineData("full", false)]
     [InlineData("full", true)]
+    [InlineData("assistant", false)]
+    [InlineData("assistant", true)]
     public async Task T20_10_RotateKey_WithABotKeyOrItsToken_Is403_AndMakesNoKey(string scope, bool token)
     {
         await using var host = new PlatformTestHost();
@@ -243,10 +245,18 @@ public class BotTests
 
         using var response = await client.PostAsync("/auth/rotate-key", null);
 
+        // A full bot reaches the route and is refused there; an assistant bot is refused by the
+        // scope gate before it.
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Equal($"{{\"error\":\"{AuthEndpoints.BotKeyThroughPlatform}\"}}", await response.Content.ReadAsStringAsync());
+        var refusal = scope == "full" ? AuthEndpoints.BotKeyThroughPlatform : Dealoware.Api.Auth.CallerScopeGate.AssistantOnlyAtDoorway;
+        Assert.Equal($"{{\"error\":\"{refusal}\"}}", await response.Content.ReadAsStringAsync());
         Assert.Equal(keys, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.ParticipantId == id)));
         Assert.Equal(0, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.ParticipantId == id && k.BotId == null)));
+
+        // The refusal revoked nothing: the bot's key, and the token, still work.
+        Assert.Equal(1, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.BotId == bot.BotId && k.RevokedAt == null)));
+        using var still = await client.GetAsync(scope == "full" ? "/profile" : "/assistant/capabilities");
+        Assert.Equal(HttpStatusCode.OK, still.StatusCode);
     }
 
     [Fact]

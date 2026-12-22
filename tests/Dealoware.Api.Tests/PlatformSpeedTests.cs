@@ -36,11 +36,18 @@ public class PlatformSpeedTests
         Assert.Equal(platformBefore + 5, await CountOfAsync(host, SpeedWindow.PlatformKind, SpeedWindow.PlatformSubject));
         Assert.Empty(await CountersAsync(host, SpeedWindow.AddressKind));
 
-        // An unsigned call from that address is counted there as ever.
+        // An unsigned call from that address is counted there as ever: the address still has its
+        // whole limit of 3 (the signed calls took none of it), and the 4th unsigned call is 429.
         using var client = host.ClientFrom(peer);
-        using (var unsigned = await client.GetAsync(Dealoware.Api.Endpoints.EventKeysEndpoints.KeysPath))
+        for (var i = 0; i < 3; i++)
+        {
+            using var unsigned = await client.GetAsync(Dealoware.Api.Endpoints.EventKeysEndpoints.KeysPath);
             Assert.Equal(HttpStatusCode.OK, unsigned.StatusCode);
+        }
+
         Assert.Single(await CountersAsync(host, SpeedWindow.AddressKind));
+        using var fourth = await client.GetAsync(Dealoware.Api.Endpoints.EventKeysEndpoints.KeysPath);
+        await AssertRateLimitedAsync(fourth);
     }
 
     [Fact]
