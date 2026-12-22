@@ -152,6 +152,15 @@ public class DealowareDbContext : DbContext
     /// <summary>T18 (task document §2.8): the tokens issued, for revoke by token ID.</summary>
     public DbSet<IssuedToken> IssuedTokens => Set<IssuedToken>();
 
+    /// <summary>T20 (S6): the bots, each with one replaceable key.</summary>
+    public DbSet<Bot> Bots => Set<Bot>();
+
+    /// <summary>T20 (E6.1 power 2): the passes issued, by session.</summary>
+    public DbSet<Dealoware.Domain.Platform.PlatformPass> PlatformPasses => Set<Dealoware.Domain.Platform.PlatformPass>();
+
+    /// <summary>T20 (E6.1): every use of a power, read and add only.</summary>
+    public DbSet<Dealoware.Domain.Platform.PlatformUse> PlatformUses => Set<Dealoware.Domain.Platform.PlatformUse>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -259,6 +268,10 @@ public class DealowareDbContext : DbContext
         // T18: the speed counters and the issued tokens
         modelBuilder.ApplyConfiguration(new SpeedWindowEntityConfiguration());
         modelBuilder.ApplyConfiguration(new IssuedTokenEntityConfiguration());
+        // T20: the bots, the passes and the record of the Platform's uses
+        modelBuilder.ApplyConfiguration(new BotEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformPassEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new PlatformUseEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

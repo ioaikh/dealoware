@@ -178,6 +178,11 @@ public static class AdminRouteTable
         Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-participant-searches-per-minute"]),
         Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["negotiation-starts-per-day"]),
         Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["negotiation-starts-per-day"]),
+        // T20 (task document 2.10): the Platform's speed limit, and the operator's read of the
+        // Platform's uses (question 7 (a)).
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
+        Api(Get, "/admin/api/platform-uses"),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),

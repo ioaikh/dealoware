@@ -64,12 +64,26 @@ public sealed class FieldPrincipal
     };
     
     /// <summary>
+    /// T20 (E6.1): the Platform on a signed call, by the ID of the key it signed with. Not
+    /// remapped by resource ownership.
+    /// </summary>
+    public static FieldPrincipal Platform(string keyId) => new()
+    {
+        Sub = keyId,
+        Type = PrincipalType.Platform,
+        IsAgent = false
+    };
+
+    /// <summary>
     /// Determines the principal type relative to a resource context.
     /// </summary>
     public PrincipalType GetTypeForContext(FieldResourceContext context)
     {
         if (Type == PrincipalType.CoreOwner)
             return PrincipalType.CoreOwner;
+
+        if (Type == PrincipalType.Platform)
+            return PrincipalType.Platform;
 
         if (Type == PrincipalType.Unauthenticated)
             return PrincipalType.Unauthenticated;

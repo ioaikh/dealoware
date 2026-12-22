@@ -25,4 +25,10 @@ public interface IParticipantRepository
     /// or null when the engine setting applies (or there is no such participant).
     /// </summary>
     Task<int?> GetListingLimitOverrideAsync(string sub, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T20 (E3.1, task document 2.7): whether the participant (not deleted) has the verified mark on
+    /// its contact email, read as stored now.
+    /// </summary>
+    Task<bool> HasVerifiedContactEmailAsync(string sub, CancellationToken cancellationToken = default);
 }

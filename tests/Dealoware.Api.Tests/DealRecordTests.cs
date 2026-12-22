@@ -19,7 +19,8 @@ namespace Dealoware.Api.Tests;
 /// that party a null email; the listing as it stood, the offer, both subs and who owns the
 /// listing; never a callback address, a login email or a display name. Run on both databases
 /// (the PostgreSQL job's filter names the class). Its delivery to both parties' proved
-/// addresses is in <c>EventEndToEndTests</c>.
+/// addresses is in <c>EventEndToEndTests</c>. T20-27: each party's <c>contactEmailVerified</c>,
+/// false with no Platform identity; true under the rule in <c>VerifiedEmailRuleTests</c>.
 /// </summary>
 [Collection("WebAppTests")]
 public class DealRecordTests
@@ -69,6 +70,11 @@ public class DealRecordTests
         Assert.Equal(ownerEmail, b.GetProperty("contactEmail").GetString());
         Assert.True(b.GetProperty("ownsListing").GetBoolean());
 
+        // T20-27: each party's verified member; with no Platform identity no email is verified,
+        // and the format version stays 1.
+        Assert.False(a.GetProperty("contactEmailVerified").GetBoolean());
+        Assert.False(b.GetProperty("contactEmailVerified").GetBoolean());
+
         var listing = body.GetProperty("listing");
         Assert.Equal(deal.Listing, listing.GetProperty("id").GetGuid());
         Assert.Equal("sell", listing.GetProperty("intent").GetString());
@@ -110,6 +116,7 @@ public class DealRecordTests
         var body = JsonDocument.Parse(Assert.Single(await RecordsAsync(deal.Negotiation)).Body).RootElement;
         Assert.Equal(JsonValueKind.Null, body.GetProperty("partyB").GetProperty("contactEmail").ValueKind);
         Assert.Equal(buyerEmail, body.GetProperty("partyA").GetProperty("contactEmail").GetString());
+        Assert.False(body.GetProperty("partyB").GetProperty("contactEmailVerified").GetBoolean());
     }
 
     [Fact]

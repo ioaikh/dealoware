@@ -69,8 +69,16 @@ public static class ProfileEndpoints
     }
 
     /// <summary>
+    /// T20 (question 3 (a), task document 3.4): under the verified-email rule the contact email is
+    /// changed on the website, and set with its mark by the Platform.
+    /// </summary>
+    public const string ContactEmailThroughPlatform = "The contact email is changed through the Platform.";
+
+    /// <summary>
     /// Update authenticated self-profile fields.
     /// Only fields allowed by ACL for the principal can be updated.
+    /// T20 (question 3 (a)): under the verified-email rule (a Platform identity is set), a
+    /// <c>contactEmail</c> is refused with 403 and nothing changes; the old, verified email stays.
     /// </summary>
     private static async Task<IResult> UpdateProfile(
         HttpContext context,
@@ -79,6 +87,7 @@ public static class ProfileEndpoints
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -96,7 +105,7 @@ public static class ProfileEndpoints
         }
 
         var principal = FieldPrincipal.User(sub);
-        var resourceContext = FieldResourceContext.ForSelfProfile(sub);
+        var resourceContext = FieldResourceContext.ForSelfProfile(sub, contactEmailSetByPlatformOnly: platform.VerifiedEmailRuleApplies);
 
         if (request.DisplayName is not null)
         {
@@ -144,7 +153,7 @@ public static class ProfileEndpoints
                 return Results.Json(
                     new ProblemDetails 
                     { 
-                        Title = "Access denied",
+                        Title = resourceContext.ContactEmailSetByPlatformOnly ? ContactEmailThroughPlatform : "Access denied",
                         Status = StatusCodes.Status403Forbidden
                     },
                     statusCode: StatusCodes.Status403Forbidden);

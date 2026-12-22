@@ -44,7 +44,10 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.EntityVersion.Name,
         FieldClass.EntityCreatedAt.Name,
         FieldClass.EngineSettingValue.Name,
-        FieldClass.ParticipantListingLimit.Name
+        FieldClass.ParticipantListingLimit.Name,
+        FieldClass.ContactEmailVerified.Name,
+        FieldClass.BotName.Name,
+        FieldClass.BotScope.Name
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -64,6 +67,10 @@ public sealed class FieldPolicy : IFieldPolicy
         if (principal.Type == PrincipalType.CoreOwner)
             return EvaluateCoreOwner(fieldClass, action);
 
+        // T20: the Platform is not remapped by resource ownership either.
+        if (principal.Type == PrincipalType.Platform)
+            return EvaluatePlatform(fieldClass, action);
+
         var effectiveType = principal.GetTypeForContext(resourceContext);
         
         if (effectiveType == PrincipalType.Unauthenticated)
@@ -72,7 +79,23 @@ public sealed class FieldPolicy : IFieldPolicy
         if (action == FieldAction.ShareOutbound)
             return EvaluateShareOutbound(effectiveType, fieldClass, resourceContext);
 
-        return EvaluateRegisteredField(effectiveType, fieldClass, action);
+        return EvaluateRegisteredField(effectiveType, fieldClass, action, resourceContext);
+    }
+
+    /// <summary>
+    /// T20 (E6.1, task document 2.2, 3.6): the Platform reads no field, of anyone. It writes only
+    /// what its powers set: the contact email with its verified mark, and a bot's name and scope.
+    /// Every other write, every read, every list and every share is denied.
+    /// </summary>
+    private static bool EvaluatePlatform(FieldClass fieldClass, FieldAction action)
+    {
+        if (action != FieldAction.Write)
+            return false;
+
+        return fieldClass == FieldClass.ContactEmail
+               || fieldClass == FieldClass.ContactEmailVerified
+               || fieldClass == FieldClass.BotName
+               || fieldClass == FieldClass.BotScope;
     }
 
     /// <summary>
@@ -130,6 +153,13 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.EngineSettingValue || fieldClass == FieldClass.ParticipantListingLimit)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
+        // T20 (task document 3.6): the operator reads the mark and a bot's name and scope; only
+        // the Platform writes them.
+        if (fieldClass == FieldClass.ContactEmailVerified
+            || fieldClass == FieldClass.BotName
+            || fieldClass == FieldClass.BotScope)
+            return action is FieldAction.Read or FieldAction.List;
+
         return false;
     }
     
@@ -147,17 +177,31 @@ public sealed class FieldPolicy : IFieldPolicy
         {
             return resourceContext.HasAcceptGrant && principalType == PrincipalType.Counterparty;
         }
+
+        // T20 (task document 3.6): the mark goes with the email, to the same caller.
+        if (fieldClass == FieldClass.ContactEmailVerified)
+        {
+            return resourceContext.HasAcceptGrant && principalType == PrincipalType.Counterparty;
+        }
         
         return false;
     }
 
-    private static bool EvaluateRegisteredField(PrincipalType principalType, FieldClass fieldClass, FieldAction action)
+    private static bool EvaluateRegisteredField(PrincipalType principalType, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
     {
         if (fieldClass == FieldClass.LoginEmail)
             return EvaluateLoginEmail(principalType, action);
         
         if (fieldClass == FieldClass.ContactEmail)
+        {
+            // T20 (question 3 (a)): under the verified-email rule only the Platform changes it.
+            if (action == FieldAction.Write && resourceContext.ContactEmailSetByPlatformOnly)
+                return false;
             return EvaluateContactEmail(principalType, action);
+        }
+
+        if (fieldClass == FieldClass.ContactEmailVerified)
+            return EvaluateContactEmailVerified(principalType, action, resourceContext);
         
         if (fieldClass == FieldClass.DisplayName)
             return EvaluateDisplayName(principalType, action);
@@ -196,6 +240,20 @@ public sealed class FieldPolicy : IFieldPolicy
             PrincipalType.Counterparty => false,
             PrincipalType.Stranger => false,
             PrincipalType.Unauthenticated => false,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// T20 (task document 3.6): ContactEmailVerified: User reads its own; Counterparty reads it,
+    /// with the email, only after an accept; no participant caller writes it.
+    /// </summary>
+    private static bool EvaluateContactEmailVerified(PrincipalType principalType, FieldAction action, FieldResourceContext resourceContext)
+    {
+        return principalType switch
+        {
+            PrincipalType.User => action is FieldAction.Read or FieldAction.List,
+            PrincipalType.Counterparty => action == FieldAction.Read && resourceContext.HasAcceptGrant,
             _ => false
         };
     }

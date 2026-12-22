@@ -535,6 +535,56 @@ public class IdentitySealTests
 
     #endregion
 
+    #region T20-21 - The Platform's marks, bots and passes stay sealed before an accept
+
+    /// <summary>
+    /// T20-21 (S7, task document 2.7): under the verified-email rule, with both parties marked, a
+    /// party acting through a bot and the other through a pass, the start, the offer and the reads
+    /// before an accept hold no email, no verified member, no bot ID and no pass.
+    /// </summary>
+    [Fact]
+    public async Task T20_21_UnderTheRule_BeforeAnAccept_NoMarkBotOrPassInAnyAnswer()
+    {
+        await using var host = new PlatformTestHost();
+        var (ownerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host);
+        var ownerBot = await PlatformTestSupport.CreateBotAsync(host, ownerSub);
+        using var owner = PlatformTestSupport.KeyClient(host, ownerBot.ApiKey);
+        var (buyerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host);
+        var pass = await PlatformTestSupport.IssuePassAsync(host, buyerSub, PlatformTestSupport.NewSession());
+
+        var listing = await ListingTestHarness.CreateIdAsync(owner);
+        var answers = new List<(string Context, string Json)>();
+        string negotiation;
+        using (var start = await PlatformTestSupport.WithPassAsync(host, pass, HttpMethod.Post, "/negotiations",
+                   new { artifactId = listing, callerIntent = "buy", startsAt = (DateTimeOffset?)null, endsAt = (DateTimeOffset?)null }))
+        {
+            var json = await start.Content.ReadAsStringAsync();
+            Assert.True(start.StatusCode == HttpStatusCode.Created, json);
+            answers.Add(("start", json));
+            negotiation = JsonDocument.Parse(json).RootElement.GetProperty("id").GetString()!;
+        }
+
+        using (var place = await owner.PostAsJsonAsync($"/negotiations/{negotiation}/offers",
+                   new CreateOfferRequest { Amount = 900m, Currency = "USD" }))
+            answers.Add(("offer", await place.Content.ReadAsStringAsync()));
+        using (var asOwner = await owner.GetAsync($"/negotiations/{negotiation}"))
+            answers.Add(("owner's read", await asOwner.Content.ReadAsStringAsync()));
+        using (var asBuyer = await PlatformTestSupport.WithPassAsync(host, pass, HttpMethod.Get, $"/negotiations/{negotiation}"))
+            answers.Add(("buyer's read", await asBuyer.Content.ReadAsStringAsync()));
+
+        foreach (var (context, json) in answers)
+        {
+            AssertNoContactPiiInJson(json, context);
+            AssertIdentitySealedFlag(json, context);
+            Assert.DoesNotContain("verified", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(ownerBot.BotId.ToString(), json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("botId", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(pass, json, StringComparison.Ordinal);
+        }
+    }
+
+    #endregion
+
     #region Health Endpoint - No Auth Required
 
     [Fact]

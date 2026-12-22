@@ -55,6 +55,7 @@ public static class DatabaseCheck
             ["ApiKeyCredentials"] = "CreatedAt",
             ["Artifacts"] = "CreatedAt",
             ["ArtifactValues"] = null,
+            ["Bots"] = "CreatedAt",
             ["CallbackAddresses"] = "CreatedAt",
             ["CallbackChallengeWindows"] = null,
             ["DealRecords"] = "CreatedAt",
@@ -73,6 +74,9 @@ public static class DatabaseCheck
             ["Offers"] = "CreatedAt",
             ["ParticipantBudgets"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
+            // T20: a pass record and a use of a power, each written once.
+            ["PlatformPasses"] = "CreatedAt",
+            ["PlatformUses"] = "At",
             ["RequestReceipts"] = "CreatedAt",
             ["RevokedTokens"] = "RevokedAt",
             // T18: a counter has no creation time of its own, as AdminResetIpCounters.
@@ -122,6 +126,8 @@ public static class DatabaseCheck
         {
             ["ApiKeyCredentials"] = ["RevokedAt"],
             ["Artifacts"] = ["UpdatedAt", "DeletedAt"],
+            // T20: a key replace and a cancel set UpdatedAt (the cancel with CancelledAt).
+            ["Bots"] = ["UpdatedAt"],
             ["CallbackAddresses"] = ["ProvedAt", "RemovedAt", "ChallengeWindowStart"],
             ["CallbackChallengeWindows"] = ["WindowStart", "AddWindowStart"],
             ["EngineEvents"] = ["ExpandedAt"],
@@ -172,6 +178,8 @@ public static class DatabaseCheck
         "EntityProperties", // by cascade, with its subject entity
         // T18: the clean-up deletes expired token records and counters of old windows.
         "IssuedTokens",
+        // T20: the clean-up deletes pass records an hour after they expired.
+        "PlatformPasses",
         "RevokedTokens",
         "SpeedWindows",
         "SubjectEntities",

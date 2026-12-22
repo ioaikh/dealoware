@@ -24,7 +24,11 @@ namespace Dealoware.Api.Tests;
 /// required column without a default to a table the previous release writes);</item>
 /// <item>narrows a column (a shorter length, a smaller precision or scale), or adds a check
 /// constraint, a unique index, a unique constraint or a foreign key to a table the previous
-/// release writes;</item>
+/// release writes, but for one form (T20, <see cref="NewNullableColumnsOf"/>): a unique index
+/// whose every column is one this release adds to that table, nullable and with no default. The
+/// previous release does not know those columns, so every row it writes holds NULL in each, and
+/// NULLs never collide in a unique index (on either database); the index binds only what the new
+/// code writes;</item>
 /// <item>runs raw SQL with <c>DROP</c>, <c>RENAME</c>, <c>ALTER ... TYPE</c>,
 /// <c>SET NOT NULL</c>, <c>ADD CONSTRAINT</c>, <c>TRUNCATE</c> or <c>DELETE</c>, but for one
 /// form (T16, <see cref="WithoutAppendOnlyGuards"/>): the append-only guard of a table new in
@@ -143,6 +147,8 @@ public static partial class ReleaseMigrationRules
             .Where(t => releasedTables is null || !releasedTables.Contains(t))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var newNullableColumns = NewNullableColumnsOf(added);
+
         var findings = new List<Finding>();
         foreach (var migration in added)
         {
@@ -151,7 +157,7 @@ public static partial class ReleaseMigrationRules
             {
                 foreach (var op in ops)
                 {
-                    foreach (var (rule, detail) in Judge(op, newTables))
+                    foreach (var (rule, detail) in Judge(op, newTables, newNullableColumns))
                     {
                         var f = new Finding(migration.Id, rule, detail);
                         if (!own.Contains(f))
@@ -185,7 +191,30 @@ public static partial class ReleaseMigrationRules
         return findings;
     }
 
-    private static IEnumerable<(string Rule, string Detail)> Judge(MigrationOperation op, IReadOnlySet<string> newTables)
+    /// <summary>
+    /// T20: the columns this release adds that the previous release leaves NULL: nullable, with no
+    /// default, no default SQL and not computed, as <c>Table.Column</c> keys (all providers). A
+    /// column that any provider adds otherwise is left out.
+    /// </summary>
+    public static IReadOnlySet<string> NewNullableColumnsOf(IEnumerable<ReleaseMigration> migrations)
+    {
+        var adds = migrations
+            .SelectMany(m => m.OperationsByProvider.SelectMany(ops => ops))
+            .OfType<AddColumnOperation>()
+            .ToList();
+        var notNull = adds
+            .Where(c => !(c.IsNullable && c.DefaultValue is null && c.DefaultValueSql is null && c.ComputedColumnSql is null))
+            .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return adds
+            .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
+            .Where(k => !notNull.Contains(k))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string ColumnKey(string? schema, string table, string column) => $"{TableKey(schema, table)}.{column}";
+
+    private static IEnumerable<(string Rule, string Detail)> Judge(MigrationOperation op, IReadOnlySet<string> newTables, IReadOnlySet<string> newNullableColumns)
     {
         bool IsNew(string? schema, string? table) => table is not null && newTables.Contains(TableKey(schema, table));
 
@@ -227,7 +256,9 @@ public static partial class ReleaseMigrationRules
                 yield return ("narrowed", $"check constraint {k.Name} added to {k.Table}");
                 yield break;
 
-            case CreateIndexOperation i when i.IsUnique && !IsNew(i.Schema, i.Table):
+            case CreateIndexOperation i when i.IsUnique
+                                             && !IsNew(i.Schema, i.Table)
+                                             && !i.Columns.All(c => newNullableColumns.Contains(ColumnKey(i.Schema, i.Table, c))):
                 yield return ("narrowed", $"unique index {i.Name} added to {i.Table}");
                 yield break;
 

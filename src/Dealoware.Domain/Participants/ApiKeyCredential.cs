@@ -40,6 +40,21 @@ public sealed class ApiKeyCredential
     public DateTimeOffset? RevokedAt { get; private set; }
 
     /// <summary>
+    /// T20 (S6, task document 2.5): the bot this key belongs to; null for a participant key (made by
+    /// open sign-up or <c>POST /auth/rotate-key</c>).
+    /// </summary>
+    public Guid? BotId { get; private set; }
+
+    /// <summary>
+    /// T20 (E6.3): the key's scope, copied from its bot when the key is made (<c>full</c> or
+    /// <c>assistant</c>); null for a participant key, which acts as <c>full</c>.
+    /// </summary>
+    public string? Scope { get; private set; }
+
+    /// <summary>The scope the key acts with: its own, or <c>full</c> for a participant key.</summary>
+    public string EffectiveScope => Scope ?? Bot.ScopeFull;
+
+    /// <summary>
     /// Whether this credential is currently valid for authentication.
     /// </summary>
     public bool IsValid => RevokedAt is null;
@@ -52,6 +67,19 @@ public sealed class ApiKeyCredential
     /// Format: "dlw_{prefix}_{random}" where prefix is 8 chars for identification.
     /// </summary>
     public static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId)
+        => Create(participantId, null, null);
+
+    /// <summary>
+    /// T20 (task document 2.5): a bot's key, with the bot's ID and its scope copied from the bot.
+    /// Shown once, stored as its hash.
+    /// </summary>
+    public static (ApiKeyCredential Credential, string RawApiKey) CreateForBot(Bot bot)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        return Create(bot.ParticipantId, bot.Id, bot.Scope);
+    }
+
+    private static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId, Guid? botId, string? scope)
     {
         var randomBytes = RandomNumberGenerator.GetBytes(32);
         var randomPart = Convert.ToBase64String(randomBytes)
@@ -68,7 +96,9 @@ public sealed class ApiKeyCredential
             ParticipantId = participantId,
             KeyPrefix = prefix,
             KeyHash = HashKey(rawKey),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            BotId = botId,
+            Scope = scope
         };
 
         return (credential, rawKey);

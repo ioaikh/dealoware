@@ -35,6 +35,12 @@ public sealed class SpeedWindow
     /// <summary><c>POST /auth/token</c>, per address.</summary>
     public const string TokenKind = "token";
 
+    /// <summary>T20 (task document 2.10): every signed call of the Platform, under the one subject <see cref="PlatformSubject"/>.</summary>
+    public const string PlatformKind = "platform";
+
+    /// <summary>The one subject of <see cref="PlatformKind"/>.</summary>
+    public const string PlatformSubject = "platform";
+
     public string Kind { get; private set; } = string.Empty;
 
     public string Subject { get; private set; } = string.Empty;

@@ -334,6 +334,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "ArtifactOwnerParticipantId", "NegotiationStatus", "NegotiationEndsAt", "NegotiationPartyA", "NegotiationPartyB",
                 "NegotiationArtifactId", "OfferAmount", "OfferCurrency", "OfferTerms", "OfferStatus", "OfferNegotiationId",
                 "SoftDeletedAt", "EntityVersion", "EntityCreatedAt", "EngineSettingValue", "ParticipantListingLimit",
+                // T20 (task document 3.6): the verified mark and the two bot classes. T11 still adds none.
+                "ContactEmailVerified", "BotName", "BotScope",
             },
             classes);
     }

@@ -8,10 +8,16 @@ namespace Dealoware.Api.Endpoints;
 /// T14 (E4.3): after an accept, either party can read the other's contact email
 /// on a later read. The grant names whose email this caller may see. The field
 /// policy still has to allow ShareOutbound, and the login email is never read.
+/// <para>
+/// T20 (E4.1, task document 2.7, 3.5): with the email goes whether it carries the Platform's
+/// verified mark (<see cref="Released.Verified"/>). Under the verified-email rule (a Platform
+/// identity is set) an email is given only when its owner has the mark; otherwise the release is
+/// still allowed but holds no email.
+/// </para>
 /// </summary>
 internal static class ContactRelease
 {
-    internal readonly record struct Released(bool Allowed, string? ContactEmail);
+    internal readonly record struct Released(bool Allowed, string? ContactEmail, bool Verified = false);
 
     internal static async Task<Released> ForNegotiationAsync(
         IAcceptGrantRepository grants,
@@ -19,13 +25,14 @@ internal static class ContactRelease
         IFieldPolicy fieldPolicy,
         Guid negotiationId,
         string callerSub,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         var grant = await grants.GetByNegotiationAndGranteeAsync(negotiationId, callerSub, cancellationToken);
         if (grant is null)
             return default;
 
-        return await FromGrantorAsync(participants, fieldPolicy, callerSub, grant.GrantorSub, cancellationToken);
+        return await FromGrantorAsync(participants, fieldPolicy, callerSub, grant.GrantorSub, verifiedEmailRule, cancellationToken);
     }
 
     internal static async Task<Released> ForAcceptedOfferAsync(
@@ -34,13 +41,14 @@ internal static class ContactRelease
         IFieldPolicy fieldPolicy,
         Guid offerId,
         string callerSub,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         var grant = await grants.GetByOfferAndGranteeAsync(offerId, callerSub, cancellationToken);
         if (grant is null)
             return default;
 
-        return await FromGrantorAsync(participants, fieldPolicy, callerSub, grant.GrantorSub, cancellationToken);
+        return await FromGrantorAsync(participants, fieldPolicy, callerSub, grant.GrantorSub, verifiedEmailRule, cancellationToken);
     }
 
     /// <summary>
@@ -51,10 +59,30 @@ internal static class ContactRelease
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,
         AcceptGrant grant,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grant);
-        return FromGrantorAsync(participants, fieldPolicy, grant.GranteeSub, grant.GrantorSub, cancellationToken);
+        return FromGrantorAsync(participants, fieldPolicy, grant.GranteeSub, grant.GrantorSub, verifiedEmailRule, cancellationToken);
+    }
+
+    /// <summary>
+    /// T20 (task document 2.7): the release of a grantor already read (the accept's answer): the
+    /// same rule as a grant's, for a counterparty in hand.
+    /// </summary>
+    internal static Released ForGrantor(IFieldPolicy fieldPolicy, string callerSub, Participant grantor, bool verifiedEmailRule)
+    {
+        ArgumentNullException.ThrowIfNull(grantor);
+        var context = FieldResourceContext.ForAcceptedNegotiation(grantor.Sub, callerSub);
+        var principal = FieldPrincipal.User(callerSub);
+        if (!fieldPolicy.Evaluate(principal, FieldClass.ContactEmail, FieldAction.ShareOutbound, context))
+            return default;
+
+        var verified = grantor.ContactEmailVerifiedAt is not null
+                       && fieldPolicy.Evaluate(principal, FieldClass.ContactEmailVerified, FieldAction.ShareOutbound, context);
+        // Under the rule an email is shared only when it is verified (E4.1: "never shared").
+        var email = verifiedEmailRule && !verified ? null : grantor.ContactEmail;
+        return new Released(true, email, verified);
     }
 
     private static async Task<Released> FromGrantorAsync(
@@ -62,6 +90,7 @@ internal static class ContactRelease
         IFieldPolicy fieldPolicy,
         string callerSub,
         string grantorSub,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         var context = FieldResourceContext.ForAcceptedNegotiation(grantorSub, callerSub);
@@ -81,6 +110,6 @@ internal static class ContactRelease
         if (grantor is null)
             return default;
 
-        return new Released(true, grantor.ContactEmail);
+        return ForGrantor(fieldPolicy, callerSub, grantor, verifiedEmailRule);
     }
 }

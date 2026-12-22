@@ -27,6 +27,12 @@ public static class SpeedLimit
     /// <summary>Negotiation starts per participant in any 24 hours (NEG-9; 100).</summary>
     public const string StartsPerDayKey = "negotiation-starts-per-day";
 
+    /// <summary>
+    /// T20 (task document 2.10, 3.1): the Platform's signed calls a minute, all of them, counted
+    /// under the one subject <c>platform</c> instead of their addresses (30,000).
+    /// </summary>
+    public const string PlatformPerMinuteKey = "speed-platform-per-minute";
+
     public const int KeyPerMinuteDefault = 600;
 
     public const int AddressPerMinuteDefault = 3_000;
@@ -36,6 +42,8 @@ public static class SpeedLimit
     public const int ParticipantSearchesPerMinuteDefault = 30;
 
     public const int StartsPerDayDefault = 100;
+
+    public const int PlatformPerMinuteDefault = 30_000;
 
     /// <summary>The smallest value any limit may hold (the configured development defaults).</summary>
     public const int Min = 1;
@@ -51,6 +59,8 @@ public static class SpeedLimit
         ParticipantChangesPerMinuteKey => 10,
         ParticipantSearchesPerMinuteKey => 5,
         StartsPerDayKey => 1,
+        // T20 (task document 2.10): never lower than one address's may be set.
+        PlatformPerMinuteKey => MinOf(AddressPerMinuteKey),
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Not a speed limit."),
     };
 
@@ -66,7 +76,7 @@ public static class SpeedLimit
     /// </summary>
     public const string DefaultsSection = "SpeedLimits:Defaults";
 
-    /// <summary>The five keys, in the order the engine settings page shows them.</summary>
+    /// <summary>The keys (T18's five and T20's Platform limit), in the order the engine settings page shows them.</summary>
     public static readonly IReadOnlyList<string> Keys =
     [
         KeyPerMinuteKey,
@@ -74,6 +84,7 @@ public static class SpeedLimit
         ParticipantSearchesPerMinuteKey,
         AddressPerMinuteKey,
         StartsPerDayKey,
+        PlatformPerMinuteKey,
     ];
 
     /// <summary>Each setting's row id, fixed in the code, so every audit row of a setting points at one record.</summary>
@@ -84,6 +95,7 @@ public static class SpeedLimit
         [ParticipantChangesPerMinuteKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100500"),
         [ParticipantSearchesPerMinuteKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100600"),
         [StartsPerDayKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100700"),
+        [PlatformPerMinuteKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100800"),
     };
 
     /// <summary>The engine's own default for a key.</summary>
@@ -94,6 +106,7 @@ public static class SpeedLimit
         ParticipantChangesPerMinuteKey => ParticipantChangesPerMinuteDefault,
         ParticipantSearchesPerMinuteKey => ParticipantSearchesPerMinuteDefault,
         StartsPerDayKey => StartsPerDayDefault,
+        PlatformPerMinuteKey => PlatformPerMinuteDefault,
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Not a speed limit."),
     };
 
