@@ -12,6 +12,12 @@ const fixturesDir = path.join(__dirname, 'fixtures');
 const e2eRoot = path.join(__dirname, '../..');
 const srcDir = path.join(__dirname, 'fixture-src');
 const playwrightBin = path.join(e2eRoot, 'node_modules', '.bin', 'playwright');
+// The one Playwright version every suite pins (e2e/package.json). The fixtures
+// must be reports of that version: Admin UI CI recaptures them with it just
+// before this file runs, and the checked-in copies are recaptured when it moves.
+const pinnedPlaywright = JSON.parse(
+  fs.readFileSync(path.join(e2eRoot, 'package.json'), 'utf8')
+).devDependencies['@playwright/test'];
 
 function runReport(reportPath) {
   return spawnSync(process.execPath, [script, reportPath], {
@@ -52,7 +58,8 @@ function assertSafeNonZero(result, forbidden = []) {
 
 function assertRealPlaywrightReport(report) {
   assert.equal(typeof report, 'object');
-  assert.equal(report.config && report.config.version, '1.48.0');
+  assert.match(pinnedPlaywright, /^\d+\.\d+\.\d+$/);
+  assert.equal(report.config && report.config.version, pinnedPlaywright);
   assert.ok(Array.isArray(report.suites));
   assert.equal(typeof report.stats.startTime, 'string');
   assert.equal(typeof report.stats.duration, 'number');

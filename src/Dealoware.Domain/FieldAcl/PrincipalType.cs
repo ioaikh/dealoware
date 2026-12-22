@@ -38,5 +38,12 @@ public enum PrincipalType
     /// Single Core system superadmin. Distinct from Participant User.
     /// Bound to the configured CoreOwner email; not remapped by resource ownership.
     /// </summary>
-    CoreOwner
+    CoreOwner,
+
+    /// <summary>
+    /// T20 (E6.1, GA C2): the Platform, acting by its powers on a signed call. Not remapped by
+    /// resource ownership. Reads no field; writes only what its powers set (the contact email with
+    /// its verified mark, a bot's name and scope).
+    /// </summary>
+    Platform
 }

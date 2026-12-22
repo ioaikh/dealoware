@@ -50,4 +50,9 @@ public class ParticipantRepository : IParticipantRepository
             .Where(p => p.Sub == sub)
             .Select(p => p.ListingLimitOverride)
             .FirstOrDefaultAsync(cancellationToken);
+
+    public Task<bool> HasVerifiedContactEmailAsync(string sub, CancellationToken cancellationToken = default)
+        => _context.Participants
+            .AsNoTracking()
+            .AnyAsync(p => p.Sub == sub && p.DeletedAt == null && p.ContactEmailVerifiedAt != null, cancellationToken);
 }

@@ -44,6 +44,15 @@ public class ProfileResponse
     public bool IncludesContactEmail { get; set; }
 
     /// <summary>
+    /// T20 (E4.1, task document 3.5): whether the contact email carries the Platform's verified
+    /// mark (FieldClass: ContactEmailVerified, the participant's own read).
+    /// </summary>
+    public bool ContactEmailVerified { get; set; }
+
+    /// <summary>T20: when the Platform verified the contact email, or null.</summary>
+    public DateTimeOffset? ContactEmailVerifiedAt { get; set; }
+
+    /// <summary>
     /// When the participant was created.
     /// </summary>
     public DateTimeOffset CreatedAt { get; set; }

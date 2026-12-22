@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.FieldAcl;
 
@@ -661,6 +662,43 @@ public class StageCAgentHardwallTests
     public void HealthEndpoint_NotAffectedByAgentGateway()
     {
         Assert.False(_toolAllowlist.IsAllowed("health"));
+    }
+
+    #endregion
+
+    #region T20-29: the hard wall holds for an assistant bot's key
+
+    /// <summary>
+    /// T20 (task document 2.5, T20-29): an <c>assistant</c> bot's key reaches the tools only
+    /// through the doorway, and the gateway's scrub still applies: <c>get_profile</c> carries no
+    /// login email, and the key cannot read the profile directly.
+    /// </summary>
+    [Fact]
+    public async Task T20_AnAssistantBotsKey_GetsTheScrubbedToolResult_AndNoDirectRead()
+    {
+        await using var factory = new IsolatedWebApplicationFactory();
+        using var owner = factory.CreateClient();
+        using var register = await owner.PostAsJsonAsync("/auth/register", new { displayName = "Hard wall owner" });
+        var registered = System.Text.Json.JsonDocument.Parse(await register.Content.ReadAsStringAsync()).RootElement;
+        var sub = registered.GetProperty("sub").GetString()!;
+        owner.DefaultRequestHeaders.Add("Authorization", $"ApiKey {registered.GetProperty("apiKey").GetString()}");
+        var loginEmail = $"wall-{TestIds.Letters(10).ToLowerInvariant()}@login.example";
+        using (var patch = await owner.PatchAsJsonAsync("/profile", new { loginEmail }))
+            Assert.Equal(System.Net.HttpStatusCode.OK, patch.StatusCode);
+
+        var key = await PlatformTestSupport.StoredBotKeyAsync(factory, sub, "assistant");
+        using var assistant = factory.CreateClient();
+        assistant.DefaultRequestHeaders.Add("Authorization", $"ApiKey {key}");
+
+        using var invoke = await assistant.PostAsJsonAsync("/assistant/invoke", new { toolName = "get_profile" });
+        var body = await invoke.Content.ReadAsStringAsync();
+        Assert.Equal(System.Net.HttpStatusCode.OK, invoke.StatusCode);
+        Assert.Contains("get_profile", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(loginEmail, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("loginEmail", body, StringComparison.OrdinalIgnoreCase);
+
+        using var direct = await assistant.GetAsync("/profile");
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, direct.StatusCode);
     }
 
     #endregion

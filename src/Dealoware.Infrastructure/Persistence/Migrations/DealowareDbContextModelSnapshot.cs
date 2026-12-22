@@ -1547,6 +1547,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("BotId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -1566,13 +1569,73 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Scope")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("BotId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ApiKeyCredentials_BotId")
+                        .HasFilter("\"BotId\" IS NOT NULL AND \"RevokedAt\" IS NULL");
 
                     b.HasIndex("KeyPrefix");
 
                     b.HasIndex("ParticipantId");
 
                     b.ToTable("ApiKeyCredentials", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Participants.Bot", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("CancelledAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlatformRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParticipantId")
+                        .HasDatabaseName("IX_Bots_ParticipantId");
+
+                    b.HasIndex("PlatformRef")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Bots_PlatformRef");
+
+                    b.ToTable("Bots", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Participants.IssuedToken", b =>
@@ -1611,6 +1674,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("ContactEmailVerifiedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -1631,6 +1697,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PlatformRef")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Sub")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -1646,6 +1716,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(0u);
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PlatformRef")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Participants_PlatformRef");
 
                     b.HasIndex("Sub")
                         .IsUnique();
@@ -1675,6 +1749,95 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("ExpiresAt");
 
                     b.ToTable("RevokedTokens", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Platform.PlatformPass", b =>
+                {
+                    b.Property<string>("Jti")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SessionHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Jti");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_PlatformPasses_ExpiresAt");
+
+                    b.HasIndex("SessionHash")
+                        .HasDatabaseName("IX_PlatformPasses_SessionHash");
+
+                    b.ToTable("PlatformPasses", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Platform.PlatformUse", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("BotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Nonce")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PassJti")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlatformKeyId")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Power")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At")
+                        .HasDatabaseName("IX_PlatformUses_At");
+
+                    b.HasIndex("ParticipantId")
+                        .HasDatabaseName("IX_PlatformUses_ParticipantId");
+
+                    b.HasIndex("PlatformKeyId", "Nonce")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PlatformUses_PlatformKeyId_Nonce");
+
+                    b.ToTable("PlatformUses", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Settings.EngineSetting", b =>

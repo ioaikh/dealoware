@@ -24,6 +24,13 @@ public sealed class FieldResourceContext
     /// enabling ShareOutbound(ContactEmail) to the authorized counterparty.
     /// </summary>
     public bool HasAcceptGrant { get; init; }
+
+    /// <summary>
+    /// T20 (question 3 (a), task document 2.7): the verified-email rule applies (the engine has a
+    /// Platform identity), so the contact email is changed only by the Platform, together with
+    /// its mark: the participant's own write of it is denied.
+    /// </summary>
+    public bool ContactEmailSetByPlatformOnly { get; init; }
     
     /// <summary>
     /// Creates context for self-profile access (owner accessing own data).
@@ -31,6 +38,15 @@ public sealed class FieldResourceContext
     public static FieldResourceContext ForSelfProfile(string ownerSub)
     {
         return new FieldResourceContext { ResourceOwnerSub = ownerSub };
+    }
+
+    /// <summary>
+    /// T20 (question 3 (a)): self-profile access, with whether the contact email is changed only
+    /// by the Platform (the verified-email rule applies).
+    /// </summary>
+    public static FieldResourceContext ForSelfProfile(string ownerSub, bool contactEmailSetByPlatformOnly)
+    {
+        return new FieldResourceContext { ResourceOwnerSub = ownerSub, ContactEmailSetByPlatformOnly = contactEmailSetByPlatformOnly };
     }
     
     /// <summary>

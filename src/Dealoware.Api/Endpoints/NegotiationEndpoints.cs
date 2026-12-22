@@ -75,6 +75,9 @@ public static class NegotiationEndpoints
     /// <summary>T12 (spec §3.5, row 12), with the live negotiation's ID beside it.</summary>
     public const string LiveNegotiationExists = "You already have an open negotiation on this listing.";
 
+    /// <summary>T20 (E3.1, task document 3.4): under the verified-email rule, a caller with no mark.</summary>
+    public const string VerifiedEmailNeededToStart = "A verified contact email is needed to start a negotiation.";
+
     public static void MapNegotiationEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/negotiations");
@@ -171,6 +174,7 @@ public static class NegotiationEndpoints
         IRequestReceiptRepository receipts,
         IEngineEventLog eventLog,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -186,7 +190,8 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, speedSettings, cancellationToken), cancellationToken);
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, speedSettings,
+            platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -199,6 +204,7 @@ public static class NegotiationEndpoints
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
@@ -243,6 +249,15 @@ public static class NegotiationEndpoints
                     return false;
                 }
 
+                // T20 (E3.1, task document 2.7): under the verified-email rule, right after the
+                // hold and before the daily start limit, a caller with no verified mark is refused.
+                // A mark is never removed, so what is read here holds to the commit.
+                if (verifiedEmailRule && !await participantRepository.HasVerifiedContactEmailAsync(sub, ct))
+                {
+                    refusal = Results.Json(new { error = VerifiedEmailNeededToStart }, statusCode: StatusCodes.Status403Forbidden);
+                    return false;
+                }
+
                 if (await StartLimitWaitAsync(negotiationRepository, sub, startsPerDay, DateTimeOffset.UtcNow, ct) is { } wait)
                 {
                     refusal = Speed.SpeedLimited.StartLimited(wait);
@@ -261,7 +276,7 @@ public static class NegotiationEndpoints
                 }
 
                 (negotiation, refusal) = await CheckStartAsync(
-                    request, sub, listing, participantRepository, negotiationRepository, ct);
+                    request, sub, listing, participantRepository, negotiationRepository, verifiedEmailRule, ct);
                 if (refusal is not null)
                     return false;
 
@@ -324,12 +339,15 @@ public static class NegotiationEndpoints
         ListingOwnerAndIntent listing,
         IParticipantRepository participantRepository,
         INegotiationRepository negotiationRepository,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         // Row 10: the owner not found, removed, or not active (the stand-in for suspended,
         // until T24). The same body as row 8, byte for byte: nothing tells the two apart.
+        // T20 (E3.1, task document 2.7): under the verified-email rule, an owner with no verified
+        // mark too, in the same answer, so the caller learns nothing about the owner.
         var owner = await participantRepository.GetBySubAsync(listing.OwnerParticipantId, cancellationToken);
-        if (owner is null || !owner.IsActive)
+        if (owner is null || !owner.IsActive || (verifiedEmailRule && owner.ContactEmailVerifiedAt is null))
             return (null, Results.Conflict(new { error = ListingNotTakingNegotiations }));
 
         // Rows 9 and 11, and row 6 again (the factory never builds a bad negotiation).
@@ -443,6 +461,7 @@ public static class NegotiationEndpoints
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
         DealowareDbContext db,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -463,9 +482,9 @@ public static class NegotiationEndpoints
 
         var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
         var released = await ContactRelease.ForNegotiationAsync(
-            acceptGrantRepository, participantRepository, fieldPolicy, negotiation.Id, sub, cancellationToken);
+            acceptGrantRepository, participantRepository, fieldPolicy, negotiation.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
         if (released.Allowed)
-            NegotiationMapper.ReleaseContact(response, released.ContactEmail);
+            NegotiationMapper.ReleaseContact(response, released.ContactEmail, released.Verified);
         return Results.Ok(response);
     }
 

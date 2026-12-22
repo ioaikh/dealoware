@@ -44,7 +44,19 @@ public class ParticipantEntityConfiguration : IEntityTypeConfiguration<Participa
 
         // T10 (spec §8.4): nullable, no default; null is "the setting applies".
         builder.Property(p => p.ListingLimitOverride);
+
+        // T20 (task document 3.6): the verified mark, and the Platform's reference, unique (both
+        // databases allow several nulls in a unique index: a participant made by open sign-up has none).
+        builder.Property(p => p.ContactEmailVerifiedAt);
+        builder.Property(p => p.PlatformRef)
+            .HasMaxLength(Participant.PlatformRefMax);
+        builder.HasIndex(p => p.PlatformRef)
+            .IsUnique()
+            .HasDatabaseName(PlatformRefIndex);
     }
+
+    /// <summary>T20: one participant per Platform reference.</summary>
+    public const string PlatformRefIndex = "IX_Participants_PlatformRef";
 }
 
 public class ApiKeyCredentialEntityConfiguration : IEntityTypeConfiguration<ApiKeyCredential>
@@ -74,7 +86,23 @@ public class ApiKeyCredentialEntityConfiguration : IEntityTypeConfiguration<ApiK
             .IsRequired();
         
         builder.Property(c => c.RevokedAt);
+
+        // T20 (task document 2.5, 3.6): a bot's key, and its scope copied from the bot. A bot has
+        // at most one key that is not revoked, held by the database too.
+        builder.Property(c => c.BotId);
+        builder.Property(c => c.Scope)
+            .HasMaxLength(Bot.ScopeMax);
+        builder.HasIndex(c => c.BotId)
+            .IsUnique()
+            .HasFilter(LiveBotKeyFilter)
+            .HasDatabaseName(LiveBotKeyIndex);
     }
+
+    /// <summary>T20: one live key per bot.</summary>
+    public const string LiveBotKeyIndex = "IX_ApiKeyCredentials_BotId";
+
+    /// <summary>The index's filter, the same text on both databases.</summary>
+    public const string LiveBotKeyFilter = "\"BotId\" IS NOT NULL AND \"RevokedAt\" IS NULL";
 }
 
 public class RevokedTokenEntityConfiguration : IEntityTypeConfiguration<RevokedToken>

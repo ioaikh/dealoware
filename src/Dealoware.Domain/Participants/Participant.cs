@@ -79,6 +79,28 @@ public sealed class Participant
     /// </summary>
     public int? ListingLimitOverride { get; private set; }
 
+    /// <summary>
+    /// T20 (E4.1, task document 2.7): when the Platform verified <see cref="ContactEmail"/>, the
+    /// verified mark. Set only by the Platform, always together with the email it verified; never
+    /// removed. Null: the email is not verified.
+    /// FieldClass: ContactEmailVerified - User reads its own; Counterparty with the email after an
+    /// accept; CoreOwner reads; Platform writes.
+    /// </summary>
+    public DateTimeOffset? ContactEmailVerifiedAt { get; private set; }
+
+    /// <summary>
+    /// T20 (task document 2.3, 3.6): the Platform's own reference for a participant it made, unique;
+    /// null for a participant made by open sign-up. The Platform's powers reach only participants
+    /// that have one.
+    /// </summary>
+    public string? PlatformRef { get; private set; }
+
+    /// <summary>T20 (task document 3.2): the longest <see cref="PlatformRef"/>.</summary>
+    public const int PlatformRefMax = 64;
+
+    /// <summary>The longest contact email (the column's length).</summary>
+    public const int ContactEmailMax = 256;
+
     private Participant() { }
 
     /// <summary>
@@ -95,6 +117,23 @@ public sealed class Participant
             CreatedAt = DateTimeOffset.UtcNow,
             IsActive = true
         };
+    }
+
+    /// <summary>
+    /// T20 (E6.1 power 1, task document 2.7): a participant the Platform makes, with its verified
+    /// contact email and the mark in one step, and the Platform's reference. No key is made for it.
+    /// </summary>
+    public static Participant CreateForPlatform(string platformRef, string contactEmail, string? displayName, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(platformRef);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contactEmail);
+        var participant = Create(displayName);
+        var at = now.ToUniversalTime();
+        participant.CreatedAt = at;
+        participant.PlatformRef = platformRef;
+        participant.ContactEmail = contactEmail;
+        participant.ContactEmailVerifiedAt = at;
+        return participant;
     }
 
     /// <summary>
@@ -163,10 +202,13 @@ public sealed class Participant
     }
 
     /// <summary>
-    /// Updates the contact email (owner-only operation).
+    /// Updates the contact email (owner-only operation). T20: a changed email loses the
+    /// Platform's verified mark, which was given to the old one.
     /// </summary>
     public void UpdateContactEmail(string? contactEmail)
     {
+        if (!string.Equals(ContactEmail, contactEmail, StringComparison.Ordinal))
+            ContactEmailVerifiedAt = null;
         ContactEmail = contactEmail;
     }
 

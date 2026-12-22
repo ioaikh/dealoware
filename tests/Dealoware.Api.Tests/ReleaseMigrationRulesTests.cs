@@ -184,6 +184,53 @@ public class ReleaseMigrationRulesTests
     }
 
     [Fact]
+    public void AUniqueIndex_OnlyOnNullableColumnsAddedInThisRelease_Passes()
+    {
+        // T20: the previous release leaves the new columns NULL, and NULLs never collide.
+        var findings = ReleaseMigrationRules.Check(
+            [Read("20990101000000_AddsANullableColumn", new AddsANullableColumn()), Read("20990101000001_IndexesTheNewColumn", new IndexesTheNewColumn())],
+            NoReleases);
+
+        Assert.Empty(findings);
+
+        var filtered = Check(new AddsANullableColumnAndAFilteredUniqueIndex());
+        Assert.Empty(filtered);
+    }
+
+    [Theory]
+    [InlineData(typeof(IndexesTheNewColumnWithAnOldOne))]
+    [InlineData(typeof(IndexesANewColumnWithADefault))]
+    [InlineData(typeof(IndexesANewRequiredColumn))]
+    [InlineData(typeof(GivesTheNewColumnADefaultLater))]
+    [InlineData(typeof(MakesTheNewColumnRequiredLater))]
+    [InlineData(typeof(SetsTheNewColumnsDefaultInSql))]
+    [InlineData(typeof(IndexesTheNewColumnWithNullsNotDistinct))]
+    public void AUniqueIndex_TouchingAnythingButNewNullableColumns_IsStillRefused(Type migration)
+    {
+        var findings = ReleaseMigrationRules.Check(
+            [Read("20990101000000_" + migration.Name, (Migration)Activator.CreateInstance(migration)!)],
+            NoReleases);
+
+        Assert.Contains(findings, f => f.Rule == "narrowed" && f.Detail.Contains("IX_Offers_", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AUniqueIndex_OnANewNullableColumn_Passes_WhenTheReleasesSqlSetsADefaultOnlyOnAnotherColumn()
+    {
+        // Review fix L2, the other way: raw SQL that names a different column leaves Note exempt.
+        Assert.Empty(Check(new SetsAnotherColumnsDefaultInSql()));
+    }
+
+    [Fact]
+    public void AUniqueIndex_OnANullableColumnOfAnEarlierRelease_IsStillRefused()
+    {
+        // The column came in a migration of the last release: old rows may already collide.
+        var findings = Check(new IndexesTheNewColumn());
+
+        Assert.Contains(findings, f => f.Rule == "narrowed" && f.Detail.Contains("IX_Offers_Note", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void AContractMigration_WithTheTaggedRelease_Passes()
     {
         var source = "// Code stopped using this in release-3\n";
@@ -387,6 +434,101 @@ public class ReleaseMigrationRulesTests
     {
         protected override void Up(MigrationBuilder b)
             => b.CreateIndex(name: "IX_Offers_Terms", table: "Offers", column: "Terms", unique: true);
+    }
+
+    private sealed class IndexesTheNewColumn : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+            => b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+    }
+
+    private sealed class AddsANullableColumnAndAFilteredUniqueIndex : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<Guid>(name: "BotId", table: "Offers", nullable: true);
+            b.CreateIndex(name: "IX_Offers_BotId", table: "Offers", column: "BotId", unique: true,
+                filter: "\"BotId\" IS NOT NULL AND \"RevokedAt\" IS NULL");
+        }
+    }
+
+    private sealed class IndexesTheNewColumnWithAnOldOne : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.CreateIndex(name: "IX_Offers_Note_Terms", table: "Offers", columns: ["Note", "Terms"], unique: true);
+        }
+    }
+
+    private sealed class IndexesANewColumnWithADefault : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true, defaultValue: "none");
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+        }
+    }
+
+    private sealed class GivesTheNewColumnADefaultLater : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.AlterColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true, defaultValue: "none",
+                oldClrType: typeof(string), oldMaxLength: 200, oldNullable: true);
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+        }
+    }
+
+    private sealed class MakesTheNewColumnRequiredLater : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.AlterColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: false, defaultValue: "",
+                oldClrType: typeof(string), oldMaxLength: 200, oldNullable: true);
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+        }
+    }
+
+    private sealed class SetsTheNewColumnsDefaultInSql : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.Sql("ALTER TABLE \"Offers\" ALTER COLUMN \"Note\" SET DEFAULT 'none';");
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+        }
+    }
+
+    private sealed class SetsAnotherColumnsDefaultInSql : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.Sql("ALTER TABLE \"Offers\" ALTER COLUMN \"Notes2\" SET DEFAULT 'none';");
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true);
+        }
+    }
+
+    private sealed class IndexesTheNewColumnWithNullsNotDistinct : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<string>(name: "Note", table: "Offers", maxLength: 200, nullable: true);
+            b.CreateIndex(name: "IX_Offers_Note", table: "Offers", column: "Note", unique: true)
+                .Annotation("Npgsql:NullsDistinct", false);
+        }
+    }
+
+    private sealed class IndexesANewRequiredColumn : Migration
+    {
+        protected override void Up(MigrationBuilder b)
+        {
+            b.AddColumn<int>(name: "Priority", table: "Offers", nullable: false, defaultValue: 0);
+            b.CreateIndex(name: "IX_Offers_Priority", table: "Offers", column: "Priority", unique: true);
+        }
     }
 
     private sealed class AddsAUniqueConstraintToAnOldTable : Migration

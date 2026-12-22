@@ -23,6 +23,27 @@ public class RevokedTokenRepository : IRevokedTokenRepository
         await _context.RevokedTokens.AddAsync(revokedToken, cancellationToken);
     }
 
+    public async Task<bool> AddIfAbsentAsync(string jti, string sub, DateTimeOffset expiresAt, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(jti);
+        ArgumentException.ThrowIfNullOrWhiteSpace(sub);
+        // SQLite stores a time as the sortable text the model's converter writes; a raw statement
+        // does not pass through the converter, so the text is made here.
+        object revokedAt = now.ToUniversalTime();
+        object expires = expiresAt.ToUniversalTime();
+        if (_context.Database.IsSqlite())
+        {
+            revokedAt = now.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture);
+            expires = expiresAt.ToUniversalTime().ToString(SqliteSortableUtcDateTimeOffsetConverter.Format, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var rows = await _context.Database.ExecuteSqlRawAsync(
+            "INSERT INTO \"RevokedTokens\" (\"Jti\", \"Sub\", \"RevokedAt\", \"ExpiresAt\") VALUES ({0}, {1}, {2}, {3}) ON CONFLICT (\"Jti\") DO NOTHING",
+            new[] { jti, sub, revokedAt, expires },
+            cancellationToken);
+        return rows == 1;
+    }
+
     public async Task CleanupExpiredAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTimeOffset.UtcNow;

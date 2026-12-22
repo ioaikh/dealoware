@@ -466,7 +466,7 @@ public class ListingSearchRefillTests : IClassFixture<ListingSearchWebApplicatio
         Assert.NotNull(root);
         var source = File.ReadAllText(Path.Combine(root!, "src/Dealoware.Api/DatabaseMigrateCommand.cs"));
         var migrations = source.IndexOf("await DatabaseSchemaBootstrap.ApplyMigrationsAsync(", StringComparison.Ordinal);
-        var refill = source.IndexOf("await RefillSearchTextAsync(db, Console.Out)", StringComparison.Ordinal);
+        var refill = source.IndexOf("await RefillSearchTextAsync(db, output)", StringComparison.Ordinal);
         var stop = source.IndexOf("return 1;", refill, StringComparison.Ordinal);
         var grants = source.IndexOf("await DatabaseRoles.ApplyAppGrantsAsync(", StringComparison.Ordinal);
 

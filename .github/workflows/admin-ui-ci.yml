@@ -70,7 +70,7 @@ jobs:
   admin-ui-test:
     name: Admin UI Headless Tests (${{ matrix.engine }})
     # Not ubuntu-latest, which has moved on to a newer Ubuntu: the pinned
-    # Playwright (1.48.0) knows the system packages and has browser builds
+    # Playwright (1.55.1) knows the system packages and has browser builds
     # for Ubuntu up to 24.04. Move this together with that pin.
     runs-on: ubuntu-24.04
     timeout-minutes: 30

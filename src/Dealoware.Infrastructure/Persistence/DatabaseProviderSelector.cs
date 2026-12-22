@@ -40,13 +40,16 @@ public static class DatabaseProviderSelector
 
     /// <summary>
     /// T18 (task document §2.4, connections in all): the main pool's <c>Maximum Pool Size</c> in
-    /// strict mode, set explicitly instead of Npgsql's 100. Each copy holds at most this many plus
-    /// its speed counter's 16 (<c>SpeedCounter.MaxConnections</c>), so two copies at once (a deploy
-    /// overlap) hold at most 2 x (20 + 16) = 72, which with the migrate step and the restore check
-    /// stays under the database server's connection limit. A connection string that names its own
-    /// pool size keeps it. Development and tests keep Npgsql's default.
+    /// strict mode, set explicitly instead of Npgsql's 100: 12 (20 before the owner's decision of
+    /// 22 December 2026, option (a): one copy and smaller pools). Each copy holds at most this many
+    /// plus its speed counter's 8 (<c>SpeedCounter.MaxConnections</c>), so two copies at once (a
+    /// deploy overlap) hold at most 2 x (12 + 8) = 40, which with the migrate step and the restore
+    /// check stays under the database server's connection limit; the <c>migrate</c> step checks
+    /// that sum against the server before every release (<see cref="DatabaseConnectionGate"/>,
+    /// which reads this constant). A connection string that names its own pool size keeps it.
+    /// Development and tests keep Npgsql's default.
     /// </summary>
-    public const int StrictMainPoolMaxSize = 20;
+    public const int StrictMainPoolMaxSize = 12;
     
     /// <summary>
     /// Default path to the AWS RDS global CA bundle baked into the container image.

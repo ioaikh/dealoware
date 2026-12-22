@@ -54,4 +54,11 @@ public class OfferResponse
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IncludesContactEmail { get; set; }
+
+    /// <summary>
+    /// T20 (E4.1, task document 3.5): whether the other party's contact email carries the
+    /// Platform's verified mark. Present only with <see cref="IncludesContactEmail"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CounterpartyContactEmailVerified { get; set; }
 }

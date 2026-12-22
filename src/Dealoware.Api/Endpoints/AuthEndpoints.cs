@@ -12,6 +12,12 @@ namespace Dealoware.Api.Endpoints;
 
 public static class AuthEndpoints
 {
+    /// <summary>T20 (E6.2, task document 3.4): <c>POST /auth/register</c> with open sign-up off.</summary>
+    public const string SignUpClosed = "Sign-up is closed. Participants are created through the Platform.";
+
+    /// <summary>T20 (S6, task document 3.4): <c>POST /auth/rotate-key</c> with a bot's key or token.</summary>
+    public const string BotKeyThroughPlatform = "A bot's key is replaced through the Platform.";
+
     /// <summary>
     /// Maps authentication endpoints for participant registration and credential management.
     /// POST /auth/register and POST /auth/token are limited per client address by the database
@@ -28,6 +34,7 @@ public static class AuthEndpoints
             .WithAuthSpeedLimit(Dealoware.Domain.Speed.SpeedWindow.RegisterKind)
             .Produces<RegisterResponse>(StatusCodes.Status201Created)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/token", IssueToken)
@@ -48,7 +55,8 @@ public static class AuthEndpoints
             .WithName("RotateKey")
             .RequireFreshCallerCheck()
             .Produces<RotateKeyResponse>(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status401Unauthorized);
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
     }
 
     /// <summary>
@@ -66,8 +74,16 @@ public static class AuthEndpoints
         IApiKeyRepository apiKeyRepository,
         IBudgetService budgetService,
         ILoggerFactory loggerFactory,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
+        // T20 (E6.2, task document 2.4): with open sign-up off nothing is made; the counting step
+        // has already counted the call against its address, as an open sign-up does.
+        if (!platform.OpenSignUp)
+        {
+            return Results.Json(new { error = SignUpClosed }, statusCode: StatusCodes.Status403Forbidden);
+        }
+
         var logger = loggerFactory.CreateLogger("Dealoware.Api.Auth.Register");
         var partitionKey = AuthRateLimiting.GetPartitionKey(httpContext);
         var xff = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
@@ -185,6 +201,7 @@ public static class AuthEndpoints
         IRevokedTokenRepository revokedTokenRepository,
         IIssuedTokenRepository issuedTokenRepository,
         CallerCheck callerCheck,
+        TimeProvider clock,
         CancellationToken cancellationToken)
     {
         var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
@@ -198,11 +215,18 @@ public static class AuthEndpoints
         // Re-check fix (question 7): a token issued before T18 names no key, so it cannot be
         // checked against one. It may revoke only itself, the token it presents; any other token
         // ID is answered 204 as for any token that is not the caller's, and a key is not revoked
-        // with it (as on the other routes that check in full, it is refused).
-        var tokenWithoutKey = !caller.IsApiKey && caller.KeyId is null;
+        // with it (as on the other routes that check in full, it is refused). T20: a pass names
+        // no key either, but it is not such a token: it is checked in full as a pass.
+        var tokenWithoutKey = caller.Kind == CallerKind.Token && caller.KeyId is null;
 
         if (!string.IsNullOrWhiteSpace(request.ApiKey))
         {
+            // T20 (task document 2.6): a pass never revokes a key.
+            if (caller.IsPass)
+            {
+                return Results.Json(new { error = Dealoware.Api.Auth.CallerScopeGate.PassNotHere }, statusCode: StatusCodes.Status403Forbidden);
+            }
+
             if (tokenWithoutKey)
             {
                 return Results.Unauthorized();
@@ -257,13 +281,10 @@ public static class AuthEndpoints
                 return Results.NoContent();
             }
 
-            var revokedToken = RevokedToken.Create(
-                request.TokenJti, 
-                sub, 
-                DateTimeOffset.UtcNow.AddDays(7));
-            
-            await revokedTokenRepository.AddAsync(revokedToken, cancellationToken);
-            await revokedTokenRepository.SaveChangesAsync(cancellationToken);
+            // T20 (task document 2.6, C3): added only where the ID is not there yet, so a revoke
+            // racing a session's end (or another revoke of the same ID) answers 204 as well.
+            var now = clock.GetUtcNow();
+            await revokedTokenRepository.AddIfAbsentAsync(request.TokenJti, sub, now.AddDays(7), now, cancellationToken);
             callerCheck.DropToken(request.TokenJti);
             return Results.NoContent();
         }
@@ -295,6 +316,20 @@ public static class AuthEndpoints
         if (sub is null)
         {
             return Results.Unauthorized();
+        }
+
+        // T20 (task document 2.5, 2.6): a pass never makes a key the Platform could keep, and a
+        // bot's key is replaced through the Platform (PRD decision 70), so a key made here could
+        // not outlive the bot's cancellation.
+        var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
+        if (caller is { IsPass: true })
+        {
+            return Results.Json(new { error = Dealoware.Api.Auth.CallerScopeGate.PassNotHere }, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (caller is { IsBot: true })
+        {
+            return Results.Json(new { error = BotKeyThroughPlatform }, statusCode: StatusCodes.Status403Forbidden);
         }
 
         var participant = await participantRepository.GetBySubAsync(sub, cancellationToken);

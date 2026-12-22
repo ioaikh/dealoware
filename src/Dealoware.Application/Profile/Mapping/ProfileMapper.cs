@@ -39,6 +39,13 @@ public static class ProfileMapper
             FieldAction.Read, 
             context);
 
+        // T20 (task document 3.5, 3.6): the participant reads its own mark.
+        var canReadVerified = fieldPolicy.Evaluate(
+            principal,
+            FieldClass.ContactEmailVerified,
+            FieldAction.Read,
+            context);
+
         return new ProfileResponse
         {
             Sub = participant.Sub,
@@ -47,6 +54,8 @@ public static class ProfileMapper
             ContactEmail = canReadContactEmail ? participant.ContactEmail : null,
             IncludesLoginEmail = canReadLoginEmail,
             IncludesContactEmail = canReadContactEmail,
+            ContactEmailVerified = canReadVerified && participant.ContactEmailVerifiedAt is not null,
+            ContactEmailVerifiedAt = canReadVerified ? participant.ContactEmailVerifiedAt : null,
             CreatedAt = participant.CreatedAt
         };
     }

@@ -1,8 +1,14 @@
 # AC-06 fixture reports
 
-These files are real Playwright 1.48 JSON reporter output, captured by
+These files are real JSON reporter output of the pinned Playwright (the
+version in `e2e/package.json`, 1.55.1 at the last capture), captured by
 `e2e/admin/ci/capture-fixtures.js` from the throwaway specs in
 `e2e/admin/ci/fixture-src/`. They are not hand-written.
+
+`assert-executed.control.js` requires each report's `config.version` to equal
+the pin. Admin UI CI recaptures them with the pinned version before it runs
+the control; when the pin moves, recapture the checked-in copies too (on
+Linux, from a checkout at `/workspace`, as these were).
 
 | File | How it was captured | Guard |
 |---|---|---|

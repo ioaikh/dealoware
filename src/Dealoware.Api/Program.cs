@@ -3,6 +3,7 @@ using Dealoware.Api.Admin;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Events;
 using Dealoware.Api.Observability;
+using Dealoware.Api.Platform;
 using Dealoware.Infrastructure;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
@@ -173,6 +174,31 @@ catch (InvalidOperationException ex)
 builder.Services.AddSingleton(eventSigningKeys);
 builder.Services.AddSingleton(eventDeliverySettings);
 builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
+
+// T20 (task document 2.3, 2.4, 3.1): the Platform's identity and open sign-up, read and checked
+// once. A malformed DEALOWARE_PLATFORM_KEYS or DEALOWARE_OPEN_SIGNUP, or a Platform identity with
+// open sign-up on, exits with 1 when running as the real Dealoware.Api process, with one line
+// saying why. The start-up line names the key IDs, never a secret.
+Dealoware.Api.Platform.PlatformSettings platformSettings;
+try
+{
+    platformSettings = Dealoware.Api.Platform.PlatformSettings.Read(key => builder.Configuration[key], signingKey);
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddSingleton(platformSettings);
+builder.Services.AddSingleton<Dealoware.Api.Platform.PlatformSignatureWarnings>();
+builder.Services.AddPlatformEndpoints();
 builder.Services.AddEventServices(builder.Configuration);
 
 var jwtSettings = new JwtSettings
@@ -335,6 +361,11 @@ if (eventDeliverySettings.PlatformHost is { } platformHost)
 else
     app.Logger.LogInformation("Events: no Platform address is set; no Platform deliveries are written");
 
+// T20 (task document 2.4): the Platform identity, open sign-up and the rule, in one line.
+app.Logger.LogInformation("{PlatformLine}", platformSettings.StartupLine());
+if (platformSettings.NoWayToMakeParticipants)
+    app.Logger.LogWarning("[Platform] Open sign-up is off and no Platform identity is set: no participant can be made.");
+
 // The speed limits, said once at start-up (a JSON log line like every other), T18 (task document
 // §2.1): every limit, the engine settings' five as their defaults on this copy (a settings row
 // replaces its default within a minute), the two auth limits from configuration, and the body bound.
@@ -424,6 +455,10 @@ app.UseWhen(
 app.UseMiddleware<Dealoware.Api.Speed.BodySizeMiddleware>();
 app.UseMiddleware<Dealoware.Api.Speed.SpeedLimitMiddleware>();
 
+// T20 (E6.3, task document 2.5): the scope rule, deny by default, on the caller the counting step
+// checked (no second check).
+app.UseMiddleware<Dealoware.Api.Auth.CallerScopeGate>();
+
 // An engine request whose row another write changed first: 409, not 500.
 app.UseMiddleware<EngineWriteConflictMiddleware>();
 
@@ -495,10 +530,17 @@ app.MapStrategyEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();
+// T20 (task document 2.3, 3.2): the Platform's routes exist only with a Platform identity;
+// without one every /platform path answers 404 as an unknown route.
+if (platformSettings.IdentitySet)
+{
+    app.MapPlatformEndpoints();
+}
 app.MapAdminMeEndpoints();
 app.MapAdminSessionEndpoints();
 app.MapAdminReadEndpoints();
 app.MapAdminEventEndpoints();
+app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminDeleteEndpoints();
 app.MapAdminAuthEndpoints();
