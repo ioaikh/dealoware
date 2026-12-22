@@ -421,7 +421,7 @@ Recommended: (a). A refused health check would take a working copy out of servic
 
 Recommended: (a). It is the only option that removes the 422 for every listing made or edited from then on and bounds the size of every search answer, and 1 MB of text is far more than a real listing needs.
 
-**Question 5. Should an edge limit at the AWS load balancer (an AWS WAF rate rule) come with T18?** It stops floods from many addresses before they reach the engine and its database. Without it, such a flood can use up a copy's 16 connections for counting, and every caller of that copy then gets "try again shortly" (503) while the flood lasts, though the database is healthy. It is an infrastructure change with its own release and a monthly cost: a few dollars a month plus a fee per million requests.
+**Question 5. Should an edge limit at the AWS load balancer (an AWS WAF rate rule) come with T18?** It stops floods from many addresses before they reach the engine and its database. Without it, such a flood can use up a copy's 16 (8 since 22 Dec 2026, 5.4) connections for counting, and every caller of that copy then gets "try again shortly" (503) while the flood lasts, though the database is healthy. It is an infrastructure change with its own release and a monthly cost: a few dollars a month plus a fee per million requests.
 
 - (a) Not in T18. Decide it before the invite beta, with the admin edge limit already planned as a follow-up.
 - (b) Yes, as its own infrastructure release after T18, with its cost shown for your OK before deploy.
@@ -437,7 +437,7 @@ Recommended: (a). T18's limits meet E6.5 in the engine at no cost, a flood from 
 5. Until T20 closes open sign-up, one person can register up to 10 participants a minute from one address, each with its own search and change allowance; only the address limit bounds them together (T20).
 6. A caller whose every search takes the full 2 seconds can still hold one of a copy's search places for much of a minute (the growth steps' load tests).
 7. A search refused at its time limit (422) carries no retry hint, as T11 built it: it is not a speed limit, and sending the same search again does not help.
-8. A flood from very many addresses at once still reaches the engine, and while it lasts it can fill a copy's 16 connections for counting, so every caller of that copy gets 503, though the database is healthy (question 5).
+8. A flood from very many addresses at once still reaches the engine, and while it lasts it can fill a copy's 16 (8 since 22 Dec 2026, 5.4) connections for counting, so every caller of that copy gets 503, though the database is healthy (question 5).
 9. The Platform's own limits wait for T20.
 10. A listing already over 1 MB when T18 goes out can still make a search for its words fail with 422 until its owner edits it (question 4 (a)).
 
