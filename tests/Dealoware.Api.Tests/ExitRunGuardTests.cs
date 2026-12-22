@@ -178,6 +178,25 @@ public sealed class ExitRunGuardTests : IDisposable
     }
 
     [Fact]
+    public async Task AReceiverThatAlreadyHoldsMessagesForTheRun_StopsTheRunBeforeAnyWrite()
+    {
+        var keys = KeySet();
+        _engine.Otherwise = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/health/ready" => Health("abc1234"),
+            "/events/keys" => StubEngine.Status(200, body: keys),
+            _ => StubEngine.Status(500),
+        };
+        const string held = """{"runId":"abcd1234","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAt":"2026-12-21T10:00:00.000Z","receivedAtMs":1766311200000,"headers":{"Dealoware-Message-Id":null,"Dealoware-Key-Id":null,"Dealoware-Signature":null},"contentType":"application/json","size":2,"bodyBase64":"e30="}],"next":null}""";
+        _receiver.Otherwise = request => request.Headers.Authorization is null
+            ? StubEngine.Status(404, body: """{"error":"not_found"}""")
+            : StubEngine.Status(200, body: held);
+
+        Assert.Equal(ExitRunCommand.Failed, await RunAsync(Remote, "abc1234", ownerOk: "test OK"));
+        AssertNothingWritten("already holds messages");
+    }
+
+    [Fact]
     public async Task ALocalEngineThatAnswersAReleasedVersion_NeedsTheOwnersOk()
     {
         _engine.Otherwise = _ => Health("abc1234");
@@ -226,6 +245,42 @@ public sealed class ExitRunGuardTests : IDisposable
         finally
         {
             Directory.Delete(tree, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ARecordFolderReachedThroughALinkIntoAGitWorkTree_IsRefused()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "t19-link-" + Guid.NewGuid().ToString("N"));
+        var tree = Path.Combine(root, "tree");
+        Directory.CreateDirectory(Path.Combine(tree, ".git"));
+        Directory.CreateDirectory(Path.Combine(tree, "inner"));
+        var link = Path.Combine(root, "outside");
+        try
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(link, Path.Combine(tree, "inner"));
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+            {
+                // Symbolic links need a privilege on Windows; CI's Linux runner has it.
+                return;
+            }
+
+            // The path as written passes no .git folder; followed through the link, it is in the tree.
+            var through = Path.Combine(link, "exit-run-records");
+            Assert.Equal(Path.Combine(tree, "inner", "exit-run-records"), ExitRunCommand.Resolved(Path.GetFullPath(through)));
+            var args = new List<string> { "--engine", "http://localhost", "--expect-version", "dev", "--receiver", "https://receiver.example.com", "--record", through };
+            Assert.Equal(ExitRunCommand.Refused, await ExitRunCommand.RunAsync(args, name => Secrets.GetValueOrDefault(name), _engine, _receiver, _output, new RunSettings(), new FakeClock(), CancellationToken.None, "abcd1234"));
+            Assert.Empty(_engine.Sent);
+            Assert.Contains("git work tree", _output.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(link))
+                Directory.Delete(link);
+            Directory.Delete(root, recursive: true);
         }
     }
 

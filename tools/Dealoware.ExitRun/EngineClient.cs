@@ -187,6 +187,12 @@ internal sealed class EngineClient : IDisposable
             {
                 answer = await SendOnceAsync(call, cancellationToken);
             }
+            catch (OperationCanceledException) when (call.Kind == CallKind.SignUp && cancellationToken.IsCancellationRequested)
+            {
+                // A sign-up stopped by a cancel may have been made: the record says so before the run stops.
+                _record.Note(UnusedParticipantNote(call));
+                throw;
+            }
             catch (Exception ex) when (IsNoAnswer(ex, cancellationToken))
             {
                 answer = null;
@@ -215,7 +221,7 @@ internal sealed class EngineClient : IDisposable
                         _record.Note($"Step {call.Step}, {call.Route}: no answer; the reads show it did not take effect, so it is sent again.");
                         break;
                     case CallKind.SignUp:
-                        _record.Note($"Step {call.Step}: a sign-up had no answer. One unused test participant named \"{SignUpName(call)}\" may exist; its key was never seen, so it can do nothing.");
+                        _record.Note(UnusedParticipantNote(call));
                         break;
                 }
 
@@ -305,6 +311,9 @@ internal sealed class EngineClient : IDisposable
 
         return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
+
+    private static string UnusedParticipantNote(Call call)
+        => $"Step {call.Step}: a sign-up had no answer. One unused test participant named \"{SignUpName(call)}\" may exist; its key was never seen, so it can do nothing.";
 
     private static string ActorName(Call call) => call.Anonymous || call.By is null ? "checker" : call.By.Role;
 

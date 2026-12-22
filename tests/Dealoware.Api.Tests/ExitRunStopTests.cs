@@ -148,6 +148,43 @@ public sealed class ExitRunStopTests(IsolatedWebApplicationFactory factory, ITes
     }
 
     [Fact]
+    public async Task ACtrlCJustAfterTheEngineMadeTheListing_CleanUpFindsItByName_RecordsAndRemovesIt()
+    {
+        var run = await ExitRunInProcess.RunAsync(factory, stopAfter: r => r.Method == HttpMethod.Post && r.RequestUri!.AbsolutePath == "/artifacts");
+        output.WriteLine(run.Output);
+
+        Assert.Equal(ExitRunCommand.Failed, run.ExitCode);
+        Assert.Equal("stopped", run.Record.GetProperty("outcome").GetString());
+        var listing = run.Record.GetProperty("ids").GetProperty("listing").GetString();
+        Assert.True(Guid.TryParse(listing, out _));
+        Assert.Contains(run.EngineRequests, r => r.Method == "GET" && r.Path == "/artifacts");
+        Assert.Contains(run.EngineRequests, r => r.Method == "DELETE" && r.Path == $"/artifacts/{listing}");
+        Assert.Contains(run.Record.GetProperty("cleanup").EnumerateArray(), c => c.GetString()!.Contains("found by its name", StringComparison.Ordinal));
+        Assert.Contains(run.Record.GetProperty("cleanup").EnumerateArray(), c => c.GetString()!.StartsWith("the listing's removal: 204", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ACtrlCDuringASignUp_RecordsThatAnUnusedParticipantMayExist()
+    {
+        using var stop = new CancellationTokenSource();
+        var engine = FailsAtStep2();
+        engine.OnSend = request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/auth/register")
+                stop.Cancel();
+        };
+
+        var code = await RunAsync(engine, new FakeClock(), new StringWriter(), stop.Token);
+
+        Assert.Equal(ExitRunCommand.Failed, code);
+        Assert.Single(engine.Sent, s => s.Path == "/auth/register");
+        var record = Record();
+        Assert.Equal("stopped", record.GetProperty("outcome").GetString());
+        Assert.Contains(record.GetProperty("notes").EnumerateArray(), n => n.GetString()!.Contains("TEST exit run abcd1234 seller", StringComparison.Ordinal)
+                                                                          && n.GetString()!.Contains("may exist", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ARecordThatCannotBeWrittenDuringTheSignUps_SendsNoSecondSignUp_AndCleanUpStillRuns()
     {
         var engine = FailsAtStep2();

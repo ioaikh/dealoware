@@ -35,6 +35,7 @@ internal sealed class ExitRunner : IDisposable
     private readonly Dictionary<int, int> _keyCounts = [];
     private readonly Dictionary<string, List<ReceivedMessage>> _received = new(StringComparer.Ordinal);
     private int _strays;
+    private bool _listingStarted;
     private CancellationToken _cancel;
 
     private readonly Actor _seller;
@@ -420,6 +421,9 @@ internal sealed class ExitRunner : IDisposable
             ["location"] = new JsonObject { ["state"] = l.State, ["city"] = l.City, ["zip"] = l.Zip },
         }.ToJsonString();
 
+        // From here a listing may exist even if its answer never comes back (a cancel, a lost
+        // answer): clean-up then looks it up by its name before anything else (step 17).
+        _listingStarted = true;
         var created = Object(Expect(await SendAsync(4, "C04", _seller, "CreateArtifact", Post, "/artifacts", body, CallKind.Write,
             readBack: c => OwnListingAsync(c), ct: ct), 201, "C04"), "C04");
         _listing = G(created, "id") ?? throw new StepFailure("C04", 4, "The listing's answer holds no ID.", "CreateArtifact", 201);
@@ -1011,6 +1015,28 @@ internal sealed class ExitRunner : IDisposable
             }
         }
 
+        // A listing whose answer was lost (a Ctrl+C during step 4, say) may still have been made:
+        // the seller looks for it by its name, so it is removed and its ID recorded all the same.
+        if (_listingStarted && _listing is null && _seller.Key is not null)
+        {
+            await TryAsync("the listing's look-up by its name", async () =>
+            {
+                var found = await FindOwnListingAsync(17, "C21", token);
+                if (found is { } listed && G(listed, "id") is { } id)
+                {
+                    _listing = id;
+                    Record.Id("listing", id.ToString("D"));
+                    Record.Cleanup("the listing: made though its answer was lost, found by its name");
+                }
+                else
+                {
+                    Record.Cleanup("the listing: none was made");
+                }
+
+                return 200;
+            }, 200);
+        }
+
         if (_listing is { } listing && !_listingCompleted && _seller.Key is not null)
         {
             await TryAsync("the listing's removal", async () =>
@@ -1284,13 +1310,17 @@ internal sealed class ExitRunner : IDisposable
     }
 
     private async Task<Answer?> OwnListingAsync(CancellationToken ct)
+        => await FindOwnListingAsync(4, "C04", ct) is { } found ? Synthetic(4, _seller, "CreateArtifact", 201, found.GetRawText()) : null;
+
+    /// <summary>The seller's own listing named <c>TEST {word}</c>, read from its list of its own listings; null when there is none.</summary>
+    private async Task<JsonElement?> FindOwnListingAsync(int step, string check, CancellationToken ct)
     {
-        var list = await SendAsync(4, "C04", _seller, "ListOwnArtifacts", Get, "/artifacts", ct: ct);
+        var list = await SendAsync(step, check, _seller, "ListOwnArtifacts", Get, "/artifacts", ct: ct);
         if (list.Status != 200)
             return null;
-        var found = Array(list, "C04").FirstOrDefault(e => e.TryGetProperty("entities", out var es) && es.ValueKind == JsonValueKind.Array
-                                                         && es.EnumerateArray().Any(x => S(x, "name") == _listed!.Name));
-        return found.ValueKind == JsonValueKind.Object ? Synthetic(4, _seller, "CreateArtifact", 201, found.GetRawText()) : null;
+        var found = Array(list, check).FirstOrDefault(e => e.TryGetProperty("entities", out var es) && es.ValueKind == JsonValueKind.Array
+                                                          && es.EnumerateArray().Any(x => S(x, "name") == "TEST " + Word));
+        return found.ValueKind == JsonValueKind.Object ? found : null;
     }
 
     // ---------------------------------------------------------------- C04's comparison

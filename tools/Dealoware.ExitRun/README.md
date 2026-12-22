@@ -141,8 +141,11 @@ run goes on; the next change tries again:
 
 It never holds a key, a token, a challenge code, a receiver secret or the receiver's address; as a
 second guard, every line written or printed passes a filter that replaces any of them with
-`[withheld]`. The record goes to the private operations records; a short verification note
-without IDs or host names goes to `docs/verification/`.
+`[withheld]`. The record goes to the private operations records. The tool refuses to write
+inside any git work tree, that repository's included (junctions and symbolic links are followed),
+so give `--record` a folder outside every work tree and copy the two files into the private
+operations records after the run. A short verification note without IDs or host names goes to
+`docs/verification/`.
 
 ## Test data
 

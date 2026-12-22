@@ -156,7 +156,7 @@ The refused requests of steps 7, 9 and 14 write no event (T17-01). O1's superses
 
 - **Who runs it.** Claude runs it, only under the owner's recorded OK, because it writes to the live database (question 4). The OK is passed to the tool as `--owner-ok` and written into the record.
 - **The record.** One JSON file and one short text summary per run, written as the run goes, each ID as soon as it is made, so a run that stops early still leaves its IDs: the run ID; the start and end time (UTC); the tool's commit; the engine's version as read in C01; the key ID that signed the deal; each check with its result and, on a failure, the step, the route name, the status code and a short reason; each request's route name, status code and time; the IDs the run made (the three subs, the listing, N0, N1, N2, the offers, the callback IDs, the strategy); the messages received, as `id`, `eventId`, `type`, `by`, `negotiationId` or `listingId`, and time of arrival; and the clean-up's result. It never holds a key, a token, a challenge code, a receiver secret, the receiver's full address or a message body other than the deal's (which holds only the run's test data).
-- **Where it is kept.** The record goes to the private operations records, beside the release log. A short verification document in this repository (`docs/verification/`) gives each check's result, the tool's commit and the engine's version, without IDs or host names.
+- **Where it is kept.** The record goes to the private operations records, beside the release log. The tool refuses to write it inside any git work tree (2.1), the private records' own repository included, so the operator gives `--record` a folder outside every work tree and, after the run, copies the two files into the private operations records. A short verification document in this repository (`docs/verification/`) gives each check's result, the tool's commit and the engine's version, without IDs or host names.
 - **Passed.** Every check from C01 to C21 passes in one run, with no step done by hand from the tool's start to its end, against the released engine named in C01. T19 closes when such a run is recorded and the owner has seen the result. A run that fails keeps its record. A fault in the engine is fixed on `main` and released as any fix, with its own OK, and the run is made again; a fault in the tool is fixed, merged and run again (question 4).
 
 ### 2.9 The order of what comes first
@@ -287,6 +287,11 @@ The owner answered on 21 December 2026, choosing the recommended option in each 
   - the search taking only a result named `TEST {word}` that is the run's listing, within 15 searches (C06);
   - the receiver read without `since`; `availableTools` required (C12); the receiver's `headers` and `size` required (2.3); resent copies compared byte for byte, a message at no participant's address and escaped JSON text caught (C13);
   - the guard's additions of 2.1 (a released local engine needs the OK; the receiver's host; no proxy; answers capped at 2 MB; unknown arguments not echoed; a record folder that cannot be made gives exit code 2).
+- **The re-checks' leftovers:**
+  - a listing whose create answer was lost (a Ctrl+C just after the engine committed it) is looked up in step 17 by its name in the seller's own listings, recorded and removed;
+  - a sign-up stopped by a cancel records that an unused participant may exist;
+  - the work-tree check follows junctions and symbolic links;
+  - an escaped backslash is decoded first, so `\\u0040` is not taken for `@`.
 
 ## 6. What T19 does not include
 

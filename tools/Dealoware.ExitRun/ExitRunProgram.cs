@@ -105,13 +105,44 @@ internal static class ExitRunCommand
             return "--record is not a usable folder path. Nothing was sent.";
         }
 
-        for (var at = new DirectoryInfo(full); at is not null; at = at.Parent)
+        // The folder as written, and as it really is once every junction or symbolic link on its
+        // way is followed: inside a work tree by either path is refused.
+        string resolved;
+        try
         {
-            var git = Path.Combine(at.FullName, ".git");
-            if (Directory.Exists(git) || File.Exists(git))
-                return "--record is inside a git work tree; the record names live IDs and must stay out of every repository. Choose a folder outside it. Nothing was sent.";
+            resolved = Resolved(full);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return "--record cannot be followed to the folder it names. Nothing was sent.";
+        }
+
+        foreach (var path in new[] { full, resolved }.Distinct(StringComparer.Ordinal))
+        {
+            for (var at = new DirectoryInfo(path); at is not null; at = at.Parent)
+            {
+                var git = Path.Combine(at.FullName, ".git");
+                if (Directory.Exists(git) || File.Exists(git))
+                    return "--record is inside a git work tree; the record names live IDs and must stay out of every repository. Choose a folder outside it, and copy the record into the private operations records afterwards. Nothing was sent.";
+            }
         }
 
         return null;
+    }
+
+    /// <summary>The path with each existing part that is a junction or symbolic link replaced by its final target, from the root down.</summary>
+    internal static string Resolved(string full)
+    {
+        var root = Path.GetPathRoot(full) ?? "";
+        var current = root;
+        foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = Path.Combine(current, part);
+            if (Directory.Exists(next) && new DirectoryInfo(next).LinkTarget is not null)
+                next = new DirectoryInfo(next).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? next;
+            current = next;
+        }
+
+        return current;
     }
 }

@@ -169,13 +169,28 @@ internal sealed class WatchingHandler(HttpMessageHandler inner) : DelegatingHand
     /// <summary>Called before each request goes on (the stop tests cancel the run here).</summary>
     public Action<HttpRequestMessage>? OnSend { get; set; }
 
+    /// <summary>When it gives an answer, the engine is not asked: that answer is the engine's (a search that never finds, say).</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? Instead { get; set; }
+
+    /// <summary>Called after the engine answered; true throws the cancel, as a Ctrl+C that lands just after the engine committed.</summary>
+    public Func<HttpRequestMessage, bool>? StopAfter { get; set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         OnSend?.Invoke(request);
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(CancellationToken.None);
         _requests.Enqueue((request.Method.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.Parameter,
             request.Headers.TryGetValues("Idempotency-Key", out var keys) ? string.Join(",", keys) : null, body));
-        return await base.SendAsync(request, cancellationToken);
+        if (Instead?.Invoke(request) is { } instead)
+            return instead;
+        var response = await base.SendAsync(request, cancellationToken);
+        if (StopAfter?.Invoke(request) == true)
+        {
+            response.Dispose();
+            throw new OperationCanceledException("Stopped just after the engine answered.");
+        }
+
+        return response;
     }
 }
 
@@ -212,7 +227,13 @@ internal static class ExitRunInProcess
 
     /// <summary>The whole tool, as the command line runs it, against the engine in process and the local receiver.</summary>
     /// <param name="stopWhen">When given, the run is cancelled (as by Ctrl+C) just before the first engine request it matches.</param>
-    public static async Task<InProcessRun> RunAsync(IsolatedWebApplicationFactory factory, Func<HttpRequestMessage, bool>? stopWhen = null)
+    /// <param name="stopAfter">When given, the run is cancelled just after the engine answered the first request it matches, and that answer is lost.</param>
+    /// <param name="instead">When given, an answer that stands in for the engine's.</param>
+    public static async Task<InProcessRun> RunAsync(
+        IsolatedWebApplicationFactory factory,
+        Func<HttpRequestMessage, bool>? stopWhen = null,
+        Func<HttpRequestMessage, bool>? stopAfter = null,
+        Func<HttpRequestMessage, HttpResponseMessage?>? instead = null)
     {
         using var stop = new CancellationTokenSource();
         await using var env = CallbackEnvironment.Start(factory);
@@ -231,6 +252,19 @@ internal static class ExitRunInProcess
                         stop.Cancel();
                 };
             }
+
+            if (stopAfter is not null)
+            {
+                engine.StopAfter = request =>
+                {
+                    if (stop.IsCancellationRequested || !stopAfter(request))
+                        return false;
+                    stop.Cancel();
+                    return true;
+                };
+            }
+
+            engine.Instead = instead;
 
             using var receiver = new InProcessReceiverHandler(env.Receiver, env.Host, writeSecret, readSecret);
             var version = Dealoware.Api.ReleaseVersion.Short;

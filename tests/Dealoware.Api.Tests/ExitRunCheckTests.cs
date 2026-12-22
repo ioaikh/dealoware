@@ -279,6 +279,12 @@ public sealed class ExitRunCheckTests
         """{"runId":"ffffffff","messages":[],"next":null}""",
         // No messages member.
         """{"next":null}""",
+        // No size.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAtMs":1766311200000,"headers":{},"bodyBase64":"e30="}],"next":null}""",
+        // No headers.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAtMs":1766311200000,"bodyBase64":"e30=","size":2}],"next":null}""",
+        // Headers that are not an object.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAtMs":1766311200000,"headers":"none","bodyBase64":"e30=","size":2}],"next":null}""",
         // A next that is not text.
         $$"""{"runId":"{{RunId}}","messages":[],"next":5}""",
     };
@@ -337,6 +343,16 @@ public sealed class ExitRunCheckTests
         var escapedAddress = Seller.Address.Replace("/", "\\/", StringComparison.Ordinal);
         Assert.NotEmpty(Leaks.Holds($"{{\"note\":\"{escapedAddress}\"}}", Leaks.PersonalOf(Seller, RunId)));
         Assert.Empty(Leaks.Holds("{\"note\":\"nothing \\u0041 here\"}", Leaks.PersonalOf(Seller, RunId)));
+    }
+
+    [Fact]
+    public void AnEscapedBackslash_IsTakenFirst_SoItsUIsNotDecoded()
+    {
+        // JSON "\\u0040" is a backslash followed by the text u0040, not an @.
+        var text = "{\"note\":\"" + Seller.ContactEmail.Replace("@", "\\\\u0040", StringComparison.Ordinal) + "\"}";
+        Assert.Equal("{\"note\":\"" + Seller.ContactEmail.Replace("@", "\\u0040", StringComparison.Ordinal) + "\"}", Leaks.Unescaped(text));
+        Assert.Empty(Leaks.Holds(text, Leaks.PersonalOf(Seller, RunId)));
+        Assert.Equal("a@b \\ \" /", Leaks.Unescaped("a\\u0040b \\\\ \\\" \\/"));
     }
 
     private static JsonElement Result(Guid id, string name)

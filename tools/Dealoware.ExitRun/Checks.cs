@@ -52,14 +52,29 @@ internal static class Leaks
         return !ReferenceEquals(decoded, text) && ContainsAsIs(decoded, value);
     }
 
-    /// <summary>The text with JSON's <c>\uXXXX</c> and <c>\/</c> escapes decoded; the same string when it has none.</summary>
+    /// <summary>
+    /// The text with JSON's escapes decoded, read left to right so that an escaped backslash is
+    /// taken first: <c>\\u0040</c> is a backslash and <c>u0040</c>, not <c>@</c>. The same string
+    /// when it has no backslash.
+    /// </summary>
     public static string Unescaped(string text)
     {
         if (!text.Contains('\\', StringComparison.Ordinal))
             return text;
-        var decoded = System.Text.RegularExpressions.Regex.Replace(text, @"\\u([0-9a-fA-F]{4})",
-            m => ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
-        return decoded.Replace("\\/", "/", StringComparison.Ordinal);
+        return System.Text.RegularExpressions.Regex.Replace(text, @"\\(?:u([0-9a-fA-F]{4})|([\\/""bfnrt]))", m =>
+        {
+            if (m.Groups[1].Success)
+                return ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString();
+            return m.Groups[2].Value switch
+            {
+                "b" => "\b",
+                "f" => "\f",
+                "n" => "\n",
+                "r" => "\r",
+                "t" => "\t",
+                var c => c,
+            };
+        });
     }
 
     private static bool ContainsAsIs(string text, string value)
@@ -253,7 +268,6 @@ internal static class MessageChecks
     public const string EventKind = "dealoware.event";
     public const string ChallengeKind = "dealoware.challenge";
 
-    /// <summary>The messages once each by <c>id</c> (a repeat with the same <c>id</c> counts once), in the order they arrived.</summary>
     /// <summary>C13: how many of the run's messages came to an address that is none of its participants'.</summary>
     public static int Strays(IEnumerable<ReceivedMessage> messages, IEnumerable<string> roles)
     {
@@ -268,6 +282,7 @@ internal static class MessageChecks
     public static string IdOf(ReceivedMessage message)
         => message.Header(ReceivedMessage.MessageIdHeader) ?? message.Id ?? Convert.ToBase64String(message.Body);
 
+    /// <summary>The messages once each by <see cref="IdOf"/> (a repeat with the same <c>Dealoware-Message-Id</c> counts once), in the order they arrived.</summary>
     public static List<ReceivedMessage> Distinct(IEnumerable<ReceivedMessage> messages)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

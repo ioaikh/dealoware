@@ -74,4 +74,25 @@ public sealed class ExitRunOfflineTests(IsolatedWebApplicationFactory factory, I
         output.WriteLine($"All: {run.EngineRequests.Count} requests to the engine.");
         Assert.InRange(run.EngineRequests.Count, 1, 200);
     }
+
+    [Fact]
+    public async Task AListingThatNeverAppearsInSearch_Stops_AfterExactly15Searches_AtC06()
+    {
+        var run = await ExitRunInProcess.RunAsync(factory, instead: r => r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == "/search/artifacts"
+            ? new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"query":"x","results":[],"totalCount":0,"nextCursor":null}""", System.Text.Encoding.UTF8, "application/json"),
+            }
+            : null);
+        output.WriteLine(run.Output);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal(15, run.EngineRequests.Count(r => r.Path.StartsWith("/search/artifacts", StringComparison.Ordinal)));
+        var c06 = run.Record.GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("id").GetString() == "C06");
+        Assert.Equal("failed", c06.GetProperty("result").GetString());
+        Assert.Contains("15 searches", c06.GetProperty("reason").GetString());
+        // Clean-up removed the listing the run made.
+        var listing = run.Record.GetProperty("ids").GetProperty("listing").GetString();
+        Assert.Contains(run.EngineRequests, r => r.Method == "DELETE" && r.Path == $"/artifacts/{listing}");
+    }
 }
