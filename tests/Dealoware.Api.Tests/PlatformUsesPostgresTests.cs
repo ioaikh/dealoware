@@ -1,44 +1,66 @@
-using System.Net;
+using Dealoware.Api.Platform;
 using Dealoware.Domain.Platform;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
-using static Dealoware.Api.Tests.PlatformTestSupport;
+using Npgsql;
 
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T20-23 (task document 2.9, 3.7), PostgreSQL: <c>PlatformUses</c> is append-only. Its trigger
-/// refuses <c>UPDATE</c>, <c>DELETE</c> and <c>TRUNCATE</c>; the row stays as written.
+/// T20-23 (task document 2.9, 3.7), PostgreSQL: <c>PlatformUses</c> is append-only. On a database
+/// of its own made by the migrations (the shared test database is made from the model, without
+/// the migration's trigger), an insert works and the trigger refuses <c>UPDATE</c>, <c>DELETE</c>
+/// and <c>TRUNCATE</c>; the row stays as written.
 /// </summary>
 public class PlatformUsesPostgresTests
 {
+    private const string Database = "dealoware_t20_platform_uses";
+
     [PostgresOnlyFact("Needs PostgreSQL's trigger.")]
     public async Task T20_23_TheTrigger_RefusesUpdateDeleteAndTruncate_OnPlatformUses()
     {
-        await using var host = new PlatformTestHost();
-        var call = Sign(host, HttpMethod.Post, "/platform/participants",
-            new { platformRef = NewRef(), contactEmail = NewEmail(), displayName = "Kept" });
-        using (var response = await SendAsync(host, call))
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var nonce = call.Header.Split(',').Single(p => p.StartsWith("n=", StringComparison.Ordinal))[2..];
-        var row = await host.ReadAsync(db => db.PlatformUses.AsNoTracking().SingleAsync(u => u.Nonce == nonce));
+        Assert.True(IsolatedWebApplicationFactory.TryBuildTestPostgresConnectionString(out var baseCs));
+        await using (var conn = new NpgsqlConnection(baseCs))
+        {
+            await conn.OpenAsync();
+            await using (var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {Database} WITH (FORCE)", conn))
+                await drop.ExecuteNonQueryAsync();
+            await using (var create = new NpgsqlCommand($"CREATE DATABASE {Database}", conn))
+                await create.ExecuteNonQueryAsync();
+        }
 
-        await RefusedAsync(host, $"""UPDATE "PlatformUses" SET "Outcome" = 'tampered' WHERE "Id" = '{row.Id}'""");
-        await RefusedAsync(host, $"""DELETE FROM "PlatformUses" WHERE "Id" = '{row.Id}'""");
-        await RefusedAsync(host, """TRUNCATE TABLE "PlatformUses" """);
+        var options = new DbContextOptionsBuilder<DealowareDbContext>()
+            .UseNpgsql(new NpgsqlConnectionStringBuilder(baseCs) { Database = Database }.ConnectionString)
+            .Options;
+        await using (var db = new DealowareDbContext(options))
+            await DatabaseSchemaBootstrap.ApplyMigrationsAsync(db);
 
-        var stored = await host.ReadAsync(db => db.PlatformUses.AsNoTracking().SingleAsync(u => u.Id == row.Id));
-        Assert.Equal((PlatformUse.ParticipantCreate, PlatformUse.Done, nonce), (stored.Power, stored.Outcome, stored.Nonce));
+        var nonce = PlatformSignature.NewNonce();
+        var row = PlatformUse.Record(PlatformUse.ParticipantCreate, PlatformUse.Done, "k1", nonce, DateTimeOffset.UtcNow);
+        await using (var db = new DealowareDbContext(options))
+        {
+            db.PlatformUses.Add(row);
+            await db.SaveChangesAsync();
+        }
+
+        await RefusedAsync(options, $"""UPDATE "PlatformUses" SET "Outcome" = 'tampered' WHERE "Id" = '{row.Id}'""");
+        await RefusedAsync(options, $"""DELETE FROM "PlatformUses" WHERE "Id" = '{row.Id}'""");
+        await RefusedAsync(options, """TRUNCATE TABLE "PlatformUses" """);
+
+        await using (var db = new DealowareDbContext(options))
+        {
+            var stored = await db.PlatformUses.AsNoTracking().SingleAsync(u => u.Id == row.Id);
+            Assert.Equal((PlatformUse.ParticipantCreate, PlatformUse.Done, nonce), (stored.Power, stored.Outcome, stored.Nonce));
+        }
+
+        NpgsqlConnection.ClearAllPools();
     }
 
-    /// <summary>Each statement in a transaction rolled back after, so a trigger that let one through changes nothing.</summary>
-    private static Task RefusedAsync(SpeedWebApplicationFactory host, string sql)
-        => host.ReadAsync(async db =>
-        {
-            await using var transaction = await db.Database.BeginTransactionAsync();
-            var error = await Record.ExceptionAsync(() => db.Database.ExecuteSqlRawAsync(sql));
-            await transaction.RollbackAsync();
-            Assert.NotNull(error);
-            Assert.Contains("PlatformUses is append-only", error!.Message, StringComparison.Ordinal);
-            return 0;
-        });
+    private static async Task RefusedAsync(DbContextOptions<DealowareDbContext> options, string sql)
+    {
+        await using var db = new DealowareDbContext(options);
+        var error = await Record.ExceptionAsync(() => db.Database.ExecuteSqlRawAsync(sql));
+        Assert.NotNull(error);
+        Assert.Contains("PlatformUses is append-only", error!.Message, StringComparison.Ordinal);
+    }
 }
