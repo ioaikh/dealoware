@@ -125,6 +125,128 @@ public sealed class ExitRunGuardTests : IDisposable
         Assert.Equal("abc1234", Record().GetProperty("engineVersion").GetString());
     }
 
+    private static string KeySet()
+    {
+        using var signing = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var p = signing.ExportParameters(false);
+        return JsonSerializer.Serialize(new { keys = new[] { new { kty = "EC", crv = "P-256", alg = "ES256", use = "sig", kid = "k1", x = EventKeys.Base64Url(p.Q.X!), y = EventKeys.Base64Url(p.Q.Y!) } } });
+    }
+
+    private void AssertNothingWritten(string reasonPart)
+    {
+        Assert.All(_engine.Sent, s => Assert.Equal("GET", s.Method));
+        Assert.All(_receiver.Sent, s => Assert.Equal("GET", s.Method));
+        Assert.DoesNotContain(_engine.Sent, s => s.Path.StartsWith("/auth/", StringComparison.Ordinal));
+        var c01 = Record().GetProperty("checks").EnumerateArray().Single(c => c.GetProperty("id").GetString() == "C01");
+        Assert.Equal("failed", c01.GetProperty("result").GetString());
+        Assert.Contains("Nothing was written", c01.GetProperty("reason").GetString());
+        Assert.Contains(reasonPart, c01.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task NoES256KeyAtTheKeySet_StopsTheRunBeforeAnyWrite()
+    {
+        _engine.Otherwise = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/health/ready" => Health("abc1234"),
+            "/events/keys" => StubEngine.Status(200, body: """{"keys":[]}"""),
+            _ => StubEngine.Status(500),
+        };
+        _receiver.Otherwise = _ => StubEngine.Status(200, body: """{"messages":[]}""");
+
+        Assert.Equal(ExitRunCommand.Failed, await RunAsync(Remote, "abc1234", ownerOk: "test OK"));
+        AssertNothingWritten("ES256");
+        Assert.Empty(_receiver.Sent);
+    }
+
+    [Fact]
+    public async Task AReceiverThatAnswersWithoutTheReadSecret_StopsTheRunBeforeAnyWrite()
+    {
+        var keys = KeySet();
+        _engine.Otherwise = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/health/ready" => Health("abc1234"),
+            "/events/keys" => StubEngine.Status(200, body: keys),
+            _ => StubEngine.Status(500),
+        };
+        // A receiver that gives the run's messages to anyone.
+        _receiver.Otherwise = _ => StubEngine.Status(200, body: """{"messages":[],"next":null}""");
+
+        Assert.Equal(ExitRunCommand.Failed, await RunAsync(Remote, "abc1234", ownerOk: "test OK"));
+        AssertNothingWritten("not 404");
+        Assert.Equal(2, _receiver.Sent.Count);
+    }
+
+    [Fact]
+    public async Task ALocalEngineThatAnswersAReleasedVersion_NeedsTheOwnersOk()
+    {
+        _engine.Otherwise = _ => Health("abc1234");
+        Assert.Equal(ExitRunCommand.Failed, await RunAsync("http://localhost:5000", "abc1234", ownerOk: null));
+        Assert.Equal(["/health/ready"], _engine.Sent.Select(s => s.Path));
+        Assert.Empty(_receiver.Sent);
+        AssertNothingWritten("owner's recorded OK");
+    }
+
+    [Theory]
+    [InlineData("https://engine.example.com", Remote)]
+    [InlineData("https://hooks.dealoware.com", Remote)]
+    [InlineData("https://dealoware.com", Remote)]
+    [InlineData("https://localhost:7000", "http://localhost:5000")]
+    public async Task AReceiverAtTheEnginesHostOrUnderDealowareCom_IsRefused(string receiver, string engine)
+    {
+        var args = new List<string> { "--engine", engine, "--expect-version", engine == Remote ? "abc1234" : "dev", "--receiver", receiver, "--record", _folder, "--owner-ok", "test OK" };
+        Assert.Equal(ExitRunCommand.Refused, await ExitRunCommand.RunAsync(args, name => Secrets.GetValueOrDefault(name), _engine, _receiver, _output, new RunSettings(), new FakeClock(), CancellationToken.None, "abcd1234"));
+        Assert.Empty(_engine.Sent);
+        Assert.Empty(_receiver.Sent);
+    }
+
+    [Fact]
+    public async Task AnUnknownArgument_IsNotEchoed()
+    {
+        var args = new List<string> { "--engine", "http://localhost", "--expect-version", "dev", "--receiver", "https://receiver.example.com", "--record", _folder, "--secret-abc123xyz", "x" };
+        Assert.Equal(ExitRunCommand.Refused, await ExitRunCommand.RunAsync(args, name => Secrets.GetValueOrDefault(name), _engine, _receiver, _output, new RunSettings(), new FakeClock(), CancellationToken.None, "abcd1234"));
+        Assert.DoesNotContain("abc123xyz", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("unknown argument", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ARecordFolderInsideAGitWorkTree_IsRefused_AndNothingIsSent()
+    {
+        var tree = Path.Combine(Path.GetTempPath(), "t19-tree-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(tree, ".git"));
+        try
+        {
+            var inside = Path.Combine(tree, "exit-run-records");
+            var args = new List<string> { "--engine", "http://localhost", "--expect-version", "dev", "--receiver", "https://receiver.example.com", "--record", inside };
+            Assert.Equal(ExitRunCommand.Refused, await ExitRunCommand.RunAsync(args, name => Secrets.GetValueOrDefault(name), _engine, _receiver, _output, new RunSettings(), new FakeClock(), CancellationToken.None, "abcd1234"));
+            Assert.Empty(_engine.Sent);
+            Assert.False(Directory.Exists(inside));
+            Assert.Contains("git work tree", _output.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(tree, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ARecordFolderThatCannotBeMade_IsRefused_AndNothingIsSent()
+    {
+        var file = Path.Combine(Path.GetTempPath(), "t19-file-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(file, "not a folder");
+        try
+        {
+            var args = new List<string> { "--engine", "http://localhost", "--expect-version", "dev", "--receiver", "https://receiver.example.com", "--record", file };
+            Assert.Equal(ExitRunCommand.Refused, await ExitRunCommand.RunAsync(args, name => Secrets.GetValueOrDefault(name), _engine, _receiver, _output, new RunSettings(), new FakeClock(), CancellationToken.None, "abcd1234"));
+            Assert.Empty(_engine.Sent);
+            Assert.Contains("cannot be made", _output.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
     [Theory]
     [InlineData("http://localhost", true)]
     [InlineData("http://127.0.0.1:8080", true)]

@@ -245,6 +245,25 @@ public sealed class ExitRunRetryTests
             ReadBack = readBack,
         };
 
+    [Fact]
+    public async Task AnAnswerOverTwoMegabytes_FailsTheStep_AndIsNotSentAgain()
+    {
+        _engine.Answers.Enqueue(_ => StubEngine.Status(200, body: "\"" + new string('a', EngineClient.MaxAnswerBytes) + "\""));
+        using var client = Client();
+
+        var failure = await Assert.ThrowsAsync<StepFailure>(() => client.SendAsync(Deal(), CancellationToken.None));
+
+        Assert.Contains("larger than 2 MB", failure.Reason, StringComparison.Ordinal);
+        Assert.Single(_engine.Sent);
+    }
+
+    [Fact]
+    public void TheLiveHandler_UsesNoProxy()
+    {
+        using var handler = (System.Net.Http.SocketsHttpHandler)EngineClient.LiveHandler();
+        Assert.False(handler.UseProxy);
+    }
+
     internal static ExitRunner NewRunner()
     {
         var options = new RunOptions(new Uri("http://localhost"), "dev", new Uri("https://receiver.example.com"), null, Path.GetTempPath(),

@@ -51,8 +51,15 @@ internal sealed class RunOutput(TextWriter writer, Withheld withheld)
     {
         lock (_gate)
         {
-            writer.WriteLine(withheld.Scrub(text));
-            writer.Flush();
+            try
+            {
+                writer.WriteLine(withheld.Scrub(text));
+                writer.Flush();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+                // The console is gone: the record holds what it would have said.
+            }
         }
     }
 }
@@ -166,10 +173,13 @@ internal sealed class RunRecord
 
     public void Id(string name, string value) => Change(() => _ids[name] = value);
 
+    /// <summary>A message received; saved only when it is new (the receiver is read again and again).</summary>
     public void Message(MessageLine line) => Change(() =>
     {
-        if (!_messages.Any(m => m.Address == line.Address && m.Id == line.Id))
-            _messages.Add(line);
+        if (_messages.Any(m => m.Address == line.Address && m.Id == line.Id))
+            return false;
+        _messages.Add(line);
+        return true;
     });
 
     public void Cleanup(string line) => Change(() => _cleanup.Add(line));
@@ -214,21 +224,72 @@ internal sealed class RunRecord
         Outcome = outcome;
     });
 
-    private void Change(Action change)
+    private void Change(Action change) => Change(() =>
+    {
+        change();
+        return true;
+    });
+
+    private void Change(Func<bool> change)
     {
         lock (_gate)
         {
-            change();
-            Save();
+            if (change())
+                Save();
         }
     }
 
+    /// <summary>Writes one file of the record (replaced in the tests).</summary>
+    internal Action<string, string> Writer { get; set; } = WriteFile;
+
+    /// <summary>Told once when the record cannot be written, so the run's output says so.</summary>
+    public Action<string>? Warn { get; set; }
+
+    /// <summary>How many times one save is tried before it is given up until the next change.</summary>
+    internal const int SaveTries = 3;
+
+    private bool _warned;
+
+    /// <summary>
+    /// Best effort: a full or locked folder never stops the run, nor makes a request look
+    /// unanswered (2.6). The next change tries again; the console is told once.
+    /// </summary>
     private void Save()
     {
         if (_folder is null)
             return;
-        WriteFile(JsonPath, _withheld.Scrub(JsonText()));
-        WriteFile(TextPath, _withheld.Scrub(SummaryText()));
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Writer(JsonPath, _withheld.Scrub(JsonText()));
+                Writer(TextPath, _withheld.Scrub(SummaryText()));
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < SaveTries)
+                {
+                    Thread.Sleep(20 * attempt);
+                    continue;
+                }
+
+                if (!_warned)
+                {
+                    _warned = true;
+                    try
+                    {
+                        Warn?.Invoke($"The record could not be written to its folder ({ex.GetType().Name}); the run goes on, and each later change tries again.");
+                    }
+                    catch (Exception)
+                    {
+                        // The console is gone too: the run goes on.
+                    }
+                }
+
+                return;
+            }
+        }
     }
 
     private static void WriteFile(string path, string text)

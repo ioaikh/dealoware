@@ -173,6 +173,7 @@ internal sealed class EngineClient : IDisposable
     {
         AllowAutoRedirect = false,
         UseCookies = false,
+        UseProxy = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(1),
     };
 
@@ -190,6 +191,11 @@ internal sealed class EngineClient : IDisposable
             {
                 answer = null;
             }
+
+            // Recorded outside the try above, so a fault in the record can never pass for a lost
+            // answer and cause a resend (the record's saves do not throw anyway).
+            if (answer is not null)
+                _record.Request(new RequestLine(call.Step, answer.Actor, call.Route, answer.Status, _clock.UtcNow));
 
             if (answer is null)
             {
@@ -252,8 +258,9 @@ internal sealed class EngineClient : IDisposable
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(_settings.RequestTimeout);
-        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, limit.Token);
-        var body = await response.Content.ReadAsStringAsync(limit.Token);
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+        var body = await ReadLimitedAsync(response.Content, limit.Token)
+                   ?? throw new StepFailure(call.Check, call.Step, $"The answer is larger than {MaxAnswerBytes / (1024 * 1024)} MB.", call.Route, (int)response.StatusCode);
 
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
@@ -269,11 +276,34 @@ internal sealed class EngineClient : IDisposable
         }
 
         var answer = new Answer(call.Step, ActorName(call), call.Route, (int)response.StatusCode, body, headers, retryAfter);
-        _record.Request(new RequestLine(call.Step, answer.Actor, call.Route, answer.Status, _clock.UtcNow));
         lock (_gate)
             _all.Add(answer);
         call.By?.Answers.Add(answer);
         return answer;
+    }
+
+    /// <summary>The largest answer the tool reads, from the engine or the receiver; a larger one fails the step.</summary>
+    public const int MaxAnswerBytes = 2 * 1024 * 1024;
+
+    /// <summary>An answer's text, or null when it is larger than <see cref="MaxAnswerBytes"/>.</summary>
+    internal static async Task<string?> ReadLimitedAsync(HttpContent content, CancellationToken cancellationToken)
+    {
+        if (content.Headers.ContentLength is > MaxAnswerBytes)
+            return null;
+        await using var stream = await content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken);
+            if (read == 0)
+                break;
+            if (buffer.Length + read > MaxAnswerBytes)
+                return null;
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     private static string ActorName(Call call) => call.Anonymous || call.By is null ? "checker" : call.By.Role;

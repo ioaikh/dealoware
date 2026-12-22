@@ -305,6 +305,68 @@ public sealed class ExitRunCheckTests
     }
 
     [Fact]
+    public void AMessageAtAnAddressOfNoParticipant_IsAStray()
+    {
+        var messages = new[]
+        {
+            Unsigned("seller", Challenge(Seller)),
+            Unsigned("buyer3", Challenge(Buyer)),
+        };
+        Assert.Equal(1, MessageChecks.Strays(messages, ["seller", "buyer", "buyer2"]));
+        Assert.Equal(0, MessageChecks.Strays(messages.Take(1), ["seller", "buyer", "buyer2"]));
+    }
+
+    [Fact]
+    public void CopiesOfOneMessageThatDiffer_Fail()
+    {
+        var table = EventTable.Build(Ids, all: true);
+        var messages = Received(Buyer, table["buyer"]).ToList();
+        var again = messages[2];
+        var changed = JsonNode.Parse(again.Text)!.AsObject();
+        changed["amount"] = 31;
+        messages.Add(new Dealoware.ExitRun.ReceivedMessage("buyer", messages[^1].ReceivedAt.AddSeconds(1), Encoding.UTF8.GetBytes(changed.ToJsonString()), again.Headers));
+        Assert.Contains(MessageChecks.Check("buyer", messages, table["buyer"], Buyer, Others(Buyer), RunId, Forbidden),
+            f => f.Contains("copies of one message", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnEscapedEmailOrAddress_IsFoundAllTheSame()
+    {
+        var escapedEmail = Seller.ContactEmail.Replace("@", "\\u0040", StringComparison.Ordinal);
+        Assert.Contains("contact email", string.Join(",", Leaks.Holds($"{{\"note\":\"{escapedEmail}\"}}", Leaks.PersonalOf(Seller, RunId))));
+        var escapedAddress = Seller.Address.Replace("/", "\\/", StringComparison.Ordinal);
+        Assert.NotEmpty(Leaks.Holds($"{{\"note\":\"{escapedAddress}\"}}", Leaks.PersonalOf(Seller, RunId)));
+        Assert.Empty(Leaks.Holds("{\"note\":\"nothing \\u0041 here\"}", Leaks.PersonalOf(Seller, RunId)));
+    }
+
+    private static JsonElement Result(Guid id, string name)
+        => JsonDocument.Parse(new JsonObject
+        {
+            ["id"] = id.ToString(),
+            ["entities"] = new JsonArray(new JsonObject { ["name"] = name }),
+        }.ToJsonString()).RootElement.Clone();
+
+    [Fact]
+    public void TheSearch_TakesOnlyTheRunsListing_ByItsName()
+    {
+        const string word = "zqabcdefghij";
+        var listing = Guid.NewGuid();
+        Assert.Equal(listing, SearchChecks.TheRunsListing([Result(listing, "TEST " + word)], word, listing, "buyer"));
+
+        // Another listing first in the results, and the run's second: no first-result fallback.
+        var two = Assert.Throws<StepFailure>(() => SearchChecks.TheRunsListing([Result(Guid.NewGuid(), "TEST other"), Result(listing, "TEST " + word)], word, listing, "buyer"));
+        Assert.Contains("2 results", two.Reason, StringComparison.Ordinal);
+
+        // One result, but not named for the word.
+        Assert.Throws<StepFailure>(() => SearchChecks.TheRunsListing([Result(listing, "TEST other")], word, listing, "buyer"));
+
+        // One result named for the word, but not the run's listing.
+        var other = Assert.Throws<StepFailure>(() => SearchChecks.TheRunsListing([Result(Guid.NewGuid(), "TEST " + word)], word, listing, "buyer"));
+        Assert.Contains("another listing", other.Reason, StringComparison.Ordinal);
+        Assert.Equal("C06", other.Check);
+    }
+
+    [Fact]
     public void MessagesOutOfOrder_Fail()
     {
         var table = EventTable.Build(Ids, all: true);

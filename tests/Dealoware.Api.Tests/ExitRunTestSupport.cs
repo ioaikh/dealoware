@@ -166,9 +166,13 @@ internal sealed class WatchingHandler(HttpMessageHandler inner) : DelegatingHand
 
     public IReadOnlyList<(string Method, string Path, string? Authorization, string? RequestKey, string? Body)> Requests => _requests.ToArray();
 
+    /// <summary>Called before each request goes on (the stop tests cancel the run here).</summary>
+    public Action<HttpRequestMessage>? OnSend { get; set; }
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+        OnSend?.Invoke(request);
+        var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(CancellationToken.None);
         _requests.Enqueue((request.Method.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.Parameter,
             request.Headers.TryGetValues("Idempotency-Key", out var keys) ? string.Join(",", keys) : null, body));
         return await base.SendAsync(request, cancellationToken);
@@ -207,8 +211,10 @@ internal static class ExitRunInProcess
     public static string NewSecret() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     /// <summary>The whole tool, as the command line runs it, against the engine in process and the local receiver.</summary>
-    public static async Task<InProcessRun> RunAsync(IsolatedWebApplicationFactory factory)
+    /// <param name="stopWhen">When given, the run is cancelled (as by Ctrl+C) just before the first engine request it matches.</param>
+    public static async Task<InProcessRun> RunAsync(IsolatedWebApplicationFactory factory, Func<HttpRequestMessage, bool>? stopWhen = null)
     {
+        using var stop = new CancellationTokenSource();
         await using var env = CallbackEnvironment.Start(factory);
         await DeliveryTestSupport.QuietAsync(env.Host);
         var writeSecret = NewSecret();
@@ -217,6 +223,15 @@ internal static class ExitRunInProcess
         try
         {
             using var engine = new WatchingHandler(env.Host.Server.CreateHandler());
+            if (stopWhen is not null)
+            {
+                engine.OnSend = request =>
+                {
+                    if (!stop.IsCancellationRequested && stopWhen(request))
+                        stop.Cancel();
+                };
+            }
+
             using var receiver = new InProcessReceiverHandler(env.Receiver, env.Host, writeSecret, readSecret);
             var version = Dealoware.Api.ReleaseVersion.Short;
             var output = new StringWriter();
@@ -234,7 +249,7 @@ internal static class ExitRunInProcess
                 output,
                 Settings,
                 SystemRunClock.Instance,
-                CancellationToken.None);
+                stop.Token);
 
             var jsonPath = Directory.GetFiles(folder, "exit-run-*.json").Single();
             var json = await File.ReadAllTextAsync(jsonPath);

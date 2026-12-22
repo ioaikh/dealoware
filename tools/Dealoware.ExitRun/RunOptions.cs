@@ -33,7 +33,7 @@ internal sealed partial record RunOptions(
         {
             var name = args[i];
             if (!known.Contains(name, StringComparer.Ordinal))
-                return (null, $"Unknown argument {Quoted(name)}.");
+                return (null, "An unknown argument was given; the known ones are " + string.Join(", ", known) + ".");
             if (i + 1 >= args.Count)
                 return (null, $"{name} needs a value.");
             if (!values.TryAdd(name, args[++i]))
@@ -87,8 +87,6 @@ internal sealed partial record RunOptions(
 
     private static bool IsSecret(string? value) => value is not null && SecretForm().IsMatch(value);
 
-    private static string Quoted(string text) => text.Length > 40 ? "\"" + text[..40] + "...\"" : "\"" + text + "\"";
-
     [GeneratedRegex("^[A-Za-z0-9_-]{16,200}$", RegexOptions.CultureInvariant)]
     private static partial Regex SecretForm();
 }
@@ -112,6 +110,17 @@ internal static partial class LiveGuard
     /// <summary>Why the run may not start at all (nothing is sent), or null.</summary>
     public static string? StartRefusal(RunOptions options)
     {
+        // The receiver is never the engine itself nor under Dealoware's own names (task document
+        // 2.3: the engine refuses such an address anyway, and its secrets must not reach them).
+        var receiverHost = options.Receiver.IdnHost.TrimEnd('.');
+        if (string.Equals(receiverHost, options.Engine.IdnHost.TrimEnd('.'), StringComparison.OrdinalIgnoreCase))
+            return "The receiver's host is the engine's: the receiver must be an address of its own. Nothing was sent.";
+        if (string.Equals(receiverHost, "dealoware.com", StringComparison.OrdinalIgnoreCase)
+            || receiverHost.EndsWith(".dealoware.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return "The receiver's host is under dealoware.com, which the engine never delivers to. Nothing was sent.";
+        }
+
         if (IsLocal(options.Engine))
         {
             return VersionToken().IsMatch(options.ExpectVersion)
@@ -127,6 +136,9 @@ internal static partial class LiveGuard
             return "--expect-version must be the released engine's short commit hash (7 hex characters). Nothing was sent.";
         return null;
     }
+
+    /// <summary>Whether a version is a released engine's: a short commit hash.</summary>
+    public static bool IsShortHash(string? version) => version is not null && ShortHash().IsMatch(version);
 
     /// <summary>Why the health answer stops the run before its first write, or null.</summary>
     public static string? VersionRefusal(int status, string? version, string expected)

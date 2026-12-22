@@ -9,10 +9,15 @@ internal static class ExitRunProgram
 {
     public static async Task<int> Main(string[] args)
     {
+        // The first Ctrl+C stops the steps and lets clean-up run (keys revoked, addresses and, on a
+        // failed run, the listing removed); a second one ends the process at once, clean-up or not.
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) =>
         {
+            if (cancel.IsCancellationRequested)
+                return;
             e.Cancel = true;
+            Console.Error.WriteLine("Stopping: clean-up runs now. A second Ctrl+C ends the tool at once and may leave test data and working keys behind.");
             cancel.Cancel();
         };
         using var engine = EngineClient.LiveHandler();
@@ -43,7 +48,8 @@ internal static class ExitRunCommand
         IRunClock clock,
         CancellationToken cancellationToken,
         string? runId = null,
-        string? word = null)
+        string? word = null,
+        Action<ExitRunner>? setUp = null)
     {
         var (options, error) = RunOptions.Parse(args, environment);
         if (options is null)
@@ -59,7 +65,53 @@ internal static class ExitRunCommand
             return Refused;
         }
 
-        using var run = new ExitRunner(options, settings, clock, engineHandler, receiverHandler, output, runId, word);
-        return await run.RunAsync(cancellationToken) ? Passed : Failed;
+        if (RecordFolderRefusal(options.RecordFolder) is { } inRepository)
+        {
+            output.WriteLine(inRepository);
+            return Refused;
+        }
+
+        ExitRunner run;
+        try
+        {
+            run = new ExitRunner(options, settings, clock, engineHandler, receiverHandler, output, runId, word);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            output.WriteLine($"The record folder cannot be made ({ex.GetType().Name}). Nothing was sent.");
+            return Refused;
+        }
+
+        using (run)
+        {
+            setUp?.Invoke(run);
+            return await run.RunAsync(cancellationToken) ? Passed : Failed;
+        }
+    }
+
+    /// <summary>
+    /// The record names the run's live IDs and holds the signed deal: it belongs in the private
+    /// operations records, never in a git work tree (the engine's repository is public).
+    /// </summary>
+    internal static string? RecordFolderRefusal(string folder)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(folder);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return "--record is not a usable folder path. Nothing was sent.";
+        }
+
+        for (var at = new DirectoryInfo(full); at is not null; at = at.Parent)
+        {
+            var git = Path.Combine(at.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git))
+                return "--record is inside a git work tree; the record names live IDs and must stay out of every repository. Choose a folder outside it. Nothing was sent.";
+        }
+
+        return null;
     }
 }

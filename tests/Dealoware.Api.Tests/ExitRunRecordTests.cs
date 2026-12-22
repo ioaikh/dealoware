@@ -37,6 +37,9 @@ public sealed class ExitRunRecordTests(IsolatedWebApplicationFactory factory, IT
             Assert.DoesNotContain("Bearer", text, StringComparison.Ordinal);
             Assert.DoesNotContain("\"code\"", text, StringComparison.Ordinal);
             Assert.DoesNotContain("/in/", text, StringComparison.Ordinal);
+
+            // The filter is a second guard only: a passing run writes nothing it has to withhold.
+            Assert.DoesNotContain(Withheld.Mark, text, StringComparison.Ordinal);
         }
 
         // No message body but the deal's: the messages are listed by their IDs and types only.

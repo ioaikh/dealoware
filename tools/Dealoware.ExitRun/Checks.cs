@@ -37,11 +37,33 @@ internal static class Leaks
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-    /// <summary>Whether <paramref name="text"/> holds <paramref name="value"/>, not followed by a letter, digit, '-' or '_'.</summary>
+    /// <summary>
+    /// Whether <paramref name="text"/> holds <paramref name="value"/>, not followed by a letter,
+    /// digit, '-' or '_'. JSON text is looked at as it came and with its escapes decoded
+    /// (<c>\u0040</c> for <c>@</c>, <c>\/</c> for <c>/</c>), so an escaped value is found too.
+    /// </summary>
     public static bool Contains(string text, string? value)
     {
         if (string.IsNullOrEmpty(value))
             return false;
+        if (ContainsAsIs(text, value))
+            return true;
+        var decoded = Unescaped(text);
+        return !ReferenceEquals(decoded, text) && ContainsAsIs(decoded, value);
+    }
+
+    /// <summary>The text with JSON's <c>\uXXXX</c> and <c>\/</c> escapes decoded; the same string when it has none.</summary>
+    public static string Unescaped(string text)
+    {
+        if (!text.Contains('\\', StringComparison.Ordinal))
+            return text;
+        var decoded = System.Text.RegularExpressions.Regex.Replace(text, @"\\u([0-9a-fA-F]{4})",
+            m => ((char)int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToString());
+        return decoded.Replace("\\/", "/", StringComparison.Ordinal);
+    }
+
+    private static bool ContainsAsIs(string text, string value)
+    {
         var from = 0;
         while (from <= text.Length - value.Length)
         {
@@ -232,16 +254,27 @@ internal static class MessageChecks
     public const string ChallengeKind = "dealoware.challenge";
 
     /// <summary>The messages once each by <c>id</c> (a repeat with the same <c>id</c> counts once), in the order they arrived.</summary>
+    /// <summary>C13: how many of the run's messages came to an address that is none of its participants'.</summary>
+    public static int Strays(IEnumerable<ReceivedMessage> messages, IEnumerable<string> roles)
+    {
+        var known = roles.ToHashSet(StringComparer.Ordinal);
+        return messages.Count(m => !known.Contains(m.Address));
+    }
+
+    /// <summary>
+    /// What a message is counted by. The receiver keeps each arrival as its own item, so an engine
+    /// resend comes back twice with the same <c>Dealoware-Message-Id</c>.
+    /// </summary>
+    public static string IdOf(ReceivedMessage message)
+        => message.Header(ReceivedMessage.MessageIdHeader) ?? message.Id ?? Convert.ToBase64String(message.Body);
+
     public static List<ReceivedMessage> Distinct(IEnumerable<ReceivedMessage> messages)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = new List<ReceivedMessage>();
         foreach (var message in messages.OrderBy(m => m.ReceivedAt))
         {
-            // The receiver keeps each arrival as its own item, so an engine resend comes back twice
-            // with the same Dealoware-Message-Id: the messages are counted by it.
-            var id = message.Header(ReceivedMessage.MessageIdHeader) ?? message.Id ?? Convert.ToBase64String(message.Body);
-            if (seen.Add(id))
+            if (seen.Add(IdOf(message)))
                 list.Add(message);
         }
 
@@ -265,6 +298,13 @@ internal static class MessageChecks
     {
         var failures = new List<string>();
         var messages = Distinct(received);
+
+        // A resend is the same message: every copy holds the same bytes.
+        foreach (var copies in received.GroupBy(IdOf, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            if (copies.Select(m => Convert.ToBase64String(m.Body)).Distinct(StringComparer.Ordinal).Count() > 1)
+                failures.Add($"{role}'s address received copies of one message (by Dealoware-Message-Id) that differ");
+        }
 
         var challenges = messages.Count(m => m.Kind == ChallengeKind);
         if (challenges != 1)
@@ -316,7 +356,7 @@ internal static class MessageChecks
             foreach (var other in others)
             {
                 leaks.AddRange(Leaks.Holds(message.Text, Leaks.PersonalOf(other, runId)));
-                if (message.Text.Contains(other.Sub, StringComparison.OrdinalIgnoreCase))
+                if (Leaks.Contains(message.Text, other.Sub))
                     leaks.Add($"{other.Role}'s sub");
             }
 
@@ -539,4 +579,35 @@ internal static class DealChecks
 
     private static IEnumerable<string?> Strings(JsonElement array)
         => array.ValueKind == JsonValueKind.Array ? array.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : null).ToList() : [];
+}
+
+/// <summary>T19 (C06): which search result is the run's listing.</summary>
+internal static class SearchChecks
+{
+    /// <summary>The results whose entity is named <c>TEST {word}</c>.</summary>
+    public static List<JsonElement> Named(IReadOnlyList<JsonElement> results, string word)
+        => results.Where(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("entities", out var es) && es.ValueKind == JsonValueKind.Array
+                              && es.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("name", out var n)
+                                                              && n.ValueKind == JsonValueKind.String && n.GetString() == "TEST " + word))
+            .ToList();
+
+    /// <summary>
+    /// The listing's ID from a search: exactly one result, named for the run's word, and that one
+    /// the listing step 4 made. Anything else fails the step; there is no first-result fallback.
+    /// </summary>
+    public static Guid TheRunsListing(IReadOnlyList<JsonElement> results, string word, Guid listing, string role)
+    {
+        var named = Named(results, word);
+        if (results.Count != 1 || named.Count != 1)
+        {
+            throw new StepFailure("C06", 6,
+                $"The {role}'s search returns {results.Count} results, {named.Count} named for the run's word, not exactly one.", "SearchArtifacts", 200);
+        }
+
+        if (!named[0].TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || !Guid.TryParse(id.GetString(), out var found))
+            throw new StepFailure("C06", 6, "A search result holds no ID.", "SearchArtifacts", 200);
+        if (found != listing)
+            throw new StepFailure("C06", 6, $"The {role}'s search found another listing than the run's.", "SearchArtifacts", 200);
+        return found;
+    }
 }

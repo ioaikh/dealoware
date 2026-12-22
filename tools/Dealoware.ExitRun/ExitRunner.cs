@@ -35,7 +35,7 @@ internal sealed class ExitRunner : IDisposable
     private readonly Dictionary<int, int> _keyCounts = [];
     private readonly Dictionary<string, List<ReceivedMessage>> _received = new(StringComparer.Ordinal);
     private int _strays;
-    private readonly DateTimeOffset _since;
+    private CancellationToken _cancel;
 
     private readonly Actor _seller;
     private readonly Actor _buyer;
@@ -82,13 +82,13 @@ internal sealed class ExitRunner : IDisposable
         _output = new RunOutput(output, _withheld);
 
         var started = clock.UtcNow;
-        _since = started - TimeSpan.FromMinutes(5);
         Record = new RunRecord(options.RecordFolder, RunId, _withheld, started)
         {
             Engine = options.Engine.ToString().TrimEnd('/'),
             OwnerOk = options.OwnerOk,
         };
 
+        Record.Warn = line => _output.Line(line);
         _engine = new EngineClient(engineHandler, options.Engine, settings, clock, Record);
         _receiver = new ReceiverClient(receiverHandler, options.Receiver, options.WriteSecret, options.ReadSecret, settings, clock, Record);
         _keys = new EventKeys(async ct =>
@@ -113,9 +113,14 @@ internal sealed class ExitRunner : IDisposable
     private Actor NewActor(string role, string name)
         => new(role, $"TEST exit run {RunId} {name}", $"{role}-{RunId}@example.com", $"{role}-login-{RunId}@example.com");
 
-    /// <summary>The whole run: true when every check from C01 to C21 passed.</summary>
+    /// <summary>
+    /// The whole run: true when every check from C01 to C21 passed. A cancel (Ctrl+C) stops the
+    /// steps where they are; clean-up (step 17) then still runs, without the cancel, and the record
+    /// ends "stopped". Nothing here throws: every failure ends in the record.
+    /// </summary>
     public async Task<bool> RunAsync(CancellationToken cancellationToken)
     {
+        _cancel = cancellationToken;
         _output.Line($"Stage 1 exit run {RunId}: tool commit {RunRecord.ToolCommit}.");
         var failed = false;
         try
@@ -145,46 +150,74 @@ internal sealed class ExitRunner : IDisposable
         // Nothing was made when the run stopped at step 1: nothing more is sent (T19-04).
         if (_wrote)
         {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await Step16Async(cancellationToken);
+                }
+                catch (Exception ex) when (Stopped(ex))
+                {
+                    failed = true;
+                }
+            }
+
             try
             {
-                await Step16Async(cancellationToken);
+                await Step17Async();
             }
             catch (Exception ex) when (Stopped(ex))
             {
                 failed = true;
             }
-
-            await Step17Async(cancellationToken);
         }
 
         _step = 18;
-        var passed = !failed && Record.Passed;
-        Record.End(_clock.UtcNow, passed ? "passed" : "failed");
-        foreach (var check in Record.Checks.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
-            _output.Line($"{check.Id} {check.Word}" + (check.State == CheckState.Failed ? $" (step {check.Step}): {check.Reason}" : ""));
-        _output.Line(passed ? $"Run {RunId} PASSED." : $"Run {RunId} FAILED.");
-        _output.Line($"Record: {Record.JsonPath} and {Record.TextPath}.");
+        var stopped = cancellationToken.IsCancellationRequested;
+        var passed = !failed && !stopped && Record.Passed;
+        Record.End(_clock.UtcNow, stopped ? "stopped" : passed ? "passed" : "failed");
+        try
+        {
+            foreach (var check in Record.Checks.Values.OrderBy(c => c.Id, StringComparer.Ordinal))
+                _output.Line($"{check.Id} {check.Word}" + (check.State == CheckState.Failed ? $" (step {check.Step}): {check.Reason}" : ""));
+            _output.Line(stopped ? $"Run {RunId} STOPPED." : passed ? $"Run {RunId} PASSED." : $"Run {RunId} FAILED.");
+            _output.Line($"Record: {Record.JsonPath} and {Record.TextPath}.");
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The console is gone; the record holds the result.
+        }
+
         return passed;
     }
 
-    /// <summary>Records why the run stopped; true for every failure but a bug in the run's own cancel.</summary>
+    /// <summary>Records why the run stopped. Never throws, and is true for every exception, so none leaves the run unrecorded.</summary>
     private bool Stopped(Exception ex)
     {
-        switch (ex)
+        try
         {
-            case StepFailure failure:
-                Record.Fail(failure.Check, failure.Step, failure.Reason, failure.Route, failure.Status);
-                _output.Line($"Step {failure.Step} stopped the run: {failure.Check}, {failure.Reason}");
-                return true;
-            case OperationCanceledException:
-                Record.Fail(CheckOfStep(_step), _step, "The run was cancelled.");
-                _output.Line($"Step {_step}: the run was cancelled.");
-                return true;
-            default:
-                Record.Fail(CheckOfStep(_step), _step, $"The tool stopped: {ex.GetType().Name}.");
-                _output.Line($"Step {_step}: the tool stopped ({ex.GetType().Name}).");
-                return true;
+            switch (ex)
+            {
+                case StepFailure failure:
+                    Record.Fail(failure.Check, failure.Step, failure.Reason, failure.Route, failure.Status);
+                    _output.Line($"Step {failure.Step} stopped the run: {failure.Check}, {failure.Reason}");
+                    break;
+                case OperationCanceledException when _cancel.IsCancellationRequested:
+                    Record.Fail(CheckOfStep(_step), _step, "The run was stopped (cancelled).");
+                    _output.Line($"Step {_step}: the run was stopped; clean-up runs now.");
+                    break;
+                default:
+                    Record.Fail(CheckOfStep(_step), _step, $"The tool stopped: {ex.GetType().Name}.");
+                    _output.Line($"Step {_step}: the tool stopped ({ex.GetType().Name}).");
+                    break;
+            }
         }
+        catch (Exception)
+        {
+            // Recording the failure must not fail the run's clean-up.
+        }
+
+        return true;
     }
 
     private static string CheckOfStep(int step) => step switch
@@ -214,31 +247,49 @@ internal sealed class ExitRunner : IDisposable
     private async Task Step1Async(CancellationToken ct)
     {
         Begin(1, "before anything is made");
-        Answer health;
         try
         {
-            health = await SendAsync(1, "C01", null, "HealthReady", Get, "/health/ready", anonymous: true, ct: ct);
+            await Step1PartsAsync(ct);
         }
-        catch (StepFailure failure)
+        catch (StepFailure failure) when (!failure.Reason.EndsWith(NothingWritten, StringComparison.Ordinal))
         {
-            throw new StepFailure("C01", 1, failure.Reason + " Nothing was written.", failure.Route, failure.Status);
+            throw new StepFailure("C01", 1, failure.Reason + " " + NothingWritten, failure.Route, failure.Status);
         }
+    }
+
+    private const string NothingWritten = "Nothing was written.";
+
+    private async Task Step1PartsAsync(CancellationToken ct)
+    {
+        var health = await SendAsync(1, "C01", null, "HealthReady", Get, "/health/ready", anonymous: true, ct: ct);
 
         var version = health.Json is { ValueKind: JsonValueKind.Object } h ? S(h, "version") : null;
         if (LiveGuard.VersionRefusal(health.Status, version, _options.ExpectVersion) is { } refusal)
             throw new StepFailure("C01", 1, refusal + " Nothing was written.", "HealthReady", health.Status);
         Record.Version(version!, after: false);
 
+        // A local engine that answers a released version (a short commit hash) may be a copy of
+        // the live database: it needs the owner's OK as the live engine does.
+        if (LiveGuard.IsLocal(_options.Engine) && _options.OwnerOk is null && LiveGuard.IsShortHash(version))
+        {
+            throw new StepFailure("C01", 1,
+                "The local engine answers a released version: the run writes to its database, so it needs the owner's recorded OK (--owner-ok). Nothing was written.", "HealthReady", 200);
+        }
+
+        // Every part of step 1 stops the run before its first write when it fails.
         _step = 1;
         var keys = await _keys.LoadAsync(ct);
-        Should(keys >= 1, "C01", "GET /events/keys lists no ES256 key.");
+        if (keys < 1)
+            throw new StepFailure("C01", 1, "GET /events/keys lists no ES256 key. Nothing was written.", "GetEventSigningKeys");
 
-        var open = await _receiver.ReadAsync(1, "C01", RunId, _since, withSecret: true, ct);
+        var open = await _receiver.ReadAsync(1, "C01", RunId, null, withSecret: true, ct);
         if (open.Status != 200)
-            throw new StepFailure("C01", 1, $"The receiver answered its read with the read secret {open.Status}, not 200.", ReceiverClient.ReadRoute, open.Status);
-        var shut = await _receiver.ReadAsync(1, "C01", RunId, _since, withSecret: false, ct);
-        Should(shut.Status == 404, "C01", $"The receiver answered a read without the read secret {shut.Status}, not 404.", ReceiverClient.ReadRoute, shut.Status);
-        Should(open.Messages.Count == 0, "C01", "The receiver already holds messages for this run.");
+            throw new StepFailure("C01", 1, $"The receiver answered its read with the read secret {open.Status}, not 200. Nothing was written.", ReceiverClient.ReadRoute, open.Status);
+        var shut = await _receiver.ReadAsync(1, "C01", RunId, null, withSecret: false, ct);
+        if (shut.Status != 404)
+            throw new StepFailure("C01", 1, $"The receiver answered a read without the read secret {shut.Status}, not 404. Nothing was written.", ReceiverClient.ReadRoute, shut.Status);
+        if (open.Messages.Count != 0)
+            throw new StepFailure("C01", 1, "The receiver already holds messages for this run. Nothing was written.", ReceiverClient.ReadRoute, 200);
     }
 
     /// <summary>Step 2: sign-up. C02.</summary>
@@ -429,29 +480,29 @@ internal sealed class ExitRunner : IDisposable
         foreach (var actor in new[] { _buyer, _buyer2 })
         {
             var deadline = _clock.UtcNow + _settings.SearchFor;
-            JsonElement results;
+            List<JsonElement> results;
             var searches = new List<Answer>();
             while (true)
             {
                 var answer = Expect(await SendAsync(6, "C06", actor, "SearchArtifacts", Get, "/search/artifacts?q=" + Uri.EscapeDataString(Word), ct: ct), 200, "C06");
                 searches.Add(answer);
-                results = Object(answer, "C06").TryGetProperty("results", out var r) && r.ValueKind == JsonValueKind.Array ? r : default;
-                if (results.ValueKind == JsonValueKind.Array
-                    && results.EnumerateArray().Any(e => e.TryGetProperty("entities", out var es) && es.ValueKind == JsonValueKind.Array
-                                                         && es.EnumerateArray().Any(x => S(x, "name") == "TEST " + Word)))
-                {
+                results = Object(answer, "C06").TryGetProperty("results", out var r) && r.ValueKind == JsonValueKind.Array
+                    ? r.EnumerateArray().ToList()
+                    : throw new StepFailure("C06", 6, "The search answer holds no results array.", "SearchArtifacts", 200);
+                if (SearchChecks.Named(results, Word).Count > 0)
                     break;
+
+                if (searches.Count >= _settings.MostSearches || _clock.UtcNow >= deadline)
+                {
+                    throw new StepFailure("C06", 6,
+                        $"The {actor.Role}'s search did not find the listing in {searches.Count} searches over {(int)_settings.SearchFor.TotalSeconds} s.", "SearchArtifacts", 200);
                 }
 
-                if (_clock.UtcNow >= deadline)
-                    throw new StepFailure("C06", 6, $"The {actor.Role}'s search did not find the listing within {(int)_settings.SearchFor.TotalSeconds} s.", "SearchArtifacts", 200);
                 await _clock.DelayAsync(_settings.SearchEvery, ct);
             }
 
-            Should(results.GetArrayLength() == 1, "C06", $"The {actor.Role}'s search returns {results.GetArrayLength()} results, not exactly one.", "SearchArtifacts", 200);
-            var found = G(results[0], "id") ?? throw new StepFailure("C06", 6, "A search result holds no ID.", "SearchArtifacts", 200);
+            var found = SearchChecks.TheRunsListing(results, Word, _listing!.Value, actor.Role);
             actor.Known["listing"] = found;
-            Should(found == _listing, "C06", $"The {actor.Role}'s search found another listing.", "SearchArtifacts", 200);
             foreach (var answer in searches)
             {
                 var held = Leaks.Holds(answer.Body, [
@@ -513,6 +564,7 @@ internal sealed class ExitRunner : IDisposable
         if (toSeller.Count != 1)
             throw new StepFailure("C08", 8, $"The seller's list shows {toSeller.Count} open offers of 10 USD to it, not 1.", "ListOffers", 200);
         var sellerP1 = G(toSeller[0], "id")!.Value;
+        _seller.Known["p1"] = sellerP1;
         _seller.Known["n2"] = G(toSeller[0], "negotiationId")!.Value;
         Should(sellerP1 == _p1 && _seller.Known["n2"] == _n2, "C08", "The seller's list names another offer or negotiation.", "ListOffers", 200);
 
@@ -593,6 +645,31 @@ internal sealed class ExitRunner : IDisposable
     private async Task Step10Async(CancellationToken ct)
     {
         Begin(10, "identity before accept");
+
+        // The seller's IDs of the other side's negotiations and offers come from its own lists
+        // (2.1): N0, N0's offer, O2 and P2 as the seller sees them, then compared with the IDs the
+        // other participants' answers gave.
+        var sellerNegotiations = Items(Expect(await SendAsync(10, "C11", _seller, "ListNegotiations", Get, "/negotiations?limit=100", ct: ct), 200, "C11"), "C11").ToList();
+        var sellerOffers = Items(Expect(await SendAsync(10, "C11", _seller, "ListOffers", Get, "/offers?limit=100", ct: ct), 200, "C11"), "C11").ToList();
+        Guid OneOf(IEnumerable<JsonElement> found, string what, string route)
+        {
+            var list = found.ToList();
+            if (list.Count != 1)
+                throw new StepFailure("C11", 10, $"The seller's list shows {list.Count} {what}, not 1.", route, 200);
+            return G(list[0], "id") ?? throw new StepFailure("C11", 10, $"The seller's list names {what} without an ID.", route, 200);
+        }
+
+        var sellerN0 = OneOf(sellerNegotiations.Where(e => G(e, "artifactId") == _seller.Known["listing"]
+            && G(e, "id") != _seller.Known["n1"] && G(e, "id") != _seller.Known["n2"]), "other negotiations on its listing", "ListNegotiations");
+        var sellerN0Offer = OneOf(sellerOffers.Where(e => G(e, "negotiationId") == sellerN0), "offers in N0", "ListOffers");
+        var sellerO2 = OneOf(sellerOffers.Where(e => G(e, "negotiationId") == _seller.Known["n1"]
+            && S(e, "toParticipantId") == _seller.Sub && S(e, "status") == "Open"), "open offers to it in N1", "ListOffers");
+        var sellerP2 = OneOf(sellerOffers.Where(e => G(e, "negotiationId") == _seller.Known["n2"] && S(e, "status") == "Open"), "open offers in N2", "ListOffers");
+        _seller.Known["n0"] = sellerN0;
+        _seller.Known["o2"] = sellerO2;
+        Should(sellerN0 == _n0 && sellerN0Offer == _n0Offer && sellerO2 == _o2 && sellerP2 == _p2, "C11",
+            "The seller's lists name other negotiations or offers than the other participants' answers.", "ListOffers", 200);
+
         var reads = new List<(Actor By, string Route, string Path)>
         {
             (_buyer, "GetNegotiation", $"/negotiations/{_n0}"),
@@ -602,23 +679,23 @@ internal sealed class ExitRunner : IDisposable
             (_buyer, "GetOffer", $"/offers/{_o2}"),
             (_buyer, "GetNegotiationHistory", $"/negotiations/{_n0}/history"),
             (_buyer, "GetNegotiationHistory", $"/negotiations/{_n1}/history"),
-            (_seller, "GetNegotiation", $"/negotiations/{_n0}"),
-            (_seller, "GetNegotiation", $"/negotiations/{_n1}"),
-            (_seller, "GetNegotiation", $"/negotiations/{_n2}"),
-            (_seller, "GetOffer", $"/offers/{_n0Offer}"),
+            (_seller, "GetNegotiation", $"/negotiations/{sellerN0}"),
+            (_seller, "GetNegotiation", $"/negotiations/{_seller.Known["n1"]}"),
+            (_seller, "GetNegotiation", $"/negotiations/{_seller.Known["n2"]}"),
+            (_seller, "GetOffer", $"/offers/{sellerN0Offer}"),
             (_seller, "GetOffer", $"/offers/{_o1}"),
-            (_seller, "GetOffer", $"/offers/{_o2}"),
-            (_seller, "GetOffer", $"/offers/{_p1}"),
-            (_seller, "GetOffer", $"/offers/{_p2}"),
-            (_seller, "GetNegotiationHistory", $"/negotiations/{_n0}/history"),
-            (_seller, "GetNegotiationHistory", $"/negotiations/{_n1}/history"),
-            (_seller, "GetNegotiationHistory", $"/negotiations/{_n2}/history"),
+            (_seller, "GetOffer", $"/offers/{sellerO2}"),
+            (_seller, "GetOffer", $"/offers/{_seller.Known["p1"]}"),
+            (_seller, "GetOffer", $"/offers/{sellerP2}"),
+            (_seller, "GetNegotiationHistory", $"/negotiations/{sellerN0}/history"),
+            (_seller, "GetNegotiationHistory", $"/negotiations/{_seller.Known["n1"]}/history"),
+            (_seller, "GetNegotiationHistory", $"/negotiations/{_seller.Known["n2"]}/history"),
             (_buyer2, "GetNegotiation", $"/negotiations/{_n2}"),
             (_buyer2, "GetOffer", $"/offers/{_p1}"),
             (_buyer2, "GetOffer", $"/offers/{_p2}"),
             (_buyer2, "GetNegotiationHistory", $"/negotiations/{_n2}/history"),
         };
-        foreach (var actor in Actors)
+        foreach (var actor in new[] { _buyer, _buyer2 })
         {
             reads.Add((actor, "ListNegotiations", "/negotiations?limit=100"));
             reads.Add((actor, "ListOffers", "/offers?limit=100"));
@@ -638,11 +715,11 @@ internal sealed class ExitRunner : IDisposable
         {
             var calls = new (string Route, string Path, string Body)[]
             {
-                ("InitiateGrokConnector", "/connectors/grok/initiate", Body(("negotiationId", _n1!.Value))),
-                ("CallMuseConnector", "/connectors/muse/call", Body(("negotiationId", _n1.Value), ("operation", "get_status"))),
-                ("CallMuseConnector", "/connectors/muse/call", Body(("negotiationId", _n1.Value), ("operation", "list_offers"))),
-                ("InvokeDotPlugin", "/connectors/dot/plugin", Body(("negotiationId", _n1.Value), ("pluginAction", "view"))),
-                ("InvokeDotPlugin", "/connectors/dot/plugin", Body(("negotiationId", _n1.Value), ("pluginAction", "interact"))),
+                ("InitiateGrokConnector", "/connectors/grok/initiate", Body(("negotiationId", actor.Known["n1"]))),
+                ("CallMuseConnector", "/connectors/muse/call", Body(("negotiationId", actor.Known["n1"]), ("operation", "get_status"))),
+                ("CallMuseConnector", "/connectors/muse/call", Body(("negotiationId", actor.Known["n1"]), ("operation", "list_offers"))),
+                ("InvokeDotPlugin", "/connectors/dot/plugin", Body(("negotiationId", actor.Known["n1"]), ("pluginAction", "view"))),
+                ("InvokeDotPlugin", "/connectors/dot/plugin", Body(("negotiationId", actor.Known["n1"]), ("pluginAction", "interact"))),
             };
             foreach (var (route, path, body) in calls)
             {
@@ -661,8 +738,11 @@ internal sealed class ExitRunner : IDisposable
             var answers = new List<Answer> { listed };
             answers.Add(Expect(await SendAsync(10, "C12", actor, "InvokeAssistant", Post, "/assistant/invoke",
                 Body(("input", "TEST hello")), CallKind.Write, ct: ct), 200, "C12"));
-            var tools = capabilities.TryGetProperty("availableTools", out var t) && t.ValueKind == JsonValueKind.Array
-                ? t.EnumerateArray().Select(x => x.GetString()).Where(x => x is not null && x.StartsWith("get_", StringComparison.Ordinal)).ToList()
+            var listedTools = capabilities.TryGetProperty("availableTools", out var t) && t.ValueKind == JsonValueKind.Array;
+            Should(listedTools, "C12", $"The assistant's capabilities for the {actor.Role} hold no availableTools list.", "GetAssistantCapabilities", 200);
+            var tools = listedTools
+                ? t.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null)
+                    .Where(x => x is not null && x.StartsWith("get_", StringComparison.Ordinal)).ToList()
                 : [];
             foreach (var tool in tools)
             {
@@ -728,7 +808,7 @@ internal sealed class ExitRunner : IDisposable
         var repeat = Expect(await SendAsync(11, "C14", _seller, "AcceptOffer", Post, $"/offers/{sellerO2}/accept", null, CallKind.DealAction, key, ct: ct), 200, "C14");
         Should(repeat.Json is { } r && JsonElement.DeepEquals(r, accepted), "C14", "The repeated accept does not answer the same JSON.", "AcceptOffer", 200);
 
-        var history = Expect(await SendAsync(11, "C14", _seller, "GetNegotiationHistory", Get, $"/negotiations/{_n1}/history", ct: ct), 200, "C14");
+        var history = Expect(await SendAsync(11, "C14", _seller, "GetNegotiationHistory", Get, $"/negotiations/{_seller.Known["n1"]}/history", ct: ct), 200, "C14");
         var acceptedEntries = Array(history, "C14").Count(e => S(e, "action") == "accepted");
         Should(acceptedEntries == 1, "C14", $"N1's history has {acceptedEntries} accepted entries, not 1.", "GetNegotiationHistory", 200);
     }
@@ -740,7 +820,7 @@ internal sealed class ExitRunner : IDisposable
         var logins = Actors.Select(a => ($"{a.Role}'s login email", a.LoginEmail)).ToList();
         foreach (var (actor, other) in new[] { (_buyer, _seller), (_seller, _buyer) })
         {
-            foreach (var (route, path) in new[] { ("GetNegotiation", $"/negotiations/{_n1}"), ("GetOffer", $"/offers/{_o2}") })
+            foreach (var (route, path) in new[] { ("GetNegotiation", $"/negotiations/{actor.Known["n1"]}"), ("GetOffer", $"/offers/{actor.Known["o2"]}") })
             {
                 var answer = Expect(await SendAsync(12, "C15", actor, route, Get, path, ct: ct), 200, "C15");
                 Should(S(Object(answer, "C15"), "counterpartyContactEmail") == other.ContactEmail,
@@ -766,7 +846,7 @@ internal sealed class ExitRunner : IDisposable
             var held = new List<string>();
             foreach (var other in new[] { _seller, _buyer })
                 held.AddRange(Leaks.Holds(answer.Body, Leaks.PersonalOf(IdentityOf(other), RunId)));
-            if (answer.Body.Contains(_buyer.Sub!, StringComparison.OrdinalIgnoreCase))
+            if (Leaks.Contains(answer.Body, _buyer.Sub!))
                 held.Add("the buyer's sub");
             Should(held.Count == 0, "C16", $"An answer to the second buyer holds {string.Join(", ", held)}.", answer.Route, 200);
             foreach (var problem in SealProblems(answer))
@@ -840,7 +920,7 @@ internal sealed class ExitRunner : IDisposable
             p2 = Object(Expect(await SendAsync(14, "C18", _buyer2, "GetOffer", Get, $"/offers/{_p2}", ct: ct), 200, "C18"), "C18");
         Should(S(p2, "status") == "Cancelled", "C18", "N2's open offer does not read Cancelled.", "GetNegotiation", 200);
 
-        var close = Object(Expect(await DealAsync(14, "C18", _seller, "CloseNegotiation", $"/negotiations/{_n1}/close", null, ct), 409, "C18"), "C18");
+        var close = Object(Expect(await DealAsync(14, "C18", _seller, "CloseNegotiation", $"/negotiations/{_seller.Known["n1"]}/close", null, ct), 409, "C18"), "C18");
         Should(S(close, "error") == AgreedSentence, "C18", "The close of N1 does not answer the Agreed sentence.", "CloseNegotiation", 409);
         Expect(await DealAsync(14, "C18", _buyer, "PlaceOffer", $"/negotiations/{_n1}/offers",
             Body(("amount", 30m), ("currency", "USD"), ("terms", "TEST terms H")), ct), 409, "C18");
@@ -904,11 +984,15 @@ internal sealed class ExitRunner : IDisposable
     }
 
     /// <summary>Step 17: clean-up, as far as the keys still work. C21.</summary>
-    private async Task Step17Async(CancellationToken ct)
+    /// <remarks>
+    /// Clean-up runs without the run's cancel, so a Ctrl+C never leaves a working key or a proved
+    /// address behind; only the minute's wait before the last reads gives way to it. A second
+    /// Ctrl+C ends the process at once (the README says so).
+    /// </remarks>
+    private async Task Step17Async()
     {
         Begin(17, "clean-up");
-        using var none = new CancellationTokenSource();
-        var token = ct.IsCancellationRequested ? none.Token : ct;
+        var token = CancellationToken.None;
 
         async Task TryAsync(string what, Func<Task<int?>> action, int expected)
         {
@@ -919,7 +1003,8 @@ internal sealed class ExitRunner : IDisposable
                 if (status is not null)
                     Should(status == expected, "C21", $"{what} answered {status}, not {expected}.");
             }
-            catch (Exception ex) when (ex is StepFailure or HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
+            catch (Exception ex) when (ex is StepFailure or HttpRequestException or OperationCanceledException or JsonException
+                                           or InvalidOperationException or IOException or UnauthorizedAccessException)
             {
                 Record.Cleanup($"{what}: failed ({(ex is StepFailure f ? f.Reason : ex.GetType().Name)})");
                 Should(false, "C21", $"{what} failed.");
@@ -981,9 +1066,24 @@ internal sealed class ExitRunner : IDisposable
         if (revoked.Count > 0)
         {
             _output.Line($"Step 17: waiting {(int)_settings.RevokeWait.TotalSeconds} s before the last read with each key.");
-            await _clock.DelayAsync(_settings.RevokeWait, token);
-            foreach (var actor in revoked)
-                await TryAsync($"the {actor.Role}'s key, a minute after its revoke", async () => (await SendAsync(17, "C21", actor, "GetProfile", Get, "/profile", ct: token)).Status, 401);
+            var waited = true;
+            try
+            {
+                // The one part of clean-up a cancel cuts short: the keys are already revoked.
+                await _clock.DelayAsync(_settings.RevokeWait, _cancel);
+            }
+            catch (OperationCanceledException)
+            {
+                waited = false;
+                Record.Cleanup("the last read with each key: not sent, the run was stopped during the wait");
+                Record.Fail("C21", 17, "The run was stopped before the last read with each key.");
+            }
+
+            if (waited)
+            {
+                foreach (var actor in revoked)
+                    await TryAsync($"the {actor.Role}'s key, a minute after its revoke", async () => (await SendAsync(17, "C21", actor, "GetProfile", Get, "/profile", ct: token)).Status, 401);
+            }
         }
 
         if (revoked.Count == 3)
@@ -1009,11 +1109,11 @@ internal sealed class ExitRunner : IDisposable
 
                 // The two buyers never see each other's sub; the other party only as an opaque sub in party and offer fields.
                 var buyers = actor.Role != "seller" && other.Role != "seller";
-                if (buyers && answer.Body.Contains(other.Sub, StringComparison.OrdinalIgnoreCase))
+                if (buyers && Leaks.Contains(answer.Body, other.Sub))
                     held.Add($"the {other.Role}'s sub");
                 else if (answer.Json is { } json)
                     held.AddRange(Leaks.SubOutsidePartyFields(json, other.Sub).Select(p => $"the {other.Role}'s sub at {p}"));
-                else if (answer.Body.Contains(other.Sub, StringComparison.OrdinalIgnoreCase))
+                else if (Leaks.Contains(answer.Body, other.Sub))
                     held.Add($"the {other.Role}'s sub");
             }
 
@@ -1139,12 +1239,12 @@ internal sealed class ExitRunner : IDisposable
     /// </summary>
     private async Task ReadAllAsync(int step, string check, CancellationToken ct)
     {
-        var read = await _receiver.ReadAsync(step, check, RunId, _since, withSecret: true, ct);
+        var read = await _receiver.ReadAsync(step, check, RunId, null, withSecret: true, ct);
         if (read.Status != 200)
             throw new StepFailure(check, step, $"The receiver answered its read {read.Status}.", ReceiverClient.ReadRoute, read.Status);
         foreach (var actor in Actors)
             _received[actor.Role] = read.Of(actor.Role).ToList();
-        _strays = read.Messages.Count(m => !Actors.Any(a => a.Role == m.Address));
+        _strays = MessageChecks.Strays(read.Messages, Actors.Select(a => a.Role));
         foreach (var m in read.Messages)
         {
             var id = m.Header(ReceivedMessage.MessageIdHeader) ?? m.Id ?? "-";

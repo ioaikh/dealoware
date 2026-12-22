@@ -176,9 +176,10 @@ internal sealed class ReceiverClient : IDisposable
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _readSecret);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 limit.CancelAfter(_settings.RequestTimeout);
-                using var response = await _http.SendAsync(request, limit.Token);
+                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token);
                 status = (int)response.StatusCode;
-                body = await response.Content.ReadAsStringAsync(limit.Token);
+                body = await EngineClient.ReadLimitedAsync(response.Content, limit.Token)
+                       ?? throw new StepFailure(check, step, $"The receiver's answer is larger than {EngineClient.MaxAnswerBytes / (1024 * 1024)} MB.", ReadRoute, status);
                 retryAfter = response.Headers.RetryAfter?.Delta;
             }
             catch (Exception ex) when (EngineClient.IsNoAnswer(ex, cancellationToken))
@@ -220,18 +221,20 @@ internal sealed class ReceiverClient : IDisposable
                 var role = item.GetProperty("role").GetString()!;
                 var receivedAt = DateTimeOffset.FromUnixTimeMilliseconds(item.GetProperty("receivedAtMs").GetInt64());
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                if (item.TryGetProperty("headers", out var given) && given.ValueKind == JsonValueKind.Object)
+                var given = item.GetProperty("headers");
+                if (given.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException("headers is not an object");
+                foreach (var header in given.EnumerateObject())
                 {
                     // A header that did not come is null.
-                    foreach (var header in given.EnumerateObject())
-                    {
-                        if (header.Value.ValueKind == JsonValueKind.String)
-                            headers[header.Name] = header.Value.GetString()!;
-                    }
+                    if (header.Value.ValueKind == JsonValueKind.String)
+                        headers[header.Name] = header.Value.GetString()!;
+                    else if (header.Value.ValueKind != JsonValueKind.Null)
+                        throw new InvalidOperationException("a header is neither text nor null");
                 }
 
                 var bytes = Convert.FromBase64String(item.GetProperty("bodyBase64").GetString()!);
-                if (item.TryGetProperty("size", out var size) && size.GetInt32() != bytes.Length)
+                if (item.GetProperty("size").GetInt32() != bytes.Length)
                     throw new StepFailure(check, step, "A message the receiver gave back is not the size it says.", ReadRoute, 200);
                 list.Add(new ReceivedMessage(role, receivedAt, bytes, headers));
             }

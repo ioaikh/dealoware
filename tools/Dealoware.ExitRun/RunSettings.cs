@@ -24,6 +24,9 @@ internal sealed record RunSettings
     /// <summary>... for at most this long.</summary>
     public TimeSpan SearchFor { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>... and at most this many times per participant (2.6: within T18's 30 a minute).</summary>
+    public int MostSearches { get; init; } = 15;
+
     /// <summary>How often the receiver is read while the tool waits for messages.</summary>
     public TimeSpan ReceiverEvery { get; init; } = TimeSpan.FromSeconds(5);
 
