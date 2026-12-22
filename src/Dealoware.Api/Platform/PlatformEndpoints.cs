@@ -393,6 +393,8 @@ public static partial class PlatformEndpoints
             var usableSince = now - JwtService.PassClockSkew;
             var passes = await power.Db.PlatformPasses.AsNoTracking()
                 .Where(p => p.SessionHash == hash && p.ExpiresAt > usableSince)
+                // One order for every end, so two ends of one session take the revoke keys alike and never deadlock.
+                .OrderBy(p => p.Jti)
                 .Select(p => new { p.Jti, p.ParticipantId, p.ExpiresAt })
                 .ToListAsync(ct);
             var ids = passes.Select(p => p.ParticipantId).Distinct().ToList();
