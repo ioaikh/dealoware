@@ -18,7 +18,7 @@ namespace Dealoware.Api.Tests;
 public class DatabaseRolesPostgresTests
 {
     internal const string Database = "dealoware_t58a_roles";
-    private const string Master = "dealoware_t58a_master";
+    internal const string Master = "dealoware_t58a_master";
 
     [PostgresOnlyFact]
     public async Task DbRoles_OnANewDatabase_IsIdempotent_AndCreatesPlainLogins()
