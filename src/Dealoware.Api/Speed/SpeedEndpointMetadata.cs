@@ -20,11 +20,21 @@ public sealed record SpeedAuthLimitMetadata(string Kind);
 
 /// <summary>
 /// T18 (task document §2.8): a route that makes or changes a credential, or makes the engine send
-/// to an address, and so never uses a kept check of the caller's credential.
+/// to an address, and so never uses a kept check of the caller's credential. Such a route refuses
+/// a token issued before T18 (it names no key, so it cannot be checked against one: review fix
+/// S1), unless <see cref="AllowsTokenWithoutKey"/>: only <c>POST /auth/revoke</c>, where such a
+/// token may revoke itself (question 7; re-check fix).
 /// </summary>
 public sealed class FreshCallerCheckMetadata
 {
-    public static readonly FreshCallerCheckMetadata Instance = new();
+    public static readonly FreshCallerCheckMetadata Instance = new(allowsTokenWithoutKey: false);
+
+    public static readonly FreshCallerCheckMetadata TokenWithoutKeyAllowed = new(allowsTokenWithoutKey: true);
+
+    private FreshCallerCheckMetadata(bool allowsTokenWithoutKey) => AllowsTokenWithoutKey = allowsTokenWithoutKey;
+
+    /// <summary>A token that names no key is still checked in full (signature, expiry, revoked list, participant) and passes.</summary>
+    public bool AllowsTokenWithoutKey { get; }
 }
 
 public static class SpeedEndpointExtensions
@@ -41,7 +51,10 @@ public static class SpeedEndpointExtensions
     public static TBuilder WithAuthSpeedLimit<TBuilder>(this TBuilder builder, string kind) where TBuilder : IEndpointConventionBuilder
         => builder.WithMetadata(new SpeedAuthLimitMetadata(kind));
 
-    /// <summary>The caller's credential is checked in full on this route, never from the kept checks.</summary>
-    public static TBuilder RequireFreshCallerCheck<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder
-        => builder.WithMetadata(FreshCallerCheckMetadata.Instance);
+    /// <summary>
+    /// The caller's credential is checked in full on this route, never from the kept checks; a
+    /// token that names no key is refused unless <paramref name="allowTokenWithoutKey"/>.
+    /// </summary>
+    public static TBuilder RequireFreshCallerCheck<TBuilder>(this TBuilder builder, bool allowTokenWithoutKey = false) where TBuilder : IEndpointConventionBuilder
+        => builder.WithMetadata(allowTokenWithoutKey ? FreshCallerCheckMetadata.TokenWithoutKeyAllowed : FreshCallerCheckMetadata.Instance);
 }

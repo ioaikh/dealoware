@@ -66,13 +66,44 @@ public sealed class TokenRevokeTests
         Assert.True(await IsRevokedAsync(host, JtiOf(unrecorded)));
         Assert.Equal(HttpStatusCode.Unauthorized, (await bearer.GetAsync(Route)).StatusCode);
 
-        // Review fix (security S1): a token issued before T18 names no key, so the revoke route,
-        // which always checks in full, refuses it (401); it expires within 61 minutes.
+    }
+
+    /// <summary>
+    /// Question 7 with review fix S1 (re-check fix): a token issued before T18 names no key. The
+    /// revoke route alone of the routes that check in full accepts it, checked in full otherwise,
+    /// and it may revoke only itself: another of the caller's own tokens is answered 204 and not
+    /// revoked, and a key is refused (401). Its key cancelled, it can still revoke itself.
+    /// </summary>
+    [Fact]
+    public async Task T18_23_ATokenNamingNoKey_MayRevokeOnlyItself_204()
+    {
+        await using var host = new SpeedWebApplicationFactory();
+        var party = await RegisterAsync(host);
+        var recorded = await TokenAsync(host, party.ApiKey);
         var old = TokenWith(host, party.Sub, keyId: null, DateTimeOffset.UtcNow.AddMinutes(30));
         using var oldBearer = Bearer(host, old);
-        using (var refused = await oldBearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(old) }))
-            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
-        Assert.False(await IsRevokedAsync(host, JtiOf(old)));
+
+        // Another token of the caller's own, recorded as issued to it: 204, not revoked.
+        using (var other = await oldBearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(recorded) }))
+            await AssertNoContentAsync(other);
+        Assert.False(await IsRevokedAsync(host, JtiOf(recorded)));
+
+        // The caller's key: refused, as on rotate-key; the key stays valid.
+        using (var key = await oldBearer.PostAsJsonAsync("/auth/revoke", new { apiKey = party.ApiKey }))
+            Assert.Equal(HttpStatusCode.Unauthorized, key.StatusCode);
+        Assert.True(await host.ReadAsync(db => db.ApiKeyCredentials.AnyAsync(k => k.ParticipantId == party.Id && k.RevokedAt == null)));
+
+        // Its key cancelled (as after a leak), the token still revokes itself: 204, then 401.
+        using (var cancel = await party.Client.PostAsJsonAsync("/auth/revoke", new { apiKey = party.ApiKey }))
+            await AssertNoContentAsync(cancel);
+        using (var itself = await oldBearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(old) }))
+            await AssertNoContentAsync(itself);
+        Assert.True(await IsRevokedAsync(host, JtiOf(old)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await oldBearer.GetAsync(Route)).StatusCode);
+
+        // A revoked token, though it names no key, is refused on the revoke route too.
+        using (var again = await oldBearer.PostAsJsonAsync("/auth/revoke", new { tokenJti = JtiOf(old) }))
+            Assert.Equal(HttpStatusCode.Unauthorized, again.StatusCode);
     }
 
     [Fact]

@@ -162,7 +162,7 @@ curl -X POST http://localhost:5287/auth/revoke \
 # presenting, is revoked; any other jti changes nothing, and the answer does not say which.
 ```
 
-A token issued from a key stops working when that key is revoked or rotated away. A token issued before the speed limits (T18) names no key: until it expires (at most 61 minutes after that release) it works on other routes, but not on the routes that always check in full. A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
+A token issued from a key stops working when that key is revoked or rotated away. A token issued before the speed limits (T18) names no key: until it expires (at most 61 minutes after that release) it works on other routes, but not on the routes that always check in full, except `POST /auth/revoke`, where it may revoke only itself (its own `jti`; any other `jti` is answered 204 and changes nothing, and it cannot revoke a key). A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
 
 #### OIDC Principal Mapping
 

@@ -39,7 +39,7 @@ public static class AuthEndpoints
 
         group.MapPost("/revoke", Revoke)
             .WithName("Revoke")
-            .RequireFreshCallerCheck()
+            .RequireFreshCallerCheck(allowTokenWithoutKey: true)
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest);
@@ -172,7 +172,10 @@ public static class AuthEndpoints
     /// A token ID is revoked only if it was issued to the caller (recorded at issue) or is the ID
     /// of the token the caller presents; the answer is 204 for every token ID, revoked or not
     /// (T18, owner's decision 7 (b)), so it tells nothing about other people's tokens. The revoked
-    /// key's or token's kept check is dropped on this copy at once.
+    /// key's or token's kept check is dropped on this copy at once. A token issued before T18,
+    /// which names no key, is accepted here alone of the routes that check in full; it may revoke
+    /// only itself (the token ID it presents; any other is answered 204, not revoked) and no key
+    /// (401).
     /// </summary>
     private static async Task<IResult> Revoke(
         HttpContext context,
@@ -192,8 +195,19 @@ public static class AuthEndpoints
 
         var sub = caller.Sub;
 
+        // Re-check fix (question 7): a token issued before T18 names no key, so it cannot be
+        // checked against one. It may revoke only itself, the token it presents; any other token
+        // ID is answered 204 as for any token that is not the caller's, and a key is not revoked
+        // with it (as on the other routes that check in full, it is refused).
+        var tokenWithoutKey = !caller.IsApiKey && caller.KeyId is null;
+
         if (!string.IsNullOrWhiteSpace(request.ApiKey))
         {
+            if (tokenWithoutKey)
+            {
+                return Results.Unauthorized();
+            }
+
             var keyPrefix = ExtractKeyPrefix(request.ApiKey);
             if (keyPrefix is null)
             {
@@ -229,8 +243,9 @@ public static class AuthEndpoints
         if (!string.IsNullOrWhiteSpace(request.TokenJti))
         {
             // Only the caller's own token: the one it presents, or one recorded as issued to it.
-            var own = string.Equals(request.TokenJti, caller.Jti, StringComparison.Ordinal)
-                      || await issuedTokenRepository.IsIssuedToAsync(request.TokenJti, caller.ParticipantId, cancellationToken);
+            var presented = string.Equals(request.TokenJti, caller.Jti, StringComparison.Ordinal);
+            var own = presented
+                      || (!tokenWithoutKey && await issuedTokenRepository.IsIssuedToAsync(request.TokenJti, caller.ParticipantId, cancellationToken));
             if (!own)
             {
                 return Results.NoContent();

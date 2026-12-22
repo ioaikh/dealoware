@@ -110,20 +110,20 @@ public sealed class CallerCheck : IDisposable
     /// credential checked (from the kept results unless <paramref name="fresh"/>) and stored on the
     /// request.
     /// </summary>
-    public async Task<CheckedCaller?> CallerOfAsync(HttpContext context, bool fresh, CancellationToken cancellationToken)
+    public async Task<CheckedCaller?> CallerOfAsync(HttpContext context, bool fresh, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed = false)
     {
         if (context.Items.TryGetValue(ItemKey, out var stored))
             return stored as CheckedCaller;
 
         CheckedCaller? caller = null;
         if (CredentialOf(context) is { } credential)
-            caller = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken);
+            caller = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken, tokenWithoutKeyAllowed);
         context.Items[ItemKey] = (object?)caller ?? NoCaller;
         return caller;
     }
 
     /// <summary>One credential's check: a kept result if one may be used, otherwise the full check.</summary>
-    public async Task<CheckedCaller?> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken)
+    public async Task<CheckedCaller?> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed = false)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(credential)));
         var startedAt = _clock.GetUtcNow();
@@ -136,7 +136,7 @@ public sealed class CallerCheck : IDisposable
 
         var caller = isApiKey
             ? await CheckKeyAsync(credential, services, cancellationToken)
-            : await CheckTokenAsync(credential, fresh, services, cancellationToken);
+            : await CheckTokenAsync(credential, fresh && !tokenWithoutKeyAllowed, services, cancellationToken);
         if (caller is null)
             return null;
 
@@ -183,6 +183,13 @@ public sealed class CallerCheck : IDisposable
                || (caller.Jti is { } jti && _tokensDropped.TryGetValue(jti, out var tokenMark) && tokenMark >= entry.StartedAt);
     }
 
+    /// <summary>A route's check: whether it is fresh, and whether a token that names no key may pass it.</summary>
+    public static (bool Fresh, bool TokenWithoutKeyAllowed) CheckOf(Endpoint? endpoint)
+    {
+        var metadata = endpoint?.Metadata.GetMetadata<Speed.FreshCallerCheckMetadata>();
+        return (metadata is not null, metadata?.AllowsTokenWithoutKey ?? false);
+    }
+
     private static async Task<CheckedCaller?> CheckKeyAsync(string apiKey, IServiceProvider services, CancellationToken cancellationToken)
     {
         var keyPrefix = KeyPrefixOf(apiKey);
@@ -202,7 +209,7 @@ public sealed class CallerCheck : IDisposable
         return new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true);
     }
 
-    private static async Task<CheckedCaller?> CheckTokenAsync(string token, bool fresh, IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<CheckedCaller?> CheckTokenAsync(string token, bool refuseWithoutKey, IServiceProvider services, CancellationToken cancellationToken)
     {
         var jwt = services.GetRequiredService<JwtService>();
         var (isValid, principal, _) = await jwt.ValidateTokenAsync(token, cancellationToken);
@@ -223,10 +230,11 @@ public sealed class CallerCheck : IDisposable
         // T18's release names none and is counted under its participant only until it expires.
         // Review fix (security S1): such a token cannot be checked against its key, so a route
         // that always checks in full (a new key, a callback address) refuses it; otherwise a
-        // cancelled key's old token could make itself a new key that outlives it.
+        // cancelled key's old token could make itself a new key that outlives it. Re-check fix:
+        // POST /auth/revoke alone lets such a token through, to revoke itself (question 7).
         Guid? keyId = null;
         var keyClaim = principal.FindFirst(KeyClaim)?.Value;
-        if (keyClaim is null && fresh)
+        if (keyClaim is null && refuseWithoutKey)
             return null;
         if (keyClaim is { } keyText)
         {

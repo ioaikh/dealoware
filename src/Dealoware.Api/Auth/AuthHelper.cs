@@ -48,7 +48,7 @@ public static class AuthHelper
     /// <summary>The request's checked caller, or null when it has no valid credential.</summary>
     public static Task<CheckedCaller?> GetCallerAsync(HttpContext context, CancellationToken cancellationToken = default)
     {
-        var fresh = context.GetEndpoint()?.Metadata.GetMetadata<Speed.FreshCallerCheckMetadata>() is not null;
-        return context.RequestServices.GetRequiredService<CallerCheck>().CallerOfAsync(context, fresh, cancellationToken);
+        var (fresh, tokenWithoutKeyAllowed) = CallerCheck.CheckOf(context.GetEndpoint());
+        return context.RequestServices.GetRequiredService<CallerCheck>().CallerOfAsync(context, fresh, cancellationToken, tokenWithoutKeyAllowed);
     }
 }

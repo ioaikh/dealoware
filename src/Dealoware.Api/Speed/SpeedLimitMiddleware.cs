@@ -93,8 +93,8 @@ public sealed class SpeedLimitMiddleware
         CheckedCaller? caller = null;
         if (!context.Request.Path.StartsWithSegments(AdminHostMiddleware.AdminPathPrefix))
         {
-            var fresh = endpoint?.Metadata.GetMetadata<FreshCallerCheckMetadata>() is not null;
-            caller = await callerCheck.CallerOfAsync(context, fresh, cancellationToken);
+            var (fresh, tokenWithoutKeyAllowed) = CallerCheck.CheckOf(endpoint);
+            caller = await callerCheck.CallerOfAsync(context, fresh, cancellationToken, tokenWithoutKeyAllowed);
         }
 
         if (caller is not null)
