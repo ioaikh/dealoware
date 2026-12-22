@@ -26,6 +26,8 @@
     <ProjectReference Include="..\..\src\Dealoware.Api\Dealoware.Api.csproj" />
     <!-- T11e (plan §7): the speed proof tool, whose data maker and logic ListingSearchProofToolTests check. -->
     <ProjectReference Include="..\..\tools\Dealoware.SearchProof\Dealoware.SearchProof.csproj" />
+    <!-- T19: the Stage 1 exit-run tool, whose run and checks ExitRunOfflineTests and the other ExitRun classes test. -->
+    <ProjectReference Include="..\..\tools\Dealoware.ExitRun\Dealoware.ExitRun.csproj" />
   </ItemGroup>
 
 </Project>

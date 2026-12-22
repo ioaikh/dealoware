@@ -79,3 +79,10 @@ e2e/console/test-results/
 
 # T11e: the speed proof tool's output folder, should one be made here (the tool refuses one inside a work tree)
 proof-out/
+
+# T19: the exit run's records name live IDs and hold the signed deal; they belong in the private
+# operations records, never in this public repository (the tool also refuses a --record folder
+# inside a git work tree).
+exit-run-records/
+exit-run-*.json
+exit-run-*.txt
