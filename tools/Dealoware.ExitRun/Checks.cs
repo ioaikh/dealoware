@@ -355,7 +355,13 @@ internal static class MessageChecks
 
                 if (Mismatch(want[i], got[i]) is { } why)
                 {
-                    failures.Add($"{role}, {group}: message {i + 1} is {got[i].Type} by {got[i].By}, expected {want[i]} ({why})");
+                    // Name the plain cases plainly: one message left out, or one put in.
+                    if (got.Count < want.Count && i + 1 < want.Count && Mismatch(want[i + 1], got[i]) is null)
+                        failures.Add($"{role}, {group}: message {i + 1} ({want[i]}) is missing");
+                    else if (got.Count > want.Count && i + 1 < got.Count && Mismatch(want[i], got[i + 1]) is null)
+                        failures.Add($"{role}, {group}: an unexpected message {i + 1}, {got[i].Type} by {got[i].By}");
+                    else
+                        failures.Add($"{role}, {group}: message {i + 1} is {got[i].Type} by {got[i].By}, expected {want[i]} ({why})");
                     break;
                 }
             }

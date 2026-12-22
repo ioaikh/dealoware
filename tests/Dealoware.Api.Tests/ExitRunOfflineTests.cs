@@ -41,7 +41,17 @@ public sealed class ExitRunOfflineTests(IsolatedWebApplicationFactory factory, I
         Assert.Equal(TestEventSigningKey.KeyId, run.Record.GetProperty("dealKeyId").GetString());
         Assert.Contains("\"kind\":\"dealoware.deal\"", run.Record.GetProperty("deal").GetString());
 
-        // Each request key used once, but for the deliberate repeats of steps 10 and 11 (T19-03 pins the rest).
-        Assert.Equal(JsonValueKind.Array, run.Record.GetProperty("requests").ValueKind);
+        // Request keys (2.4): each t19-{run ID}-{step}-{n}, each used once, but for the two deliberate
+        // repeats: N1's start sent again in step 10, and the accept sent twice in step 11.
+        var runId = run.Record.GetProperty("runId").GetString()!;
+        var keyed = run.EngineRequests.Where(r => r.RequestKey is not null).ToList();
+        Assert.NotEmpty(keyed);
+        Assert.All(keyed, r => Assert.Matches($"^t19-{runId}-[0-9]+-[0-9]+$", r.RequestKey!));
+        Assert.All(keyed, r => Assert.Equal("POST", r.Method));
+        var repeated = keyed.GroupBy(r => r.RequestKey).Where(g => g.Count() > 1).ToList();
+        Assert.Equal(2, repeated.Count);
+        Assert.All(repeated, g => Assert.Equal(2, g.Count()));
+        Assert.Contains(repeated, g => g.Key!.StartsWith($"t19-{runId}-9-", StringComparison.Ordinal) && g.All(r => r.Path == "/negotiations"));
+        Assert.Contains(repeated, g => g.Key!.StartsWith($"t19-{runId}-11-", StringComparison.Ordinal) && g.All(r => r.Path.EndsWith("/accept", StringComparison.Ordinal)));
     }
 }

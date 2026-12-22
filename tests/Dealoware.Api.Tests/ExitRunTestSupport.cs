@@ -71,14 +71,15 @@ internal sealed class InProcessReceiverHandler(
 /// <summary>A handler that keeps every request's Authorization header and body before passing it on.</summary>
 internal sealed class WatchingHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
 {
-    private readonly ConcurrentQueue<(string Method, string Path, string? Authorization, string? Body)> _requests = new();
+    private readonly ConcurrentQueue<(string Method, string Path, string? Authorization, string? RequestKey, string? Body)> _requests = new();
 
-    public IReadOnlyList<(string Method, string Path, string? Authorization, string? Body)> Requests => _requests.ToArray();
+    public IReadOnlyList<(string Method, string Path, string? Authorization, string? RequestKey, string? Body)> Requests => _requests.ToArray();
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-        _requests.Enqueue((request.Method.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.Parameter, body));
+        _requests.Enqueue((request.Method.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.Parameter,
+            request.Headers.TryGetValues("Idempotency-Key", out var keys) ? string.Join(",", keys) : null, body));
         return await base.SendAsync(request, cancellationToken);
     }
 }
@@ -94,6 +95,7 @@ internal sealed record InProcessRun(
     IReadOnlyList<string> Keys,
     IReadOnlyList<string> Codes,
     IReadOnlyList<string> Addresses,
+    IReadOnlyList<(string Method, string Path, string? RequestKey)> EngineRequests,
     JsonElement Record);
 
 internal static class ExitRunInProcess
@@ -152,6 +154,7 @@ internal static class ExitRunInProcess
                 .ToList();
             var addresses = env.Receiver.Requests.Select(r => "https://" + TestReceiver.Name + r.Path).Distinct().ToList();
             return new InProcessRun(code, output.ToString(), json, text, writeSecret, readSecret, keys, codes, addresses,
+                engine.Requests.Select(r => (r.Method, r.Path, r.RequestKey)).ToList(),
                 JsonDocument.Parse(json).RootElement.Clone());
         }
         finally

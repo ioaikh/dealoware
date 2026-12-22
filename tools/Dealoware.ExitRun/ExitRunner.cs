@@ -213,7 +213,16 @@ internal sealed class ExitRunner : IDisposable
     private async Task Step1Async(CancellationToken ct)
     {
         Begin(1, "before anything is made");
-        var health = await SendAsync(1, "C01", null, "HealthReady", Get, "/health/ready", anonymous: true, ct: ct);
+        Answer health;
+        try
+        {
+            health = await SendAsync(1, "C01", null, "HealthReady", Get, "/health/ready", anonymous: true, ct: ct);
+        }
+        catch (StepFailure failure)
+        {
+            throw new StepFailure("C01", 1, failure.Reason + " Nothing was written.", failure.Route, failure.Status);
+        }
+
         var version = health.Json is { ValueKind: JsonValueKind.Object } h ? S(h, "version") : null;
         if (LiveGuard.VersionRefusal(health.Status, version, _options.ExpectVersion) is { } refusal)
             throw new StepFailure("C01", 1, refusal + " Nothing was written.", "HealthReady", health.Status);
