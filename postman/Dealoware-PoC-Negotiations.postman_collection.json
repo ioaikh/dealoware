@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`.\n\nEndpoint blobs on that commit:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nPOST /auth/register and POST /auth/token are fixed-window rate limited per client IP (see RateLimiting in appsettings). A throttled call returns HTTP 429 with a Retry-After header (whole seconds until the fixed window resets) and JSON body message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\" Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), and callback addresses and the event keys (14-Callbacks-and-Event-Keys).\n",
+		"description": "Core API negotiations collection aligned to main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`). Each section below names the endpoint blobs it was checked against; T18's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), and the speed limits and token checks (15-Speed-Limits-and-Token-Checks).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -141,6 +141,41 @@
 		},
 		{
 			"key": "callbackId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoApiKey",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoSub",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoJti",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoSecondToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "speedDemoSecondJti",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "addAttempts",
 			"value": "",
 			"type": "string"
 		}
@@ -4413,6 +4448,869 @@
 							"mode": "raw",
 							"raw": "{\n  \"code\": \"0000\"\n}"
 						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "15-Speed-Limits-and-Token-Checks",
+			"description": "Speed limits and token checks (T18). Every route but GET /health is counted: per address, and with a valid credential per key and per participant (changing calls and searches); the numbers are in the README's Speed Limits. A refused call is 429 with Retry-After in whole seconds and { error: rate_limited, message, retryAfterSeconds }; the daily start limit answers 429 with Retry-After too, with error start_limit and its own message (You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.). A run stays far below every counted limit (Development raises each to 10,000 or more a window), so this folder shows the 429 on the callback add's own limit of 10 attempts an hour, which T18 gave the same body: a participant of the folder's own makes 10 attempts for a .invalid name, which never resolves (each 400, nothing stored, no address called), and the 11th is 429.\n\nTokens now name the key they were issued from (the claim dlw_key) and are recorded at issue. POST /auth/revoke with a tokenJti answers 204 for every jti, but revokes only the caller's own: a token recorded as issued to it, or the token it presents. The folder shows another participant's revoke (nothing revoked), an unknown jti, the caller's other token, the presented token revoking itself, each revoked token refused (401), a second revoke of a revoked token, and a revoke with neither field (400). Then a body over 1,048,576 bytes (413).\n\nNot sent: a token issued before T18 names no key, and a run cannot make one, since every token the engine issues now names its key. Such a token is refused (401) on the routes that always check in full (POST /auth/rotate-key, POST /callbacks, POST /callbacks/{id}/challenge, POST /callbacks/{id}/prove), except POST /auth/revoke, where it may revoke only its own jti (204; any other jti 204 with nothing revoked) and no key (401). The operator's speed settings (GET and PATCH /admin/api/settings/engine/{key} for speed-key-per-minute, speed-address-per-minute, speed-participant-changes-per-minute, speed-participant-searches-per-minute and negotiation-starts-per-day, each at least 60, 300, 10, 5 and 1) are admin routes, out of scope here.\n\nRequires sellerApiKey from 01-Auth. The folder registers its own participant and sets {{requestRun}} in its first request, so a second run, of the folder alone or of the whole collection, never meets the first run's counts. The add attempts need DNS to answer for the .invalid name (it answers that the name does not exist).",
+			"item": [
+				{
+					"name": "Register Speed-Demo Participant",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"exec": [
+									"// A fresh run value for this folder (the add attempts' address below), and the attempt",
+									"// count of the loop, from zero.",
+									"pm.collectionVariables.set(\"requestRun\", pm.variables.replaceIn(\"{{$guid}}\"));",
+									"pm.collectionVariables.set(\"addAttempts\", \"0\");"
+								],
+								"type": "text/javascript"
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"RegisterResponse fields\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('sub');",
+									"    pm.expect(jsonData).to.have.property('apiKey');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"speedDemoApiKey\", jsonData.apiKey);",
+									"pm.collectionVariables.set(\"speedDemoSub\", jsonData.sub);",
+									"console.log(\"Registered sub: \" + jsonData.sub);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/register",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"register"
+							]
+						},
+						"description": "POST /auth/register — a participant of this folder's own, new on every run, so its revokes and its used-up add attempts never touch the seller's or buyer's credentials, and a second run never meets the first run's counts. No Authorization. Captures speedDemoApiKey and speedDemoSub.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"displayName\": \"speed.demo@example.test\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Issue a Token That Names Its Key",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"function tokenPayload(token) {",
+									"    var part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+									"    while (part.length % 4) { part += '='; }",
+									"    return JSON.parse(atob(part));",
+									"}",
+									"",
+									"var jsonData = pm.response.json();",
+									"var payload = tokenPayload(jsonData.accessToken);",
+									"",
+									"pm.test(\"TokenResponse fields\", function () {",
+									"    pm.expect(jsonData.tokenType).to.eql('Bearer');",
+									"    pm.expect(jsonData.expiresIn).to.be.above(0);",
+									"    pm.expect(jsonData.sub).to.eql(pm.collectionVariables.get('speedDemoSub'));",
+									"});",
+									"",
+									"pm.test(\"The token names the key it was issued from (dlw_key)\", function () {",
+									"    pm.expect(payload.dlw_key).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);",
+									"    pm.expect(payload.jti).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);",
+									"    pm.expect(payload.sub).to.eql(jsonData.sub);",
+									"});",
+									"",
+									"pm.collectionVariables.set(\"speedDemoToken\", jsonData.accessToken);",
+									"pm.collectionVariables.set(\"speedDemoJti\", payload.jti);",
+									"console.log(\"Token issued; it names its key\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"token"
+							]
+						},
+						"description": "POST /auth/token (T18) — Body TokenRequest.apiKey. Response TokenResponse: accessToken, tokenType (Bearer), expiresIn, sub. Every token now carries the claim dlw_key, the ID of the key it was issued from: it counts against that key's limits and stops working with the key. The engine records it at issue (jti, participant, key, expiry), so a revoke by its jti is its owner's only. Captures speedDemoToken and its jti, speedDemoJti, read from the token's payload. Counted per address against the token limit (30 a minute in production) and, once the key is checked, against the key.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"apiKey\": \"{{speedDemoApiKey}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Issue a Second Token",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"function tokenPayload(token) {",
+									"    var part = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+									"    while (part.length % 4) { part += '='; }",
+									"    return JSON.parse(atob(part));",
+									"}",
+									"",
+									"var jsonData = pm.response.json();",
+									"var payload = tokenPayload(jsonData.accessToken);",
+									"",
+									"pm.test(\"TokenResponse fields\", function () {",
+									"    pm.expect(jsonData.tokenType).to.eql('Bearer');",
+									"    pm.expect(jsonData.expiresIn).to.be.above(0);",
+									"    pm.expect(jsonData.sub).to.eql(pm.collectionVariables.get('speedDemoSub'));",
+									"});",
+									"",
+									"pm.test(\"The token names the key it was issued from (dlw_key)\", function () {",
+									"    pm.expect(payload.dlw_key).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);",
+									"    pm.expect(payload.jti).to.match(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);",
+									"    pm.expect(payload.sub).to.eql(jsonData.sub);",
+									"});",
+									"",
+									"pm.collectionVariables.set(\"speedDemoSecondToken\", jsonData.accessToken);",
+									"pm.collectionVariables.set(\"speedDemoSecondJti\", payload.jti);",
+									"console.log(\"Token issued; it names its key\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"token"
+							]
+						},
+						"description": "POST /auth/token again with the same key: a second token, recorded as issued to the same participant. Captures speedDemoSecondToken and speedDemoSecondJti.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"apiKey\": \"{{speedDemoApiKey}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Another Participant Revokes the Token → 204, Nothing Revoked",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke (T18) with the jti of a token that is not the caller's. Auth: ApiKey {{sellerApiKey}}. Body RevokeRequest.tokenJti. Expect 204, as for every jti, so the answer tells nothing about other people's tokens, but nothing is revoked: a jti is revoked only if it was issued to the caller (recorded at issue) or is the jti of the token the caller presents. On main before T18 this revoked any token. The next request shows the token still works.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"tokenJti\": \"{{speedDemoJti}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Token Still Works",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The caller's addresses: an array\", function () {",
+									"    pm.expect(pm.response.json()).to.be.an('array');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "GET /callbacks with Authorization: Bearer {{speedDemoToken}}. Expect 200 and an array (empty for this new participant): the other participant's revoke above changed nothing. Any signed-in route would do; this one reads only the caller's own rows."
+					},
+					"response": []
+				},
+				{
+					"name": "Unknown Token ID → 204, Nothing Revoked",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke with a token ID no one was issued (a new GUID). Auth: Bearer {{speedDemoToken}}. Expect 204 and nothing revoked: the same answer as for the caller's own token.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"tokenJti\": \"{{$guid}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Revoke the Second Token (Recorded at Issue) → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke with the jti of the caller's other token, which it does not present. Auth: Bearer {{speedDemoToken}}, a token that names its key. Expect 204, and the second token is revoked: it was recorded as issued to this participant. A token issued before T18 has no record, so it can be revoked only while presented.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"tokenJti\": \"{{speedDemoSecondJti}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Second Token Is Refused → 401",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 401\", function () {",
+									"    pm.response.to.have.status(401);",
+									"});",
+									"",
+									"if (pm.response.code !== 401) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoSecondToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "GET /callbacks with Authorization: Bearer {{speedDemoSecondToken}}, revoked above. Expect 401, no body. A revoked token is refused at once on the copy that revoked it, and by every other copy within one minute (each copy keeps a checked credential for at most 50 seconds)."
+					},
+					"response": []
+				},
+				{
+					"name": "The Token Revokes Itself → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke with the jti of the token the caller presents. Auth: Bearer {{speedDemoToken}}. Expect 204, and the token is revoked: the presented token's own jti is always the caller's. This is the only revoke a token issued before T18 (one with no dlw_key) may make; with any other jti it gets 204 and nothing is revoked, and with apiKey it gets 401.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"tokenJti\": \"{{speedDemoJti}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Revoked Token Is Refused → 401",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 401\", function () {",
+									"    pm.response.to.have.status(401);",
+									"});",
+									"",
+									"if (pm.response.code !== 401) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{speedDemoToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "GET /callbacks with the token that revoked itself. Expect 401, no body."
+					},
+					"response": []
+				},
+				{
+					"name": "Revoke the Same Token Again (Already Revoked) → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{speedDemoApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke with the jti of the caller's own token, already revoked. Auth: ApiKey {{speedDemoApiKey}}, the key the token was issued from. Expect 204 and nothing changes.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"tokenJti\": \"{{speedDemoJti}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Revoke with Neither Field → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"Says what to send\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.title).to.eql('Either ApiKey or TokenJti must be provided');",
+									"    pm.expect(jsonData.status).to.eql(400);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{speedDemoApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/revoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"revoke"
+							]
+						},
+						"description": "POST /auth/revoke with an empty body object. Auth: ApiKey {{speedDemoApiKey}}. Expect 400, ProblemDetails with the title 'Either ApiKey or TokenJti must be provided'. The route always checks the credential in full (T18), never from a copy's kept checks.",
+						"body": {
+							"mode": "raw",
+							"raw": "{}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "A Body Over 1 MiB → 413",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"exec": [
+									"// A body just over the bound of 1,048,576 bytes, made here so the file stays small.",
+									"pm.variables.set(\"oversizedFill\", \"x\".repeat(1048576));"
+								],
+								"type": "text/javascript"
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 413\", function () {",
+									"    pm.response.to.have.status(413);",
+									"});",
+									"",
+									"if (pm.response.code !== 413) { return; }",
+									"",
+									"pm.test(\"The body-size refusal\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('The request body is too large.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/auth/token",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"auth",
+								"token"
+							]
+						},
+						"description": "POST /auth/token with a body of 1,048,576 bytes and more (T18). No Authorization. Every route takes a body of at most 1,048,576 bytes, listing create and edit included (before T18, 30,000,000). Over it: 413, { error: The request body is too large. }, and nothing more is read. A declared Content-Length over the bound is refused before the route runs and before the counting step, so nothing is counted and no key is looked up. The pre-request script makes the body (a local variable, oversizedFill).",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"apiKey\": \"{{oversizedFill}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Use Up the Hour's Add Attempts (10 × 400)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var attempt = Number(pm.collectionVariables.get('addAttempts') || '0') + 1;",
+									"pm.collectionVariables.set(\"addAttempts\", String(attempt));",
+									"",
+									"pm.test(\"Attempt \" + attempt + \" of 10: status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The name does not resolve: cannot be used\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('This address cannot be used.');",
+									"});",
+									"",
+									"// Sent again until 10 attempts are counted (a runner or newman run; by hand, send it 10 times).",
+									"if (attempt < 10) {",
+									"    postman.setNextRequest(pm.info.requestName);",
+									"}"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{speedDemoApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "POST /callbacks (T17) for https://limit-{{requestRun}}.example.invalid/dealoware, ten times. Auth: ApiKey {{speedDemoApiKey}}. The add counts each attempt that passes the form against the participant's 10 an hour, then looks the name up; a .invalid name never resolves, so each attempt is 400 { error: This address cannot be used. }, nothing is stored and no address is called. The test script sends the request again until 10 attempts are counted, then the run goes on. Run the folder (a runner or newman); by hand, send it 10 times. Ten requests from one new participant: no counted speed limit comes near, even on a shared server.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"url\": \"https://limit-{{requestRun}}.example.invalid/dealoware\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Eleventh Add Attempt → 429 with Retry-After",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 429\", function () {",
+									"    pm.response.to.have.status(429);",
+									"});",
+									"",
+									"if (pm.response.code !== 429) { return; }",
+									"",
+									"var retryAfter = pm.response.headers.get('Retry-After');",
+									"",
+									"pm.test(\"Retry-After: whole seconds, at most to the end of the hour\", function () {",
+									"    pm.expect(retryAfter, 'Retry-After header').to.match(/^[0-9]+$/);",
+									"    pm.expect(Number(retryAfter)).to.be.within(1, 3600);",
+									"});",
+									"",
+									"pm.test(\"The shared 429 body\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('rate_limited');",
+									"    pm.expect(jsonData.message).to.eql('Too many requests. Retry after the number of seconds in the Retry-After header.');",
+									"    pm.expect(jsonData.retryAfterSeconds).to.eql(Number(retryAfter));",
+									"});",
+									"",
+									"console.log(\"429 as expected; Retry-After=\" + retryAfter + \"; not retrying.\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{speedDemoApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "POST /callbacks once more, the 11th attempt within the hour. Expect 429 with Retry-After, the seconds until the hour that began with the first attempt ends, and the body every 429 now has (T18): { error: rate_limited, message: Too many requests. Retry after the number of seconds in the Retry-After header., retryAfterSeconds } with retryAfterSeconds equal to the header. Refused before any name lookup. The counting step's own limits (per key, per participant, per address) answer with the same status, header and body; the daily start limit answers with error start_limit and its own message (You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.). Do not retry in a loop: wait for Retry-After.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"url\": \"https://limit-{{requestRun}}.example.invalid/dealoware\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "No Address Was Stored",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"No callback address\", function () {",
+									"    pm.expect(pm.response.json()).to.eql([]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{speedDemoApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/callbacks",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"callbacks"
+							]
+						},
+						"description": "GET /callbacks with ApiKey {{speedDemoApiKey}}. Expect 200 and an empty array: none of the eleven attempts stored an address."
 					},
 					"response": []
 				}
