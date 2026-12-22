@@ -68,4 +68,4 @@ Earlier runs: 50908093136 (the burst test, above); 50916799973 on `f51b506` (the
 
 ## Known limits
 
-See the task document, 5.4 and 5.6: the IPv6 /48 against the /64 address bucket; the deadlock retry without a test; `POST /auth/token` counted against its key in the database only; the three small behaviours recorded unchanged; the release gates for connections and the first migrate step; the Postman collections not reaching any speed limit.
+See the task document, 5.4 and 5.6: the IPv6 /48 against the /64 address bucket; the deadlock retry without a test; `POST /auth/token` counted against its key in the database only; the three small behaviours recorded unchanged; the release gates for connections and the first migrate step; the Postman collections not reaching any speed limit (after T18, the negotiations collection's `15-Speed-Limits-and-Token-Checks` shows the shared 429 body on the callback add's own hourly limit, and covers the revoke rules and the 413; the counted limits stay out of a run's reach).
