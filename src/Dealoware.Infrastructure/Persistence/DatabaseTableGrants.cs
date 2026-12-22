@@ -32,6 +32,9 @@ public static class DatabaseTableGrants
     /// <summary>T17 (E4.4): the signed deals: the API may only read them and add to them.</summary>
     public const string DealRecordsTable = "DealRecords";
 
+    /// <summary>T20 (E6.1): every use of a power: the API may only read it and add to it.</summary>
+    public const string PlatformUsesTable = "PlatformUses";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -80,6 +83,11 @@ public static class DatabaseTableGrants
         // counting statement adds and changes counters; the clean-up removes old rows of both.
         "IssuedTokens",
         "SpeedWindows",
+
+        // T20: the bots (made, re-keyed and cancelled by the Platform) and the pass records
+        // (written at issue, removed by the clean-up).
+        "Bots",
+        "PlatformPasses",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>
@@ -89,5 +97,6 @@ public static class DatabaseTableGrants
         OfferHistoryTable,
         DeliveryAttemptsTable,
         DealRecordsTable,
+        PlatformUsesTable,
     ];
 }

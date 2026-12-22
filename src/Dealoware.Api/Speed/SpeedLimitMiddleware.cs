@@ -24,6 +24,17 @@ namespace Dealoware.Api.Speed;
 /// </list>
 /// A refusal is 429 with <c>Retry-After</c> and the auth limits' body; a counter that cannot be
 /// written is 503 (fail closed). <c>GET /health</c> is left out.
+/// <para>
+/// T20 (task document 2.10): with a Platform identity set, a <c>Dealoware-Platform</c> header is
+/// checked first, where a credential is read (not on the admin host's paths, not on
+/// <c>/health</c>), with no database work (<see cref="Platform.PlatformSignature"/>). A signed call
+/// is not counted against its address: it is counted against the one subject <c>platform</c>
+/// (<c>speed-platform-per-minute</c>), and its credential, if any, as any other. A header that is
+/// not valid is counted against the address as an unsigned call is (the copy's memory first), and
+/// answered 429 when that count is over, otherwise 401 with <c>WWW-Authenticate:
+/// Dealoware-Platform</c>; no credential is read for it. A pass on a call that is not signed is
+/// 401 once counted. With no Platform identity the header is ignored everywhere.
+/// </para>
 /// </summary>
 public sealed class SpeedLimitMiddleware
 {
@@ -56,7 +67,9 @@ public sealed class SpeedLimitMiddleware
         SpeedSettings settings,
         CallerCheck callerCheck,
         IIpHasher ipHasher,
-        TimeProvider clock)
+        TimeProvider clock,
+        Platform.PlatformSettings platform,
+        Platform.PlatformSignatureWarnings platformWarnings)
     {
         var endpoint = context.GetEndpoint();
         if (endpoint?.Metadata.GetMetadata<SpeedExemptMetadata>() is not null)
@@ -69,18 +82,39 @@ public sealed class SpeedLimitMiddleware
         var limits = await settings.CurrentAsync(cancellationToken);
         var addressText = SpeedAddress.Text(context.Connection.RemoteIpAddress);
         var address = ipHasher.Hash(addressText);
+        var adminPath = context.Request.Path.StartsWithSegments(AdminHostMiddleware.AdminPathPrefix);
 
-        // 1. The address's own counters, asked of the copy's memory before anything else.
-        var asks = new List<SpeedAsk>
+        // T20 (task document 2.10): the Platform's signature, before the address count, with no
+        // database work; only where a credential is read, and only with a Platform identity.
+        Platform.PlatformCall? platformCall = null;
+        string? platformRefusal = null;
+        if (!adminPath && platform.IdentitySet && context.Request.Headers.ContainsKey(Platform.PlatformSignature.HeaderName))
         {
-            new(new SpeedTake(SpeedWindow.AddressKind, address, MinuteSeconds), limits.AddressPerMinute, SpeedLimit.AddressPerMinuteKey),
-        };
-        if (endpoint?.Metadata.GetMetadata<SpeedAuthLimitMetadata>() is { } auth && AuthLimitOf(auth.Kind) is { } authLimit)
+            (platformCall, platformRefusal) = await Platform.PlatformSignature.VerifyAsync(context, platform, clock.GetUtcNow(), cancellationToken);
+            if (platformCall is not null)
+                context.Items[Platform.PlatformSignature.ItemKey] = platformCall;
+            else
+                platformWarnings.Report(_logger, clock, MaskedAddress(addressText), platformRefusal!);
+        }
+
+        // 1. The address's own counters (or, for a signed call, the Platform's), asked of the
+        // copy's memory before anything else.
+        var asks = new List<SpeedAsk>();
+        if (platformCall is not null)
         {
             asks.Add(new SpeedAsk(
-                new SpeedTake(auth.Kind, address, Math.Max(1, authLimit.WindowSeconds)),
-                Math.Max(1, authLimit.PermitLimit),
-                $"RateLimiting:{(auth.Kind == SpeedWindow.RegisterKind ? "AuthRegister" : "AuthToken")}"));
+                new SpeedTake(SpeedWindow.PlatformKind, SpeedWindow.PlatformSubject, MinuteSeconds), limits.PlatformPerMinute, SpeedLimit.PlatformPerMinuteKey));
+        }
+        else
+        {
+            asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.AddressKind, address, MinuteSeconds), limits.AddressPerMinute, SpeedLimit.AddressPerMinuteKey));
+            if (endpoint?.Metadata.GetMetadata<SpeedAuthLimitMetadata>() is { } auth && AuthLimitOf(auth.Kind) is { } authLimit)
+            {
+                asks.Add(new SpeedAsk(
+                    new SpeedTake(auth.Kind, address, Math.Max(1, authLimit.WindowSeconds)),
+                    Math.Max(1, authLimit.PermitLimit),
+                    $"RateLimiting:{(auth.Kind == SpeedWindow.RegisterKind ? "AuthRegister" : "AuthToken")}"));
+            }
         }
 
         if (memory.Refuses(asks) is { } early)
@@ -89,9 +123,9 @@ public sealed class SpeedLimitMiddleware
             return;
         }
 
-        // 2. The credential, read once, never on the admin host.
+        // 2. The credential, read once, never on the admin host, nor for a refused Platform header.
         CheckedCaller? caller = null;
-        if (!context.Request.Path.StartsWithSegments(AdminHostMiddleware.AdminPathPrefix))
+        if (!adminPath && platformRefusal is null)
         {
             var (fresh, tokenWithoutKeyAllowed) = CallerCheck.CheckOf(endpoint);
             caller = await callerCheck.CallerOfAsync(context, fresh, cancellationToken, tokenWithoutKeyAllowed);
@@ -102,6 +136,9 @@ public sealed class SpeedLimitMiddleware
             var participant = caller.ParticipantId.ToString("D");
             if (caller.KeyId is { } keyId)
                 asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.KeyKind, keyId.ToString("D"), MinuteSeconds), limits.KeyPerMinute, SpeedLimit.KeyPerMinuteKey));
+            else if (caller.IsPass && caller.Jti is { } passJti)
+                // T20 (task document 2.10): a pass counts its jti as the key.
+                asks.Add(new SpeedAsk(new SpeedTake(SpeedWindow.KeyKind, passJti, MinuteSeconds), limits.KeyPerMinute, SpeedLimit.KeyPerMinuteKey));
             else
                 // Review fix (security N2): a token issued before T18 names no key; its every call
                 // counts under its participant, with the per-key number (task document 2.2).
@@ -164,8 +201,22 @@ public sealed class SpeedLimitMiddleware
             return;
         }
 
+        // T20: a Platform header that is not valid, or a pass on a call that is not signed, once
+        // counted: 401, no body.
+        if (platformRefusal is not null || context.Items.ContainsKey(CallerCheck.PassUnsignedItemKey))
+        {
+            if (platformRefusal is not null)
+                context.Response.Headers.WWWAuthenticate = Platform.PlatformSignature.Challenge;
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
         await _next(context);
     }
+
+    /// <summary>The address as the logs show it: masked, never whole.</summary>
+    public static string MaskedAddress(string addressText)
+        => AuthRateLimiting.MaskIp(addressText.EndsWith("/64", StringComparison.Ordinal) ? addressText[..^3] : addressText);
 
     private AuthRateLimitOptions.EndpointLimit? AuthLimitOf(string kind) => kind switch
     {

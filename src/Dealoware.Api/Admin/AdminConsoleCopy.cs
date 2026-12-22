@@ -368,6 +368,7 @@ public static class AdminConsoleCopy
         Dealoware.Domain.Speed.SpeedLimit.ParticipantSearchesPerMinuteKey => "Searches a minute per participant",
         Dealoware.Domain.Speed.SpeedLimit.AddressPerMinuteKey => "Calls a minute per address",
         Dealoware.Domain.Speed.SpeedLimit.StartsPerDayKey => "Negotiation starts per participant in 24 hours",
+        Dealoware.Domain.Speed.SpeedLimit.PlatformPerMinuteKey => "Platform calls a minute",
         _ => key,
     };
 
@@ -384,6 +385,8 @@ public static class AdminConsoleCopy
             "The most calls from one network address in a clock minute, signed in or not, the admin console included. A whole number from 300 to 1,000,000. A change applies within a minute.",
         Dealoware.Domain.Speed.SpeedLimit.StartsPerDayKey =>
             "The most negotiations one participant can start in any 24 hours. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Speed.SpeedLimit.PlatformPerMinuteKey =>
+            "The most signed calls the Platform can make in a clock minute, all of them together, in place of their addresses' limit; it carries the whole website. A whole number from 300 to 1,000,000. A change applies within a minute.",
         _ => string.Empty,
     };
 

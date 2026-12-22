@@ -94,7 +94,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal(T18SpeedLimits.MigrationId, a.Migration);
+        Assert.Equal(T20PlatformCaller.MigrationId, a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);
@@ -165,6 +165,24 @@ public class DatabaseCheckPostgresTests
         Assert.All(pa.Known, k => Assert.Contains(k, pb.Known));
         Assert.Empty(a.Tables.Single(t => t.Table == "AdminSessions").Known);
         Assert.Single(b.Tables.Single(t => t.Table == "AdminSessions").Known);
+    }
+
+    [PostgresOnlyFact]
+    public async Task T20_28_DbCheck_APlatformContactSetAfterTheCutoff_IsLeftOutOfTheLiveKnownRecords()
+    {
+        await NewDatabasesAsync();
+        // On A (live), after the cutoff: the Platform's contact set, as it writes it (the email,
+        // its mark, Version and UpdatedAt in one statement). The copy B holds the row as it was.
+        await ExecAsync(DatabaseA,
+            $"UPDATE \"Participants\" SET \"ContactEmail\" = 'set.later@example.invalid', \"ContactEmailVerifiedAt\" = '2026-12-01T10:07:00Z', " +
+            $"\"UpdatedAt\" = '2026-12-01T10:07:00Z', \"Version\" = \"Version\" + 1 WHERE \"Id\" = '{ParticipantNewest}'");
+
+        var pa = (await CheckAsync(DatabaseA)).Tables.Single(t => t.Table == "Participants");
+        var pb = (await CheckAsync(DatabaseB)).Tables.Single(t => t.Table == "Participants");
+
+        Assert.Equal(pa.Rows, pb.Rows);
+        Assert.Equal(pb.Known.Count - 1, pa.Known.Count);
+        Assert.All(pa.Known, k => Assert.Contains(k, pb.Known));
     }
 
     [PostgresOnlyFact]

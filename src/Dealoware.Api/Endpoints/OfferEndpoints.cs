@@ -150,6 +150,7 @@ public static class OfferEndpoints
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -166,9 +167,9 @@ public static class OfferEndpoints
         if (offer.Status == OfferStatus.Accepted)
         {
             var released = await ContactRelease.ForAcceptedOfferAsync(
-                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, cancellationToken);
+                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
             if (released.Allowed)
-                NegotiationMapper.ReleaseContact(response, released.ContactEmail);
+                NegotiationMapper.ReleaseContact(response, released.ContactEmail, released.Verified);
         }
 
         return Results.Ok(response);
@@ -206,6 +207,7 @@ public static class OfferEndpoints
         DealowareDbContext db,
         IEngineEventLog eventLog,
         EventSigner signer,
+        Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -214,12 +216,14 @@ public static class OfferEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
+        var verifiedEmailRule = platform.VerifiedEmailRuleApplies;
+
         // T16 (E3.4): the key, before every other check. A repeat's answer gets the other party's
         // contact read again, by T14's rule (decision 4 of 20 December 2026): the stored copy holds none.
         var json = DealIdempotency.JsonOf(context);
         if (DealIdempotency.Begin(
                 context, sub, null, receipts, out var key,
-                (prior, ct) => AcceptReplayBodyAsync(prior, sub, acceptGrantRepository, participantRepository, fieldPolicy, json, ct)) is { } badKey)
+                (prior, ct) => AcceptReplayBodyAsync(prior, sub, acceptGrantRepository, participantRepository, fieldPolicy, verifiedEmailRule, json, ct)) is { } badKey)
         {
             return badKey;
         }
@@ -253,6 +257,18 @@ public static class OfferEndpoints
 
             if (offer.Status != OfferStatus.Open)
                 return Results.Conflict(new { error = $"Offer is {offer.Status}, cannot accept" });
+
+            // T20 (question 2 (a), PRD CON-5, task document 2.7): under the verified-email rule, an
+            // accept that would otherwise pass is refused while either party has no verified mark,
+            // before anything is stored (T16 stores no refusal). A mark is never removed, so what
+            // is read here holds to the commit.
+            if (verifiedEmailRule)
+            {
+                if (!await participantRepository.HasVerifiedContactEmailAsync(sub, cancellationToken))
+                    return Results.Json(new { error = VerifiedEmailNeededToAccept }, statusCode: StatusCodes.Status403Forbidden);
+                if (!await participantRepository.HasVerifiedContactEmailAsync(offer.FromParticipantId, cancellationToken))
+                    return Results.Conflict(new { error = CannotBeAcceptedNow });
+            }
 
             var negotiationId = negotiation.Id;
             var negotiationVersion = negotiation.Version;
@@ -348,7 +364,7 @@ public static class OfferEndpoints
                         // T17 (E4.4): the signed deal and its event, with the emails the grants
                         // just made release.
                         await SignedDeal.StageAsync(
-                            db, eventLog, signer, artifactRepository, participantRepository, fieldPolicy,
+                            db, eventLog, signer, artifactRepository, participantRepository, fieldPolicy, verifiedEmailRule,
                             new SignedDeal.Accepted(
                                 negotiationId, offerId, artifactId, now, amount, currency, terms,
                                 partyA, partyB, listing.OwnerParticipantId, sub),
@@ -357,7 +373,7 @@ public static class OfferEndpoints
 
                         // The answer, built before the commit so a key's receipt holds it; the stored
                         // copy without the other party's contact email.
-                        answer = await AcceptAnswerAsync(offer, participantRepository, fieldPolicy, ct);
+                        answer = await AcceptAnswerAsync(offer, participantRepository, fieldPolicy, verifiedEmailRule, ct);
                         DealIdempotency.Fill(key, StatusCodes.Status200OK, answer, null, negotiationId, offerId, WithoutContactEmail);
                         return true;
                     },
@@ -385,6 +401,7 @@ public static class OfferEndpoints
         Offer offer,
         IParticipantRepository participantRepository,
         IFieldPolicy fieldPolicy,
+        bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
         var counterparty = await participantRepository.GetBySubAsync(offer.FromParticipantId, cancellationToken);
@@ -397,6 +414,14 @@ public static class OfferEndpoints
 
         var response = NegotiationMapper.ToAcceptOfferResponse(offer, counterparty, fieldPolicy, hasAcceptGrant: true);
         response.Status = nameof(OfferStatus.Accepted);
+        // T20 (task document 2.7, 3.5): the email by T20's release rule, with its verified member.
+        var released = ContactRelease.ForGrantor(fieldPolicy, offer.ToParticipantId, counterparty, verifiedEmailRule);
+        if (response.IncludesContactEmail)
+        {
+            response.CounterpartyContactEmail = released.Allowed ? released.ContactEmail : null;
+            response.CounterpartyContactEmailVerified = released.Allowed && released.Verified;
+        }
+
         return response;
     }
 
@@ -405,6 +430,13 @@ public static class OfferEndpoints
     private static readonly string IncludesMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.IncludesContactEmail));
     private static readonly string SealedMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.IdentitySealed));
     private static readonly string FromMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.FromParticipantId));
+    private static readonly string VerifiedMember = JsonNamingPolicy.CamelCase.ConvertName(nameof(AcceptOfferResponse.CounterpartyContactEmailVerified));
+
+    /// <summary>T20 (question 2 (a), task document 3.4): under the rule, the accepting caller has no verified mark.</summary>
+    public const string VerifiedEmailNeededToAccept = "A verified contact email is needed to accept an offer.";
+
+    /// <summary>T20 (question 2 (a), task document 3.4, 4.5): under the rule, the offer's maker has no verified mark.</summary>
+    public const string CannotBeAcceptedNow = "This offer cannot be accepted now.";
 
     /// <summary>
     /// T16 (decision 4 of 20 December 2026, and the review of pull request #127): a receipt never
@@ -431,6 +463,7 @@ public static class OfferEndpoints
         IAcceptGrantRepository grants,
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,
+        bool verifiedEmailRule,
         JsonSerializerOptions json,
         CancellationToken cancellationToken)
     {
@@ -441,10 +474,15 @@ public static class OfferEndpoints
             return prior.Body;
         }
 
-        var released = await ContactRelease.ForAcceptedOfferAsync(grants, participants, fieldPolicy, offerId, callerSub, cancellationToken);
+        var released = await ContactRelease.ForAcceptedOfferAsync(grants, participants, fieldPolicy, offerId, callerSub, verifiedEmailRule, cancellationToken);
         body[SealedMember] = !released.Allowed;
         body[IncludesMember] = released.Allowed;
         body[ContactEmailMember] = released.Allowed ? released.ContactEmail : null;
+        // T20: the verified member goes with the email, read again as the email is.
+        if (released.Allowed)
+            body[VerifiedMember] = released.Verified;
+        else
+            body.Remove(VerifiedMember);
 
         var from = body[FromMember]?.GetValue<string>();
         var counterparty = from is null ? null : await participants.GetBySubAsync(from, cancellationToken);

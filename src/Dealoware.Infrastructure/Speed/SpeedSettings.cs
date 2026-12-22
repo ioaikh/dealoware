@@ -4,8 +4,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Dealoware.Infrastructure.Speed;
 
-/// <summary>The five speed limits as one copy holds them for a minute.</summary>
-public sealed record SpeedLimits(int KeyPerMinute, int AddressPerMinute, int ChangesPerMinute, int SearchesPerMinute, int StartsPerDay)
+/// <summary>The speed limits as one copy holds them for a minute (T18's five, and T20's Platform limit).</summary>
+public sealed record SpeedLimits(int KeyPerMinute, int AddressPerMinute, int ChangesPerMinute, int SearchesPerMinute, int StartsPerDay, int PlatformPerMinute = SpeedLimit.PlatformPerMinuteDefault)
 {
     public int Of(string key) => key switch
     {
@@ -14,6 +14,7 @@ public sealed record SpeedLimits(int KeyPerMinute, int AddressPerMinute, int Cha
         SpeedLimit.ParticipantChangesPerMinuteKey => ChangesPerMinute,
         SpeedLimit.ParticipantSearchesPerMinuteKey => SearchesPerMinute,
         SpeedLimit.StartsPerDayKey => StartsPerDay,
+        SpeedLimit.PlatformPerMinuteKey => PlatformPerMinute,
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Not a speed limit."),
     };
 }
@@ -68,7 +69,8 @@ public sealed class SpeedSettings
             Read(SpeedLimit.AddressPerMinuteKey),
             Read(SpeedLimit.ParticipantChangesPerMinuteKey),
             Read(SpeedLimit.ParticipantSearchesPerMinuteKey),
-            Read(SpeedLimit.StartsPerDayKey));
+            Read(SpeedLimit.StartsPerDayKey),
+            Read(SpeedLimit.PlatformPerMinuteKey));
     }
 
     /// <summary>The limits, read again when the last read is a minute old.</summary>
@@ -124,6 +126,7 @@ public sealed class SpeedSettings
             Value(SpeedLimit.AddressPerMinuteKey),
             Value(SpeedLimit.ParticipantChangesPerMinuteKey),
             Value(SpeedLimit.ParticipantSearchesPerMinuteKey),
-            Value(SpeedLimit.StartsPerDayKey));
+            Value(SpeedLimit.StartsPerDayKey),
+            Value(SpeedLimit.PlatformPerMinuteKey));
     }
 }

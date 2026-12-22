@@ -28,16 +28,22 @@ internal static class SignedDeal
         IArtifactRepository artifacts,
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,
+        bool verifiedEmailRule,
         Accepted accepted,
         IReadOnlyList<AcceptGrant> grants,
         CancellationToken cancellationToken)
     {
-        async Task<string?> ReleasedOfAsync(string grantor)
+        async Task<ContactRelease.Released> ReleasedOfAsync(string grantor)
         {
             var grant = grants.Single(g => g.GrantorSub == grantor);
-            var released = await ContactRelease.ForGrantAsync(participants, fieldPolicy, grant, cancellationToken);
-            return released.Allowed ? released.ContactEmail : null;
+            var released = await ContactRelease.ForGrantAsync(participants, fieldPolicy, grant, verifiedEmailRule, cancellationToken);
+            return released.Allowed ? released : default;
         }
+
+        // T20 (E4.1, task document 3.5): each party's email with whether it is verified; under the
+        // rule (question 2 (a)) both are, since the accept refuses a party with no mark.
+        var releasedA = await ReleasedOfAsync(accepted.PartyA);
+        var releasedB = await ReleasedOfAsync(accepted.PartyB);
 
         var listing = await artifacts.GetForDealCopyAsync(accepted.ListingId, cancellationToken);
         var body = JsonSerializer.Serialize(new
@@ -53,13 +59,15 @@ internal static class SignedDeal
             partyA = new
             {
                 sub = accepted.PartyA,
-                contactEmail = await ReleasedOfAsync(accepted.PartyA),
+                contactEmail = releasedA.ContactEmail,
+                contactEmailVerified = releasedA.Verified,
                 ownsListing = accepted.Owner == accepted.PartyA
             },
             partyB = new
             {
                 sub = accepted.PartyB,
-                contactEmail = await ReleasedOfAsync(accepted.PartyB),
+                contactEmail = releasedB.ContactEmail,
+                contactEmailVerified = releasedB.Verified,
                 ownsListing = accepted.Owner == accepted.PartyB
             },
             listing = listing is null ? null : new

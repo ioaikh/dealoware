@@ -242,9 +242,10 @@ public partial class NegotiationDealAdminTests
         Assert.Contains("<dt>Listing limit</dt>", html, StringComparison.Ordinal);
         Assert.Contains("<dt>Pause limit</dt>", html, StringComparison.Ordinal);
         Assert.Equal(EngineSetting.ListingLimitId.ToString("D"), Attribute(html, "record", "data-id"));
-        // The two records of T10 and T13, and since T18 the five speed limits (AdminSpeedSettingsTests).
+        // The two records of T10 and T13, since T18 the five speed limits (AdminSpeedSettingsTests),
+        // and since T20 the Platform's speed limit (PlatformSpeedTests).
         var records = 2 + Dealoware.Domain.Speed.SpeedLimit.Keys.Count;
-        Assert.Equal(7, records);
+        Assert.Equal(8, records);
         Assert.Equal(records, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
         Assert.Equal(Enumerable.Repeat("value", records).ToArray(), Regex.Matches(html, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
 

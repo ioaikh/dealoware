@@ -9,12 +9,46 @@ using Microsoft.Net.Http.Headers;
 
 namespace Dealoware.Api.Auth;
 
+/// <summary>T20 (task document 2.10): what a checked credential is.</summary>
+public enum CallerKind
+{
+    /// <summary>An API key.</summary>
+    Key,
+
+    /// <summary>A token from <c>POST /auth/token</c> (audience <c>dealoware-api</c>).</summary>
+    Token,
+
+    /// <summary>The Platform's pass for one participant (audience <c>dealoware-pass</c>), used only on a signed call.</summary>
+    Pass,
+}
+
 /// <summary>
 /// A caller whose credential was checked and is valid: the participant's sub and ID, the key's ID
-/// (for a token, the key it was issued from, when it says so), and for a token its <c>jti</c> and
-/// expiry.
+/// (for a token, the key it was issued from, when it says so), and for a token or a pass its
+/// <c>jti</c> and expiry. T20: what the credential is (<see cref="Kind"/>), the bot its key
+/// belongs to (null for a participant key, and for a pass), and its scope (<c>full</c> or
+/// <c>assistant</c>; a participant key, a token that names no key and a pass are <c>full</c>).
 /// </summary>
-public sealed record CheckedCaller(string Sub, Guid ParticipantId, Guid? KeyId, string? Jti, DateTimeOffset? TokenExpiresAt, bool IsApiKey);
+public sealed record CheckedCaller(
+    string Sub,
+    Guid ParticipantId,
+    Guid? KeyId,
+    string? Jti,
+    DateTimeOffset? TokenExpiresAt,
+    bool IsApiKey,
+    CallerKind Kind = CallerKind.Key,
+    Guid? BotId = null,
+    string Scope = Bot.ScopeFull)
+{
+    /// <summary>Whether the caller is a bot's key or a token from one.</summary>
+    public bool IsBot => BotId is not null;
+
+    /// <summary>Whether the caller's scope is <c>assistant</c> (the assistant doorway only).</summary>
+    public bool IsAssistantScope => string.Equals(Scope, Bot.ScopeAssistant, StringComparison.Ordinal);
+
+    /// <summary>Whether the caller is the Platform's pass.</summary>
+    public bool IsPass => Kind == CallerKind.Pass;
+}
 
 /// <summary>
 /// T18 (E6.6, task document §2.8): the checks of participants' credentials, each copy's one
@@ -35,6 +69,16 @@ public sealed record CheckedCaller(string Sub, Guid ParticipantId, Guid? KeyId, 
 /// began before it is not used.</item>
 /// </list>
 /// The admin console's session check is not kept here: it reads the database on every request.
+/// <para>
+/// T20 (task document 2.6, 2.10): a key's full check reads its bot and scope from the key row it
+/// already reads; a token's scope is that of the key named by <c>dlw_key</c>. A pass (a token of
+/// audience <c>dealoware-pass</c>) is checked as a token of its own audience: signature,
+/// lifetime, <c>jti</c> not revoked, participant active and not deleted, and the request signed by
+/// the Platform. Its result is kept as a token's, but whether the request in hand is signed is
+/// decided on every request (<see cref="Platform.PlatformSignature"/>), never kept: a pass, or a
+/// kept result of kind pass, on a request that is not signed has no caller, and the request is
+/// marked (<see cref="PassUnsignedItemKey"/>) for the counting step to answer 401.
+/// </para>
 /// </summary>
 public sealed class CallerCheck : IDisposable
 {
@@ -51,6 +95,9 @@ public sealed class CallerCheck : IDisposable
 
     /// <summary>Stored in <see cref="ItemKey"/> when the request's credential was checked and is not valid, or there is none.</summary>
     public static readonly object NoCaller = new();
+
+    /// <summary>T20: set on a request that carries a pass but is not a signed call (answered 401).</summary>
+    public const string PassUnsignedItemKey = "Dealoware.PassUnsigned";
 
     private const string BearerScheme = "Bearer";
     private const string ApiKeyScheme = "ApiKey";
@@ -117,26 +164,47 @@ public sealed class CallerCheck : IDisposable
 
         CheckedCaller? caller = null;
         if (CredentialOf(context) is { } credential)
-            caller = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken, tokenWithoutKeyAllowed);
+        {
+            var signed = Platform.PlatformSignature.IsSigned(context);
+            var isPass = !credential.IsApiKey && JwtService.LooksLikePass(credential.Credential);
+            if (isPass && !signed)
+                context.Items[PassUnsignedItemKey] = true;
+            else
+                caller = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken, tokenWithoutKeyAllowed, signed);
+        }
+
         context.Items[ItemKey] = (object?)caller ?? NoCaller;
         return caller;
     }
 
-    /// <summary>One credential's check: a kept result if one may be used, otherwise the full check.</summary>
-    public async Task<CheckedCaller?> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed = false)
+    /// <summary>
+    /// One credential's check: a kept result if one may be used, otherwise the full check. T20: a
+    /// pass (a token of audience <c>dealoware-pass</c>) is checked only when
+    /// <paramref name="signed"/> (the request is a signed call of the Platform, decided on this
+    /// request); a kept result of kind pass is not used otherwise.
+    /// </summary>
+    public async Task<CheckedCaller?> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed = false, bool signed = false)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(credential)));
         var startedAt = _clock.GetUtcNow();
         if (!fresh && _cache.TryGetValue(hash, out Entry? entry) && entry is not null)
         {
+            if (entry.Caller.IsPass && !signed)
+                return null;
             if (startedAt < entry.ExpiresAt && !Dropped(entry))
                 return entry.Caller;
             _cache.Remove(hash);
         }
 
+        var isPass = !isApiKey && JwtService.LooksLikePass(credential);
+        if (isPass && !signed)
+            return null;
+
         var caller = isApiKey
             ? await CheckKeyAsync(credential, services, cancellationToken)
-            : await CheckTokenAsync(credential, fresh && !tokenWithoutKeyAllowed, services, cancellationToken);
+            : isPass
+                ? await CheckPassAsync(credential, startedAt, services, cancellationToken)
+                : await CheckTokenAsync(credential, fresh && !tokenWithoutKeyAllowed, services, cancellationToken);
         if (caller is null)
             return null;
 
@@ -206,7 +274,9 @@ public sealed class CallerCheck : IDisposable
         if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
             return null;
 
-        return new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true);
+        // T20: the key's bot and scope, from the row already read.
+        return new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true,
+            Kind: CallerKind.Key, BotId: credential.BotId, Scope: credential.EffectiveScope);
     }
 
     private static async Task<CheckedCaller?> CheckTokenAsync(string token, bool refuseWithoutKey, IServiceProvider services, CancellationToken cancellationToken)
@@ -233,6 +303,8 @@ public sealed class CallerCheck : IDisposable
         // cancelled key's old token could make itself a new key that outlives it. Re-check fix:
         // POST /auth/revoke alone lets such a token through, to revoke itself (question 7).
         Guid? keyId = null;
+        Guid? botId = null;
+        var scope = Bot.ScopeFull;
         var keyClaim = principal.FindFirst(KeyClaim)?.Value;
         if (keyClaim is null && refuseWithoutKey)
             return null;
@@ -244,13 +316,50 @@ public sealed class CallerCheck : IDisposable
             if (key is null || !key.IsValid || key.ParticipantId != participant.Id)
                 return null;
             keyId = parsed;
+            // T20 (E6.3): a token has its key's scope; a token with no dlw_key (from before T18,
+            // from a participant key) is full.
+            botId = key.BotId;
+            scope = key.EffectiveScope;
         }
 
         var jti = principal.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
         DateTimeOffset? expiresAt = long.TryParse(principal.FindFirst(JwtRegisteredClaimNames.Exp)?.Value, out var exp)
             ? DateTimeOffset.FromUnixTimeSeconds(exp)
             : null;
-        return new CheckedCaller(participant.Sub, participant.Id, keyId, jti, expiresAt, IsApiKey: false);
+        return new CheckedCaller(participant.Sub, participant.Id, keyId, jti, expiresAt, IsApiKey: false,
+            Kind: CallerKind.Token, BotId: botId, Scope: scope);
+    }
+
+    /// <summary>
+    /// T20 (task document 2.6): a pass's full check, on a signed call only: signature, issuer,
+    /// audience <c>dealoware-pass</c>, lifetime (5 minutes, 30 seconds of skew, on this copy's
+    /// clock), <c>jti</c> not revoked, the participant active and not deleted. A pass never names a
+    /// key; it is <c>full</c> and has no bot.
+    /// </summary>
+    private static async Task<CheckedCaller?> CheckPassAsync(string pass, DateTimeOffset now, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var jwt = services.GetRequiredService<JwtService>();
+        var (isValid, principal) = await jwt.ValidatePassAsync(pass, now, cancellationToken);
+        if (!isValid || principal is null)
+            return null;
+
+        var sub = JwtService.GetSubFromPrincipal(principal);
+        if (string.IsNullOrEmpty(sub))
+            return null;
+
+        var participants = services.GetRequiredService<IParticipantRepository>();
+        var participant = await participants.GetBySubAsync(sub, cancellationToken);
+        if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
+            return null;
+
+        var jti = principal.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
+        if (string.IsNullOrEmpty(jti))
+            return null;
+        DateTimeOffset? expiresAt = long.TryParse(principal.FindFirst(JwtRegisteredClaimNames.Exp)?.Value, out var exp)
+            ? DateTimeOffset.FromUnixTimeSeconds(exp) + JwtService.PassClockSkew
+            : null;
+        return new CheckedCaller(participant.Sub, participant.Id, null, jti, expiresAt, IsApiKey: false,
+            Kind: CallerKind.Pass, BotId: null, Scope: Bot.ScopeFull);
     }
 
     private static string? KeyPrefixOf(string apiKey)

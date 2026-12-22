@@ -97,6 +97,19 @@ public sealed class FieldClass
 
     /// <summary>A participant's own listing limit (T10 spec §8.5). CoreOwner R/W; every other caller Deny.</summary>
     public static readonly FieldClass ParticipantListingLimit = new("ParticipantListingLimit");
+
+    /// <summary>
+    /// T20 (E4.1, task document 3.6): the verified mark on a participant's contact email. User
+    /// reads its own; Counterparty reads it with the email after an accept; CoreOwner reads;
+    /// Platform writes; every other caller denied.
+    /// </summary>
+    public static readonly FieldClass ContactEmailVerified = new("ContactEmailVerified");
+
+    /// <summary>T20 (task document 3.6): a bot's name. Platform writes; CoreOwner reads; every other caller denied.</summary>
+    public static readonly FieldClass BotName = new("BotName");
+
+    /// <summary>T20 (task document 3.6): a bot's scope. Platform writes; CoreOwner reads; every other caller denied.</summary>
+    public static readonly FieldClass BotScope = new("BotScope");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

@@ -55,4 +55,11 @@ public class AcceptOfferResponse
     /// True when Accept grant enabled ShareOutbound(ContactEmail).
     /// </summary>
     public bool IncludesContactEmail { get; set; }
+
+    /// <summary>
+    /// T20 (E4.1, task document 3.5): whether the counterparty's contact email carries the
+    /// Platform's verified mark. Present only when <see cref="IncludesContactEmail"/> is true.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CounterpartyContactEmailVerified { get; set; }
 }

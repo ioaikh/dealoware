@@ -583,4 +583,34 @@ public class StageCThinAssistantTests
     }
 
     #endregion
+
+    #region T20-29: an assistant bot's key
+
+    /// <summary>
+    /// T20 (task document 2.5, T20-29): the same doorway with a key of an <c>assistant</c> bot:
+    /// invoke, with a tool, and capabilities answer 200 for the owner as with the owner's key; the
+    /// key is refused (403) everywhere else.
+    /// </summary>
+    [Fact]
+    public async Task T20_AnAssistantBotsKey_InvokesAndReadsCapabilities_AsItsOwner_AndIsRefusedElsewhere()
+    {
+        var (_, sub, _) = await CreateAuthenticatedClientAsync($"assistant-bot-{Guid.NewGuid()}");
+        var key = await PlatformTestSupport.StoredBotKeyAsync(_factory, sub, "assistant");
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {key}");
+
+        var invoke = await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest(toolName: "get_profile"));
+        var result = await invoke.Content.ReadFromJsonAsync<AssistantInvokeResponse>();
+        Assert.Equal(HttpStatusCode.OK, invoke.StatusCode);
+        Assert.True(result!.Success);
+        Assert.Equal("get_profile", result.ToolResult!.ToolName);
+
+        var capabilities = await client.GetAsync("/assistant/capabilities");
+        Assert.Equal(HttpStatusCode.OK, capabilities.StatusCode);
+
+        var profile = await client.GetAsync("/profile");
+        Assert.Equal(HttpStatusCode.Forbidden, profile.StatusCode);
+    }
+
+    #endregion
 }

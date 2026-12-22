@@ -30,6 +30,7 @@ public static class AssistantEndpoints
 
         group.MapPost("/invoke", InvokeAssistant)
             .WithName("InvokeAssistant")
+            .AllowAssistantScope()
             .Produces<AssistantInvokeResponse>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -38,6 +39,7 @@ public static class AssistantEndpoints
 
         group.MapGet("/capabilities", GetCapabilities)
             .WithName("GetAssistantCapabilities")
+            .AllowAssistantScope()
             .Produces<AssistantCapabilitiesResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized);
     }

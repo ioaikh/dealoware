@@ -24,7 +24,11 @@ namespace Dealoware.Api.Tests;
 /// required column without a default to a table the previous release writes);</item>
 /// <item>narrows a column (a shorter length, a smaller precision or scale), or adds a check
 /// constraint, a unique index, a unique constraint or a foreign key to a table the previous
-/// release writes;</item>
+/// release writes, but for one form (T20, <see cref="NewNullableColumnsOf"/>): a unique index
+/// whose every column is one this release adds to that table, nullable and with no default. The
+/// previous release does not know those columns, so every row it writes holds NULL in each, and
+/// NULLs never collide in a unique index (on either database); the index binds only what the new
+/// code writes;</item>
 /// <item>runs raw SQL with <c>DROP</c>, <c>RENAME</c>, <c>ALTER ... TYPE</c>,
 /// <c>SET NOT NULL</c>, <c>ADD CONSTRAINT</c>, <c>TRUNCATE</c> or <c>DELETE</c>, but for one
 /// form (T16, <see cref="WithoutAppendOnlyGuards"/>): the append-only guard of a table new in
@@ -143,6 +147,8 @@ public static partial class ReleaseMigrationRules
             .Where(t => releasedTables is null || !releasedTables.Contains(t))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var newNullableColumns = NewNullableColumnsOf(added);
+
         var findings = new List<Finding>();
         foreach (var migration in added)
         {
@@ -151,7 +157,7 @@ public static partial class ReleaseMigrationRules
             {
                 foreach (var op in ops)
                 {
-                    foreach (var (rule, detail) in Judge(op, newTables))
+                    foreach (var (rule, detail) in Judge(op, newTables, newNullableColumns))
                     {
                         var f = new Finding(migration.Id, rule, detail);
                         if (!own.Contains(f))
@@ -185,7 +191,54 @@ public static partial class ReleaseMigrationRules
         return findings;
     }
 
-    private static IEnumerable<(string Rule, string Detail)> Judge(MigrationOperation op, IReadOnlySet<string> newTables)
+    /// <summary>
+    /// T20: the columns this release adds that the previous release leaves NULL: nullable, with no
+    /// default, no default SQL and not computed, as <c>Table.Column</c> keys (all providers). A
+    /// column is left out when any provider adds it otherwise, when any column change in the
+    /// release gives it a default, default SQL or computed SQL or makes it required, or when raw
+    /// SQL in the release names it with <c>SET DEFAULT</c> (review fix L2).
+    /// </summary>
+    public static IReadOnlySet<string> NewNullableColumnsOf(IEnumerable<ReleaseMigration> migrations)
+    {
+        var ops = migrations
+            .SelectMany(m => m.OperationsByProvider.SelectMany(o => o))
+            .ToList();
+        var adds = ops.OfType<AddColumnOperation>().ToList();
+        var notNull = adds
+            .Where(c => !(c.IsNullable && c.DefaultValue is null && c.DefaultValueSql is null && c.ComputedColumnSql is null))
+            .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
+            .Concat(ops.OfType<AlterColumnOperation>()
+                .Where(a => !a.IsNullable || a.DefaultValue is not null || a.DefaultValueSql is not null || a.ComputedColumnSql is not null)
+                .Select(a => ColumnKey(a.Schema, a.Table, a.Name)))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var defaultsInSql = ops.OfType<SqlOperation>()
+            .Where(o => SetDefault().IsMatch(o.Sql))
+            .Select(o => o.Sql)
+            .ToList();
+        return adds
+            .Where(c => !notNull.Contains(ColumnKey(c.Schema, c.Table, c.Name)))
+            .Where(c => !defaultsInSql.Any(sql => NamesColumn(sql, c.Name)))
+            .Select(c => ColumnKey(c.Schema, c.Table, c.Name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool NamesColumn(string sql, string column)
+        => Regex.IsMatch(sql, $@"(?<![A-Za-z0-9_]){Regex.Escape(column)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    [GeneratedRegex(@"\bSET\s+DEFAULT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex SetDefault();
+
+    /// <summary>
+    /// A unique index whose NULLs do not collide: every index but one made with PostgreSQL's
+    /// <c>NULLS NOT DISTINCT</c> (<c>Npgsql:NullsDistinct</c> false), where the previous release's
+    /// NULLs would.
+    /// </summary>
+    private static bool NullsDistinct(CreateIndexOperation index)
+        => index.FindAnnotation("Npgsql:NullsDistinct")?.Value is not false;
+
+    private static string ColumnKey(string? schema, string table, string column) => $"{TableKey(schema, table)}.{column}";
+
+    private static IEnumerable<(string Rule, string Detail)> Judge(MigrationOperation op, IReadOnlySet<string> newTables, IReadOnlySet<string> newNullableColumns)
     {
         bool IsNew(string? schema, string? table) => table is not null && newTables.Contains(TableKey(schema, table));
 
@@ -227,7 +280,9 @@ public static partial class ReleaseMigrationRules
                 yield return ("narrowed", $"check constraint {k.Name} added to {k.Table}");
                 yield break;
 
-            case CreateIndexOperation i when i.IsUnique && !IsNew(i.Schema, i.Table):
+            case CreateIndexOperation i when i.IsUnique
+                                             && !IsNew(i.Schema, i.Table)
+                                             && !(NullsDistinct(i) && i.Columns.All(c => newNullableColumns.Contains(ColumnKey(i.Schema, i.Table, c)))):
                 yield return ("narrowed", $"unique index {i.Name} added to {i.Table}");
                 yield break;
 
