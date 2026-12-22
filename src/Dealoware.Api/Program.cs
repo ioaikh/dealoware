@@ -182,7 +182,7 @@ builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
 Dealoware.Api.Platform.PlatformSettings platformSettings;
 try
 {
-    platformSettings = Dealoware.Api.Platform.PlatformSettings.Read(key => builder.Configuration[key]);
+    platformSettings = Dealoware.Api.Platform.PlatformSettings.Read(key => builder.Configuration[key], signingKey);
 }
 catch (InvalidOperationException ex)
 {

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Buffers.Text;
 using System.Text.RegularExpressions;
 
@@ -62,10 +64,11 @@ public sealed partial class PlatformSettings
 
     /// <summary>
     /// Reads and checks both settings. Throws <see cref="InvalidOperationException"/>, with a
-    /// message that names no secret, when either is malformed, or when a Platform identity is set
-    /// while open sign-up is on.
+    /// message that names no secret, when either is malformed, when two entries share one secret,
+    /// when a secret is the token signing key (<paramref name="tokenSigningKey"/>, as text or as
+    /// its bytes), or when a Platform identity is set while open sign-up is on.
     /// </summary>
-    public static PlatformSettings Read(Func<string, string?> setting)
+    public static PlatformSettings Read(Func<string, string?> setting, string? tokenSigningKey = null)
     {
         ArgumentNullException.ThrowIfNull(setting);
         var secrets = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -92,6 +95,12 @@ public sealed partial class PlatformSettings
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is not base64url.");
                 if (secret.Length < MinimumSecretBytes)
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is shorter than {MinimumSecretBytes} bytes.");
+                if (secrets.Values.Any(other => CryptographicOperations.FixedTimeEquals(other, secret)))
+                    throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is the secret of another key ID; each needs its own.");
+                if (!string.IsNullOrEmpty(tokenSigningKey)
+                    && (string.Equals(secretText, tokenSigningKey, StringComparison.Ordinal)
+                        || CryptographicOperations.FixedTimeEquals(secret, Encoding.UTF8.GetBytes(tokenSigningKey))))
+                    throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is the token signing key; the Platform needs a secret of its own.");
                 secrets[keyId] = secret;
                 keyIds.Add(keyId);
             }

@@ -103,8 +103,9 @@ public static partial class PlatformSignature
         if (secret is null)
             return (null, UnknownKey);
 
-        var at = DateTimeOffset.FromUnixTimeSeconds(parts.Seconds);
-        if ((now - at).Duration() > Window)
+        // Compared in whole seconds, before any conversion: a time past the calendar's end (12
+        // digits allow it) is simply outside the window, not an error.
+        if (Math.Abs(now.ToUnixTimeSeconds() - parts.Seconds) > (long)Window.TotalSeconds)
             return (null, Time);
 
         var bodyHash = await BodyHashAsync(request, cancellationToken);
@@ -135,8 +136,8 @@ public static partial class PlatformSignature
     public static string BodyHash(ReadOnlySpan<byte> body) => Base64Url.EncodeToString(SHA256.HashData(body));
 
     /// <summary>
-    /// A header value as the Platform makes it (used by the tests and the Postman collection's
-    /// description): the signature of the call over <see cref="SignedText"/> with the secret.
+    /// A header value as the Platform makes it (used by the tests): the signature of the call over
+    /// <see cref="SignedText"/> with the secret.
     /// </summary>
     public static string Header(string keyId, byte[] secret, DateTimeOffset at, string nonce, string method, string target, ReadOnlySpan<byte> body, string? authorization, string? idempotencyKey)
     {

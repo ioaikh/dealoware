@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Auth;
 using Dealoware.Domain.Budget;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Platform;
 using Dealoware.Infrastructure.Auth;
@@ -37,6 +38,19 @@ public static partial class PlatformEndpoints
     public const string BotPlatformRefUsed = "A bot with this platformRef exists.";
     public const string MostBots = "The participant has the most bots allowed.";
     public const string BotCancelled = "The bot is cancelled.";
+    public const string NotThePlatformsField = "The Platform may not write this field.";
+
+    /// <summary>
+    /// The field classes each power writes, checked with the one rulebook (GA C2) as the Platform's
+    /// writes before any change (task document 3.6). A participant's display name given at create
+    /// is the new record's first value, as register gives one, not a write of an existing field.
+    /// </summary>
+    internal static readonly FieldClass[] ContactWrites = [FieldClass.ContactEmail, FieldClass.ContactEmailVerified];
+
+    internal static readonly FieldClass[] BotWrites = [FieldClass.BotName, FieldClass.BotScope];
+
+    /// <summary>The Platform is not remapped by ownership; its writes are judged under the rule.</summary>
+    private static readonly FieldResourceContext WritesContext = new() { ContactEmailSetByPlatformOnly = true };
 
     public const int SessionMin = 16;
     public const int SessionMax = 200;
@@ -85,7 +99,7 @@ public static partial class PlatformEndpoints
 
     private static async Task<IResult> CreateParticipantAsync(HttpContext context, Power power)
     {
-        if (await power.BeginAsync<CreateParticipantBody>(context, PlatformUse.ParticipantCreate, Validate) is { } early)
+        if (await power.BeginAsync<CreateParticipantBody>(context, PlatformUse.ParticipantCreate, Validate, ContactWrites) is { } early)
             return early.Answer;
 
         var body = power.Body<CreateParticipantBody>();
@@ -119,7 +133,7 @@ public static partial class PlatformEndpoints
                 power.Db.ParticipantBudgets.Add(ParticipantBudget.Create(participant.Sub, 1000));
 
                 return new Outcome(
-                    Results.Created($"/auth/participants/{participant.Sub}", new
+                    Results.Created((string?)null, new
                     {
                         participant = participant.Sub,
                         displayName = participant.DisplayName,
@@ -146,7 +160,7 @@ public static partial class PlatformEndpoints
 
     private static async Task<IResult> SetContactAsync(HttpContext context, string sub, Power power)
     {
-        if (await power.BeginAsync<ContactBody>(context, PlatformUse.ContactSet, Validate) is { } early)
+        if (await power.BeginAsync<ContactBody>(context, PlatformUse.ContactSet, Validate, ContactWrites) is { } early)
             return early.Answer;
 
         var email = power.Body<ContactBody>().ContactEmail!;
@@ -184,7 +198,7 @@ public static partial class PlatformEndpoints
 
     private static async Task<IResult> CreateBotAsync(HttpContext context, string sub, Power power, IParticipantRepository participants)
     {
-        if (await power.BeginAsync<CreateBotBody>(context, PlatformUse.BotCreate, Validate) is { } early)
+        if (await power.BeginAsync<CreateBotBody>(context, PlatformUse.BotCreate, Validate, BotWrites) is { } early)
             return early.Answer;
 
         var body = power.Body<CreateBotBody>();
@@ -226,7 +240,7 @@ public static partial class PlatformEndpoints
                     return Outcome.Refused(Results.Conflict(new { error = MostBots }), id);
 
                 var bot = Bot.Create(id, platformRef, name, scope, now);
-                var (credential, rawKey) = ApiKeyCredential.CreateForBot(bot);
+                var (credential, rawKey) = ApiKeyCredential.CreateForBot(bot, now);
                 power.Db.Bots.Add(bot);
                 power.Db.ApiKeyCredentials.Add(credential);
 
@@ -284,7 +298,7 @@ public static partial class PlatformEndpoints
                 return Outcome.NotFound(bot.ParticipantId, bot.Id);
 
             var replaced = await power.RevokeLiveKeyAsync(bot.Id, now, ct);
-            var (credential, rawKey) = ApiKeyCredential.CreateForBot(bot);
+            var (credential, rawKey) = ApiKeyCredential.CreateForBot(bot, now);
             power.Db.ApiKeyCredentials.Add(credential);
 
             return new Outcome(
@@ -374,8 +388,11 @@ public static partial class PlatformEndpoints
         var hash = SessionHash(power.Body<SessionBody>().Session!);
         return await power.RunAsync(async (now, ct) =>
         {
+            // A pass is taken until its expiry plus the clock skew (JwtService.ValidatePassAsync), so
+            // the end reaches every pass that can still be used, and its revoke lasts as long.
+            var usableSince = now - JwtService.PassClockSkew;
             var passes = await power.Db.PlatformPasses.AsNoTracking()
-                .Where(p => p.SessionHash == hash && p.ExpiresAt > now)
+                .Where(p => p.SessionHash == hash && p.ExpiresAt > usableSince)
                 .Select(p => new { p.Jti, p.ParticipantId, p.ExpiresAt })
                 .ToListAsync(ct);
             var ids = passes.Select(p => p.ParticipantId).Distinct().ToList();
@@ -389,7 +406,7 @@ public static partial class PlatformEndpoints
             foreach (var pass in passes)
             {
                 if (subs.TryGetValue(pass.ParticipantId, out var sub))
-                    await revokedTokens.AddIfAbsentAsync(pass.Jti, sub, pass.ExpiresAt, now, ct);
+                    await revokedTokens.AddIfAbsentAsync(pass.Jti, sub, pass.ExpiresAt + JwtService.PassClockSkew, now, ct);
             }
 
             var jtis = passes.Select(p => p.Jti).ToList();
@@ -474,6 +491,7 @@ public static partial class PlatformEndpoints
     private sealed class Power
     {
         private readonly IEngineUnitOfWork _unitOfWork;
+        private readonly IFieldPolicy _fieldPolicy;
         private readonly TimeProvider _clock;
         private readonly PlatformSignatureWarnings _warnings;
         private readonly ILogger _logger;
@@ -482,10 +500,11 @@ public static partial class PlatformEndpoints
         private string _power = string.Empty;
         private object? _body;
 
-        public Power(DealowareDbContext db, IEngineUnitOfWork unitOfWork, TimeProvider clock, PlatformSignatureWarnings warnings, ILoggerFactory loggers)
+        public Power(DealowareDbContext db, IEngineUnitOfWork unitOfWork, IFieldPolicy fieldPolicy, TimeProvider clock, PlatformSignatureWarnings warnings, ILoggerFactory loggers)
         {
             Db = db;
             _unitOfWork = unitOfWork;
+            _fieldPolicy = fieldPolicy;
             _clock = clock;
             _warnings = warnings;
             _logger = loggers.CreateLogger("Dealoware.Api.Platform");
@@ -499,7 +518,7 @@ public static partial class PlatformEndpoints
         /// The checks before any work: a signed call with no <c>Authorization</c> (401), a valid
         /// body (400), a nonce not used before (401). Null when the call may go on.
         /// </summary>
-        public async Task<Early?> BeginAsync<T>(HttpContext context, string power, Func<T, Dictionary<string, string[]>>? validate)
+        public async Task<Early?> BeginAsync<T>(HttpContext context, string power, Func<T, Dictionary<string, string[]>>? validate, IReadOnlyList<FieldClass>? writes = null)
             where T : class
         {
             _context = context;
@@ -511,6 +530,14 @@ public static partial class PlatformEndpoints
             {
                 _warnings.Report(_logger, _clock, address, PlatformSignature.Form);
                 return new Early(Unauthorized(context));
+            }
+
+            // The Platform's writes go through the privacy rules as every caller's do (403, no row).
+            var principal = FieldPrincipal.Platform(_call.KeyId);
+            foreach (var fieldClass in writes ?? [])
+            {
+                if (!_fieldPolicy.Evaluate(principal, fieldClass, FieldAction.Write, WritesContext))
+                    return new Early(Results.Json(new { error = NotThePlatformsField }, statusCode: StatusCodes.Status403Forbidden));
             }
 
             if (validate is not null)

@@ -71,15 +71,16 @@ public sealed class ApiKeyCredential
 
     /// <summary>
     /// T20 (task document 2.5): a bot's key, with the bot's ID and its scope copied from the bot.
-    /// Shown once, stored as its hash.
+    /// Shown once, stored as its hash. Made at <paramref name="createdAt"/>, the engine's clock of
+    /// the power call (now when not given).
     /// </summary>
-    public static (ApiKeyCredential Credential, string RawApiKey) CreateForBot(Bot bot)
+    public static (ApiKeyCredential Credential, string RawApiKey) CreateForBot(Bot bot, DateTimeOffset? createdAt = null)
     {
         ArgumentNullException.ThrowIfNull(bot);
-        return Create(bot.ParticipantId, bot.Id, bot.Scope);
+        return Create(bot.ParticipantId, bot.Id, bot.Scope, createdAt);
     }
 
-    private static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId, Guid? botId, string? scope)
+    private static (ApiKeyCredential Credential, string RawApiKey) Create(Guid participantId, Guid? botId, string? scope, DateTimeOffset? createdAt = null)
     {
         var randomBytes = RandomNumberGenerator.GetBytes(32);
         var randomPart = Convert.ToBase64String(randomBytes)
@@ -96,7 +97,7 @@ public sealed class ApiKeyCredential
             ParticipantId = participantId,
             KeyPrefix = prefix,
             KeyHash = HashKey(rawKey),
-            CreatedAt = DateTimeOffset.UtcNow,
+            CreatedAt = (createdAt ?? DateTimeOffset.UtcNow).ToUniversalTime(),
             BotId = botId,
             Scope = scope
         };

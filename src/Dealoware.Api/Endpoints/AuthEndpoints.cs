@@ -201,6 +201,7 @@ public static class AuthEndpoints
         IRevokedTokenRepository revokedTokenRepository,
         IIssuedTokenRepository issuedTokenRepository,
         CallerCheck callerCheck,
+        TimeProvider clock,
         CancellationToken cancellationToken)
     {
         var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
@@ -282,7 +283,7 @@ public static class AuthEndpoints
 
             // T20 (task document 2.6, C3): added only where the ID is not there yet, so a revoke
             // racing a session's end (or another revoke of the same ID) answers 204 as well.
-            var now = DateTimeOffset.UtcNow;
+            var now = clock.GetUtcNow();
             await revokedTokenRepository.AddIfAbsentAsync(request.TokenJti, sub, now.AddDays(7), now, cancellationToken);
             callerCheck.DropToken(request.TokenJti);
             return Results.NoContent();

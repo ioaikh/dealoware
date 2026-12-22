@@ -121,6 +121,22 @@ public class UserPassTests
         Assert.False((await jwt.ValidateTokenAsync(pass)).IsValid);
         Assert.False(JwtService.LooksLikePass(token));
         Assert.True(JwtService.LooksLikePass(pass));
+
+        // Over HTTP: a token sent signed, as a pass is sent, is checked as a token and answered as
+        // one. Its bot's key is not replaced here (not the pass's refusal), and a token that names
+        // no key may not revoke a key (where a pass is refused as a pass).
+        using (var asToken = await WithPassAsync(host, token, HttpMethod.Get, "/profile"))
+            Assert.Equal(sub, (await JsonOf(asToken, HttpStatusCode.OK)).GetProperty("sub").GetString());
+        using (var rotate = await WithPassAsync(host, token, HttpMethod.Post, "/auth/rotate-key"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, rotate.StatusCode);
+            Assert.Equal($"{{\"error\":\"{Dealoware.Api.Endpoints.AuthEndpoints.BotKeyThroughPlatform}\"}}", await rotate.Content.ReadAsStringAsync());
+        }
+
+        var keyless = SpeedTestSupport.TokenWith(host, sub, keyId: null, host.Clock.GetUtcNow().AddMinutes(30));
+        using (var revoke = await WithPassAsync(host, keyless, HttpMethod.Post, "/auth/revoke", new { apiKey = bot.ApiKey }))
+            Assert.Equal(HttpStatusCode.Unauthorized, revoke.StatusCode);
+        Assert.Equal(1, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.BotId == bot.BotId && k.RevokedAt == null)));
     }
 
     [Fact]
@@ -189,6 +205,30 @@ public class UserPassTests
         // A session with no pass: 204 as well.
         using var none = await SignedAsync(host, HttpMethod.Post, "/platform/sessions/end", new { session = NewSession() });
         Assert.Equal(HttpStatusCode.NoContent, none.StatusCode);
+    }
+
+    [Fact]
+    public async Task T20_15_EndingItsSession_JustPastThePassesExpiry_StillReachesIt_ItsRevokeLastsThroughTheSkew()
+    {
+        await using var host = new PlatformTestHost();
+        var (sub, _) = await CreateParticipantAsync(host);
+        var session = NewSession();
+        var pass = await IssuePassAsync(host, sub, session);
+        var jti = new JwtSecurityTokenHandler().ReadJwtToken(pass).Id;
+        var expires = await host.ReadAsync(db => db.PlatformPasses.Where(p => p.Jti == jti).Select(p => p.ExpiresAt).SingleAsync());
+
+        // Ten seconds past its expiry, within the 30 seconds of skew: the pass is still taken.
+        host.Clock.Move(expires - host.Clock.GetUtcNow() + TimeSpan.FromSeconds(10));
+        using (var still = await WithPassAsync(host, pass, HttpMethod.Get, "/profile"))
+            Assert.Equal(HttpStatusCode.OK, still.StatusCode);
+
+        using (var end = await SignedAsync(host, HttpMethod.Post, "/platform/sessions/end", new { session }))
+            Assert.Equal(HttpStatusCode.NoContent, end.StatusCode);
+
+        using (var refused = await WithPassAsync(host, pass, HttpMethod.Get, "/profile"))
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        var revoked = await host.ReadAsync(db => db.RevokedTokens.AsNoTracking().SingleAsync(r => r.Jti == jti));
+        Assert.Equal(expires + JwtService.PassClockSkew, revoked.ExpiresAt);
     }
 
     [Fact]

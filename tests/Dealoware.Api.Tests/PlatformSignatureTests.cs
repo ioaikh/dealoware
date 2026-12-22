@@ -96,6 +96,70 @@ public class PlatformSignatureTests
         Assert.Equal(rows, await UsesSinceAsync(host));
     }
 
+    [Theory]
+    [InlineData(-59)]
+    [InlineData(59)]
+    public async Task T20_01_ACallWithin59Seconds_EitherWay_Passes(int seconds)
+    {
+        await using var host = new PlatformTestHost();
+        var now = host.Clock.GetUtcNow();
+        // Whole seconds toward the engine's clock, so the call stays inside the window when checked.
+        var at = seconds > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds() + seconds)
+            : DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds() + 1 + seconds);
+        var call = Sign(host, HttpMethod.Post, "/platform/participants", new { platformRef = NewRef(), contactEmail = NewEmail() }, at: at);
+
+        using var response = await SendAsync(host, call);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task T20_01_ATimePastTheCalendarsEnd_Is401_NotAnError_AndIsCountedAgainstItsAddress()
+    {
+        // Review fix M1: 12 digits reach past what a date can hold; the time is compared in whole
+        // seconds, so such a call is outside the window like any other (with a key ID the engine
+        // knows, as with one it does not), never a 500.
+        await using var host = new PlatformTestHost(more: SpeedTestSupport.Limits(address: 2));
+        await SpeedTestSupport.AwayFromWindowEdgeAsync(host);
+        const string peer = "198.51.100.88";
+
+        for (var i = 0; i < 2; i++)
+        {
+            var good = Sign(host, HttpMethod.Post, "/platform/participants", new { platformRef = NewRef(), contactEmail = NewEmail() });
+            using var response = await SendAsync(host, good with { Header = ReplacePart(good.Header, "t", "999999999999") }, peer);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(PlatformSignature.Challenge, response.Headers.WwwAuthenticate.ToString());
+        }
+
+        var third = Sign(host, HttpMethod.Post, "/platform/participants", new { platformRef = NewRef(), contactEmail = NewEmail() });
+        using var counted = await SendAsync(host, third with { Header = ReplacePart(third.Header, "t", "999999999999") }, peer);
+        await SpeedTestSupport.AssertRateLimitedAsync(counted);
+    }
+
+    [Fact]
+    public async Task T20_01_TwoAuthorizationHeaders_OnAPassCall_Are401_AtTheSignature()
+    {
+        // Review fix (test 7): on a route that takes a pass, so the refusal is the signature's,
+        // not the /platform routes' refusal of any Authorization.
+        await using var host = new PlatformTestHost();
+        var (sub, _) = await CreateParticipantAsync(host);
+        var pass = await IssuePassAsync(host, sub, NewSession());
+        var call = Sign(host, HttpMethod.Get, "/profile", authorization: $"Bearer {pass}");
+
+        using (var single = await SendAsync(host, Sign(host, HttpMethod.Get, "/profile", authorization: $"Bearer {pass}")))
+            Assert.Equal(HttpStatusCode.OK, single.StatusCode);
+
+        using var request = call.ToRequest();
+        request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {pass}");
+        using var client = host.ClientFrom();
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(PlatformSignature.Challenge, response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal(string.Empty, await response.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task T20_01_TheSignature_CoversTheAuthorizationValue()
     {
@@ -137,6 +201,9 @@ public class PlatformSignatureTests
         }
 
         Assert.Null(await RefusalOf("/platform/participants", "/platform/participants"));
+        // The target is signed exactly as sent: percent-encoding and all, never decoded.
+        Assert.Null(await RefusalOf("/platform/participants?q=a%20b%2Fc", "/platform/participants?q=a%20b%2Fc"));
+        Assert.Equal(PlatformSignature.Signature, await RefusalOf("/platform/participants?q=a%20b%2Fc", "/platform/participants?q=a b/c"));
         Assert.Equal(PlatformSignature.Form, await RefusalOf("https://api.example.com/platform/participants", "https://api.example.com/platform/participants"));
     }
 
@@ -251,7 +318,10 @@ public class PlatformSignatureTests
         Assert.Equal(rows, await UsesSinceAsync(host));
         var warnings = host.LogCollector.Lines.Where(l => l.Contains("Platform signature was refused", StringComparison.Ordinal)).ToList();
         var line = Assert.Single(warnings);
-        Assert.Contains("signature", line);
+        Assert.Contains("Reason=signature", line);
+        Assert.Contains($"Address={Dealoware.Api.Speed.SpeedLimitMiddleware.MaskedAddress("198.51.100.1")}", line);
+        Assert.DoesNotContain("Address=198.51.100.1,", line);
+        Assert.Contains("RefusedSinceLastLine=1", line);
         foreach (var call in calls)
         {
             Assert.DoesNotContain(call.Header, line);
@@ -266,7 +336,9 @@ public class PlatformSignatureTests
         using var later = await SendAsync(host, Sign(host, HttpMethod.Post, "/platform/participants", new { platformRef = NewRef(), contactEmail = NewEmail() }, secret: PlatformTestHost.NewSecret()));
         var next = host.LogCollector.Lines.Where(l => l.Contains("Platform signature was refused", StringComparison.Ordinal)).ToList();
         Assert.Equal(2, next.Count);
-        Assert.Contains("RefusedSinceLastLine", next[1]);
+        // Four more wrong signatures and the unsigned call were counted, not written; then this one.
+        Assert.Contains("RefusedSinceLastLine=6", next[1]);
+        Assert.Contains("Reason=signature", next[1]);
     }
 
     [Fact]

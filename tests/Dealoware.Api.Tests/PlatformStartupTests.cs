@@ -29,6 +29,7 @@ public class PlatformStartupTests
             { $"K_1:{Secret()}", "off", "a key ID must be" },
             { $"k1:{Secret()};k2:{Secret()};k3:{Secret()}", "off", "at most 2" },
             { $"k1:{s1};k1:{Secret()}", "off", "given twice" },
+            { $"k1:{s1};k2:{s1}", "off", "the secret of another key ID" },
             { "k1", "off", "kid:secret" },
             { "", "maybe", "must be on or off" },
         };
@@ -74,6 +75,43 @@ public class PlatformStartupTests
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
         foreach (var entry in keys.Split(';', StringSplitOptions.RemoveEmptyEntries).Where(e => e.Contains(':')))
             Assert.DoesNotContain(entry[(entry.IndexOf(':') + 1)..], stderr);
+    }
+
+    [Fact]
+    public void T20_03_ASecretThatIsTheTokenSigningKey_IsRefused_AsTextOrAsItsBytes()
+    {
+        var shared = Secret(48);
+        PlatformSettings Read(string keys) => PlatformSettings.Read(key => key switch
+        {
+            PlatformSettings.KeysSetting => keys,
+            PlatformSettings.OpenSignUpSetting => "off",
+            _ => null
+        }, tokenSigningKey: shared);
+
+        var asText = Assert.Throws<InvalidOperationException>(() => Read($"k1:{shared}"));
+        Assert.Contains("the token signing key", asText.Message);
+        Assert.DoesNotContain(shared, asText.Message);
+        var asBytes = Assert.Throws<InvalidOperationException>(() => Read($"k1:{Base64Url.EncodeToString(System.Text.Encoding.UTF8.GetBytes(shared))}"));
+        Assert.Contains("the token signing key", asBytes.Message);
+        Assert.True(Read($"k1:{Secret()}").IdentitySet);
+    }
+
+    [Fact]
+    public void T20_03_Process_ASecretThatIsTheTokenSigningKey_ExitsWithCode1()
+    {
+        var shared = Secret(48);
+        var (exitCode, stderr) = RunApiProcess(new Dictionary<string, string>
+        {
+            [EventSigningKeys.KeySetting] = EventSigningKeys.NewPrivateKeyPem(),
+            [EventSigningKeys.KeyIdSetting] = "2026-12",
+            [Dealoware.Infrastructure.Auth.JwtSigningKeyValidator.EnvironmentVariableName] = shared,
+            [PlatformSettings.KeysSetting] = $"k1:{shared}",
+            [PlatformSettings.OpenSignUpSetting] = "off",
+        });
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("the token signing key", stderr);
+        Assert.DoesNotContain(shared, stderr);
     }
 
     [Fact]

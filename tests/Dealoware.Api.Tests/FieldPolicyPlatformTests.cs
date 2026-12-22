@@ -1,4 +1,11 @@
+using System.Net;
+using Dealoware.Api.Platform;
 using Dealoware.Domain.FieldAcl;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using static Dealoware.Api.Tests.PlatformTestSupport;
 
 namespace Dealoware.Api.Tests;
 
@@ -142,5 +149,48 @@ public class FieldPolicyPlatformTests
         yield return FieldResourceContext.ForSelfProfile(Owner, contactEmailSetByPlatformOnly: true);
         yield return FieldResourceContext.ForNegotiation(Owner, Other);
         yield return FieldResourceContext.ForAcceptedNegotiation(Owner, Other);
+    }
+
+    // ---- The Platform's routes ask the same rulebook (review fix: GA C2, one rulebook) ----
+
+    [Theory]
+    [InlineData("ContactEmailVerified")]
+    [InlineData("BotName")]
+    public async Task T20_26_ThePlatformsRoutes_AskTheRulebook_ARefusedWriteIs403_AndChangesNothing(string denied)
+    {
+        await using var host = new PlatformTestHost();
+        var email = NewEmail();
+        var (sub, id) = await CreateParticipantAsync(host, email: email);
+        await using var denying = host.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IFieldPolicy>();
+            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(denied));
+        }));
+        using var client = denying.CreateClient();
+
+        var call = denied == "BotName"
+            ? Sign(host, HttpMethod.Post, $"/platform/participants/{sub}/bots", new { platformRef = NewRef("bot"), name = "Denied", scope = "full" })
+            : Sign(host, HttpMethod.Put, $"/platform/participants/{sub}/contact", new { contactEmail = NewEmail() });
+        using var request = call.ToRequest();
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal($"{{\"error\":\"{PlatformEndpoints.NotThePlatformsField}\"}}", await response.Content.ReadAsStringAsync());
+        Assert.Equal(0, await host.ReadAsync(db => db.Bots.CountAsync(b => b.ParticipantId == id)));
+        Assert.Equal(email, await host.ReadAsync(db => db.Participants.Where(p => p.Id == id).Select(p => p.ContactEmail).SingleAsync()));
+        var nonce = call.Header.Split(',').Single(p => p.StartsWith("n=", StringComparison.Ordinal))[2..];
+        Assert.Equal(0, await host.ReadAsync(db => db.PlatformUses.CountAsync(u => u.Nonce == nonce)));
+    }
+
+    /// <summary>The engine's rulebook, but for one class the Platform may not write.</summary>
+    private sealed class DenyingPolicy(string deniedClass) : IFieldPolicy
+    {
+        private readonly FieldPolicy _rules = new();
+
+        public bool IsRegistered(FieldClass fieldClass) => _rules.IsRegistered(fieldClass);
+
+        public bool Evaluate(FieldPrincipal principal, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
+            => !(principal.Type == PrincipalType.Platform && fieldClass.Name == deniedClass)
+               && _rules.Evaluate(principal, fieldClass, action, resourceContext);
     }
 }

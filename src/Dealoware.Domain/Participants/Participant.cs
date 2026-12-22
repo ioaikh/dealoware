@@ -202,10 +202,13 @@ public sealed class Participant
     }
 
     /// <summary>
-    /// Updates the contact email (owner-only operation).
+    /// Updates the contact email (owner-only operation). T20: a changed email loses the
+    /// Platform's verified mark, which was given to the old one.
     /// </summary>
     public void UpdateContactEmail(string? contactEmail)
     {
+        if (!string.Equals(ContactEmail, contactEmail, StringComparison.Ordinal))
+            ContactEmailVerifiedAt = null;
         ContactEmail = contactEmail;
     }
 

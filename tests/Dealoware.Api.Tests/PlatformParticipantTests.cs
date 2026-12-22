@@ -201,6 +201,31 @@ public class PlatformParticipantTests
     }
 
     [Fact]
+    public async Task T20_06_WithoutTheRule_AMarkedParticipant_ChangingTheEmail_LosesTheMark()
+    {
+        // A participant the Platform marked, on an engine whose Platform identity has since been
+        // removed (the rule off): a new email through PATCH /profile is not verified.
+        await using var host = PlatformTestHost.WithoutIdentity();
+        var party = await SpeedTestSupport.RegisterAsync(host);
+        await MarkVerifiedAsync(host, party.Sub, "marked@example.com");
+        using (var before = await party.Client.GetAsync("/profile"))
+            Assert.True((await JsonOf(before, HttpStatusCode.OK)).GetProperty("contactEmailVerified").GetBoolean());
+
+        using (var same = await party.Client.PatchAsJsonAsync("/profile", new { contactEmail = "marked@example.com" }))
+            Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        using (var kept = await party.Client.GetAsync("/profile"))
+            Assert.True((await JsonOf(kept, HttpStatusCode.OK)).GetProperty("contactEmailVerified").GetBoolean());
+
+        using (var changed = await party.Client.PatchAsJsonAsync("/profile", new { contactEmail = "changed@example.com" }))
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        using var after = await party.Client.GetAsync("/profile");
+        var body = await JsonOf(after, HttpStatusCode.OK);
+        Assert.Equal("changed@example.com", body.GetProperty("contactEmail").GetString());
+        Assert.False(body.GetProperty("contactEmailVerified").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("contactEmailVerifiedAt").ValueKind);
+    }
+
+    [Fact]
     public async Task T20_05_TheProfile_ShowsTheMark()
     {
         await using var host = new PlatformTestHost();
