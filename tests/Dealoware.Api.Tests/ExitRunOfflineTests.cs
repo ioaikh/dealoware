@@ -53,5 +53,20 @@ public sealed class ExitRunOfflineTests(IsolatedWebApplicationFactory factory, I
         Assert.All(repeated, g => Assert.Equal(2, g.Count()));
         Assert.Contains(repeated, g => g.Key!.StartsWith($"t19-{runId}-9-", StringComparison.Ordinal) && g.All(r => r.Path == "/negotiations"));
         Assert.Contains(repeated, g => g.Key!.StartsWith($"t19-{runId}-11-", StringComparison.Ordinal) && g.All(r => r.Path.EndsWith("/accept", StringComparison.Ordinal)));
+
+        // The run's size within T18's limits (2.6): at most 40 changing calls per participant
+        // (T18: 120 a minute), at most 15 searches each, about 160 requests to the engine in all.
+        var byKey = run.EngineRequests.Where(r => r.Authorization is not null).GroupBy(r => r.Authorization).ToList();
+        Assert.Equal(3, byKey.Count);
+        foreach (var participant in byKey)
+        {
+            var changing = participant.Count(r => r.Method is "POST" or "PUT" or "PATCH" or "DELETE");
+            var searches = participant.Count(r => r.Path.StartsWith("/search/", StringComparison.Ordinal));
+            output.WriteLine($"A participant: {participant.Count()} requests, {changing} changing, {searches} searches.");
+            Assert.InRange(changing, 1, 40);
+            Assert.InRange(searches, 0, 15);
+        }
+        output.WriteLine($"All: {run.EngineRequests.Count} requests to the engine.");
+        Assert.InRange(run.EngineRequests.Count, 1, 200);
     }
 }

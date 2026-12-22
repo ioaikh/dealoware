@@ -95,7 +95,7 @@ internal sealed record InProcessRun(
     IReadOnlyList<string> Keys,
     IReadOnlyList<string> Codes,
     IReadOnlyList<string> Addresses,
-    IReadOnlyList<(string Method, string Path, string? RequestKey)> EngineRequests,
+    IReadOnlyList<(string Method, string Path, string? Authorization, string? RequestKey)> EngineRequests,
     JsonElement Record);
 
 internal static class ExitRunInProcess
@@ -154,7 +154,7 @@ internal static class ExitRunInProcess
                 .ToList();
             var addresses = env.Receiver.Requests.Select(r => "https://" + TestReceiver.Name + r.Path).Distinct().ToList();
             return new InProcessRun(code, output.ToString(), json, text, writeSecret, readSecret, keys, codes, addresses,
-                engine.Requests.Select(r => (r.Method, r.Path, r.RequestKey)).ToList(),
+                engine.Requests.Select(r => (r.Method, r.Path, r.Authorization, r.RequestKey)).ToList(),
                 JsonDocument.Parse(json).RootElement.Clone());
         }
         finally
