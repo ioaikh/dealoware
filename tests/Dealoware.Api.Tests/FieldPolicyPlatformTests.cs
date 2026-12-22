@@ -34,6 +34,8 @@ public class FieldPolicyPlatformTests
         FieldClass.OfferNegotiationId, FieldClass.SoftDeletedAt, FieldClass.EntityVersion, FieldClass.EntityCreatedAt,
         FieldClass.EngineSettingValue, FieldClass.ParticipantListingLimit,
         FieldClass.ContactEmailVerified, FieldClass.BotName, FieldClass.BotScope,
+        // T21: the Platform reads and writes neither.
+        FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

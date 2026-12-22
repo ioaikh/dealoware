@@ -110,6 +110,20 @@ public sealed class FieldClass
 
     /// <summary>T20 (task document 3.6): a bot's scope. Platform writes; CoreOwner reads; every other caller denied.</summary>
     public static readonly FieldClass BotScope = new("BotScope");
+
+    /// <summary>
+    /// T21 (E5.1, task document 2.7, 3.6): the guardrails of an original or a copy. User R/W/List;
+    /// OwnAgent Read/List, never Write (an assistant cannot change its own limits); every other
+    /// caller, Platform and CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass StrategyGuardrails = new("StrategyGuardrails");
+
+    /// <summary>
+    /// T21 (E5.2, task document 2.7, 3.6): a copy as such (its target, its times, where it was
+    /// copied from), and the list of an original's copies. The same rule as
+    /// <see cref="StrategyGuardrails"/>.
+    /// </summary>
+    public static readonly FieldClass StrategyAttachment = new("StrategyAttachment");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

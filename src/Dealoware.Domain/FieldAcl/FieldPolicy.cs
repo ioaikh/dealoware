@@ -11,6 +11,7 @@ namespace Dealoware.Domain.FieldAcl;
 /// | ContactEmail  | R/W  | Read only     | Deny until grant      | Deny     | Allow with HasAcceptGrant  |
 /// | DisplayName   | R/W  | R/W (soft)    | Read (soft)           | Deny     | N/A                        |
 /// | StrategyBody  | R/W  | R/W (owner)   | Deny                  | Deny     | Deny                       |
+/// | StrategyGuardrails, StrategyAttachment (T21) | R/W | Read (owner) | Deny | Deny | Deny  |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -47,7 +48,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.ParticipantListingLimit.Name,
         FieldClass.ContactEmailVerified.Name,
         FieldClass.BotName.Name,
-        FieldClass.BotScope.Name
+        FieldClass.BotScope.Name,
+        FieldClass.StrategyGuardrails.Name,
+        FieldClass.StrategyAttachment.Name
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -208,6 +211,9 @@ public sealed class FieldPolicy : IFieldPolicy
         
         if (fieldClass == FieldClass.StrategyBody)
             return EvaluateStrategyBody(principalType, action);
+
+        if (fieldClass == FieldClass.StrategyGuardrails || fieldClass == FieldClass.StrategyAttachment)
+            return EvaluateStrategyLimits(principalType, action);
         
         return false;
     }
@@ -271,6 +277,22 @@ public sealed class FieldPolicy : IFieldPolicy
             PrincipalType.Counterparty => action == FieldAction.Read,
             PrincipalType.Stranger => false,
             PrincipalType.Unauthenticated => false,
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// T21 (task document 2.7, 3.6): StrategyGuardrails and StrategyAttachment: User R/W/List;
+    /// OwnAgent Read/List and never Write, so the rulebook refuses an assistant any change to its
+    /// own limits wherever the code that writes them is called; Counterparty, Stranger and
+    /// Unauthenticated denied (Platform and CoreOwner are denied above, having no rule for them).
+    /// </summary>
+    private static bool EvaluateStrategyLimits(PrincipalType principalType, FieldAction action)
+    {
+        return principalType switch
+        {
+            PrincipalType.User => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
+            PrincipalType.OwnAgent => action is FieldAction.Read or FieldAction.List,
             _ => false
         };
     }

@@ -336,6 +336,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "SoftDeletedAt", "EntityVersion", "EntityCreatedAt", "EngineSettingValue", "ParticipantListingLimit",
                 // T20 (task document 3.6): the verified mark and the two bot classes. T11 still adds none.
                 "ContactEmailVerified", "BotName", "BotScope",
+                // T21 (task document 3.6): a strategy's guardrails and a copy as such.
+                "StrategyGuardrails", "StrategyAttachment",
             },
             classes);
     }
