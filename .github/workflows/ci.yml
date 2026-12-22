@@ -123,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # T18: every test host now holds a speed-counter pool of up to 16 connections beside its
+      # T18: every test host now holds a speed-counter pool of up to 8 connections beside its
       # main pool (Npgsql's default of 100 outside strict mode), and many hosts are alive at once
       # across the test collections. PostgreSQL's default of 100 connections refused a burst
       # ("sorry, too many clients already", run 50908093136), so the test server takes 300.
