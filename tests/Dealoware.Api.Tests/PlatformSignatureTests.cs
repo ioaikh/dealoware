@@ -102,6 +102,11 @@ public class PlatformSignatureTests
     public async Task T20_01_ACallWithin59Seconds_EitherWay_Passes(int seconds)
     {
         await using var host = new PlatformTestHost();
+        // The host started (and its first request served) before the time is read, so the call is
+        // checked within a second of it, not after the host's start-up.
+        using (var client = host.ClientFrom())
+        using (var warm = await client.GetAsync("/health"))
+            Assert.True(warm.IsSuccessStatusCode, $"/health: {(int)warm.StatusCode}");
         var now = host.Clock.GetUtcNow();
         // Whole seconds toward the engine's clock, so the call stays inside the window when checked.
         var at = seconds > 0
