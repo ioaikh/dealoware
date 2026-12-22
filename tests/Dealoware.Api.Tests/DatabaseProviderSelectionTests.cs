@@ -179,7 +179,7 @@ public class DatabaseProviderSelectionTests
             null, Env(("DB_HOST", "db.example"), ("DB_NAME", "dealoware")), strictNonDevelopment: true,
             fileExistsCheck: _ => true, certLoadCheck: _ => true);
         Assert.Equal(DatabaseProviderSelector.StrictMainPoolMaxSize, new NpgsqlConnectionStringBuilder(fromEnv.ConnectionString).MaxPoolSize);
-        Assert.Equal(20, DatabaseProviderSelector.StrictMainPoolMaxSize);
+        Assert.Equal(12, DatabaseProviderSelector.StrictMainPoolMaxSize);
 
         var fromString = DatabaseProviderSelector.Select(
             "Host=localhost;Database=dealoware", Env(), strictNonDevelopment: true,
@@ -187,9 +187,11 @@ public class DatabaseProviderSelectionTests
         Assert.Equal(DatabaseProviderSelector.StrictMainPoolMaxSize, new NpgsqlConnectionStringBuilder(fromString.ConnectionString).MaxPoolSize);
 
         var named = DatabaseProviderSelector.Select(
-            "Host=localhost;Database=dealoware;Maximum Pool Size=12", Env(), strictNonDevelopment: true,
+            "Host=localhost;Database=dealoware;Maximum Pool Size=7", Env(), strictNonDevelopment: true,
             fileExistsCheck: _ => true, certLoadCheck: _ => true);
-        Assert.Equal(12, new NpgsqlConnectionStringBuilder(named.ConnectionString).MaxPoolSize);
+        // A size other than the strict one, so the test tells a kept size from the strict size.
+        Assert.NotEqual(7, DatabaseProviderSelector.StrictMainPoolMaxSize);
+        Assert.Equal(7, new NpgsqlConnectionStringBuilder(named.ConnectionString).MaxPoolSize);
 
         var development = DatabaseProviderSelector.Select(
             null, Env(("DB_HOST", "db.example")), strictNonDevelopment: false);

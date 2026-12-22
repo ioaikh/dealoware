@@ -21,8 +21,12 @@ public static class DatabaseConnectionGate
 {
     /// <summary>
     /// The engine's copies at once, at worst: production runs one engine service (it also serves
-    /// the admin console) at one copy, and its ECS deployment's <c>maximumPercent</c> is 200, so a
-    /// deploy starts the new copy before the old one stops: two at once.
+    /// the admin console) at one copy at steady state, because the infra pins the service's
+    /// autoscaling to <c>maxTaskCount</c> 1 (the infra pin, checked in the infra repo's CI; the
+    /// owner's decision of 22 December 2026, option (a)); and its deployment is blue-green with
+    /// <c>maximumPercent</c> 200, so a deploy starts one more copy before the old one stops: two
+    /// at once. Should the pin ever allow more copies, this number must follow it, or the check
+    /// passes while the copies could exceed the server's limit.
     /// </summary>
     public const int DeployCopies = 2;
 

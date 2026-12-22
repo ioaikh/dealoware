@@ -62,8 +62,12 @@ public static class DatabaseMigrateCommand
 
     /// <summary>
     /// The connection check (<see cref="DatabaseConnectionGate"/>) runs under the same rule as the
-    /// login check: on PostgreSQL outside Development, which is also the rule that sets the
-    /// engine's strict main pool size (<see cref="DatabaseProviderSelector.StrictMainPoolMaxSize"/>).
+    /// login check: on PostgreSQL unless <c>ASPNETCORE_ENVIRONMENT</c> or <c>DOTNET_ENVIRONMENT</c>
+    /// says Development. That is close to, not exactly, the rule under which the engine sets its
+    /// strict main pool size (<see cref="DatabaseProviderSelector.StrictMainPoolMaxSize"/>): the
+    /// engine asks <c>IsDevelopment()</c>, where <c>ASPNETCORE_ENVIRONMENT</c> wins over
+    /// <c>DOTNET_ENVIRONMENT</c>. The two differ only when the variables disagree, and then
+    /// migrate skips the check; production's tasks set <c>ASPNETCORE_ENVIRONMENT=Production</c>.
     /// </summary>
     public static bool ShouldCheckConnections(bool isPostgres, Func<string, string?> getEnv)
         => ShouldCheckLogin(isPostgres, getEnv);
@@ -109,8 +113,9 @@ public static class DatabaseMigrateCommand
             return 1;
         }
 
-        // T18 (task document 5.4, the release gate; the owner's decision of 22 Dec 2026): enough
-        // connections for two copies' pools at once, before anything is written.
+        // T18 (task document 5.4, the release gate; the owner's decisions of 22 Dec 2026): enough
+        // connections for two copies' pools at once (one copy, pinned, plus one during a
+        // blue-green deploy), before anything is written.
         if (ShouldCheckConnections(db.Database.IsNpgsql(), getEnv)
             && !await DatabaseConnectionGate.RequireEnoughAsync(
                 (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output, connectionNeeds).ConfigureAwait(false))

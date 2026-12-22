@@ -25,30 +25,33 @@ public class MigrateConnectionGateTests
         Assert.Equal(DatabaseConnectionGate.Margin, Production.Margin);
 
         // Pinned: a change to a pool or a part of the sum changes this test and the release note.
+        // The owner's decision of 22 December 2026, option (a): one copy (the infra pin) plus one
+        // during a blue-green deploy, and pools of 12 and 8 (20 and 16 before).
         Assert.Equal(2, Production.Copies);
-        Assert.Equal(20, Production.MainPool);
-        Assert.Equal(16, Production.CounterPool);
+        Assert.Equal(12, Production.MainPool);
+        Assert.Equal(8, Production.CounterPool);
         Assert.Equal(1, Production.Migrate);
         Assert.Equal(1, Production.RestoreCheck);
         Assert.Equal(10, Production.Margin);
-        Assert.Equal(2 * (20 + 16) + 1 + 1 + 10, Production.Total);
-        Assert.Equal(84, Production.Total);
+        Assert.Equal(2 * (12 + 8) + 1 + 1 + 10, Production.Total);
+        Assert.Equal(52, Production.Total);
     }
 
     [Theory]
-    // Production's server: max_connections at most about 112 on db.t3.micro.
-    [InlineData(112, 3, 0, 109, true)]
-    [InlineData(112, 3, null, 109, true)]
+    // Production's server: max_connections unknown, estimated about 79 to 87 on db.t3.micro.
+    [InlineData(79, 3, 0, 76, true)]
+    [InlineData(87, 3, 0, 84, true)]
+    [InlineData(87, 3, null, 84, true)]
     // PostgreSQL's default of 100 (the CI rehearsals) and CI's test server (300).
     [InlineData(100, 3, 0, 97, true)]
     [InlineData(300, 3, 0, 297, true)]
     // The edge: usable equal to the sum is enough; one fewer is not.
-    [InlineData(87, 3, 0, 84, true)]
-    [InlineData(86, 3, 0, 83, false)]
-    [InlineData(86, 3, null, 83, false)]
+    [InlineData(55, 3, 0, 52, true)]
+    [InlineData(54, 3, 0, 51, false)]
+    [InlineData(54, 3, null, 51, false)]
     // reserved_connections is taken off.
-    [InlineData(90, 3, 3, 84, true)]
-    [InlineData(90, 3, 4, 83, false)]
+    [InlineData(58, 3, 3, 52, true)]
+    [InlineData(58, 3, 4, 51, false)]
     // A server with no room at all.
     [InlineData(5, 3, 2, 0, false)]
     public void Usable_IsMaxLessBothReserves_AndEnoughWhenAtLeastTheSum(
@@ -63,12 +66,12 @@ public class MigrateConnectionGateTests
     [Fact]
     public void TheLine_NamesEveryNumber()
     {
-        var verdict = DatabaseConnectionGate.Evaluate(new DatabaseConnectionGate.ServerLimits(112, 3, 0), Production);
+        var verdict = DatabaseConnectionGate.Evaluate(new DatabaseConnectionGate.ServerLimits(83, 3, 0), Production);
 
         Assert.True(verdict.Enough);
         Assert.Equal(
-            "connections: usable 109 (max_connections 112 - superuser_reserved_connections 3 - reserved_connections 0), "
-            + "needed 84 (2 copies x (main pool 20 + speed counter 16) + migrate 1 + restore check 1 + margin 10)",
+            "connections: usable 80 (max_connections 83 - superuser_reserved_connections 3 - reserved_connections 0), "
+            + "needed 52 (2 copies x (main pool 12 + speed counter 8) + migrate 1 + restore check 1 + margin 10)",
             verdict.Step);
     }
 
@@ -79,7 +82,7 @@ public class MigrateConnectionGateTests
 
         Assert.True(verdict.Enough);
         Assert.StartsWith(
-            "connections: usable 97 (max_connections 100 - superuser_reserved_connections 3 - reserved_connections 0 (not on this server)), needed 84 ",
+            "connections: usable 97 (max_connections 100 - superuser_reserved_connections 3 - reserved_connections 0 (not on this server)), needed 52 ",
             verdict.Step, StringComparison.Ordinal);
     }
 
