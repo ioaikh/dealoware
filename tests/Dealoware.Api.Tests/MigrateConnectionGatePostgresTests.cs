@@ -357,13 +357,13 @@ public class MigrateConnectionGatePostgresTests(ITestOutputHelper log)
             SELECT 'schema ' || s.nspname || ' owner=' || s.nspowner::regrole || ' acl=' || coalesce(s.nspacl::text, '')
             FROM pg_namespace s WHERE s.nspname NOT LIKE 'pg\_%' AND s.nspname <> 'information_schema'
             UNION ALL
-            SELECT 'relation ' || c.oid::regclass || ' kind=' || c.relkind || ' owner=' || c.relowner::regrole
+            SELECT 'relation ' || c.oid::regclass || ' kind=' || c.relkind::text || ' owner=' || c.relowner::regrole
                    || ' acl=' || coalesce(c.relacl::text, '')
             FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
             WHERE s.nspname NOT LIKE 'pg\_%' AND s.nspname <> 'information_schema'
             UNION ALL
             SELECT 'default ' || a.defaclrole::regrole || ' in ' || coalesce(a.defaclnamespace::regnamespace::text, '')
-                   || ' ' || a.defaclobjtype || ' acl=' || coalesce(a.defaclacl::text, '')
+                   || ' ' || a.defaclobjtype::text || ' acl=' || coalesce(a.defaclacl::text, '')
             FROM pg_default_acl a
             ORDER BY 1
             """;
