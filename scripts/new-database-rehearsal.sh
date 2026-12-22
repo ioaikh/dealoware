@@ -192,6 +192,8 @@ run_api_command "$WORK/migrate.log" dealoware_migrate "$MIGRATE_PW" migrate || {
 show_log "$WORK/migrate.log"
 grep -q "Database migrations applied." "$WORK/migrate.log" || fail "migrate did not apply the migrations"
 grep -q "^migrate: every step ok$" "$WORK/migrate.log" || fail "migrate did not apply the H3 rights"
+# T18 gate: the connection check passed before the migrations (PostgreSQL's default of 100 here).
+grep -q "^migrate: connections: usable [0-9]* (max_connections [0-9]* - .*), needed [0-9]* (.*): ok$" "$WORK/migrate.log" || fail "migrate did not print the connections line"
 # T11 (spec §9.4): the refill pass runs right after the migrations; on an empty database it fills nothing.
 grep -q "^Search text refilled: Listings=0, StaleLeft=0, StaleNew=0, SizesStale=0$" "$WORK/migrate.log"   || fail "migrate did not print the search text refill line for an empty database"
 

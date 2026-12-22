@@ -21,6 +21,12 @@ namespace Dealoware.Api;
 /// the master own the tables. It then exits 1 and applies nothing.
 /// </para>
 /// <para>
+/// Then, under the same rule, it checks the database server's connection limit against the
+/// engine's pools at a deploy's worst moment (<see cref="DatabaseConnectionGate"/>, T18's release
+/// gate): it prints one line, <c>migrate: connections: usable U (...), needed N (...): ok</c>, or
+/// the same with <c>failed (TOO FEW: ...)</c>, and then exits 1 and applies nothing.
+/// </para>
+/// <para>
 /// After the migrations, on PostgreSQL, it applies H3 design §7 step 6b as the owner of
 /// the tables (<see cref="DatabaseRoles.ApplyAppGrantsAsync"/>): the exact rights of
 /// <c>dealoware_app</c> on every table, from <see cref="DatabaseTableGrants"/>. It exits 1
@@ -54,6 +60,14 @@ public static class DatabaseMigrateCommand
                && !string.Equals(getEnv("DOTNET_ENVIRONMENT")?.Trim(), "Development", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The connection check (<see cref="DatabaseConnectionGate"/>) runs under the same rule as the
+    /// login check: on PostgreSQL outside Development, which is also the rule that sets the
+    /// engine's strict main pool size (<see cref="DatabaseProviderSelector.StrictMainPoolMaxSize"/>).
+    /// </summary>
+    public static bool ShouldCheckConnections(bool isPostgres, Func<string, string?> getEnv)
+        => ShouldCheckLogin(isPostgres, getEnv);
+
     public static async Task<int> RunAsync(string[] args)
     {
         var builder = Host.CreateApplicationBuilder(args);
@@ -68,25 +82,54 @@ public static class DatabaseMigrateCommand
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
 
-        if (ShouldCheckLogin(db.Database.IsNpgsql(), Environment.GetEnvironmentVariable)
+        return await RunAsync(db, Console.Out, Environment.GetEnvironmentVariable, DatabaseConnectionGate.Production)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The migrate step on a database context already set up. <see cref="RunAsync(string[])"/>
+    /// passes <see cref="DatabaseConnectionGate.Production"/>; tests pass another sum, to make it
+    /// exceed a test server's limit.
+    /// </summary>
+    internal static async Task<int> RunAsync(
+        DealowareDbContext db,
+        TextWriter output,
+        Func<string, string?> getEnv,
+        DatabaseConnectionGate.Needs connectionNeeds)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(getEnv);
+        ArgumentNullException.ThrowIfNull(connectionNeeds);
+
+        if (ShouldCheckLogin(db.Database.IsNpgsql(), getEnv)
             && !await DatabaseRoles.RequireMigrateLoginAsync(
-                (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), Console.Out).ConfigureAwait(false))
+                (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output).ConfigureAwait(false))
+        {
+            return 1;
+        }
+
+        // T18 (task document 5.4, the release gate; the owner's decision of 22 Dec 2026): enough
+        // connections for two copies' pools at once, before anything is written.
+        if (ShouldCheckConnections(db.Database.IsNpgsql(), getEnv)
+            && !await DatabaseConnectionGate.RequireEnoughAsync(
+                (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output, connectionNeeds).ConfigureAwait(false))
         {
             return 1;
         }
 
         await DatabaseSchemaBootstrap.ApplyMigrationsAsync(db).ConfigureAwait(false);
 
-        Console.WriteLine("Database migrations applied.");
+        await output.WriteLineAsync("Database migrations applied.").ConfigureAwait(false);
 
-        if (await RefillSearchTextAsync(db, Console.Out).ConfigureAwait(false) != 0)
+        if (await RefillSearchTextAsync(db, output).ConfigureAwait(false) != 0)
         {
             return 1;
         }
 
         if (db.Database.IsNpgsql()
             && !await DatabaseRoles.ApplyAppGrantsAsync(
-                (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), Console.Out).ConfigureAwait(false))
+                (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output).ConfigureAwait(false))
         {
             return 1;
         }

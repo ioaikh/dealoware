@@ -43,7 +43,9 @@ public static class DatabaseProviderSelector
     /// strict mode, set explicitly instead of Npgsql's 100. Each copy holds at most this many plus
     /// its speed counter's 16 (<c>SpeedCounter.MaxConnections</c>), so two copies at once (a deploy
     /// overlap) hold at most 2 x (20 + 16) = 72, which with the migrate step and the restore check
-    /// stays under the database server's connection limit. A connection string that names its own
+    /// stays under the database server's connection limit; the <c>migrate</c> step checks that sum
+    /// against the server before every release (<see cref="DatabaseConnectionGate"/>, which reads
+    /// this constant). A connection string that names its own
     /// pool size keeps it. Development and tests keep Npgsql's default.
     /// </summary>
     public const int StrictMainPoolMaxSize = 20;

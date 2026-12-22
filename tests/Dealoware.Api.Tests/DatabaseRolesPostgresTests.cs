@@ -17,7 +17,7 @@ namespace Dealoware.Api.Tests;
 /// </summary>
 public class DatabaseRolesPostgresTests
 {
-    private const string Database = "dealoware_t58a_roles";
+    internal const string Database = "dealoware_t58a_roles";
     private const string Master = "dealoware_t58a_master";
 
     [PostgresOnlyFact]
@@ -414,7 +414,7 @@ public class DatabaseRolesPostgresTests
         }
     }
 
-    private sealed record Setup(string Host, string Port, string MasterPassword, string AppPassword, string MigratePassword)
+    internal sealed record Setup(string Host, string Port, string MasterPassword, string AppPassword, string MigratePassword)
     {
         public string ConnectionString(string user, string password)
             => new NpgsqlConnectionStringBuilder
@@ -435,7 +435,7 @@ public class DatabaseRolesPostgresTests
         }
     }
 
-    private static async Task<Setup> NewDatabaseAsync()
+    internal static async Task<Setup> NewDatabaseAsync()
     {
         var host = Environment.GetEnvironmentVariable("DB_HOST")!;
         var port = Environment.GetEnvironmentVariable("DB_PORT") is { Length: > 0 } p ? p : "5432";
@@ -508,7 +508,7 @@ public class DatabaseRolesPostgresTests
         }
     }
 
-    private static async Task<(bool Ok, string Output)> ApplyAsync(Setup setup)
+    internal static async Task<(bool Ok, string Output)> ApplyAsync(Setup setup)
     {
         using var output = new StringWriter();
         await using var master = new NpgsqlConnection(setup.ConnectionString(Master, setup.MasterPassword));
@@ -532,7 +532,7 @@ public class DatabaseRolesPostgresTests
         return (ok, output.ToString());
     }
 
-    private static async Task<NpgsqlConnection> OpenSuperAsync(string? database)
+    internal static async Task<NpgsqlConnection> OpenSuperAsync(string? database)
     {
         Assert.True(IsolatedWebApplicationFactory.TryBuildTestPostgresConnectionString(out var cs),
             "DB_HOST is required.");
@@ -544,7 +544,7 @@ public class DatabaseRolesPostgresTests
         return connection;
     }
 
-    private static async Task<T> ScalarAsync<T>(NpgsqlConnection connection, string sql)
+    internal static async Task<T> ScalarAsync<T>(NpgsqlConnection connection, string sql)
     {
         await using var cmd = new NpgsqlCommand(sql, connection);
         return (T)(await cmd.ExecuteScalarAsync())!;
