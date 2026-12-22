@@ -238,7 +238,9 @@ internal static class MessageChecks
         var list = new List<ReceivedMessage>();
         foreach (var message in messages.OrderBy(m => m.ReceivedAt))
         {
-            var id = message.Id ?? Convert.ToBase64String(message.Body);
+            // The receiver keeps each arrival as its own item, so an engine resend comes back twice
+            // with the same Dealoware-Message-Id: the messages are counted by it.
+            var id = message.Header(ReceivedMessage.MessageIdHeader) ?? message.Id ?? Convert.ToBase64String(message.Body);
             if (seen.Add(id))
                 list.Add(message);
         }

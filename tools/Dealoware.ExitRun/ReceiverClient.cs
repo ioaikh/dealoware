@@ -71,19 +71,32 @@ internal sealed class ReceivedMessage
             : null;
 }
 
-/// <summary>What one read of the receiver gave.</summary>
-internal sealed record ReceiverRead(int Status, IReadOnlyList<ReceivedMessage> Messages);
+/// <summary>What one read of the receiver gave: every message of the run, all addresses together, in arrival order.</summary>
+internal sealed record ReceiverRead(int Status, IReadOnlyList<ReceivedMessage> Messages)
+{
+    /// <summary>The messages that came to one participant's address, in arrival order.</summary>
+    public IReadOnlyList<ReceivedMessage> Of(string role)
+        => Messages.Where(m => string.Equals(m.Address, role, StringComparison.Ordinal)).ToList();
+}
 
 /// <summary>
-/// T19 (task document 2.3, 5.4): the tool's side of the receiver. The engine posts each message to
-/// <c>{receiver}/in/{write secret}/{run ID}/{role}</c>; the tool reads what one address kept with
-/// <c>GET {receiver}/read/{run ID}/{role}?since={time}</c> and <c>Authorization: Bearer {read
-/// secret}</c>. The answer is 200 with <c>{"messages":[{"receivedAt", "headers", "body"}]}</c>,
-/// oldest first, the body as base64 of the exact bytes; a missing or wrong read secret is 404.
+/// T19 (task document 2.3): the tool's side of the receiver. The engine posts each message to
+/// <c>{receiver}/in/{write secret}/{run ID}/{role}</c>; the tool reads what the run's addresses
+/// kept with <c>GET {receiver}/out/{run ID}?since={ms}</c> (then <c>?after={next}</c>, page by
+/// page, until <c>next</c> is null) and <c>Authorization: Bearer {read secret}</c>. Each page is
+/// 200 with <c>{"runId", "messages":[{"id", "role", "receivedAtMs", "headers", "bodyBase64",
+/// "size", ...}], "next"}</c>, in arrival order, every role together; the tool sorts them by role
+/// itself. A missing or wrong read secret is 404.
 /// </summary>
 internal sealed class ReceiverClient : IDisposable
 {
     public const string ReadRoute = "ReceiverRead";
+
+    /// <summary>The receiver's largest page (its runbook: 1 to 50, default 50).</summary>
+    public const int PageSize = 50;
+
+    /// <summary>More pages than a run can fill (about 50 messages, and each resend its own item): a guard against a <c>next</c> that never ends.</summary>
+    public const int MostPages = 40;
 
     private readonly HttpClient _http;
     private readonly string _base;
@@ -107,16 +120,48 @@ internal sealed class ReceiverClient : IDisposable
     /// <summary>The callback address of one participant of one run.</summary>
     public string AddressOf(string runId, string role) => $"{_base}/in/{_writeSecret}/{runId}/{role}";
 
-    /// <summary>The read path of one participant's address (holds no secret).</summary>
-    public static string ReadPath(string runId, string role, DateTimeOffset? since)
-        => $"/read/{runId}/{role}" + (since is { } s ? "?since=" + Uri.EscapeDataString(RunRecord.Time(s)) : "");
+    /// <summary>The read path of one page (holds no secret): the first page from <paramref name="since"/>, the next ones after the last page's <c>next</c>.</summary>
+    public static string ReadPath(string runId, DateTimeOffset? since, string? after)
+    {
+        var path = $"/out/{runId}?limit={PageSize}";
+        if (after is not null)
+            return path + "&after=" + Uri.EscapeDataString(after);
+        if (since is { } s)
+            path += "&since=" + Math.Max(0, s.ToUnixTimeMilliseconds()).ToString(CultureInfo.InvariantCulture);
+        return path;
+    }
 
     /// <summary>
-    /// One read of one address. With <paramref name="withSecret"/> false it is C01's control: the
-    /// receiver must refuse it (404). A 429 or 503 is read again after <c>Retry-After</c>, and no
-    /// answer is read again, at most three times; then the step fails.
+    /// Every message of the run since <paramref name="since"/>, page by page. With
+    /// <paramref name="withSecret"/> false it is C01's control: the receiver must refuse it (404),
+    /// and only the first page is asked for. Any status but 200 ends the read with that status.
     /// </summary>
-    public async Task<ReceiverRead> ReadAsync(int step, string check, string runId, string role, DateTimeOffset? since, bool withSecret, CancellationToken cancellationToken)
+    public async Task<ReceiverRead> ReadAsync(int step, string check, string runId, DateTimeOffset? since, bool withSecret, CancellationToken cancellationToken)
+    {
+        var messages = new List<ReceivedMessage>();
+        string? after = null;
+        for (var page = 0; ; page++)
+        {
+            if (page >= MostPages)
+                throw new StepFailure(check, step, $"The receiver's read did not end after {MostPages} pages.", ReadRoute, 200);
+            var (status, body) = await PageAsync(step, check, ReadPath(runId, since, after), withSecret, cancellationToken);
+            if (status != 200)
+                return new ReceiverRead(status, []);
+            var (items, next) = Parse(body, runId, step, check);
+            messages.AddRange(items);
+            if (next is null)
+                return new ReceiverRead(200, messages);
+            if (after is not null && string.CompareOrdinal(next, after) <= 0)
+                throw new StepFailure(check, step, "The receiver's next page does not move on.", ReadRoute, 200);
+            after = next;
+        }
+    }
+
+    /// <summary>
+    /// One page. A 429 or 503 is read again after <c>Retry-After</c> (5 seconds when missing), and
+    /// no answer is read again, at most three times; then the step fails.
+    /// </summary>
+    private async Task<(int Status, string Body)> PageAsync(int step, string check, string path, bool withSecret, CancellationToken cancellationToken)
     {
         var resends = 0;
         while (true)
@@ -126,7 +171,7 @@ internal sealed class ReceiverClient : IDisposable
             TimeSpan? retryAfter = null;
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, _base + ReadPath(runId, role, since));
+                using var request = new HttpRequestMessage(HttpMethod.Get, _base + path);
                 if (withSecret)
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _readSecret);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -156,25 +201,28 @@ internal sealed class ReceiverClient : IDisposable
                 continue;
             }
 
-            if (status != 200)
-                return new ReceiverRead(status, []);
-            return new ReceiverRead(status, Parse(body, role, step, check));
+            return (status, body);
         }
     }
 
-    /// <summary>The read's answer; a shape other than the documented one fails the step.</summary>
-    internal static IReadOnlyList<ReceivedMessage> Parse(string body, string role, int step, string check)
+    /// <summary>One page's answer; a shape other than the receiver's fails the step.</summary>
+    internal static (IReadOnlyList<ReceivedMessage> Messages, string? Next) Parse(string body, string runId, int step, string check)
     {
         try
         {
             using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            if (root.TryGetProperty("runId", out var run) && run.GetString() != runId)
+                throw new StepFailure(check, step, "The receiver's read answered another run's messages.", ReadRoute, 200);
             var list = new List<ReceivedMessage>();
-            foreach (var item in document.RootElement.GetProperty("messages").EnumerateArray())
+            foreach (var item in root.GetProperty("messages").EnumerateArray())
             {
-                var receivedAt = DateTimeOffset.Parse(item.GetProperty("receivedAt").GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+                var role = item.GetProperty("role").GetString()!;
+                var receivedAt = DateTimeOffset.FromUnixTimeMilliseconds(item.GetProperty("receivedAtMs").GetInt64());
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 if (item.TryGetProperty("headers", out var given) && given.ValueKind == JsonValueKind.Object)
                 {
+                    // A header that did not come is null.
                     foreach (var header in given.EnumerateObject())
                     {
                         if (header.Value.ValueKind == JsonValueKind.String)
@@ -182,13 +230,18 @@ internal sealed class ReceiverClient : IDisposable
                     }
                 }
 
-                var bytes = Convert.FromBase64String(item.GetProperty("body").GetString()!);
+                var bytes = Convert.FromBase64String(item.GetProperty("bodyBase64").GetString()!);
+                if (item.TryGetProperty("size", out var size) && size.GetInt32() != bytes.Length)
+                    throw new StepFailure(check, step, "A message the receiver gave back is not the size it says.", ReadRoute, 200);
                 list.Add(new ReceivedMessage(role, receivedAt, bytes, headers));
             }
 
-            return list;
+            string? next = null;
+            if (root.TryGetProperty("next", out var n) && n.ValueKind != JsonValueKind.Null)
+                next = n.GetString();
+            return (list, next);
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentNullException)
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentNullException or ArgumentOutOfRangeException)
         {
             throw new StepFailure(check, step, "The receiver's read answer is not in the documented form.", ReadRoute, 200);
         }

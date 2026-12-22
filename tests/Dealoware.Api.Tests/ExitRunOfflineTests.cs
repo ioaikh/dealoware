@@ -34,6 +34,11 @@ public sealed class ExitRunOfflineTests(IsolatedWebApplicationFactory factory, I
         foreach (var address in new[] { "seller", "buyer", "buyer2" })
             Assert.Equal(1, Count(address, "dealoware.challenge"));
 
+        // The receiver's read (2.3) was followed page by page: its pages here are shorter than the
+        // tool asks for, as the real receiver's may be.
+        output.WriteLine($"The receiver: {run.ReceiverReads} reads in {run.ReceiverPages} pages.");
+        Assert.True(run.ReceiverPages > run.ReceiverReads, "The tool never read a second page.");
+
         // The record holds the IDs the run made, and the key that signed the deal.
         var ids = run.Record.GetProperty("ids");
         foreach (var name in new[] { "sellerSub", "buyerSub", "buyer2Sub", "listing", "strategy", "n0", "n1", "n2", "o1", "o2", "p1", "p2", "sellerCallback", "buyerCallback", "buyer2Callback" })

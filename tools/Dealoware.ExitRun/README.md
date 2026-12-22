@@ -44,8 +44,8 @@ dotnet run --project tools/Dealoware.ExitRun -c Release -- \
 | `--record` | The folder the record is written to |
 
 The receiver's two secrets come only from the environment variables above, never from an
-argument or a file in the repository. Each is 16 to 200 characters (letters, digits, `-`, `_`),
-and they must differ.
+argument or a file in the repository. The receiver's stack makes them, 48 letters and digits
+each; the tool takes 16 to 200 characters (letters, digits, `-`, `_`), and they must differ.
 
 Exit codes: `0` every check passed; `1` the run failed (the record says at which step and check);
 `2` the tool refused to start and sent nothing.
@@ -68,23 +68,27 @@ process against the test host and a local receiver.
 
 ## The receiver
 
-Each participant gets its own address, `{receiver}/in/{write secret}/{run ID}/{role}` (`role`:
-`seller`, `buyer`, `buyer2`), which the tool adds as that participant's callback address. The
-tool reads what an address received with:
+The receiver is built and released from the private infrastructure repository; its runbook gives
+its whole API. Each participant gets its own address, `{receiver}/in/{write secret}/{run ID}/{role}`
+(`role`: `seller`, `buyer`, `buyer2`), which the tool adds as that participant's callback
+address. The tool reads the whole run's messages, page by page, with:
 
 ```
-GET {receiver}/read/{run ID}/{role}?since=2026-12-22T10:15:00.000Z
+GET {receiver}/out/{run ID}?limit=50&since={ms}        (the first page)
+GET {receiver}/out/{run ID}?limit=50&after={next}      (each next page, until next is null)
 Authorization: Bearer {read secret}
 ```
 
-answered 200 with, oldest first:
+`since` is the run's start less five minutes, in milliseconds since 1970 (UTC). Each page answers
+200 with, in arrival order and every role together:
 
 ```json
-{"messages":[{"receivedAt":"2026-12-22T10:15:03.120Z","headers":{"Dealoware-Message-Id":"…","Dealoware-Key-Id":"…","Dealoware-Signature":"…"},"body":"<base64 of the exact body bytes>"}]}
+{"runId":"1a2b3c4d","messages":[{"id":"1766318400000-0123456789abcdef","role":"seller","receivedAt":"2026-12-21T12:00:00.000Z","receivedAtMs":1766318400000,"headers":{"Dealoware-Message-Id":"…","Dealoware-Key-Id":"…","Dealoware-Signature":"…"},"contentType":"application/json; charset=utf-8","size":812,"bodyBase64":"<base64 of the exact body bytes>"}],"next":null}
 ```
 
-A read without the secret, or with a wrong one, answers 404. The task document's 2.3 gives the
-whole interface.
+The tool sorts the messages by `role` itself, and counts an engine resend (another item with the
+same `Dealoware-Message-Id`) once. A read without the secret, or with a wrong one, answers 404
+`{"error":"not_found"}`. The task document's 2.3 gives what the tool relies on.
 
 ## What it writes
 

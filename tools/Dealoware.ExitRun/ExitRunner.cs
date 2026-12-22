@@ -34,6 +34,7 @@ internal sealed class ExitRunner : IDisposable
     private readonly EventKeys _keys;
     private readonly Dictionary<int, int> _keyCounts = [];
     private readonly Dictionary<string, List<ReceivedMessage>> _received = new(StringComparer.Ordinal);
+    private int _strays;
     private readonly DateTimeOffset _since;
 
     private readonly Actor _seller;
@@ -232,12 +233,12 @@ internal sealed class ExitRunner : IDisposable
         var keys = await _keys.LoadAsync(ct);
         Should(keys >= 1, "C01", "GET /events/keys lists no ES256 key.");
 
-        var open = await _receiver.ReadAsync(1, "C01", RunId, _seller.Role, _since, withSecret: true, ct);
+        var open = await _receiver.ReadAsync(1, "C01", RunId, _since, withSecret: true, ct);
         if (open.Status != 200)
             throw new StepFailure("C01", 1, $"The receiver answered its read with the read secret {open.Status}, not 200.", ReceiverClient.ReadRoute, open.Status);
-        var shut = await _receiver.ReadAsync(1, "C01", RunId, _seller.Role, _since, withSecret: false, ct);
+        var shut = await _receiver.ReadAsync(1, "C01", RunId, _since, withSecret: false, ct);
         Should(shut.Status == 404, "C01", $"The receiver answered a read without the read secret {shut.Status}, not 404.", ReceiverClient.ReadRoute, shut.Status);
-        Should(open.Messages.Count == 0, "C01", "The receiver already holds messages for this run's address.");
+        Should(open.Messages.Count == 0, "C01", "The receiver already holds messages for this run.");
     }
 
     /// <summary>Step 2: sign-up. C02.</summary>
@@ -1116,6 +1117,7 @@ internal sealed class ExitRunner : IDisposable
             ("the listing's search word", Word),
             ("an offer's terms", "TEST terms"),
         };
+        Should(_strays == 0, check, $"The receiver holds {_strays} messages of this run at an address that is none of its participants'.");
         foreach (var actor in Actors)
         {
             var owner = IdentityOf(actor);
@@ -1130,24 +1132,30 @@ internal sealed class ExitRunner : IDisposable
         }
     }
 
+    /// <summary>
+    /// One read of the run's messages (every page, every address together), sorted by the address
+    /// each came to. A message at an address that is none of the run's participants' is kept apart
+    /// and fails C13 (<see cref="CheckAddressesAsync"/>).
+    /// </summary>
     private async Task ReadAllAsync(int step, string check, CancellationToken ct)
     {
+        var read = await _receiver.ReadAsync(step, check, RunId, _since, withSecret: true, ct);
+        if (read.Status != 200)
+            throw new StepFailure(check, step, $"The receiver answered its read {read.Status}.", ReceiverClient.ReadRoute, read.Status);
         foreach (var actor in Actors)
-            await ReadAddressAsync(step, check, actor.Role, ct);
+            _received[actor.Role] = read.Of(actor.Role).ToList();
+        _strays = read.Messages.Count(m => !Actors.Any(a => a.Role == m.Address));
+        foreach (var m in read.Messages)
+        {
+            var id = m.Header(ReceivedMessage.MessageIdHeader) ?? m.Id ?? "-";
+            Record.Message(new MessageLine(m.Address, id, m.Kind ?? "-", m.Member("eventId"), m.Type, m.By, m.NegotiationId, m.ListingId, m.ReceivedAt));
+        }
     }
 
     private async Task<IReadOnlyList<ReceivedMessage>> ReadAddressAsync(int step, string check, string role, CancellationToken ct)
     {
-        var read = await _receiver.ReadAsync(step, check, RunId, role, _since, withSecret: true, ct);
-        if (read.Status != 200)
-            throw new StepFailure(check, step, $"The receiver answered its read {read.Status}.", ReceiverClient.ReadRoute, read.Status);
-        _received[role] = read.Messages.ToList();
-        foreach (var m in read.Messages)
-        {
-            Record.Message(new MessageLine(role, m.Id ?? "-", m.Kind ?? "-", m.Member("eventId"), m.Type, m.By, m.NegotiationId, m.ListingId, m.ReceivedAt));
-        }
-
-        return read.Messages;
+        await ReadAllAsync(step, check, ct);
+        return _received[role];
     }
 
     private async Task<ReceivedMessage?> ChallengeOfAsync(Actor actor, Guid callbackId, CancellationToken ct)

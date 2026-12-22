@@ -185,6 +185,125 @@ public sealed class ExitRunCheckTests
         Assert.NotEmpty(failures);
     }
 
+    // ------------------------------------------------------------ the receiver's read (2.3)
+
+    private const string ReadSecret = "readsecretreadsecretreadsecret01";
+
+    private static string Item(string id, string role, long ms, string? messageId, byte[] body, int? size = null)
+        => new JsonObject
+        {
+            ["id"] = id,
+            ["role"] = role,
+            ["receivedAt"] = DateTimeOffset.FromUnixTimeMilliseconds(ms).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+            ["receivedAtMs"] = ms,
+            ["headers"] = new JsonObject { ["Dealoware-Message-Id"] = messageId, ["Dealoware-Key-Id"] = null, ["Dealoware-Signature"] = null },
+            ["contentType"] = "application/json; charset=utf-8",
+            ["size"] = size ?? body.Length,
+            ["bodyBase64"] = Convert.ToBase64String(body),
+        }.ToJsonString();
+
+    private static string Page(string? next, params string[] items)
+        => $"{{\"runId\":\"{RunId}\",\"messages\":[{string.Join(",", items)}],\"next\":{(next is null ? "null" : "\"" + next + "\"")}}}";
+
+    private static (ReceiverClient Client, StubEngine Stub) Receiver()
+    {
+        var stub = new StubEngine();
+        var record = new RunRecord(null, RunId, new Withheld(), new DateTimeOffset(2026, 12, 21, 10, 0, 0, TimeSpan.Zero));
+        var client = new ReceiverClient(stub, new Uri("https://receiver.example.net"), "writesecretwritesecretwritesecret1", ReadSecret, new RunSettings(), new FakeClock(), record);
+        return (client, stub);
+    }
+
+    [Fact]
+    public async Task TheReceiversRead_FollowsNextToTheEnd_AndSortsTheRunsMessagesByAddress()
+    {
+        var (client, stub) = Receiver();
+        var a = Encoding.UTF8.GetBytes("""{"kind":"dealoware.challenge","id":"m1"}""");
+        var b = Encoding.UTF8.GetBytes("""{"kind":"dealoware.challenge","id":"m2"}""");
+        var c = Encoding.UTF8.GetBytes("""{"kind":"dealoware.challenge","id":"m3"}""");
+        const string first = "1766311200000-0000000000000001";
+        const string second = "1766311200005-0000000000000003";
+        stub.Answers.Enqueue(_ => StubEngine.Status(200, body: Page(first, Item(first, "seller", 1766311200000, "m1", a))));
+        // The engine's resend of m2 after a time-out: another item, the same Dealoware-Message-Id.
+        stub.Answers.Enqueue(_ => StubEngine.Status(200, body: Page(second,
+            Item("1766311200004-0000000000000002", "buyer", 1766311200004, "m2", b),
+            Item(second, "buyer", 1766311200005, "m2", b))));
+        stub.Answers.Enqueue(_ => StubEngine.Status(200, body: Page(null, Item("1766311200009-0000000000000004", "buyer2", 1766311200009, "m3", c))));
+        var authorizations = new List<string?>();
+        stub.OnSend = r => authorizations.Add(r.Headers.Authorization?.ToString());
+
+        var since = new DateTimeOffset(2026, 12, 21, 9, 55, 0, TimeSpan.Zero);
+        var read = await client.ReadAsync(1, "C01", RunId, since, withSecret: true, CancellationToken.None);
+
+        Assert.Equal(200, read.Status);
+        Assert.Equal(
+            [$"/out/{RunId}?limit=50&since={since.ToUnixTimeMilliseconds()}", $"/out/{RunId}?limit=50&after={first}", $"/out/{RunId}?limit=50&after={second}"],
+            stub.Sent.Select(s => s.Path));
+        Assert.All(authorizations, x => Assert.Equal("Bearer " + ReadSecret, x));
+        Assert.Equal(["seller", "buyer", "buyer", "buyer2"], read.Messages.Select(m => m.Address));
+        Assert.Single(read.Of("seller"));
+        Assert.Equal(2, read.Of("buyer").Count);
+        Assert.Single(MessageChecks.Distinct(read.Of("buyer")));
+        Assert.Equal(b, read.Of("buyer")[0].Body);
+        Assert.Equal("m2", read.Of("buyer")[0].Header(Dealoware.ExitRun.ReceivedMessage.MessageIdHeader));
+        Assert.Null(read.Of("buyer")[0].Header(Dealoware.ExitRun.ReceivedMessage.KeyIdHeader));
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1766311200004), read.Of("buyer")[0].ReceivedAt);
+    }
+
+    [Fact]
+    public async Task TheReceiversRead_WithoutTheSecret_SendsNoAuthorization_AndGivesBackItsStatus()
+    {
+        var (client, stub) = Receiver();
+        stub.Answers.Enqueue(_ => StubEngine.Status(404, body: """{"error":"not_found"}"""));
+        var authorizations = new List<string?>();
+        stub.OnSend = r => authorizations.Add(r.Headers.Authorization?.ToString());
+
+        var read = await client.ReadAsync(1, "C01", RunId, null, withSecret: false, CancellationToken.None);
+
+        Assert.Equal(404, read.Status);
+        Assert.Empty(read.Messages);
+        Assert.Equal([$"/out/{RunId}?limit=50"], stub.Sent.Select(s => s.Path));
+        Assert.Equal([null], authorizations);
+    }
+
+    public static TheoryData<string> BadPages => new()
+    {
+        // No bodyBase64.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAtMs":1766311200000,"headers":{},"size":2}],"next":null}""",
+        // No role.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","receivedAtMs":1766311200000,"headers":{},"bodyBase64":"e30=","size":2}],"next":null}""",
+        // No receivedAtMs.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","headers":{},"bodyBase64":"e30=","size":2}],"next":null}""",
+        // A size other than the body's.
+        $$"""{"runId":"{{RunId}}","messages":[{"id":"1766311200000-0000000000000001","role":"seller","receivedAtMs":1766311200000,"headers":{},"bodyBase64":"e30=","size":3}],"next":null}""",
+        // Another run's messages.
+        """{"runId":"ffffffff","messages":[],"next":null}""",
+        // No messages member.
+        """{"next":null}""",
+        // A next that is not text.
+        $$"""{"runId":"{{RunId}}","messages":[],"next":5}""",
+    };
+
+    [Theory]
+    [MemberData(nameof(BadPages))]
+    public async Task TheReceiversRead_FailsOnAnAnswerNotInTheReceiversForm(string page)
+    {
+        var (client, stub) = Receiver();
+        stub.Answers.Enqueue(_ => StubEngine.Status(200, body: page));
+        var failure = await Assert.ThrowsAsync<StepFailure>(() => client.ReadAsync(13, "C17", RunId, null, withSecret: true, CancellationToken.None));
+        Assert.Equal("C17", failure.Check);
+    }
+
+    [Fact]
+    public async Task TheReceiversRead_FailsWhenNextDoesNotMoveOn()
+    {
+        var (client, stub) = Receiver();
+        const string next = "1766311200000-0000000000000001";
+        stub.Otherwise = _ => StubEngine.Status(200, body: Page(next));
+        var failure = await Assert.ThrowsAsync<StepFailure>(() => client.ReadAsync(15, "C19", RunId, null, withSecret: true, CancellationToken.None));
+        Assert.Contains("does not move on", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(2, stub.Sent.Count);
+    }
+
     [Fact]
     public void MessagesOutOfOrder_Fail()
     {
