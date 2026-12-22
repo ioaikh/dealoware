@@ -303,4 +303,19 @@ public class ArtifactRepository : IArtifactRepository
         string callerParticipantId,
         CancellationToken cancellationToken = default)
         => _search.LoadPageAsync(ids, callerParticipantId, cancellationToken);
+
+    public async Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
+        IReadOnlyList<Guid> ids,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await _context.Artifacts.AsNoTracking()
+            .Where(a => ids.Contains(a.Id))
+            .Select(a => new { a.Id, a.StoredBytes, a.StoredParts, a.StoredSizeVersion, a.Version })
+            .ToListAsync(cancellationToken);
+        return rows
+            .Select(r => r.StoredSizeVersion == r.Version
+                ? new ListingPageBudget.Size(r.Id, r.StoredBytes, r.StoredParts)
+                : new ListingPageBudget.Size(r.Id, null, null))
+            .ToList();
+    }
 }

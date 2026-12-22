@@ -146,6 +146,11 @@ public class DealowareDbContext : DbContext
 
     /// <summary>T17 (S3): the delivery task's lease, one row.</summary>
     public DbSet<EventDeliveryLease> EventDeliveryLease => Set<EventDeliveryLease>();
+    /// <summary>T18 (E6.5): the speed counters every copy shares.</summary>
+    public DbSet<Dealoware.Domain.Speed.SpeedWindow> SpeedWindows => Set<Dealoware.Domain.Speed.SpeedWindow>();
+
+    /// <summary>T18 (task document §2.8): the tokens issued, for revoke by token ID.</summary>
+    public DbSet<IssuedToken> IssuedTokens => Set<IssuedToken>();
 
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
@@ -251,6 +256,9 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new DeliveryDestinationEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DealRecordEntityConfiguration());
         modelBuilder.ApplyConfiguration(new EventDeliveryLeaseEntityConfiguration());
+        // T18: the speed counters and the issued tokens
+        modelBuilder.ApplyConfiguration(new SpeedWindowEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new IssuedTokenEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

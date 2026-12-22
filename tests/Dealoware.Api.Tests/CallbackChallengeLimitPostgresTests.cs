@@ -38,7 +38,7 @@ public class CallbackChallengeLimitPostgresTests
             await ChallengedAsync(owner.Client, id);
 
         using var refused = await ChallengeAsync(owner.Client, id);
-        await AssertErrorAsync(refused, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyChallenges);
+        await AssertRateLimitedAsync(refused);
         Assert.InRange(RetryAfterSeconds(refused), 3500, 3600);
         Assert.Equal(CallbackAddress.ChallengesPerAddress, env.Receiver.Requests.Count);
         Assert.Equal(CallbackAddress.ChallengesPerAddress, (await AddressAsync(_factory, id)).Challenges);
@@ -73,7 +73,7 @@ public class CallbackChallengeLimitPostgresTests
 
         var last = await AddedAsync(owner.Client, UrlFor("last"));
         using var refused = await ChallengeAsync(owner.Client, last);
-        await AssertErrorAsync(refused, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyChallenges);
+        await AssertRateLimitedAsync(refused);
         Assert.InRange(RetryAfterSeconds(refused), 1, 3600);
 
         Assert.Equal(CallbackAddress.ChallengesPerParticipant, env.Receiver.Requests.Count);

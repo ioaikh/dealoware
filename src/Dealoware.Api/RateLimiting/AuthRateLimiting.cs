@@ -1,12 +1,10 @@
 using System.Globalization;
-using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Logging;
 
 namespace Dealoware.Api.RateLimiting;
 
 /// <summary>
-/// Partitioning and rejection behavior shared by the auth rate-limit policies.
+/// The 429 body's error code and the address masking for logs, shared by the speed limits (T18).
 /// </summary>
 public static class AuthRateLimiting
 {
@@ -14,7 +12,7 @@ public static class AuthRateLimiting
     public const string RateLimitedErrorCode = "rate_limited";
 
     /// <summary>
-    /// Partition key: the client IP. UseForwardedHeaders runs before UseRateLimiter, so behind the
+    /// The client IP as logs name it (masked). UseForwardedHeaders runs before the counting step, so behind the
     /// load balancer RemoteIpAddress is already the client address taken from X-Forwarded-For,
     /// not the load balancer hop.
     /// </summary>
@@ -64,48 +62,7 @@ public static class AuthRateLimiting
         var zeros = Enumerable.Repeat("0", missing);
         return string.Join(":", left.Concat(zeros).Concat(right));
     }
-
-    /// <summary>
-    /// Builds the OnRejected callback: 429 with a Retry-After header (whole seconds until the
-    /// fixed window resets) and a small JSON body. Logs the rejection at Information level.
-    /// </summary>
-    /// <param name="fallbackRetryAfterSeconds">Used only if the limiter lease carries no retry-after metadata.</param>
-    public static Func<OnRejectedContext, CancellationToken, ValueTask> CreateOnRejected(int fallbackRetryAfterSeconds) =>
-        async (context, cancellationToken) =>
-        {
-            var retryAfterSeconds = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
-                ? (int)Math.Ceiling(retryAfter.TotalSeconds)
-                : fallbackRetryAfterSeconds;
-            retryAfterSeconds = Math.Max(1, retryAfterSeconds);
-
-            var httpContext = context.HttpContext;
-            var logger = httpContext.RequestServices.GetService<ILoggerFactory>()
-                ?.CreateLogger("Dealoware.Api.RateLimiting");
-            
-            var partitionKey = GetPartitionKey(httpContext);
-            var xff = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-            
-            logger?.LogInformation(
-                "Rate limit rejected: Path={Path}, Policy={Policy}, PartitionKey={PartitionKey}, " +
-                "XFF={XffPresent}, RetryAfter={RetryAfter}s",
-                httpContext.Request.Path,
-                context.Lease.TryGetMetadata(MetadataName.ReasonPhrase, out var reason) ? reason : "unknown",
-                MaskIp(partitionKey),
-                xff is not null,
-                retryAfterSeconds);
-
-            var response = httpContext.Response;
-            response.StatusCode = StatusCodes.Status429TooManyRequests;
-            response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
-
-            await response.WriteAsJsonAsync(
-                new RateLimitRejectedResponse(
-                    RateLimitedErrorCode,
-                    "Too many requests. Retry after the number of seconds in the Retry-After header.",
-                    retryAfterSeconds),
-                cancellationToken);
-        };
 }
 
-/// <summary>JSON body of a 429 response from the auth rate limiter.</summary>
+/// <summary>JSON body of a 429 response: every speed limit (T18), the auth limits included.</summary>
 public sealed record RateLimitRejectedResponse(string Error, string Message, int RetryAfterSeconds);

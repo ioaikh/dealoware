@@ -44,6 +44,8 @@ internal static class SearchTextRefillOffForTests
         Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationPauseLimitService.DisabledSetting, "true");
         // T15 (E3.9): the end-time task, likewise; tests call its pass with the time they choose.
         Environment.SetEnvironmentVariable(Dealoware.Api.Negotiations.NegotiationExpiryService.DisabledSetting, "true");
+        // T18 (task document §2.4): the speed clean-up, likewise; tests call its pass with the time they choose.
+        Environment.SetEnvironmentVariable(Dealoware.Api.Speed.SpeedCleanupService.DisabledSetting, "true");
         // T17 (task document 2.5): the delivery task, likewise; tests run its pass with the time they choose.
         Environment.SetEnvironmentVariable(Dealoware.Api.Events.EventDeliveryService.DisabledSetting, "true");
     }
@@ -92,6 +94,9 @@ public class IsolatedWebApplicationFactory : WebApplicationFactory<Program>
     public CollectingLoggerProvider LogCollector { get; } = new();
 
     public CountingDbCommandInterceptor CommandCounter { get; } = new();
+
+    /// <summary>T18: the SQLite store's connection string (null on PostgreSQL), so another host can share it.</summary>
+    public string? SqliteConnectionString => _sqliteConnectionString;
 
     public IsolatedWebApplicationFactory()
         : this(

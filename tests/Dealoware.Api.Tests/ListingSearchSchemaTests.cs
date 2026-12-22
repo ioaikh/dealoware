@@ -332,10 +332,10 @@ public class ListingSearchSchemaTests
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
         // T11's migration follows the last one before it; only T11f's, which sets a statistics
         // target and nothing else, T12's, which lengthens a negotiation's column on
-        // PostgreSQL and nothing else (T12 spec §10.3), T13's (T13 spec §15), T15's, T16's and T17's, come after it.
+        // PostgreSQL and nothing else (T12 spec §10.3), T13's (T13 spec §15), T15's, T16's, T17's and T18's, come after it.
         var at = ordered.IndexOf(ListingSearchWordList.MigrationId);
         Assert.Equal(PreviousMigrationId, ordered[at - 1]);
-        Assert.Equal([ListingSearchWordStatistics.MigrationId, NegotiationOwnerIntentLength.MigrationId, NegotiationDealAndReservations.MigrationId, T15OfferOpenSlots.MigrationId, T16OfferHistory.MigrationId, T17Events.MigrationId], ordered.Skip(at + 1));
+        Assert.Equal([ListingSearchWordStatistics.MigrationId, NegotiationOwnerIntentLength.MigrationId, NegotiationDealAndReservations.MigrationId, T15OfferOpenSlots.MigrationId, T16OfferHistory.MigrationId, T17Events.MigrationId, T18SpeedLimits.MigrationId], ordered.Skip(at + 1));
 
         var released = ordered.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(

@@ -119,6 +119,21 @@ internal static class CallbackTestSupport
         Assert.Equal(error, JsonDocument.Parse(text).RootElement.GetProperty("error").GetString());
     }
 
+    /// <summary>
+    /// T18 (task document 2.10): the add's and the challenge's limits answer 429 in the shared body
+    /// of every 429, <c>{"error":"rate_limited","message":...,"retryAfterSeconds":N}</c>, N the <c>Retry-After</c>.
+    /// </summary>
+    public static async Task AssertRateLimitedAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.TooManyRequests, $"expected 429, got {(int)response.StatusCode} {text}");
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(["error", "message", "retryAfterSeconds"], body.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(Dealoware.Api.RateLimiting.AuthRateLimiting.RateLimitedErrorCode, body.GetProperty("error").GetString());
+        Assert.Equal(Dealoware.Api.Speed.SpeedLimited.Message, body.GetProperty("message").GetString());
+        Assert.Equal((int)response.Headers.RetryAfter!.Delta!.Value.TotalSeconds, body.GetProperty("retryAfterSeconds").GetInt32());
+    }
+
     public static async Task AssertEmptyAsync(HttpResponseMessage response, HttpStatusCode status)
     {
         Assert.Equal(status, response.StatusCode);

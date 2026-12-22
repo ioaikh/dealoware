@@ -1,3 +1,4 @@
+using Dealoware.Api.Speed;
 using System.Text.Json.Serialization;
 using Dealoware.Api.Auth;
 using Dealoware.Application.Artifacts.Dtos;
@@ -37,6 +38,9 @@ public static class SearchEndpoints
 
         group.MapGet("/artifacts", SearchArtifacts)
             .WithName("SearchArtifacts")
+            // T18 (task document §2.3): also counted as a search, per participant.
+            .CountsAsSearch()
+            .Produces(StatusCodes.Status429TooManyRequests)
             .Produces<SearchArtifactsResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status400BadRequest)

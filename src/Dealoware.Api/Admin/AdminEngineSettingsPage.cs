@@ -12,7 +12,10 @@ namespace Dealoware.Api.Admin;
 /// two settings, each its own record in the edit pattern below, with its own
 /// edit token, Edit, PATCH and errors: the listing limit (T10, <c>#record</c>)
 /// and the pause limit (T13 spec §11.4, <c>#record-pause</c>, whose parts'
-/// ids end in <see cref="PauseSuffix"/>). T22 adds its three to this page.
+/// ids end in <see cref="PauseSuffix"/>). T18 (task document §2.12) adds the five speed
+/// limits, each a record of its own whose parts' ids end in <see cref="SpeedSuffix"/> of its key;
+/// with no row stored, each shows the default the engine uses, says so, and offers the change that
+/// stores it. T22 adds its three to this page.
 /// <para>
 /// The page is a detail page in the console's edit pattern (S-B6,
 /// <see cref="AdminEditPage"/>): the value as text, its input hidden beside
@@ -36,6 +39,9 @@ public static class AdminEngineSettingsPage
     /// <summary>The pause limit's record's suffix: every id of its parts ends with it.</summary>
     public const string PauseSuffix = "-pause";
 
+    /// <summary>T18: a speed limit's record's suffix, from its key.</summary>
+    public static string SpeedSuffix(string key) => "-" + key;
+
     public static async Task<IResult> RenderAsync(
         HttpContext http,
         AdminAntiForgeryService antiforgery,
@@ -53,13 +59,27 @@ public static class AdminEngineSettingsPage
             ? new AdminEditPage.Plan(pause!.EditToken!, false, false, false, false, false, false, false, false, false, PauseLimit: true, Suffix: PauseSuffix)
             : null;
 
+        // T18: the five speed limits, each with its default when no row is stored.
+        var speedSettings = http.RequestServices.GetRequiredService<Dealoware.Infrastructure.Speed.SpeedSettings>();
+        var speedHtml = new StringBuilder();
+        var speedEditable = false;
+        foreach (var key in Dealoware.Domain.Speed.SpeedLimit.Keys)
+        {
+            var speed = await AdminEngineSettingsEndpoints.ReadSpeedLimitAsync(key, db, policy, principal, http.RequestServices, cancellationToken);
+            var speedPlan = Editable(speed, policy, principal)
+                ? new AdminEditPage.Plan(speed.EditToken!, false, false, false, false, false, false, false, false, false, Suffix: SpeedSuffix(key), SpeedLimitKey: key)
+                : null;
+            speedEditable |= speedPlan is not null;
+            speedHtml.Append(SpeedLimitBody(key, speed, speedPlan, speedSettings.DefaultOf(key)));
+        }
+
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
         {
             Title = AdminConsoleCopy.Title(AdminConsoleCopy.NavEngineSettings),
             Heading = AdminConsoleCopy.NavEngineSettings,
             Section = AdminConsoleSection.EngineSettings,
-            BodyHtml = Body(detail, plan) + PauseLimitBody(pause, pausePlan),
-            Scripts = plan is null && pausePlan is null ? [] : [AdminSignedOutPage.DomScriptPath, AdminEditPage.ScriptPath]
+            BodyHtml = Body(detail, plan) + PauseLimitBody(pause, pausePlan) + speedHtml,
+            Scripts = plan is null && pausePlan is null && !speedEditable ? [] : [AdminSignedOutPage.DomScriptPath, AdminEditPage.ScriptPath]
         });
     }
 
@@ -129,6 +149,36 @@ public static class AdminEngineSettingsPage
         html.Append(editHtml is null
             ? $"<div class=\"detail\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd>{valueHtml}</dd></div>"
             : $"<div class=\"detail editable\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
+        html.Append("</dl>");
+        if (plan is not null)
+            html.Append(AdminEditPage.End(plan));
+        return html.ToString();
+    }
+
+    /// <summary>
+    /// T18 (task document §2.12): one speed limit, a record of its own in the same pattern. With
+    /// no row stored (version 0), the default and the sentence that says so; the change is offered
+    /// and stores the row.
+    /// </summary>
+    private static string SpeedLimitBody(string key, AdminReadEndpoints.Detail detail, AdminEditPage.Plan? plan, int defaultValue)
+    {
+        var record = detail.Dto;
+        var x = SpeedSuffix(key);
+        var limit = ValueOf(record);
+        var html = new StringBuilder(4096);
+        var missing = record.TryGetValue("version", out var version) ? version is 0u : record.GetValueOrDefault("updatedAt") is null;
+        if (missing)
+            html.Append($"<p id=\"speed-missing{x}\" class=\"hint\">{E(AdminConsoleCopy.SpeedLimitSettingMissing(defaultValue))}</p>");
+        if (plan is not null)
+            html.Append(AdminEditPage.StartSetting((Guid)record["id"]!, AdminEngineSettingsEndpoints.SpeedPaths[key], plan, AdminConsoleCopy.EditSpeedLimit(key)));
+
+        html.Append($"<dl id=\"details{x}\" class=\"details\">");
+        var valueHtml = limit is { } value ? E(value.ToString("N0", CultureInfo.InvariantCulture)) : E(AdminConsoleCopy.NoValue);
+        var editHtml = plan is null || limit is null ? null : AdminEditPage.SpeedLimitSetting(plan, limit.Value);
+        var name = E(AdminConsoleCopy.SpeedLimitName(key));
+        html.Append(editHtml is null
+            ? $"<div class=\"detail\"><dt>{name}</dt><dd>{valueHtml}</dd></div>"
+            : $"<div class=\"detail editable\"><dt>{name}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
         html.Append("</dl>");
         if (plan is not null)
             html.Append(AdminEditPage.End(plan));
