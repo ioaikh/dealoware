@@ -7,7 +7,7 @@
 | Branch | `claude/t19-exit-run`, with `main` merged at `c3fd9cc` (T17 and T18); pull request #131; code head `8db7a78`, then this record (documents only; its own CI run is named in the pull request) |
 | Source | Rebuilt from the 13 Dec local test `Stage1ExitRun` (`2e21a4f`) as a console tool against the public API (task document 5.1) |
 | Reviews | Three independent reviewers (security; correctness; the specification and its tests) at `0760d02`, each **merge after fixes**; fixes in `fec2a6b`; three re-checks of `fec2a6b`, each **accept**; their leftover items in `8db7a78` |
-| Run | **Not yet.** The live run waits for the receiver's release, T17's release B (the signing key), T18's release and the owner's OK for the run (task document 2.9) |
+| Run | **Passed on 22 December 2026**, the first live run, under the owner's OK: every check C01 to C21 passed. See "The live run" below |
 
 ## The owner's answers (21 Dec 2026)
 
@@ -43,9 +43,22 @@ Every job passed in each run listed: build and tests, PostgreSQL, the upgrade re
 
 T19-01 on SQLite: all 21 checks pass; 156 requests to the engine (35 changing calls by the seller, 25 by the buyer, 13 by the second buyer, one search each); the receiver read in 7 reads of 19 pages; the event table of 2.5 holds with no change.
 
+## The live run (22 Dec 2026)
+
+| Field | Value |
+|-------|-------|
+| Before it | The receiver released in its own stack (06:04 ET, the owner's OK); the signing key put by the owner (05:58 ET); release 16 of the engine (T17, T18 and the connection check, `e840142`) live at 10:53 ET, with `GET /events/keys` listing key `2026-12-22`; T18's speed limits read by the owner in the admin console, at their defaults |
+| The OK | The owner, about 14:10 ET, after reading the limits |
+| Tool | `main` at `408791f` (the tool's code as merged in `8db7a78`), built in Release from a clean work tree |
+| Run | 14:13 to 14:15 ET, exit code 0, outcome **passed**: C01 to C21 each passed. The engine answered version `e840142` at the start and after step 15 |
+| Size | 170 requests to the engine and the receiver; no `429` or `503`, so nothing was sent again; 37 messages received from the engine; the deal signed with key `2026-12-22` |
+| Clean-up by the tool | The three callback addresses removed and each list then empty; the strategy deleted; the three keys revoked, and each refused (`401`) a minute later |
+| The record | Its JSON and summary are in the private operations records; neither holds a `[withheld]` mark or the receiver's address |
+| After it | The owner deletes the three test participants and then the listing in the admin console (question 3); then the receiver's write secret is rotated or the receiver removed, with the owner's OK |
+
 ## Open items for the owner
 
-- **Before the run:** the receiver released (an AWS release with the owner's OK); T17's release B, which publishes the signing key at `GET /events/keys` (the run's C01 stops before any write without an ES256 key there); T18's release; the owner's OK for the run.
+- **Before the run (all met on 22 Dec):** the receiver released (an AWS release with the owner's OK); T17's release B, which publishes the signing key at `GET /events/keys` (the run's C01 stops before any write without an ES256 key there); T18's release; the owner's OK for the run.
 - **The speed limits:** the run assumes T18's default limits on the live engine; the settings are to be read in the admin console before the run (task document 5.4).
 - **After the run:** the receiver's write secret stays in the live database in the removed callback rows, so the receiver's write secret is to be rotated, or the receiver removed, after T19. Either is an AWS write and needs the owner's OK. The owner deletes the three test participants and the listing (question 3).
 - **The record:** written outside every git work tree and copied into the private operations records after the run.
