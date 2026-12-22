@@ -20,6 +20,12 @@ public class JwtService
     public const string Issuer = "dealoware";
     public const string Audience = "dealoware-api";
 
+    /// <summary>
+    /// T18 (task document §2.2): the claim that names the key a token was issued from, so the token
+    /// counts against that key and stops working with it. A token issued before T18 has none.
+    /// </summary>
+    public const string KeyClaim = "dlw_key";
+
     public JwtService(JwtSettings settings, IRevokedTokenRepository revokedTokenRepository)
     {
         _settings = settings;
@@ -46,8 +52,9 @@ public class JwtService
     /// <summary>
     /// Issues a JWT token for a participant.
     /// Returns the token string and its unique JTI for revocation purposes.
+    /// T18: the token names the key it was issued from (<see cref="KeyClaim"/>).
     /// </summary>
-    public (string Token, string Jti, DateTimeOffset ExpiresAt) IssueToken(Participant participant)
+    public (string Token, string Jti, DateTimeOffset ExpiresAt) IssueToken(Participant participant, Guid keyId)
     {
         var jti = Guid.NewGuid().ToString();
         var now = DateTimeOffset.UtcNow;
@@ -59,7 +66,8 @@ public class JwtService
             new Claim(JwtRegisteredClaimNames.Jti, jti),
             new Claim(JwtRegisteredClaimNames.Iat, now.ToUnixTimeSeconds().ToString(), ClaimValueTypes.Integer64),
             new Claim(JwtRegisteredClaimNames.Iss, Issuer),
-            new Claim(JwtRegisteredClaimNames.Aud, Audience)
+            new Claim(JwtRegisteredClaimNames.Aud, Audience),
+            new Claim(KeyClaim, keyId.ToString("D"))
         };
 
         var token = new JwtSecurityToken(

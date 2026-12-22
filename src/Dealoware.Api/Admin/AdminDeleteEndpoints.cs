@@ -251,6 +251,11 @@ public static partial class AdminDeleteEndpoints
             return ChangedResult();
         }
 
+        // T18 (E6.6, task document §2.8): a deleted participant's kept credential checks stop on
+        // this copy at once (other copies within 50 seconds).
+        if (plan.Participant is { } deleted)
+            context.RequestServices.GetRequiredService<Dealoware.Api.Auth.CallerCheck>().DropParticipant(deleted.Id);
+
         return Results.Json(new Dictionary<string, object?>
         {
             ["entityType"] = type,

@@ -124,6 +124,18 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
         builder.Property(e => e.SearchTextVersion)
             .HasColumnName(ListingSearchRules.MarkColumn);
 
+        // T18 (task document §2.11, §2.13): the two stored sizes and their mark (the type of
+        // Version), each nullable with no default, so an insert of the previous release leaves
+        // them empty and the listing stale for its sizes. Written by the create, the owner's
+        // edit and the refill pass; read by the search's page budget.
+        builder.Property(e => e.StoredBytes)
+            .HasColumnName(ListingSearchRules.StoredBytesColumn);
+        builder.Property(e => e.StoredParts)
+            .HasColumnName(ListingSearchRules.StoredPartsColumn);
+        builder.Property(e => e.StoredSizeVersion)
+            .HasColumnName(ListingSearchRules.StoredSizeVersionColumn);
+        builder.Ignore(e => e.SizesInStep);
+
         // T11 (spec §9.1): the three texts on the listing's own row, as a second entity
         // type of the same table (table splitting). Required, so EF Core keeps no hidden
         // row of nulls; not owned and not included by default, so a read of a listing

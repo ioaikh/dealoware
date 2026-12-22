@@ -87,6 +87,23 @@ public static class DependencyInjection
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
+        // T18 (task document §2.8): each token recorded at issue, so a revoke by its ID is the owner's.
+        services.AddScoped<IIssuedTokenRepository, IssuedTokenRepository>();
+
+        // T18 (task document §2.4): the speed counters on their own data source, the copy's memory
+        // of them, the limits read once a minute.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<Speed.SpeedCounter>();
+        services.AddSingleton<Speed.ISpeedCounter>(provider => provider.GetRequiredService<Speed.SpeedCounter>());
+        services.AddSingleton(provider => new Speed.SpeedMemory(provider.GetRequiredService<TimeProvider>()));
+        // Review fix (nit 4): the configured defaults are read only outside strict mode, so in
+        // production a limit changes only through the audited settings page.
+        services.AddSingleton(provider => new Speed.SpeedSettings(
+            provider.GetRequiredService<Speed.ISpeedCounter>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Speed.SpeedSettings>>(),
+            configuredDefaults: !strictNonDevelopment));
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<Dealoware.Domain.Events.IEngineEventLog, EngineEventLog>();

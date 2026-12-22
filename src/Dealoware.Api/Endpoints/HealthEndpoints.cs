@@ -1,3 +1,4 @@
+using Dealoware.Api.Speed;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -37,6 +38,8 @@ public static class HealthEndpoints
             })
             .WithName("Health")
             .WithTags("Health")
+            // T18 (task document §2.7): the load balancer's check is never counted or refused.
+            .WithoutSpeedLimit()
             .Produces<HealthAnswer>(StatusCodes.Status200OK);
 
         app.MapGet(ReadyPath, ReadyAsync)

@@ -43,4 +43,4 @@ The first run, at `9277c8c`, passed all nine checks. Its PostgreSQL job ran the 
 
 ## Known limits
 
-See the task document, section 5: the actions left without a key; receipts kept with no time limit and holding offer terms; the fingerprint's number form; the previous release writing offers with no history or receipts during a deploy overlap or after a rollback; `DatabaseRoles` does not check the trigger by name; the Postman collection is not updated.
+See the task document, section 5: the actions left without a key; receipts kept with no time limit and holding offer terms; the fingerprint's number form; the previous release writing offers with no history or receipts during a deploy overlap or after a rollback; `DatabaseRoles` does not check the trigger by name; the Postman collection is not updated (closed after T17: `13-Request-Keys-and-History`).

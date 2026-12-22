@@ -55,8 +55,9 @@ public class ListingSearchDbCheckTests
         Assert.Equal(2, listings.Rows);
         Assert.Equal(2, listings.Known.Count);
 
-        // The hash is of every column but the five search columns: on the copy, with no search
-        // text, the same as the row's columns without them, read one by one.
+        // The hash is of every column but the five search columns and the three size columns
+        // (T18 spec §2.8): on the copy, with no search text and no sizes, the same as the row's
+        // columns without them, read one by one.
         var expected = Sha256(await RowWithoutSearchColumnsAsync(Copy, Kept));
         Assert.Contains(listings.Known, k => k.RowSha256 == expected);
 
@@ -89,18 +90,19 @@ public class ListingSearchDbCheckTests
     }
 
     [Fact]
-    public void T11_57_TheCheck_LeavesOutOfAListingsHashExactlyTheFiveSearchColumns()
+    public void T11_57_TheCheck_LeavesOutOfAListingsHashExactlyTheFiveSearchColumnsAndTheThreeSizeColumns()
     {
+        // T18 adds the three size columns the refill pass writes without moving UpdatedAt.
         var left = Assert.Single(DatabaseCheck.UnhashedColumns);
         Assert.Equal("Artifacts", left.Key);
         Assert.Equal(
-            ["SearchDescriptions", "SearchNames", "SearchProperties", "SearchTextVersion", "SearchWords"],
+            ["SearchDescriptions", "SearchNames", "SearchProperties", "SearchTextVersion", "SearchWords", "StoredBytes", "StoredParts", "StoredSizeVersion"],
             left.Value.Order(StringComparer.Ordinal));
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
 
-    /// <summary>The row's text from its columns but the search ones, built here column by column.</summary>
+    /// <summary>The row's text from its columns but the search and size ones, built here column by column.</summary>
     private static async Task<string> RowWithoutSearchColumnsAsync(string database, Guid id)
     {
         await using var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(database));
@@ -115,7 +117,7 @@ public class ListingSearchDbCheckTests
                 columns.Add(reader.GetString(0));
         }
 
-        var kept = columns.Where(c => !ListingSearchRules.Columns.Contains(c)).Select(c => $"t.\"{c}\"");
+        var kept = columns.Where(c => !ListingSearchRules.RefilledColumns.Contains(c)).Select(c => $"t.\"{c}\"");
         await using var tx = await DatabaseCheck.BeginReadOnlyAsync(connection);
         await using var row = new NpgsqlCommand(
             $"SELECT ROW({string.Join(", ", kept)})::text FROM \"Artifacts\" t WHERE t.\"Id\" = @id", connection, tx);

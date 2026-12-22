@@ -350,6 +350,23 @@ public class NegotiationRepository : INegotiationRepository
             .ToListAsync(cancellationToken);
     }
 
+    public Task<int> CountStartsSinceAsync(string participantId, DateTimeOffset since, CancellationToken cancellationToken = default)
+        => _context.Negotiations
+            .Where(n => n.PartyAParticipantId == participantId && n.CreatedAt > since)
+            .CountAsync(cancellationToken);
+
+    public async Task<DateTimeOffset?> StartTimeSinceAsync(string participantId, DateTimeOffset since, int skip, CancellationToken cancellationToken = default)
+    {
+        var times = await _context.Negotiations
+            .Where(n => n.PartyAParticipantId == participantId && n.CreatedAt > since)
+            .OrderBy(n => n.CreatedAt).ThenBy(n => n.Id)
+            .Skip(skip)
+            .Select(n => n.CreatedAt)
+            .Take(1)
+            .ToListAsync(cancellationToken);
+        return times.Count == 0 ? null : times[0];
+    }
+
     public async Task AddAsync(Negotiation negotiation, CancellationToken cancellationToken = default)
     {
         await _context.Negotiations.AddAsync(negotiation, cancellationToken);

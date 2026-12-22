@@ -31,14 +31,15 @@ public class ListingSearchWordStatisticsTests
 
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, and T17's last.
-        Assert.Equal(T17Events.MigrationId, ordered[^1]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^2]);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^3]);
-        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^4]);
-        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^5]);
-        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^6]);
-        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^7]);
+        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, T17's, and T18's last.
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^1]);
+        Assert.Equal(T17Events.MigrationId, ordered[^2]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^3]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^4]);
+        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^5]);
+        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^6]);
+        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^7]);
+        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^8]);
 
         var id = ListingSearchWordStatistics.MigrationId;
         var migration = ReleaseMigrationRules.Read(id, string.Empty, migrations[id]);

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dealoware.Api.Auth;
 using Dealoware.Api.Events;
+using Dealoware.Api.Speed;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -33,21 +34,19 @@ public static class CallbackEndpoints
 
     public static string TooMany => $"You already have {CallbackAddress.MostPerParticipant} callback addresses. Remove one first.";
 
-    public const string TooManyChallenges = "Too many challenges. Try again later.";
-
-    /// <summary>Review C1, re-check S2: more than <see cref="CallbackAddress.AddsPerParticipant"/> add attempts in the window.</summary>
-    public const string TooManyAdds = "Too many callback addresses added. Try again later.";
-
     /// <summary>Review C2: the largest body the add and the proof read.</summary>
     public const int MaxBodyBytes = 4096;
 
     public static void MapCallbackEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/callbacks").WithTags("Callbacks");
-        group.MapPost("", AddAsync).WithName("AddCallbackAddress").Accepts<AddRequest>("application/json");
+        // T18 (task document 2.10): add, challenge and prove check the caller's credential afresh
+        // (a cancelled key or a revoked token is refused at once on every copy); every route passes
+        // the counting step. The add's and the challenge's own limits answer 429 in the shared body.
+        group.MapPost("", AddAsync).WithName("AddCallbackAddress").Accepts<AddRequest>("application/json").RequireFreshCallerCheck();
         group.MapGet("", ListAsync).WithName("ListCallbackAddresses");
-        group.MapPost("/{id:guid}/challenge", ChallengeAsync).WithName("ChallengeCallbackAddress");
-        group.MapPost("/{id:guid}/prove", ProveAsync).WithName("ProveCallbackAddress").Accepts<ProveRequest>("application/json");
+        group.MapPost("/{id:guid}/challenge", ChallengeAsync).WithName("ChallengeCallbackAddress").RequireFreshCallerCheck();
+        group.MapPost("/{id:guid}/prove", ProveAsync).WithName("ProveCallbackAddress").Accepts<ProveRequest>("application/json").RequireFreshCallerCheck();
         group.MapDelete("/{id:guid}", RemoveAsync).WithName("RemoveCallbackAddress");
     }
 
@@ -105,8 +104,9 @@ public static class CallbackEndpoints
         {
             if (wait == TimeSpan.MinValue)
                 return Results.NotFound();
-            context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return Results.Json(new { error = TooManyAdds }, statusCode: StatusCodes.Status429TooManyRequests);
+            // Review C1, re-check S2: more than CallbackAddress.AddsPerParticipant add attempts in
+            // the window. T18: the shared 429 body, with the window's Retry-After.
+            return SpeedLimited.RateLimited((int)Math.Ceiling(wait.TotalSeconds));
         }
 
         // Then the fresh lookup, before any row is held.
@@ -303,8 +303,8 @@ public static class CallbackEndpoints
                 return Results.NotFound();
             if (wait == TimeSpan.MaxValue)
                 return Results.Conflict(new { error = AlreadyProved });
-            context.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return Results.Json(new { error = TooManyChallenges }, statusCode: StatusCodes.Status429TooManyRequests);
+            // T18: the shared 429 body, with the window's Retry-After.
+            return SpeedLimited.RateLimited((int)Math.Ceiling(wait.TotalSeconds));
         }
 
         var messageId = Guid.NewGuid();

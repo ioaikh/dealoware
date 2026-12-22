@@ -158,7 +158,7 @@ public class CallbackAddressTests
 
         using var refused = await AddAsync(owner.Client, "https://eleventh.receiver.test/hook");
 
-        await AssertErrorAsync(refused, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyAdds);
+        await AssertRateLimitedAsync(refused);
         var wait = int.Parse(Assert.Single(refused.Headers.GetValues("Retry-After")), System.Globalization.CultureInfo.InvariantCulture);
         Assert.InRange(wait, 1, 3600);
         Assert.Equal(0, env.Resolver.LookupsOf("eleventh.receiver.test"));
@@ -188,7 +188,7 @@ public class CallbackAddressTests
 
         using var eleventh = await AddAsync(owner.Client, "https://n10.victim.example/hook");
 
-        await AssertErrorAsync(eleventh, HttpStatusCode.TooManyRequests, CallbackEndpoints.TooManyAdds);
+        await AssertRateLimitedAsync(eleventh);
         Assert.InRange(RetryAfterSeconds(eleventh), 1, 3600);
         Assert.Equal(0, env.Resolver.LookupsOf("n10.victim.example"));
         Assert.Equal(CallbackAddress.AddsPerParticipant, (await WindowAsync(_factory, owner.Sub))!.Adds);

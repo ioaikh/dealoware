@@ -96,7 +96,7 @@ public static class DatabaseMigrateCommand
 
     /// <summary>
     /// T11 (spec §9.4): the refill pass, as the migrate step runs it. It always prints the
-    /// pass's line, <c>Search text refilled: Listings=n, StaleLeft=m, StaleNew=k</c>, and
+    /// pass's line, <c>Search text refilled: Listings=n, StaleLeft=m, StaleNew=k, SizesStale=s</c> (T18 added the last), and
     /// returns 1 on a fault (printed by its type only, never its text) or when
     /// <c>StaleLeft</c> is not 0; otherwise 0. <c>StaleNew</c> never fails the step: those
     /// rows are what an older release wrote while it still served, and the engine's own

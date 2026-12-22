@@ -44,7 +44,7 @@ public static class DatabaseSchemaBootstrap
     /// not in the model: the word list and indexes 1, 5, 6 and 7, from the one class, the
     /// same statements the migration runs. Each is safe to run twice, so this runs on every
     /// start, whether or not EnsureCreated made the tables. Then, as T11f's migration does, the
-    /// word list's statistics target. Nothing on SQLite.
+    /// word list's statistics target, and T18's stale-rows index of the stored sizes. Nothing on SQLite.
     /// </summary>
     public static async Task ApplyRawSchemaAsync(DealowareDbContext db, CancellationToken cancellationToken = default)
     {
@@ -52,7 +52,7 @@ public static class DatabaseSchemaBootstrap
         if (!db.Database.IsNpgsql())
             return;
 
-        foreach (var sql in ListingSearchRules.PostgresStatements.Concat(ListingSearchRules.PostgresStatisticsStatements))
+        foreach (var sql in ListingSearchRules.PostgresStatements.Concat(ListingSearchRules.PostgresStatisticsStatements).Concat(ListingSearchRules.PostgresSizeStatements))
             await db.Database.ExecuteSqlRawAsync(sql, cancellationToken).ConfigureAwait(false);
     }
 

@@ -1,3 +1,4 @@
+using Dealoware.Api.Speed;
 using Dealoware.Api.Auth;
 using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Auth.Dtos;
@@ -13,8 +14,10 @@ public static class AuthEndpoints
 {
     /// <summary>
     /// Maps authentication endpoints for participant registration and credential management.
-    /// POST /auth/register and POST /auth/token are fixed-window rate limited per client IP
-    /// (see RateLimiting in appsettings). CAPTCHA / proof-of-work remain out of scope for this PoC.
+    /// POST /auth/register and POST /auth/token are limited per client address by the database
+    /// counters (T18; the numbers in RateLimiting in appsettings). CAPTCHA / proof-of-work remain out
+    /// of scope for this PoC. Revoke and rotate-key always check the caller's credential in full
+    /// (T18, task document §2.8).
     /// </summary>
     public static void MapAuthEndpoints(this WebApplication app)
     {
@@ -22,26 +25,28 @@ public static class AuthEndpoints
 
         group.MapPost("/register", Register)
             .WithName("Register")
-            .RequireRateLimiting(AuthRateLimitOptions.RegisterPolicy)
+            .WithAuthSpeedLimit(Dealoware.Domain.Speed.SpeedWindow.RegisterKind)
             .Produces<RegisterResponse>(StatusCodes.Status201Created)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/token", IssueToken)
             .WithName("IssueToken")
-            .RequireRateLimiting(AuthRateLimitOptions.TokenPolicy)
+            .WithAuthSpeedLimit(Dealoware.Domain.Speed.SpeedWindow.TokenKind)
             .Produces<TokenResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status429TooManyRequests);
 
         group.MapPost("/revoke", Revoke)
             .WithName("Revoke")
+            .RequireFreshCallerCheck(allowTokenWithoutKey: true)
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest);
 
         group.MapPost("/rotate-key", RotateKey)
             .WithName("RotateKey")
+            .RequireFreshCallerCheck()
             .Produces<RotateKeyResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized);
     }
@@ -51,7 +56,7 @@ public static class AuthEndpoints
     /// This is a bootstrap endpoint - creates principal + credential in one call.
     /// Stage C #68: Also provisions initial budget for metered invocations.
     /// 
-    /// Rate limited per client IP (AuthRateLimitOptions.RegisterPolicy).
+    /// Limited per client address (RateLimiting:AuthRegister, counted in the database: T18).
     /// CAPTCHA / proof-of-work remain out of scope for this PoC.
     /// </summary>
     private static async Task<IResult> Register(
@@ -104,8 +109,11 @@ public static class AuthEndpoints
         TokenRequest request,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IIssuedTokenRepository issuedTokenRepository,
         JwtService jwtService,
         ILoggerFactory loggerFactory,
+        Dealoware.Infrastructure.Speed.ISpeedCounter speedCounter,
+        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger("Dealoware.Api.Auth.Token");
@@ -122,18 +130,31 @@ public static class AuthEndpoints
             return Results.Unauthorized();
         }
 
-        var participant = await ValidateApiKeyAndGetParticipant(
+        var (participant, key) = await ValidateApiKeyAndGetParticipant(
             request.ApiKey, 
             participantRepository, 
             apiKeyRepository, 
             cancellationToken);
 
-        if (participant is null)
+        if (participant is null || key is null)
         {
             return Results.Unauthorized();
         }
 
-        var (token, _, expiresAt) = jwtService.IssueToken(participant);
+        // Review fix (security N3): the key sits in the body, so the counting step could not count
+        // it; once it is checked, this call counts against the key's own per-key limit too.
+        var keyLimit = await Speed.SpeedLimited.TakeKeyAsync(speedCounter, speedSettings, key.Id, cancellationToken);
+        if (keyLimit is not null)
+        {
+            return keyLimit;
+        }
+
+        // T18 (task document §2.2, §2.8): the token names its key, and is recorded as issued to the
+        // participant, so a revoke by its ID is the owner's only.
+        var (token, jti, expiresAt) = jwtService.IssueToken(participant, key.Id);
+        await issuedTokenRepository.AddAsync(
+            IssuedToken.Create(jti, participant.Id, key.Id, expiresAt, DateTimeOffset.UtcNow), cancellationToken);
+        await issuedTokenRepository.SaveChangesAsync(cancellationToken);
         var expiresIn = (int)(expiresAt - DateTimeOffset.UtcNow).TotalSeconds;
 
         return Results.Ok(new TokenResponse
@@ -147,7 +168,14 @@ public static class AuthEndpoints
 
     /// <summary>
     /// Revoke a credential (API key or JWT).
-    /// Requires authentication via Authorization header.
+    /// Requires authentication via Authorization header, always checked in full (T18).
+    /// A token ID is revoked only if it was issued to the caller (recorded at issue) or is the ID
+    /// of the token the caller presents; the answer is 204 for every token ID, revoked or not
+    /// (T18, owner's decision 7 (b)), so it tells nothing about other people's tokens. The revoked
+    /// key's or token's kept check is dropped on this copy at once. A token issued before T18,
+    /// which names no key, is accepted here alone of the routes that check in full; it may revoke
+    /// only itself (the token ID it presents; any other is answered 204, not revoked) and no key
+    /// (401).
     /// </summary>
     private static async Task<IResult> Revoke(
         HttpContext context,
@@ -155,19 +183,31 @@ public static class AuthEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IRevokedTokenRepository revokedTokenRepository,
-        JwtService jwtService,
+        IIssuedTokenRepository issuedTokenRepository,
+        CallerCheck callerCheck,
         CancellationToken cancellationToken)
     {
-        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
-            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
-        
-        if (sub is null)
+        var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
+        if (caller is null)
         {
             return Results.Unauthorized();
         }
 
+        var sub = caller.Sub;
+
+        // Re-check fix (question 7): a token issued before T18 names no key, so it cannot be
+        // checked against one. It may revoke only itself, the token it presents; any other token
+        // ID is answered 204 as for any token that is not the caller's, and a key is not revoked
+        // with it (as on the other routes that check in full, it is refused).
+        var tokenWithoutKey = !caller.IsApiKey && caller.KeyId is null;
+
         if (!string.IsNullOrWhiteSpace(request.ApiKey))
         {
+            if (tokenWithoutKey)
+            {
+                return Results.Unauthorized();
+            }
+
             var keyPrefix = ExtractKeyPrefix(request.ApiKey);
             if (keyPrefix is null)
             {
@@ -196,11 +236,21 @@ public static class AuthEndpoints
 
             credential.Revoke();
             await apiKeyRepository.SaveChangesAsync(cancellationToken);
+            callerCheck.DropKey(credential.Id);
             return Results.NoContent();
         }
 
         if (!string.IsNullOrWhiteSpace(request.TokenJti))
         {
+            // Only the caller's own token: the one it presents, or one recorded as issued to it.
+            var presented = string.Equals(request.TokenJti, caller.Jti, StringComparison.Ordinal);
+            var own = presented
+                      || (!tokenWithoutKey && await issuedTokenRepository.IsIssuedToAsync(request.TokenJti, caller.ParticipantId, cancellationToken));
+            if (!own)
+            {
+                return Results.NoContent();
+            }
+
             var isAlreadyRevoked = await revokedTokenRepository.IsRevokedAsync(request.TokenJti, cancellationToken);
             if (isAlreadyRevoked)
             {
@@ -214,6 +264,7 @@ public static class AuthEndpoints
             
             await revokedTokenRepository.AddAsync(revokedToken, cancellationToken);
             await revokedTokenRepository.SaveChangesAsync(cancellationToken);
+            callerCheck.DropToken(request.TokenJti);
             return Results.NoContent();
         }
 
@@ -226,13 +277,16 @@ public static class AuthEndpoints
 
     /// <summary>
     /// Rotate API key - revoke current key and issue a new one.
-    /// Requires authentication via the current API key in Authorization header.
+    /// Requires authentication via the current API key in Authorization header, always checked in
+    /// full (T18: a key cancelled on another copy cannot make itself a new key). The revoked key's
+    /// kept check is dropped on this copy at once.
     /// </summary>
     private static async Task<IResult> RotateKey(
         HttpContext context,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        CallerCheck callerCheck,
         CancellationToken cancellationToken)
     {
         var (sub, apiKeyUsed) = await AuthHelper.GetAuthenticatedSub(
@@ -250,6 +304,7 @@ public static class AuthEndpoints
         }
 
         string? revokedPrefix = null;
+        Guid? revokedKey = null;
 
         if (!string.IsNullOrWhiteSpace(apiKeyUsed))
         {
@@ -261,6 +316,7 @@ public static class AuthEndpoints
                 {
                     oldCredential.Revoke();
                     revokedPrefix = oldCredential.KeyPrefix;
+                    revokedKey = oldCredential.Id;
                 }
             }
         }
@@ -268,6 +324,10 @@ public static class AuthEndpoints
         var (newCredential, rawApiKey) = ApiKeyCredential.Create(participant.Id);
         await apiKeyRepository.AddAsync(newCredential, cancellationToken);
         await apiKeyRepository.SaveChangesAsync(cancellationToken);
+        if (revokedKey is { } dropped)
+        {
+            callerCheck.DropKey(dropped);
+        }
 
         return Results.Ok(new RotateKeyResponse
         {
@@ -277,22 +337,22 @@ public static class AuthEndpoints
         });
     }
 
-    private static async Task<Participant?> ValidateApiKeyAndGetParticipant(
+    private static async Task<(Participant? Participant, ApiKeyCredential? Key)> ValidateApiKeyAndGetParticipant(
         string apiKey,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         CancellationToken cancellationToken)
     {
         var keyPrefix = ExtractKeyPrefix(apiKey);
-        if (keyPrefix is null) return null;
+        if (keyPrefix is null) return (null, null);
 
         var credential = await apiKeyRepository.GetByKeyPrefixAsync(keyPrefix, cancellationToken);
-        if (credential is null || !credential.VerifyKey(apiKey)) return null;
+        if (credential is null || !credential.VerifyKey(apiKey)) return (null, null);
 
         var participant = await participantRepository.GetByIdAsync(credential.ParticipantId, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return null;
+        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return (null, null);
 
-        return participant;
+        return (participant, credential);
     }
 
     private static string? ExtractKeyPrefix(string apiKey)

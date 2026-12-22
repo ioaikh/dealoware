@@ -22,10 +22,30 @@ public sealed class AuthRateLimitTests : IDisposable
 
     public void Dispose() => _factory.Dispose();
 
+    /// <summary>
+    /// T18 (review fix C1): the two auth limits are counted in windows that start on the clock's
+    /// whole multiples of the window's length, so a sequence that crossed one would start again
+    /// at 0. Each sequence starts with at least <paramref name="secondsLeft"/> of its window left
+    /// (the database's clock is the machine's on SQLite and close to it on the local PostgreSQL).
+    /// </summary>
+    private static async Task AwayFromWindowEdgeAsync(int windowSeconds = 60, int secondsLeft = 15)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            var into = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() % (windowSeconds * 1000L);
+            if (windowSeconds * 1000L - into >= secondsLeft * 1000L)
+                return;
+            await Task.Delay(500);
+        }
+
+        Assert.Fail("The window's edge did not pass.");
+    }
+
     [Fact]
     public async Task Register_ExceedingPermitLimit_Returns429()
     {
         var client = _factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         HttpStatusCode? lastStatus = null;
         var statuses = new List<HttpStatusCode>();
@@ -54,6 +74,7 @@ public sealed class AuthRateLimitTests : IDisposable
             tokenPermit: 3,
             windowSeconds: 60);
         var client = factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         var statuses = new List<HttpStatusCode>();
         for (var i = 0; i < 5; i++)
@@ -89,6 +110,7 @@ public sealed class AuthRateLimitTests : IDisposable
     public async Task Register_429_IncludesRetryAfterHeaderAndJsonBody()
     {
         var client = _factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         HttpResponseMessage? rejected = null;
         for (var i = 0; i < 4; i++)
@@ -110,6 +132,7 @@ public sealed class AuthRateLimitTests : IDisposable
             tokenPermit: 2,
             windowSeconds: 30);
         var client = factory.CreateClient();
+        await AwayFromWindowEdgeAsync(windowSeconds: 30);
 
         HttpResponseMessage? rejected = null;
         for (var i = 0; i < 3; i++)
@@ -127,6 +150,7 @@ public sealed class AuthRateLimitTests : IDisposable
     public async Task Register_DistinctForwardedForClients_GetSeparateBuckets()
     {
         var client = _factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         // Client A (documentation-range address) exhausts its 3-request budget.
         var clientAStatuses = new List<HttpStatusCode>();
@@ -153,6 +177,7 @@ public sealed class AuthRateLimitTests : IDisposable
     public async Task Register_SpoofedLeftmostForwardedFor_DoesNotEscapeBucket()
     {
         var client = _factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         // The load balancer appends the real client IP as the right-most entry; anything to its left
         // is client-supplied. Changing the left-most value every request must not reset the budget.
@@ -214,6 +239,7 @@ public sealed class AuthRateLimitTests : IDisposable
             environment: "Production");
         factory.EnsureSchemaCreated();
         var client = factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         var statuses = new List<HttpStatusCode>();
         for (var i = 0; i < 5; i++)
@@ -240,6 +266,7 @@ public sealed class AuthRateLimitTests : IDisposable
             environment: "Production");
         factory.EnsureSchemaCreated();
         var client = factory.CreateClient();
+        await AwayFromWindowEdgeAsync();
 
         var statuses = new List<HttpStatusCode>();
         for (var i = 0; i < 5; i++)

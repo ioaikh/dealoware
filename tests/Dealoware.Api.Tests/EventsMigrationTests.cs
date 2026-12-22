@@ -24,12 +24,14 @@ public class EventsMigrationTests
     ];
 
     [Fact]
-    public void T17_28_TheMigration_IsLast_AndPassesTheReleaseCheck()
+    public void T17_28_TheMigration_FollowsT16s_OnlyT18sAfterIt_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(T17Events.MigrationId, ordered[^1]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^2]);
+        // T18's migration comes after it.
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^1]);
+        Assert.Equal(T17Events.MigrationId, ordered[^2]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^3]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

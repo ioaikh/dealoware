@@ -597,6 +597,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<uint?>("SearchTextVersion")
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("StoredBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("StoredParts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<uint?>("StoredSizeVersion")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int>("StoredStatus")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
@@ -1322,6 +1331,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("PartyAParticipantId", "CreatedAt")
+                        .HasDatabaseName("IX_Negotiations_PartyAParticipantId_CreatedAt");
+
                     b.ToTable("Negotiations", (string)null);
                 });
 
@@ -1563,6 +1575,32 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("ApiKeyCredentials", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Participants.IssuedToken", b =>
+                {
+                    b.Property<string>("Jti")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("KeyId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Jti");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_IssuedTokens_ExpiresAt");
+
+                    b.ToTable("IssuedTokens", (string)null);
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Participants.Participant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1686,6 +1724,33 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                             Value = "7",
                             Version = 0u
                         });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Speed.SpeedWindow", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("WindowStartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Kind", "Subject");
+
+                    b.HasIndex("WindowStartedAt")
+                        .HasDatabaseName("IX_SpeedWindows_WindowStartedAt");
+
+                    b.ToTable("SpeedWindows", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Strategies.Strategy", b =>

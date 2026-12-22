@@ -132,6 +132,17 @@ public static class AdminReadProjection
         FieldPrincipal principal)
         => NumberSetting(setting, EngineSetting.ListingLimitFrom(setting.Value), policy, principal);
 
+    /// <summary>
+    /// T18 (task document §2.12): a speed limit as the listing limit is shown: the limit in force
+    /// (<paramref name="value"/>, the default for a missing or bad row).
+    /// </summary>
+    public static Dictionary<string, object?> SpeedSetting(
+        EngineSetting setting,
+        int value,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+        => NumberSetting(setting, value, policy, principal);
+
     /// <summary>T13 (spec §11.4): the pause limit, in days, as the listing limit is shown (7 for a bad value).</summary>
     public static Dictionary<string, object?> PauseLimitSetting(
         EngineSetting setting,
