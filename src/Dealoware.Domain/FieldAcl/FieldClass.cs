@@ -124,6 +124,12 @@ public sealed class FieldClass
     /// <see cref="StrategyGuardrails"/>.
     /// </summary>
     public static readonly FieldClass StrategyAttachment = new("StrategyAttachment");
+
+    /// <summary>
+    /// T62 (task document 2.15, 3.6): a person's profile defaults of the strategy parameters.
+    /// User R/W; OwnAgent and every other caller type, Platform and CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass StrategyDefaults = new("StrategyDefaults");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

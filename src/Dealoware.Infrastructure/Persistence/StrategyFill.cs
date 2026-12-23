@@ -6,15 +6,26 @@ namespace Dealoware.Infrastructure.Persistence;
 
 /// <summary>
 /// What one run of the fill did (T62 task document 2.9): <see cref="Negotiations"/> marked, and
-/// <see cref="Copies"/> start copies made among them. Counts only: no ID, no value.
+/// <see cref="Copies"/> start copies made among them; T62e: <see cref="Originals"/> whose end-time
+/// date was converted to a duration (or cleared beside a duration already held), and
+/// <see cref="Clamped"/> among them cut to 525,600 minutes. Counts only: no ID, no value.
 /// </summary>
 public sealed record StrategyFillResult(int Negotiations, int Copies)
 {
-    /// <summary>The negotiations whose fill failed in this run (the engine's run only); the next run tries them again.</summary>
+    /// <summary>The negotiations and originals whose fill failed in this run (the engine's run only); the next run tries them again.</summary>
     public int Failed { get; init; }
 
-    /// <summary>The run's one line. It holds counts and nothing else.</summary>
+    /// <summary>T62e: the originals whose date was converted or cleared.</summary>
+    public int Originals { get; init; }
+
+    /// <summary>T62e: the converted durations cut to the most allowed.</summary>
+    public int Clamped { get; init; }
+
+    /// <summary>The run's line for the negotiations. It holds counts and nothing else.</summary>
     public string Line => $"Strategy copies filled: Negotiations={Negotiations}, Copies={Copies}";
+
+    /// <summary>T62e: the run's line for the originals' end times (task document 2.14). Counts only.</summary>
+    public string ConversionLine => $"Strategy end times converted: Originals={Originals}, Clamped={Clamped}";
 }
 
 /// <summary>
@@ -44,6 +55,16 @@ public sealed record StrategyFillResult(int Negotiations, int Copies)
 /// It needs only the application login's rights. Its callers: the migrate step, right after the
 /// migrations (a fault fails the step), and the engine's background run, at start and every 5
 /// minutes (a fault in one negotiation is skipped, and the next run tries it again).
+/// <para>
+/// T62e (PRD decision 118, task document 2.9, "The originals' end times"): the same run converts
+/// every original that holds a date (<c>latestEndAt</c>, written under T21) to a duration: the
+/// date minus the original's last change (<c>UpdatedAt</c>), rounded down to whole minutes
+/// (<see cref="StrategyRules.DurationFrom"/>: none at or before it, 1 under a minute, cut to
+/// 525,600), and clears the date, by one conditional update per original that changes it only
+/// while it still holds the values read. An original that also holds a duration keeps it, and
+/// the date is cleared. Neither <c>Version</c> nor <c>UpdatedAt</c> moves: the person changed
+/// nothing. With the same fault rule, and safe to run again: it touches only originals with a date.
+/// </para>
 /// </summary>
 public static class StrategyFill
 {
@@ -106,7 +127,76 @@ public static class StrategyFill
             }
         }
 
-        return new StrategyFillResult(marked, copies) { Failed = failed };
+        var (originals, clamped, conversionFailed) = await ConvertOriginalsAsync(db, negotiationFault, cancellationToken).ConfigureAwait(false);
+        return new StrategyFillResult(marked, copies) { Failed = failed + conversionFailed, Originals = originals, Clamped = clamped };
+    }
+
+    /// <summary>
+    /// T62e (task document 2.9): the originals' end-time dates turned into durations, in order of
+    /// ID, <see cref="ReadSize"/> at a time. A fault in one original goes to
+    /// <paramref name="fault"/> and the run goes on; with none given, it is thrown.
+    /// </summary>
+    private static async Task<(int Converted, int Clamped, int Failed)> ConvertOriginalsAsync(
+        DealowareDbContext db,
+        Action<Exception>? fault,
+        CancellationToken cancellationToken)
+    {
+        var converted = 0;
+        var clamped = 0;
+        var failed = 0;
+        Guid? after = null;
+        while (true)
+        {
+            var query = db.Strategies.AsNoTracking().Where(s => s.LatestEndAt != null);
+            if (after is { } last)
+                query = query.Where(s => s.Id.CompareTo(last) > 0);
+
+            var due = await query
+                .OrderBy(s => s.Id)
+                .Select(s => new { s.Id, s.LatestEndAt, s.EndsAfterMinutes, s.UpdatedAt })
+                .Take(ReadSize)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (due.Count == 0)
+                break;
+
+            after = due[^1].Id;
+            foreach (var s in due)
+            {
+                try
+                {
+                    var minutes = s.EndsAfterMinutes;
+                    var cut = false;
+                    if (minutes is null)
+                        (minutes, cut) = StrategyRules.DurationFrom(s.LatestEndAt!.Value, s.UpdatedAt);
+
+                    var date = s.LatestEndAt;
+                    var held = s.EndsAfterMinutes;
+                    var written = await db.Strategies
+                        .Where(x => x.Id == s.Id && x.LatestEndAt == date && x.EndsAfterMinutes == held)
+                        .ExecuteUpdateAsync(
+                            set => set
+                                .SetProperty(x => x.EndsAfterMinutes, minutes)
+                                .SetProperty(x => x.LatestEndAt, (DateTimeOffset?)null),
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                    if (written == 1)
+                    {
+                        converted++;
+                        if (cut)
+                            clamped++;
+                    }
+                }
+                catch (Exception ex) when (fault is not null
+                                           && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
+                {
+                    failed++;
+                    fault(ex);
+                }
+            }
+        }
+
+        return (converted, clamped, failed);
     }
 
     /// <summary>The negotiations the fill takes: unmarked, Open or Paused, not soft-deleted.</summary>

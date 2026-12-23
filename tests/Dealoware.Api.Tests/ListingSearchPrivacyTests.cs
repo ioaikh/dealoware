@@ -338,6 +338,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "ContactEmailVerified", "BotName", "BotScope",
                 // T21 (task document 3.6): a strategy's guardrails and a copy as such.
                 "StrategyGuardrails", "StrategyAttachment",
+                // T62 (task document 2.15, 3.6): a person's profile defaults.
+                "StrategyDefaults",
             },
             classes);
     }

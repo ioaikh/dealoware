@@ -594,4 +594,61 @@ public class StrategyCrudTests
     }
 
     #endregion
+    #region T62e
+
+    /// <summary>
+    /// T62-29 (task document 2.14, 3.2): an original keeps its end time's default as a duration,
+    /// and its "no limit" defaults, both stored and answered; a name and a body alone are still
+    /// enough (T19's step 5). <c>latestEndAt</c> refused: StrategyGuardrailTests.
+    /// </summary>
+    [Fact]
+    public async Task T62_29_EndsAfterMinutesAndNoLimit_StoredAndAnswered_ANameAndABodyAloneStill201()
+    {
+        var (client, sub, _) = await CreateAuthenticatedClientAsync("t62-defaults");
+
+        var bare = await client.PostAsJsonAsync("/strategies", CreateStrategyRequest());
+        Assert.Equal(HttpStatusCode.Created, bare.StatusCode);
+        var bareGuardrails = (await bare.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("guardrails");
+        Assert.Equal(JsonValueKind.Null, bareGuardrails.GetProperty("endsAfterMinutes").ValueKind);
+        Assert.Equal(0, bareGuardrails.GetProperty("noLimit").GetArrayLength());
+        Assert.False(bareGuardrails.TryGetProperty("latestEndAt", out _));
+
+        using var created = await StrategyTestSupport.PostAsync(client,
+            """{"name":"TEST defaults","guardrails":{"endsAfterMinutes":10080,"lowestValue":8000,"currency":"EUR","noLimit":["highestValue","highestValue"]}}""");
+        var answer = await StrategyTestSupport.JsonOfAsync(created, HttpStatusCode.Created);
+        var id = answer.GetProperty("id").GetGuid();
+        foreach (var guardrails in new[] { answer.GetProperty("guardrails"), (await StrategyTestSupport.GetAsync(client, id)).GetProperty("guardrails") })
+        {
+            Assert.Equal(StrategyTestSupport.OriginalGuardrailMembers, guardrails.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(10080, guardrails.GetProperty("endsAfterMinutes").GetInt32());
+            Assert.Equal(["highestValue"], guardrails.GetProperty("noLimit").EnumerateArray().Select(e => e.GetString()).ToArray());
+        }
+
+        var stored = (await StrategyTestSupport.StoredAsync(_factory, id))!;
+        Assert.Equal(sub, stored.OwnerParticipantId);
+        Assert.Equal((10080, 4, (DateTimeOffset?)null), (stored.EndsAfterMinutes, stored.NoLimitDefaults, stored.LatestEndAt));
+
+        // PATCH without guardrails keeps them; with guardrails replaces the set.
+        using (var renamed = await StrategyTestSupport.PatchAsync(client, id, """{"name":"TEST renamed"}"""))
+            Assert.Equal(10080, (await StrategyTestSupport.JsonOfAsync(renamed, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("endsAfterMinutes").GetInt32());
+        using (var replaced = await StrategyTestSupport.PatchAsync(client, id, """{"guardrails":{"endsAfterMinutes":60,"noLimit":["lowestValue"]}}"""))
+        {
+            var g = (await StrategyTestSupport.JsonOfAsync(replaced, HttpStatusCode.OK)).GetProperty("guardrails");
+            Assert.Equal(60, g.GetProperty("endsAfterMinutes").GetInt32());
+            Assert.Equal(["lowestValue"], g.GetProperty("noLimit").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(JsonValueKind.Null, g.GetProperty("currency").ValueKind);
+        }
+
+        using (var unlimited = await StrategyTestSupport.PatchAsync(client, id, """{"guardrails":{"noLimit":["lowestValue","endTime"]}}"""))
+        {
+            var g = (await StrategyTestSupport.JsonOfAsync(unlimited, HttpStatusCode.OK)).GetProperty("guardrails");
+            Assert.Equal(JsonValueKind.Null, g.GetProperty("endsAfterMinutes").ValueKind);
+            Assert.Equal(["endTime", "lowestValue"], g.GetProperty("noLimit").EnumerateArray().Select(e => e.GetString()).ToArray());
+        }
+
+        stored = (await StrategyTestSupport.StoredAsync(_factory, id))!;
+        Assert.Equal(((int?)null, 3), (stored.EndsAfterMinutes, stored.NoLimitDefaults));
+    }
+
+    #endregion
 }
