@@ -461,7 +461,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/accept \
 The accept makes the deal, in one transaction. What else it does depends on the listing's `kind`:
 
 - **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused` (or `Expired`, if it is past its `endsAt`), its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
-- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one.
+- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one. The one exception is the owner's strategy: when the copy that applies to the owner's side says `stricterAfterDeal`, the accept treats the listing as a single item (see [The Stricter After-Deal Rule](#the-stricter-after-deal-rule)).
 
 Refusals (409, `{ "error": "..." }`):
 
@@ -651,7 +651,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
@@ -729,6 +729,113 @@ The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (t
 | `DEALOWARE_EVENT_DELIVERY_DISABLED` | `true` stops the delivery task (tests); events are still written |
 
 The Postman collection's `14-Callbacks-and-Event-Keys` covers these routes and `GET /events/keys`. It sends no challenge that reaches an address, as a run has no receiver to read the code; the folder's description says how to prove an address by hand.
+
+### Strategies, Guardrails and Copies (T21)
+
+A strategy is a participant's own plan for negotiating: a name (at most 500 characters), a free-text body (`strategyBody`, at most 10,000) and eight guardrails. A participant keeps their strategies, the originals, under `/strategies`, and attaches one to a listing they own or to their own side of a negotiation: attaching puts a copy there, which they can then edit there alone. Only the owner ever sees an original or a copy. Until T22 builds the assistant's real actions, nothing reads the guardrails but the [stricter after-deal rule](#the-stricter-after-deal-rule). The task document is [docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md](docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md).
+
+#### Guardrails
+
+The same eight members on an original and on a copy, always as one object, `guardrails`, in requests and answers.
+
+| Member | Refused at save when | Default |
+|--------|----------------------|---------|
+| `lowestValue`, `highestValue` | Below 0, more than two decimal places, 10^16 or more, or `lowestValue` above `highestValue`. Answered with two decimal places | none |
+| `currency` | Not three letters `A`-`Z` (upper-cased on save), or missing while a value is set. It may stand alone | none |
+| `maxRounds` | Not a whole number from 1 to 100 | none |
+| `latestEndAt` | Not after the time of the request; checked only when sent as another instant than the stored one, so a rename or a `PUT` that sends back what it read never fails on an end time that has since passed. Stored and answered in UTC | none |
+| `acceptNeedsOwner` | — | `true` |
+| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
+| `stricterAfterDeal` | — | `false` |
+
+A member sent as `null` or left out takes its default, and the answer always carries all eight. A wrong body is 400 in the validation shape, every fault listed under `errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead.
+
+#### Originals
+
+```bash
+curl -X POST http://localhost:5287/strategies \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"name": "TEST bikes", "strategyBody": "Open at the asking price.",
+       "guardrails": {"lowestValue": 80, "highestValue": 120, "currency": "usd", "maxRounds": 6,
+                      "acceptedTerms": ["Pick-up only"]}}'
+# Returns 201 { id, ownerParticipantId, name, strategyBody, includesStrategyBody, createdAt, updatedAt,
+#   version: 0, guardrails: { all eight, "currency": "USD" }, copies: [] }, Location /strategies/{id}
+# 409 { "error": "You have the most strategies allowed. Delete one first." } with 100 originals not deleted
+#   (copies do not count)
+
+curl http://localhost:5287/strategies -H "Authorization: ApiKey <apiKey>"
+# 200, the caller's originals not deleted, the newest change first, each with its copies
+curl http://localhost:5287/strategies/<id> -H "Authorization: ApiKey <apiKey>"
+# 200; another participant's, deleted or unknown: 404, no body (on PUT, PATCH and DELETE too)
+
+curl -X PATCH http://localhost:5287/strategies/<id> \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"name": "TEST bikes, firm", "version": 0}'
+# 200 with version 1. PATCH changes only the members sent; guardrails, when sent, replaces the whole set.
+# PUT takes the same members and replaces name, body and guardrails: an absent member takes its default,
+#   so a PUT without guardrails clears them
+# 409 { "error": "The strategy was changed by another request. Read it again.", "version": <stored> }
+
+curl -X DELETE http://localhost:5287/strategies/<id> -H "Authorization: ApiKey <apiKey>"
+# 204: the original is hidden; never 409
+```
+
+**The version check.** `version` is optional on `PUT` and `PATCH`. Sent, it must be the stored one, so an edit made from a page read earlier never overwrites a newer edit (409, with the stored version). Left out, the edit is checked against the version the engine itself read, so it is refused only when another edit commits during its own save. A delete takes no version and is never refused for one.
+
+**`copies`** lists the original's live copies, oldest attach first: `{ copyId, listingId or negotiationId, attachedAt, updatedAt }`, where `updatedAt` is set once the copy has been edited. Editing or deleting an original changes none of them.
+
+#### Copies on a Listing or a Negotiation
+
+Eight routes, addressed by the target: `PUT` attaches, `PATCH` edits, `GET` reads and `DELETE` detaches. Each works on the caller's own copy only.
+
+| Route | Body | Answer |
+|-------|------|--------|
+| `GET /artifacts/{id}/strategy` | — | 200 `{ listingId, copy }`, `copy` null when nothing is attached |
+| `PUT /artifacts/{id}/strategy` | `{"strategyId"}` | 200, the same shape, with the new copy |
+| `PATCH /artifacts/{id}/strategy` | `{"name"?,"strategyBody"?,"guardrails"?,"version"?}` | 200, the same shape, with the edited copy |
+| `DELETE /artifacts/{id}/strategy` | — | 204, also when nothing was attached |
+| `GET /negotiations/{id}/strategy` | — | 200 `{ negotiationId, attached, applies }`, for the caller's side only |
+| `PUT /negotiations/{id}/strategy` | `{"strategyId"}` | 200, the same shape |
+| `PATCH /negotiations/{id}/strategy` | As for the listing | 200, the same shape |
+| `DELETE /negotiations/{id}/strategy` | — | 204, also when nothing was attached |
+
+A copy: `{ copyId, name, strategyBody, includesStrategyBody, version, attachedAt, updatedAt, copiedFrom: { strategyId, version, state }, guardrails }`. `copiedFrom` names the original and its version when copied, and `state` says whether the original is `same`, `changed` or `deleted` since. `attached` is the caller's copy on the negotiation, or null.
+
+```bash
+# Attach one of your originals to your listing: the copy is made from the original as it is now
+curl -X PUT http://localhost:5287/artifacts/<listingId>/strategy \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"strategyId": "<strategyId>"}'
+
+# Edit that copy alone (the original and its other copies do not change)
+curl -X PATCH http://localhost:5287/artifacts/<listingId>/strategy \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"guardrails": {"currency": "USD", "lowestValue": 90, "stricterAfterDeal": true}, "version": 0}'
+```
+
+- **Attaching** copies the original's name, body and guardrails as they are stored at that moment, without checking them again (an end time already past is copied as it is). The original must be the caller's and not deleted. A listing must be the caller's, not removed and not `Completed` (`Active`, `Paused`, `Held` and `Reserved` take one). A negotiation must be one the caller is a party to, `Open` or `Paused`, and not past its end time. Each side has at most one live copy on a target: attaching again replaces it, and the old copy is kept, detached, as history. Attaching the same original again, unchanged since and with its copy never edited, changes nothing and answers the same copy, so a `PUT` is safe to repeat. To bring a copy up to date with a changed original, attach the original again; the copy's own edits are then dropped.
+- **Editing a copy** takes the members, the checks and the version check of `PATCH /strategies/{id}`. A new copy's version is one more than the last copy's on that target, so an edit sent from a page that read a replaced copy is refused (409). There is no `PUT` that edits a copy: `PUT` attaches.
+- **Detaching** works at any time, whatever the target's status: a removed listing and an ended or deleted negotiation included.
+- **The original and its copies are independent.** Deleting the original leaves its copies live: they keep applying and can still be edited and detached.
+- **Errors.** 404 with no body: a listing that is not the caller's or does not exist, or is removed; a negotiation the caller is not a party to, that does not exist, or that the operator deleted (`DELETE` still detaches on a removed listing or a deleted negotiation). 404 `{"error":"Strategy not found."}`: `strategyId` unknown, deleted or another participant's. 404 `{"error":"No strategy is attached here."}`: a `PATCH` where the caller has no live copy. 409 `{"error":"A completed listing takes no strategy."}`. 409 `{"error":"The negotiation has ended; it takes no strategy."}`: Agreed, Closed, Expired, or past its end time. 400: `strategyId` missing or not an ID (`strategyId must be the ID of one of your strategies.`), and the faults of an original's edit.
+
+#### The Copy That Applies
+
+`applies` is `{ copyId, from }`, or null: the one copy the engine uses for the caller's side of that negotiation. It is the side's own copy on the negotiation (`"from": "negotiation"`); or else, when the caller owns the negotiation's listing, their copy on the listing (`"from": "listing"`); or else none. So the owner's listing copy covers their side of every negotiation on the listing that has no copy of its own, and the other side is covered only by its own copy on the negotiation. It is read from the copies alone, never from an original, and a listing copy of an owner who no longer owns the listing never applies.
+
+#### The Stricter After-Deal Rule
+
+When an offer is accepted on a `repeatable` listing and the copy that applies to the listing owner's side of that negotiation has `stricterAfterDeal` true, the accept treats the listing as a single item: the listing becomes `Reserved` and every other live negotiation on it `Paused`, with the same events, and the owner then completes or reopens it (see [Accept Offer](#accept-offer-d8)). A listing that cannot be reserved (`Held` or `Completed`) then refuses the accept, as for a single item. The rule applies to every accept, whoever accepts and with whatever credential. The other party's copy never decides it, and it only makes a listing stricter: nothing makes a single item repeatable.
+
+#### What the Other Side Can Learn
+
+Originals, copies, guardrails and where copies are attached are shown only to their owner. `GET /negotiations/{id}/strategy` answers for the caller's own side only: whether the other side has a copy, and what it says, is never shown, before or after an accept. No answer of a negotiation, offer, history, search, listing or connector gains a member, and no event is added. The one thing anyone else can learn comes after an accept: when the stricter rule reserves a repeatable listing, the owner's counterparty in that deal and the parties of the paused negotiations see the listing become `Reserved`, and so learn that the owner's copy had `stricterAfterDeal` on for that deal. No other guardrail, copy, name, body, term or ID, and nothing before the accept.
+
+#### Who May Call These Routes
+
+A participant key or its token, a `full` bot key and a [pass](#passes) act as the owner. An `assistant` bot key or its token is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}` on all fourteen routes, so an assistant can never change its own limits; the Platform alone gets 401. The operator cannot read strategies or copies. When the operator moves a listing to another owner in the admin console, the old owner's live copy on that listing is detached (reason `owner-moved`) in the same transaction.
+
+`POST`, `PUT`, `PATCH` and `DELETE` on these routes count as changing calls for the [speed limits](#speed-limits-t18). They take no `Idempotency-Key` and send no event. `POST /strategies` is not safe to repeat: a create whose answer is lost and is sent again makes a second strategy, so read `GET /strategies` first. The Postman collection's `16-Strategies-and-Copies` walks these routes.
 
 ### Identity Seal (PoC Stub)
 
