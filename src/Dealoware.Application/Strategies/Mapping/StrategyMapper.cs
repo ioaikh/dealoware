@@ -39,7 +39,7 @@ public static class StrategyMapper
             CreatedAt = strategy.CreatedAt,
             UpdatedAt = strategy.UpdatedAt,
             Version = strategy.Version,
-            Guardrails = canReadGuardrails ? ToDto(strategy.Guardrails) : null,
+            Guardrails = canReadGuardrails ? ToOriginalDto(strategy) : null,
             Copies = canReadCopies ? (copies ?? []).ToList() : null
         };
     }
@@ -83,8 +83,74 @@ public static class StrategyMapper
                 State = StateName(view.State),
                 ListingCopyId = copy.SourceCopyId
             },
-            Guardrails = canReadGuardrails ? ToDto(copy.Guardrails) : null
+            Guardrails = canReadGuardrails ? ToCopyDto(copy) : null
         };
+    }
+
+    /// <summary>T62 (task document 3.2): a copy's guardrails, with a listing copy's duration when it has one.</summary>
+    public static StrategyGuardrailsDto ToCopyDto(AttachedStrategy copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        var dto = ToDto(copy.Guardrails);
+        dto.EndsAfterMinutes = copy.EndsAfterMinutes;
+        return dto;
+    }
+
+    /// <summary>
+    /// T62 (task document 3.2): an original's guardrails as its answers carry them: the end time's
+    /// default as a duration and the "no limit" defaults in place of the date.
+    /// </summary>
+    public static StrategyOriginalGuardrailsDto ToOriginalDto(Strategy strategy)
+    {
+        ArgumentNullException.ThrowIfNull(strategy);
+        return new StrategyOriginalGuardrailsDto
+        {
+            LowestValue = strategy.LowestValue is { } lowest ? StrategyRules.TwoPlaces(lowest) : null,
+            HighestValue = strategy.HighestValue is { } highest ? StrategyRules.TwoPlaces(highest) : null,
+            Currency = strategy.Currency,
+            MaxRounds = strategy.MaxRounds,
+            EndsAfterMinutes = strategy.EndsAfterMinutes,
+            NoLimit = StrategyParameters.NamesOf(strategy.NoLimitDefaults),
+            AcceptNeedsOwner = strategy.AcceptNeedsOwner,
+            AcceptedTerms = AcceptedTerms.FromStored(strategy.AcceptedTermsJson).Entries.ToList(),
+            StricterAfterDeal = strategy.StricterAfterDeal
+        };
+    }
+
+    /// <summary>
+    /// T62 (task document 2.15, 3.2): the caller's profile defaults (FieldClass StrategyDefaults),
+    /// or the empty set when none is saved.
+    /// </summary>
+    public static StrategyDefaultsResponse ToDefaultsResponse(ParticipantStrategyDefaults? defaults)
+        => defaults is null
+            ? new StrategyDefaultsResponse()
+            : new StrategyDefaultsResponse
+            {
+                EndsAfterMinutes = defaults.EndsAfterMinutes,
+                LowestValue = defaults.LowestValue is { } lowest ? StrategyRules.TwoPlaces(lowest) : null,
+                HighestValue = defaults.HighestValue is { } highest ? StrategyRules.TwoPlaces(highest) : null,
+                Currency = defaults.Currency,
+                NoLimit = StrategyParameters.NamesOf(defaults.NoLimit),
+                Version = defaults.Version,
+                UpdatedAt = defaults.UpdatedAt
+            };
+
+    /// <summary>T62: an assignment's parameters as the checks take them; null when the member was left out.</summary>
+    public static StrategyParametersInput? ToInput(StrategyParametersDto? dto)
+        => dto is null
+            ? null
+            : new StrategyParametersInput(dto.EndsAfterMinutes, dto.LatestEndAt, dto.LowestValue, dto.HighestValue, dto.Currency, dto.NoLimit);
+
+    /// <summary>T62: the profile defaults sent, as an original's four defaults are checked.</summary>
+    public static StrategyGuardrailsInput ToInput(StrategyDefaultsRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return new StrategyGuardrailsInput(
+            LowestValue: request.LowestValue,
+            HighestValue: request.HighestValue,
+            Currency: request.Currency,
+            EndsAfterMinutes: request.EndsAfterMinutes,
+            NoLimit: request.NoLimit);
     }
 
     /// <summary>
@@ -164,5 +230,7 @@ public static class StrategyMapper
                 dto.LatestEndAt,
                 dto.AcceptNeedsOwner,
                 dto.AcceptedTerms,
-                dto.StricterAfterDeal);
+                dto.StricterAfterDeal,
+                dto.EndsAfterMinutes,
+                dto.NoLimit);
 }

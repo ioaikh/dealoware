@@ -119,19 +119,23 @@ public sealed class AttachedStrategy
 
     /// <summary>
     /// T21b (task document 2.4): a new live copy of <paramref name="original"/> on the target, for
-    /// the original's owner's side: its name, body and eight guardrails as they are stored, without
-    /// being checked again (an end time that has passed is copied as it is), the original's ID and
-    /// version for display, and <paramref name="version"/>, one more than the highest of that side's
-    /// copies on the target (0 for the first). Never edited yet (<see cref="UpdatedAt"/> null).
+    /// the original's owner's side: its name, body and the four fixed guardrails as they are
+    /// stored, without being checked again, the original's ID and version for display, and
+    /// <paramref name="version"/>, one more than the highest of that side's copies on the target
+    /// (0 for the first). Never edited yet (<see cref="UpdatedAt"/> null). T62 (task document
+    /// 2.14): the four parameters as found for this assignment (<paramref name="parameters"/>):
+    /// on a listing the end time may be a duration.
     /// </summary>
     public static AttachedStrategy CopyOf(
         Strategy original,
         StrategyTargetKind targetKind,
         Guid targetId,
         uint version,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        ResolvedParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(parameters);
         return new AttachedStrategy
         {
             Id = Guid.NewGuid(),
@@ -142,11 +146,12 @@ public sealed class AttachedStrategy
             SourceVersion = original.Version,
             Name = original.Name,
             StrategyBody = original.StrategyBody,
-            LowestValue = original.LowestValue,
-            HighestValue = original.HighestValue,
-            Currency = original.Currency,
+            LowestValue = parameters.LowestValue,
+            HighestValue = parameters.HighestValue,
+            Currency = parameters.Currency,
             MaxRounds = original.MaxRounds,
-            LatestEndAt = original.LatestEndAt,
+            LatestEndAt = parameters.LatestEndAt,
+            EndsAfterMinutes = targetKind == StrategyTargetKind.Listing ? parameters.EndsAfterMinutes : null,
             AcceptNeedsOwner = original.AcceptNeedsOwner,
             AcceptedTermsJson = original.AcceptedTermsJson,
             StricterAfterDeal = original.StricterAfterDeal,
@@ -199,8 +204,7 @@ public sealed class AttachedStrategy
             // A stored duration outside the range T62e admits (1 to 525,600 minutes) is held to it,
             // so no stored value can make a start or the fill fail (task document 4.3).
             LatestEndAt = listingCopy.EndsAfterMinutes is { } minutes
-                ? StrategyRules.ToStoredInstant(negotiationStartedAt).AddMinutes(
-                    Math.Clamp(minutes, StrategyRules.EndsAfterMinutesLowest, StrategyRules.EndsAfterMinutesHighest))
+                ? StrategyRules.EndOf(negotiationStartedAt, minutes)
                 : listingCopy.LatestEndAt,
             EndsAfterMinutes = null,
             AcceptNeedsOwner = listingCopy.AcceptNeedsOwner,
@@ -218,24 +222,42 @@ public sealed class AttachedStrategy
     /// T21b (task document 2.4): whether attaching <paramref name="original"/> again would change
     /// nothing: this copy was made from that same original at its current version, and has not
     /// been edited since. T62 (task document 2.2): never for a start copy
-    /// (<see cref="SourceCopyId"/> set), which may hold the listing copy's own edits.
+    /// (<see cref="SourceCopyId"/> set), which may hold the listing copy's own edits. T62 (task
+    /// document 2.14): and the four parameters as found for this assignment
+    /// (<paramref name="parameters"/>) are the copy's, as they would be stored: so on a
+    /// negotiation a duration, which counts from the time of each assignment, gives a new copy.
     /// </summary>
-    public bool IsUnchangedCopyOf(Strategy original)
+    public bool IsUnchangedCopyOf(Strategy original, ResolvedParameters parameters)
     {
         ArgumentNullException.ThrowIfNull(original);
+        ArgumentNullException.ThrowIfNull(parameters);
         return SourceStrategyId == original.Id
                && SourceVersion == original.Version
                && UpdatedAt is null
-               && SourceCopyId is null;
+               && SourceCopyId is null
+               && LowestValue == parameters.LowestValue
+               && HighestValue == parameters.HighestValue
+               && string.Equals(Currency, parameters.Currency, StringComparison.Ordinal)
+               && LatestEndAt == parameters.LatestEndAt
+               && EndsAfterMinutes == (TargetKind == StrategyTargetKind.Listing ? parameters.EndsAfterMinutes : null);
     }
 
     /// <summary>
     /// T21b (task document 2.4, 2.8): this copy as its owner's edit leaves it, in memory only: the
     /// name, the body and the guardrails given, the edit's time, and the version one past
     /// <paramref name="expectedVersion"/>, the version the save checks. The repository's
-    /// conditional save writes exactly these values, or nothing.
+    /// conditional save writes exactly these values, or nothing. T62 (task document 2.14): on a
+    /// listing copy, <paramref name="endsAfterMinutes"/> sets the end time as a duration (the
+    /// date then null); on a negotiation copy it is always null (a duration given there is turned
+    /// into a date by the caller).
     /// </summary>
-    public void ApplyEdit(string? name, string? strategyBody, StrategyGuardrails guardrails, uint expectedVersion, DateTimeOffset now)
+    public void ApplyEdit(
+        string? name,
+        string? strategyBody,
+        StrategyGuardrails guardrails,
+        uint expectedVersion,
+        DateTimeOffset now,
+        int? endsAfterMinutes = null)
     {
         ArgumentNullException.ThrowIfNull(guardrails);
         Name = name;
@@ -248,6 +270,9 @@ public sealed class AttachedStrategy
         AcceptNeedsOwner = guardrails.AcceptNeedsOwner;
         AcceptedTermsJson = guardrails.AcceptedTerms.ToStored();
         StricterAfterDeal = guardrails.StricterAfterDeal;
+        EndsAfterMinutes = TargetKind == StrategyTargetKind.Listing ? endsAfterMinutes : null;
+        if (EndsAfterMinutes is not null)
+            LatestEndAt = null;
         UpdatedAt = now;
         Version = expectedVersion + 1;
     }

@@ -9,7 +9,8 @@ namespace Dealoware.Api.Strategies;
 /// unmarked; it is filled here within minutes, not at the next release.
 /// <list type="bullet">
 /// <item>The run's line is written at Information when it marked a negotiation, and not
-/// otherwise. Counts only, never an ID.</item>
+/// otherwise; T62e: the conversion's line when it converted an original's end time. Counts only,
+/// never an ID.</item>
 /// <item>A fault in one negotiation is caught: that negotiation is skipped and the run goes on;
 /// the next run tries it again. A run writes at most two lines at Error: its first fault, with its
 /// type only, never its message, and a summary. A fault elsewhere ends the run, and the next run
@@ -96,6 +97,10 @@ public sealed class StrategyFillService : BackgroundService
                 _logger.LogInformation(
                     "Strategy copies filled: Negotiations={Negotiations}, Copies={Copies}",
                     result.Negotiations, result.Copies);
+            if (result.Originals != 0)
+                _logger.LogInformation(
+                    "Strategy end times converted: Originals={Originals}, Clamped={Clamped}",
+                    result.Originals, result.Clamped);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

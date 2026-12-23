@@ -121,6 +121,10 @@ public static class DatabaseCheck
             // UpdatedAt, so a negotiation filled after the cutoff would otherwise differ from a
             // copy restored to it.
             ["Negotiations"] = ["StrategyCopiedAtStart"],
+            // T62e (task document 2.9, 3.7): the conversion of the originals' end-time dates to
+            // durations moves neither Version nor UpdatedAt, so an original converted after the
+            // cutoff would otherwise differ from a copy restored to it.
+            ["Strategies"] = ["EndsAfterMinutes", "LatestEndAt"],
         };
 
     /// <summary>

@@ -49,10 +49,11 @@ public class StrategyResponse
     public uint Version { get; set; }
 
     /// <summary>
-    /// T21: the eight guardrails (FieldClass StrategyGuardrails); null where the caller may not
-    /// read them.
+    /// T21: the guardrails (FieldClass StrategyGuardrails); null where the caller may not read
+    /// them. T62: the end time's default as a duration and the "no limit" defaults in place of
+    /// <c>latestEndAt</c>.
     /// </summary>
-    public StrategyGuardrailsDto? Guardrails { get; set; }
+    public StrategyOriginalGuardrailsDto? Guardrails { get; set; }
 
     /// <summary>
     /// T21: the live copies made from this original (FieldClass StrategyAttachment); null where

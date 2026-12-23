@@ -91,14 +91,14 @@ public sealed class Strategy
 
     /// <summary>
     /// T62 (task document 2.14, 3.6): the end time's default as a duration in whole minutes; null
-    /// when none. Mapped by migration 25; read and written from T62e on.
+    /// when none. From T62e an original's end time is only this; <see cref="LatestEndAt"/>, which
+    /// T21 wrote, is converted to it and cleared (<c>StrategyFill</c>), and nothing writes it after.
     /// </summary>
     public int? EndsAfterMinutes { get; private set; }
 
     /// <summary>
     /// T62 (task document 2.14, 3.6): which parameters default to "no limit" (1 the end time, 2
-    /// the lowest value, 4 the highest value). Database default 0. Mapped by migration 25; read
-    /// and written from T62e on.
+    /// the lowest value, 4 the highest value; <see cref="StrategyParameters"/>). Database default 0.
     /// </summary>
     public int NoLimitDefaults { get; private set; }
 
@@ -113,6 +113,9 @@ public sealed class Strategy
         AcceptedTerms.FromStored(AcceptedTermsJson),
         StricterAfterDeal);
 
+    /// <summary>T62 (task document 2.14): the defaults of the four parameters, as an assignment reads them.</summary>
+    public ParameterDefaults Defaults => new(EndsAfterMinutes, LowestValue, HighestValue, Currency, NoLimitDefaults);
+
     private Strategy() { }
 
     /// <summary>
@@ -123,13 +126,17 @@ public sealed class Strategy
     /// <param name="strategyBody">Optional strategy body content.</param>
     /// <param name="guardrails">The checked guardrails; null takes the defaults.</param>
     /// <param name="now">The time of the create; null takes the clock's.</param>
+    /// <param name="endsAfterMinutes">T62: the end time's default as a duration; null when none.</param>
+    /// <param name="noLimitDefaults">T62: the parameters that default to "no limit".</param>
     /// <returns>Tuple of (Strategy, Errors).</returns>
     public static (Strategy? Strategy, IList<string> Errors) Create(
         string ownerParticipantId,
         string? name = null,
         string? strategyBody = null,
         StrategyGuardrails? guardrails = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        int? endsAfterMinutes = null,
+        int noLimitDefaults = 0)
     {
         var errors = new List<string>();
 
@@ -155,7 +162,9 @@ public sealed class Strategy
             CreatedAt = at,
             UpdatedAt = at,
             IsActive = true,
-            Version = 0
+            Version = 0,
+            EndsAfterMinutes = endsAfterMinutes,
+            NoLimitDefaults = noLimitDefaults & StrategyParameters.AllBits
         };
         strategy.SetGuardrails(guardrails ?? StrategyGuardrails.Default);
 
@@ -166,14 +175,24 @@ public sealed class Strategy
     /// T21 (task document 2.8): this strategy as an edit leaves it, in memory only: the name, the
     /// body and the guardrails given, the edit's time, and the version one past
     /// <paramref name="expectedVersion"/>, the version the save checks. The repository's
-    /// conditional save writes exactly these values, or nothing.
+    /// conditional save writes exactly these values, or nothing. T62: and the end time's default
+    /// as a duration and the "no limit" defaults.
     /// </summary>
-    public void ApplyEdit(string? name, string? strategyBody, StrategyGuardrails guardrails, uint expectedVersion, DateTimeOffset now)
+    public void ApplyEdit(
+        string? name,
+        string? strategyBody,
+        StrategyGuardrails guardrails,
+        uint expectedVersion,
+        DateTimeOffset now,
+        int? endsAfterMinutes,
+        int noLimitDefaults)
     {
         ArgumentNullException.ThrowIfNull(guardrails);
         Name = name;
         StrategyBody = strategyBody;
         SetGuardrails(guardrails);
+        EndsAfterMinutes = endsAfterMinutes;
+        NoLimitDefaults = noLimitDefaults & StrategyParameters.AllBits;
         UpdatedAt = now;
         Version = expectedVersion + 1;
     }

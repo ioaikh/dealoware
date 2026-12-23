@@ -1,13 +1,97 @@
+using Dealoware.Domain.Strategies;
+
 namespace Dealoware.Application.Strategies.Dtos;
 
 /// <summary>
 /// T21b (task document 3.1): <c>PUT /artifacts/{id}/strategy</c> and
 /// <c>PUT /negotiations/{id}/strategy</c>: the original to copy onto the target. Read as text and
-/// checked by the route, so a missing or malformed ID is a listed fault (3.3).
+/// checked by the route, so a missing or malformed ID is a listed fault (3.3). T62 (task document
+/// 2.14, 3.2): the parameters of this assignment and whether to save, as the caller's profile
+/// defaults, those that had no default.
 /// </summary>
 public class AttachStrategyRequest
 {
     public string? StrategyId { get; set; }
+
+    /// <summary>T62: the parameters given; a parameter left out takes the strategy's default, then the profile's.</summary>
+    public StrategyParametersDto? Parameters { get; set; }
+
+    /// <summary>T62: save the parameters given that had no default as the caller's profile defaults; false when left out.</summary>
+    public bool? SaveAsMyDefaults { get; set; }
+}
+
+/// <summary>
+/// T62 (task document 2.14, 3.2): the parameters of an assignment (<c>parameters</c>; on the
+/// start, <c>strategyParameters</c>). Each member optional; <c>endsAfterMinutes</c> and
+/// <c>latestEndAt</c> are never both sent. <c>noLimit</c> is sorted and each name kept once when
+/// bound, so the same set in another order is the same request.
+/// </summary>
+public class StrategyParametersDto
+{
+    public long? EndsAfterMinutes { get; set; }
+
+    public DateTimeOffset? LatestEndAt { get; set; }
+
+    public decimal? LowestValue { get; set; }
+
+    public decimal? HighestValue { get; set; }
+
+    public string? Currency { get; set; }
+
+    private List<string?>? _noLimit;
+
+    public List<string?>? NoLimit
+    {
+        get => _noLimit;
+        set => _noLimit = StrategyParameters.Normalised(value);
+    }
+}
+
+/// <summary>
+/// T62 (task document 2.15, 3.2): <c>PUT /profile/strategy-defaults</c>: the whole set; a member
+/// left out clears that default. <c>version</c>, when given, the version read.
+/// </summary>
+public class StrategyDefaultsRequest
+{
+    public long? EndsAfterMinutes { get; set; }
+
+    public decimal? LowestValue { get; set; }
+
+    public decimal? HighestValue { get; set; }
+
+    public string? Currency { get; set; }
+
+    private List<string?>? _noLimit;
+
+    public List<string?>? NoLimit
+    {
+        get => _noLimit;
+        set => _noLimit = StrategyParameters.Normalised(value);
+    }
+
+    public long? Version { get; set; }
+}
+
+/// <summary>
+/// T62 (task document 2.15, 3.2): <c>GET</c> and <c>PUT /profile/strategy-defaults</c>: the
+/// caller's own defaults (FieldClass StrategyDefaults). With none saved, every member null,
+/// <c>noLimit</c> empty, <c>version</c> 0 and <c>updatedAt</c> null.
+/// </summary>
+public class StrategyDefaultsResponse
+{
+    public int? EndsAfterMinutes { get; set; }
+
+    public decimal? LowestValue { get; set; }
+
+    public decimal? HighestValue { get; set; }
+
+    public string? Currency { get; set; }
+
+    public List<string> NoLimit { get; set; } = [];
+
+    public uint Version { get; set; }
+
+    public DateTimeOffset? UpdatedAt { get; set; }
 }
 
 /// <summary>

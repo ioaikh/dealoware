@@ -184,8 +184,9 @@ public static class DatabaseMigrateCommand
 
     /// <summary>
     /// T62 (task document 2.9, 3.7): the fill of the strategy copies, as the migrate step runs it.
-    /// It prints the fill's line, <c>Strategy copies filled: Negotiations=n, Copies=m</c> (counts
-    /// only, never an ID), and returns 0; on a fault it prints
+    /// It prints the fill's line, <c>Strategy copies filled: Negotiations=n, Copies=m</c>, and
+    /// T62e's line for the originals' end times, <c>Strategy end times converted: Originals=n,
+    /// Clamped=m</c> (counts only, never an ID), and returns 0; on a fault it prints
     /// <c>Strategy copy fill failed: </c> and the fault's type only, never its text, and returns
     /// 1. A run again skips what is already filled. <c>DEALOWARE_STRATEGY_FILL_DISABLED</c> turns
     /// off only the engine's background run, never this one.
@@ -207,6 +208,7 @@ public static class DatabaseMigrateCommand
         }
 
         await output.WriteLineAsync(result.Line).ConfigureAwait(false);
+        await output.WriteLineAsync(result.ConversionLine).ConfigureAwait(false);
         return 0;
     }
 }

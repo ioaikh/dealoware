@@ -27,7 +27,9 @@ public sealed record StrategyGuardrails(
 
 /// <summary>
 /// T21 (task document 3.3): a guardrails body as the caller sent it, before it is checked. A
-/// member left out or sent as null takes its default.
+/// member left out or sent as null takes its default. T62 (task document 2.14, 3.3): and the end
+/// time as a duration (<see cref="EndsAfterMinutes"/>) and the parameters named "no limit"
+/// (<see cref="NoLimit"/>), taken by an original, a copy's edit and the profile defaults.
 /// </summary>
 public sealed record StrategyGuardrailsInput(
     decimal? LowestValue = null,
@@ -37,7 +39,9 @@ public sealed record StrategyGuardrailsInput(
     DateTimeOffset? LatestEndAt = null,
     bool? AcceptNeedsOwner = null,
     IReadOnlyList<string?>? AcceptedTerms = null,
-    bool? StricterAfterDeal = null);
+    bool? StricterAfterDeal = null,
+    long? EndsAfterMinutes = null,
+    IReadOnlyList<string?>? NoLimit = null);
 
 /// <summary>
 /// T21 (task document 2.2, 3.3): the one validator for originals and copies. Every fault found
@@ -90,6 +94,18 @@ public static class StrategyRules
     public const string TooManyAcceptedTerms = "acceptedTerms may list at most 20 terms.";
 
     public const string VersionNotAWholeNumber = "version must be a whole number from 0 up.";
+
+    /// <summary>T62 (task document 3.3): a duration out of range.</summary>
+    public const string EndsAfterMinutesOutOfRange = "endsAfterMinutes must be a whole number of minutes from 1 to 525600.";
+
+    /// <summary>T62 (task document 3.3): both forms of the end time sent.</summary>
+    public const string EndTimeBothForms = "Give endsAfterMinutes or latestEndAt, not both.";
+
+    /// <summary>T62 (task document 3.3): <c>noLimit</c> naming something else, or a parameter also given.</summary>
+    public const string NoLimitFault = "noLimit may name endTime, lowestValue or highestValue, each not also given.";
+
+    /// <summary>T62 (task document 3.3): a date for an original's end time (PRD decision 118).</summary>
+    public const string LatestEndAtNotOnStrategy = "latestEndAt is not kept in a strategy: give endsAfterMinutes, a duration.";
 
     public static string ValueNegative(string member) => $"{member} must be 0 or more.";
 
@@ -202,6 +218,104 @@ public static class StrategyRules
             input.StricterAfterDeal ?? false), []);
     }
 
+    /// <summary>
+    /// T62 (task document 2.14, 3.3): checks the guardrails of an original (<c>POST</c>,
+    /// <c>PUT</c>, <c>PATCH /strategies</c>) and, with the fixed four left out, the profile
+    /// defaults. T21's rules, but the end time only as a duration: <c>latestEndAt</c> sent with a
+    /// value is refused (JSON null counts as not sent); <c>endsAfterMinutes</c> 1 to 525,600;
+    /// <c>noLimit</c> naming only the end time and the two prices, none also given. On success
+    /// the guardrails as stored (the end time's date always null), the duration and the "no
+    /// limit" bits (<see cref="StrategyParameters"/>).
+    /// </summary>
+    public static (StrategyGuardrails? Guardrails, int? EndsAfterMinutes, int NoLimit, IReadOnlyList<string> Errors) ValidateDefaults(
+        StrategyGuardrailsInput? input)
+    {
+        if (input is null)
+            return (StrategyGuardrails.Default, null, 0, []);
+
+        var errors = new List<string>();
+        if (input.LatestEndAt is not null)
+            errors.Add(LatestEndAtNotOnStrategy);
+
+        // The end time's date is never taken here, so the check of a date against the request's
+        // time never runs: the instant given is not used.
+        var (guardrails, faults) = Validate(input with { LatestEndAt = null }, DateTimeOffset.MinValue, stored: null);
+        errors.AddRange(faults);
+        var minutes = EndsAfterMinutesOf(input.EndsAfterMinutes, errors);
+        var noLimit = StrategyParameters.NoLimitBits(
+            input.NoLimit, input.EndsAfterMinutes is not null, input.LowestValue is not null, input.HighestValue is not null, errors);
+
+        return errors.Count > 0 ? (null, null, 0, errors) : (guardrails, minutes, noLimit, []);
+    }
+
+    /// <summary>
+    /// T62 (task document 2.14, 3.3): checks the guardrails of a copy's edit (<c>PATCH
+    /// .../strategy</c>): T21's rules (<see cref="Validate"/>), and the end time may be given as a
+    /// duration instead of a date, not both. <c>noLimit</c> is checked as on an original; on a copy
+    /// a parameter with no value has no limit, so it changes nothing else. On success the
+    /// guardrails as stored (the date null when a duration is given) and the duration.
+    /// </summary>
+    public static (StrategyGuardrails? Guardrails, int? EndsAfterMinutes, IReadOnlyList<string> Errors) ValidateCopyEdit(
+        StrategyGuardrailsInput? input,
+        DateTimeOffset now,
+        DateTimeOffset? stored)
+    {
+        if (input is null)
+            return (StrategyGuardrails.Default, null, []);
+
+        var errors = new List<string>();
+        var (guardrails, faults) = Validate(input, now, stored);
+        errors.AddRange(faults);
+        var minutes = EndsAfterMinutesOf(input.EndsAfterMinutes, errors);
+        if (input.EndsAfterMinutes is not null && input.LatestEndAt is not null)
+            errors.Add(EndTimeBothForms);
+        StrategyParameters.NoLimitBits(
+            input.NoLimit, input.EndsAfterMinutes is not null || input.LatestEndAt is not null,
+            input.LowestValue is not null, input.HighestValue is not null, errors);
+
+        return errors.Count > 0 ? (null, null, errors) : (guardrails, minutes, []);
+    }
+
+    /// <summary>T62 (task document 2.14): a duration sent, as stored; its fault added when out of range.</summary>
+    internal static int? EndsAfterMinutesOf(long? sent, List<string> errors)
+    {
+        if (sent is not { } minutes)
+            return null;
+        if (minutes < EndsAfterMinutesLowest || minutes > EndsAfterMinutesHighest)
+        {
+            errors.Add(EndsAfterMinutesOutOfRange);
+            return null;
+        }
+
+        return (int)minutes;
+    }
+
+    /// <summary>
+    /// T62 (task document 2.14, "From a date to a duration"): the end time <paramref name="date"/>
+    /// as a duration from <paramref name="reference"/>, rounded down to whole minutes. A date at or
+    /// before the reference gives none; less than a minute after it gives 1; more than 525,600
+    /// minutes is cut to 525,600, and <c>Clamped</c> says so.
+    /// </summary>
+    public static (int? Minutes, bool Clamped) DurationFrom(DateTimeOffset date, DateTimeOffset reference)
+    {
+        var ticks = date.UtcTicks - reference.UtcTicks;
+        if (ticks <= 0)
+            return (null, false);
+
+        var minutes = ticks / TimeSpan.TicksPerMinute;
+        if (minutes > EndsAfterMinutesHighest)
+            return (EndsAfterMinutesHighest, true);
+        return ((int)Math.Max(EndsAfterMinutesLowest, minutes), false);
+    }
+
+    /// <summary>
+    /// T62 (task document 2.2, 2.14): the date a duration ends at, counted from
+    /// <paramref name="from"/> as stored (cut to the microsecond), the duration held to 1 to
+    /// 525,600 minutes so no stored value can make a write fail.
+    /// </summary>
+    public static DateTimeOffset EndOf(DateTimeOffset from, int minutes)
+        => ToStoredInstant(from).AddMinutes(Math.Clamp(minutes, EndsAfterMinutesLowest, EndsAfterMinutesHighest));
+
     /// <summary>An instant in UTC, cut to the microsecond, as PostgreSQL's <c>timestamptz</c> keeps it.</summary>
     public static DateTimeOffset ToStoredInstant(DateTimeOffset value)
     {
@@ -209,7 +323,7 @@ public static class StrategyRules
         return new DateTimeOffset(utc.Ticks - (utc.Ticks % 10), TimeSpan.Zero);
     }
 
-    private static void CheckValue(decimal? value, string member, List<string> errors)
+    internal static void CheckValue(decimal? value, string member, List<string> errors)
     {
         if (value is not { } v)
             return;

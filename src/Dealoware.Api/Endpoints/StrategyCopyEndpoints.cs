@@ -62,8 +62,8 @@ public static class StrategyCopyEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
 
-        group.MapPut("/{id:guid}/strategy", (HttpContext context, Guid id, AttachStrategyRequest request, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
-                => AttachAsync(context, kind, id, request, copies, resolver, fieldPolicy, unitOfWork, clock, ct))
+        group.MapPut("/{id:guid}/strategy", (HttpContext context, Guid id, AttachStrategyRequest request, IStrategyCopyRepository copies, IStrategyDefaultsRepository defaults, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => AttachAsync(context, kind, id, request, copies, defaults, resolver, fieldPolicy, unitOfWork, clock, ct))
             .WithName($"Attach{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
@@ -125,6 +125,19 @@ public static class StrategyCopyEndpoints
     /// the same original at its current version and was never edited, nothing changes and it is
     /// answered as it is; otherwise it is detached (<c>replaced</c>) and the new copy is made,
     /// at one more than the highest version of the side's copies there.
+    /// <para>
+    /// T62 (task document 2.14, 2.15, 2.8): an assignment. The body's checks also take the
+    /// parameters' faults of form (listed with <c>strategyId</c>'s), before anything is read; with
+    /// <c>saveAsMyDefaults</c> true the policy's Write on StrategyDefaults is asked with the other
+    /// policy check (404). In the transaction, the caller's profile defaults are read (no lock;
+    /// none when the policy denies Read on StrategyDefaults) after the original's hold, and after
+    /// the target's hold each parameter is found: given, else the original's default, else the
+    /// profile's; with none, 400 with one fault per missing parameter (and T21's faults on the
+    /// four as found), nothing stored. The same unchanged original changes nothing only when the
+    /// parameters found are also the copy's. With <c>saveAsMyDefaults</c> true, the parameters
+    /// given that had no default are saved to the profile, after the copy rows (last), in the
+    /// same transaction; that save is made also when the copy is unchanged.
+    /// </para>
     /// </summary>
     private static async Task<IResult> AttachAsync(
         HttpContext context,
@@ -132,6 +145,7 @@ public static class StrategyCopyEndpoints
         Guid id,
         AttachStrategyRequest request,
         IStrategyCopyRepository copies,
+        IStrategyDefaultsRepository defaults,
         IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
         IEngineUnitOfWork unitOfWork,
@@ -143,13 +157,23 @@ public static class StrategyCopyEndpoints
             return Results.Unauthorized();
 
         var principal = FieldPrincipal.User(sub);
-        if (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyAttachment))
+        var save = request.SaveAsMyDefaults == true;
+        if (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyAttachment)
+            || (save && !MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyDefaults)))
             return Results.NotFound();
 
-        if (request.StrategyId is not { } text || !Guid.TryParse(text, out var strategyId))
-            return Invalid([StrategyIdFault]);
-
         var now = NowAsStored(clock);
+        var faults = new List<string>();
+        var hasId = request.StrategyId is { } text && Guid.TryParse(text, out _);
+        if (!hasId)
+            faults.Add(StrategyIdFault);
+        var (given, parameterFaults) = StrategyParameters.CheckForm(StrategyMapper.ToInput(request.Parameters), now);
+        faults.AddRange(parameterFaults);
+        if (faults.Count > 0)
+            return Invalid(faults);
+
+        var strategyId = Guid.Parse(request.StrategyId!);
+        var readsProfile = fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub));
         IResult? refused = null;
         StrategyCopyView? answered = null;
         AttachedStrategy? made = null;
@@ -164,6 +188,8 @@ public static class StrategyCopyEndpoints
                     return false;
                 }
 
+                var profile = readsProfile ? (await defaults.GetAsync(sub, ct))?.Defaults : null;
+
                 if (await HoldTargetAsync(copies, kind, id, sub, now, ct) is { } targetRefused)
                 {
                     refused = targetRefused;
@@ -171,22 +197,32 @@ public static class StrategyCopyEndpoints
                 }
 
                 // The clock read again once the rows are held, so a copy replaced by a request
-                // that waited here is never detached before its own attach time.
+                // that waited here is never detached before its own attach time; a duration on a
+                // negotiation counts from it.
                 var at = NowAsStored(clock);
-                var live = await copies.GetLiveAsync(sub, kind, id, ct);
-                if (live is not null && live.Copy.IsUnchangedCopyOf(original))
+                var (parameters, missing) = StrategyParameters.Resolve(given!, original.Defaults, profile ?? ParameterDefaults.None, kind, at);
+                if (parameters is null)
                 {
-                    // Attaching the same unchanged original again changes nothing (task document 2.4).
-                    answered = live;
+                    refused = Invalid(missing);
                     return false;
+                }
+
+                var live = await copies.GetLiveAsync(sub, kind, id, ct);
+                if (live is not null && live.Copy.IsUnchangedCopyOf(original, parameters))
+                {
+                    // Attaching the same unchanged original again, with the same parameters,
+                    // changes nothing (task document 2.4, 2.14); a save asked for is still made.
+                    answered = live;
+                    return await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
                 }
 
                 if (live is not null)
                     await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonReplaced, at, ct);
 
                 var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
-                made = AttachedStrategy.CopyOf(original, kind, id, version, at);
+                made = AttachedStrategy.CopyOf(original, kind, id, version, at, parameters);
                 await copies.AddAsync(made, ct);
+                await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
                 return true;
             },
             cancellationToken);
@@ -209,7 +245,9 @@ public static class StrategyCopyEndpoints
     /// as another instant than the copy's). Then one transaction: the target's row held (404, no
     /// body; 409 when ended); a <c>version</c> sent that is not the one read is not saved; the
     /// save, which changes the copy only while it is the one read, not detached and at the version
-    /// read, and moves that version. A save that matches nothing changes nothing, and the side's
+    /// read, and moves that version. T62 (task document 2.14): <c>endsAfterMinutes</c> in place of
+    /// <c>latestEndAt</c>: kept as a duration on a listing copy (its date cleared, and the
+    /// duration cleared by a date), the time of the edit plus it on a negotiation copy. A save that matches nothing changes nothing, and the side's
     /// live copy is read again: 404 <c>No strategy is attached here.</c> when there is none, else
     /// 409 with its version.
     /// </summary>
@@ -252,12 +290,15 @@ public static class StrategyCopyEndpoints
         errors.AddRange(StrategyRules.NameAndBodyFaults(name, body));
 
         var guardrails = copy.Guardrails;
+        var endsAfterMinutes = copy.EndsAfterMinutes;
         if (request.Guardrails is not null)
         {
-            var (checkedGuardrails, guardrailErrors) = StrategyRules.Validate(
+            // T62 (task document 2.14): the end time as a date or a duration, not both.
+            var (checkedGuardrails, checkedMinutes, guardrailErrors) = StrategyRules.ValidateCopyEdit(
                 StrategyMapper.ToInput(request.Guardrails), now, copy.LatestEndAt);
             errors.AddRange(guardrailErrors);
             guardrails = checkedGuardrails ?? guardrails;
+            endsAfterMinutes = checkedMinutes;
         }
 
         if (errors.Count > 0)
@@ -280,8 +321,21 @@ public static class StrategyCopyEndpoints
                     return false;
 
                 // The clock read again once the target is held (the time read before is the
-                // one the end time and the negotiation's end were checked against).
-                copy.ApplyEdit(name, body, guardrails, expected, NowAsStored(clock));
+                // one the end time and the negotiation's end were checked against). T62: on a
+                // negotiation a duration becomes the time of the edit plus it; on a listing it is
+                // kept as a duration.
+                var at = NowAsStored(clock);
+                var edit = guardrails;
+                int? minutes = null;
+                if (endsAfterMinutes is { } m)
+                {
+                    if (kind == StrategyTargetKind.Listing)
+                        minutes = m;
+                    else
+                        edit = guardrails with { LatestEndAt = StrategyRules.EndOf(at, m) };
+                }
+
+                copy.ApplyEdit(name, body, edit, expected, at, minutes);
                 return await copies.SaveEditAsync(copy, expected, ct) == 1;
             },
             cancellationToken);
@@ -347,6 +401,24 @@ public static class StrategyCopyEndpoints
             cancellationToken);
 
         return held ? Results.NoContent() : Results.NotFound();
+    }
+
+    /// <summary>
+    /// T62 (task document 2.14, "Saving to the profile"): when the request asks, the parameters
+    /// given that had no default are written to the caller's profile defaults, last. Whether
+    /// anything was written.
+    /// </summary>
+    private static async Task<bool> SaveToProfileAsync(
+        IStrategyDefaultsRepository defaults,
+        string sub,
+        bool save,
+        ResolvedParameters parameters,
+        DateTimeOffset at,
+        CancellationToken cancellationToken)
+    {
+        if (!save || parameters.Unknown == ParameterColumns.None)
+            return false;
+        return await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, at, cancellationToken) > 0;
     }
 
     /// <summary>The target's hold for an attach or an edit: null when held, else the answer (404 with no body, or 409).</summary>
