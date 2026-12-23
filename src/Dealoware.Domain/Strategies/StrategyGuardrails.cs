@@ -215,8 +215,13 @@ public static class StrategyRules
         if (entries is null || entries.Count == 0)
             return AcceptedTerms.None;
 
+        // Over the cap, the one count fault and nothing else: no entry is read, so a long list
+        // costs no per-entry work and gives no per-entry messages.
         if (entries.Count > AcceptedTerms.MaxEntries)
+        {
             errors.Add(TooManyAcceptedTerms);
+            return AcceptedTerms.None;
+        }
 
         var kept = new List<string>(entries.Count);
         var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

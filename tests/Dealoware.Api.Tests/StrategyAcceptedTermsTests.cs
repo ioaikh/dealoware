@@ -93,6 +93,20 @@ public class StrategyAcceptedTermsTests
         Assert.Equal(Terms(20), twenty!.AcceptedTerms.Entries);
     }
 
+    // Over the cap no entry is checked: a long list of faulty entries (empty, repeated, with
+    // contact details, over 2,000 characters) gets the one count fault, no per-entry message.
+    [Fact]
+    public void T21_07_ManyEntries_GetTheOneCountFault_NoEntryIsChecked()
+    {
+        var faulty = new[] { "", "Call me at buyer@example.com", new string('x', 2001), "Same", "same", null };
+        var many = Enumerable.Range(0, 10_000).Select(i => faulty[i % faulty.Length]).ToArray();
+
+        var (guardrails, errors) = Validate(many);
+
+        Assert.Null(guardrails);
+        Assert.Equal([StrategyRules.TooManyAcceptedTerms], errors);
+    }
+
     [Fact]
     public void T21_07_TheEntriesAreKeptAsSent_AndStoredAsAJsonArray_NullWhenNone()
     {
