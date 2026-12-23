@@ -300,6 +300,21 @@ public class StrategyAttachTests
         Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
     }
 
+    // A PUT with no body at all is refused by the framework before the route runs (400, not the
+    // listed fault, which `{}` gets); nothing is stored.
+    [Fact]
+    public async Task T21_11_APutWithNoBody_Is400FromTheFramework_NothingStored()
+    {
+        var owner = await PartyAsync();
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+
+        using var put = await SendAsync(owner.Client, HttpMethod.Put, OnListing(listing));
+
+        Assert.Equal(HttpStatusCode.BadRequest, put.StatusCode);
+        Assert.DoesNotContain(StrategyCopyEndpoints.StrategyIdFault, await put.Content.ReadAsStringAsync());
+        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+    }
+
     // ---- T21-12 -------------------------------------------------------------------------------
 
     [Fact]
