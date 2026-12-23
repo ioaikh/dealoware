@@ -48,13 +48,13 @@
 3. **Chief UI/UX approval plus a UI/UX QA PASS file** on the built UI, under `docs/verification/`.
 4. **Bot Manager merges.**
 
-Deploy waits for Ivan's OK via Bot Manager.
+Deploy waits for the owner's OK via Bot Manager.
 
 ## Active holds
 - Merge waits for the Dev Code QA PASS file.
 - Merge waits for the Security PASS file.
 - Bot Manager does the merge, and only after the PASS files above exist.
-- Deploy waits for Ivan's OK via Bot Manager.
+- Deploy waits for the owner's OK via Bot Manager.
 - Merge waits for the Chief Docs PR(s) that land KB-only cites on main: no Docs PR yet for `verification/2026-10-05__security__verification__admin-core-auth-ui-security-answers-b6194918-confirm.md` (`057b451b…`); `/workspace/security-out/2026-10-05-ux1-a03-admin-lockout-message-decision.md` (`0817b767…`); `specs/2026-10-05__spec__spec__core-admin-signin-steps-note.md` (`0a3db5f4…`); `verification/2026-10-05__security__verification__core-admin-route-prefix-note-c5e9d232-qa-confirm.md` (`0cdc9eca…`); `ux/2026-10-05__ux__addendum__ux1-admin-ui-requirements.md` (`1a6295ac…`); `specs/2026-10-05__spec__spec__core-admin-password-rules-note.md` (`1a7b342c…`); `verification/2026-10-05__spec__verification__core-admin-signin-steps-note.md` (`24e70d33…`); `verification/2026-10-05__spec__verification__core-admin-path-prefix-note.md` (`3345b184…`); `ux/2026-10-05__ux__findings__ux1-admin-requirements.md` (`4b612834…`); `specs/2026-10-05__spec__spec__core-admin-path-prefix-note.md` (`60116f1d…`); `/workspace/qa/2026-10-05__qa__productqa-verify__test-design-core-admin-sa12-password-change-amendment-r2.md` (`6125983d…`); `specs/2026-10-05__spec__spec__core-admin-sa12-chief-spec-decision.md` (`6721779a…`); `/workspace/security-out/2026-10-05-a11-admin-core-predeploy-review-v0.md` (`76e3170b…`); `specs/2026-10-05__spec__spec__core-admin-lockout-window-note.md` (`8a194eb9…`); `qa/2026-10-05__qa__test-design__core-admin-dashboard.md (prior tip on main at 41677bb3)` (`8df39255…`); `verification/2026-10-05__spec__verification__core-admin-password-rules-note.md` (`8df548bd…`); `verification/2026-10-05__sa__verification__core-admin-route-prefix-note.md` (`a09ea9cc…`); `/workspace/security-out/2026-10-05-admin-core-auth-ui-security-answers.md` (`b6194918…`); `/workspace/security-out/2026-10-05-ux1-a16-signin-step-shape-decision.md` (`bb0bcaa2…`); `verification/2026-10-05__spec__verification__core-admin-lockout-window-note.md` (`bf445a7e…`); `architecture/2026-10-05__ca__architecture__core-admin-route-prefix-note.md` (`c5e9d232…`); `specs/2026-10-05__spec__spec__core-admin-ux1-redlines-note.md` (`eb63276f…`); `verification/2026-10-05__security__verification__core-admin-path-prefix-note-60116f1d-qa-confirm.md` (`f706e4bc…`); `ux/2026-10-05__ux__redlines__ux1-routing.md` (`fde55fba…`).
 - A process-global auth flood limiter waits for explicit Chief Security approval.
 

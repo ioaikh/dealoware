@@ -3,11 +3,11 @@
 | Field | Value |
 |-------|-------|
 | Scope | Closing T11 of the General Plan (Stage 1): search with a text index, filters and pages. HLS items E2.1 and E2.3. The implementation plan's section 11 ("Closing T11"), item by item against the General Plan's "When a task is closed" list; and the speed proof of spec §13 (plan section 8) |
-| Documents | [Architecture step](../architecture/2026-11-29__sa__architecture__t11-search.md), [specification](../specs/2026-11-29__spec__spec__t11-search.md), [implementation plan](../plans/2026-11-29__devplan__plan__t11-search.md), each corrected at the close where the build departed from it, or where Ivan decided after the proof (section 4) |
+| Documents | [Architecture step](../architecture/2026-11-29__sa__architecture__t11-search.md), [specification](../specs/2026-11-29__spec__spec__t11-search.md), [implementation plan](../plans/2026-11-29__devplan__plan__t11-search.md), each corrected at the close where the build departed from it, or where the owner decided after the proof (section 4) |
 | Branch | `claude/t11-close`: drafts of 29 November 2026 (`d471a53`, `b34cb21`), brought up to `main` at `a231c51` (pull request #115 merged), with the proof script's fix `2ec4774`; this pull request |
 | Date | 2026-12-03 (drafts 2026-11-29; the proof's clean run 3 December 2026, 09:34 to 10:49 UTC) |
-| Ivan's decisions | PRD decision 87 (2 December 2026, 15:08 ET) and PRD decision 90 (3 December 2026, 04:29 ET and, after a correction, before 06:36 ET): the proof's misses are known limits at 10 million listings, or searches near the target, decided at the growth step; T11 closes; the time limit stays 2,000 ms (section 5.5). At the close, Ivan's answer on how the time limit's rule reads: at least about 1.5 times the slowest call of the searches expected to answer (section 5.7) |
-| Time zones | The Started column of section 5.1 and every date and time of the proof's run (sections 5.1 to 5.10) are UTC, as the tool writes them. The times of Ivan's decisions and answers (the Ivan's decisions row; sections 1, 2, 3.1, 4 and 5.5) are ET |
+| The owner's decisions | PRD decision 87 (2 December 2026, 15:08 ET) and PRD decision 90 (3 December 2026, 04:29 ET and, after a correction, before 06:36 ET): the proof's misses are known limits at 10 million listings, or searches near the target, decided at the growth step; T11 closes; the time limit stays 2,000 ms (section 5.5). At the close, the owner's answer on how the time limit's rule reads: at least about 1.5 times the slowest call of the searches expected to answer (section 5.7) |
+| Time zones | The Started column of section 5.1 and every date and time of the proof's run (sections 5.1 to 5.10) are UTC, as the tool writes them. The times of the owner's decisions and answers (the owner's decisions row; sections 1, 2, 3.1, 4 and 5.5) are ET |
 | Evidence | The tool's full output of each run (every class word, every plan in full) is kept privately by the project, by PRD decision 90; this record keeps its summary tables |
 | Review | One independent, adversarial reviewer, who did not write this record. It compared every table's figures by script against the four runs' own files (read only), and the prose figures it could trace by hand, reparsed run 4's 36 plans, checked each miss against its decision, the time limit's arithmetic, the closing list's twelve pull requests with `gh`, the release note, the specification against the code, `proof.sh`, and privacy. Verdict: fix first; two should-fix findings and six nits, all fixed with this record (section 7); on re-check, merge, with two wording nits fixed |
 | Result | **T11 closes** when this pull request merges with CI green on `main`, by PRD decision 90 |
@@ -19,7 +19,7 @@
 | #99 | The three T11 task documents: architecture step, specification (T11-01 to T11-57), implementation plan | `46a8ef3` | Reviewed in the pull request (documents only) |
 | #100 | **T11a**: each listing's searchable text on its row, the mark, the word list, the seven indexes, the refill pass, the one migration | `2d726e4` | [t11a-search-text](2026-11-29__qa__verification__t11a-search-text.md) |
 | #102 | **T11b**: the search call, who is shown (own listings left out), pages by cursor, the time limit and its 422 | `ab43db1` | [t11b-search-call](2026-11-29__qa__verification__t11b-search-call.md) |
-| #101 | **The listing-read fix**: each collection of a listing read by its own statement. A fault already on `main`, found while building T11a; approved by Ivan on 29 November 2026 at 15:25 ET as its own pull request | `1f61ff6` | [listing-split-reads](2026-11-29__qa__verification__listing-split-reads.md) |
+| #101 | **The listing-read fix**: each collection of a listing read by its own statement. A fault already on `main`, found while building T11a; approved by the owner on 29 November 2026 at 15:25 ET as its own pull request | `1f61ff6` | [listing-split-reads](2026-11-29__qa__verification__listing-split-reads.md) |
 | #103 | **T11c**: the word search on PostgreSQL and best match | `2d37e62` | [t11c-word-search](2026-11-29__qa__verification__t11c-word-search.md) |
 | #104 | **T11d**: the filters | `2b78794` | [t11d-filters](2026-11-29__qa__verification__t11d-filters.md) |
 | #105 | **T11e**: the speed-proof tool and its script | `71ab025` | [t11e-speed-proof-tool](2026-11-29__qa__verification__t11e-speed-proof-tool.md) |
@@ -37,20 +37,20 @@ Every piece had a builder and a separate adversarial reviewer, who did not write
 | Item | How T11 meets it | Holds |
 |------|------------------|-------|
 | 1. The code is merged and the automated tests pass | The twelve pull requests of section 1 before this one are merged; each merged after its CI ran on its last commit, and each piece's record gives its runs and the PostgreSQL job's results. This pull request changes the proof script and documents only; its CI runs every job. | Yes, when this pull request's CI and `main`'s are green |
-| 2. The tests named in the specification pass, and each HLS item has at least one | T11-01 to T11-46, T11-49 to T11-57 and T11-58 to T11-60 run in CI, on SQLite in the main job and on PostgreSQL 16 in the PostgreSQL job, as each piece's record shows (spec §16 maps each rule of E2.1 and E2.3 to its tests). T11-43 is the upgrade rehearsal. **T11-47 and T11-48 are the proof's**: section 5. | Yes for CI. T11-47 holds (section 5.2). T11-48: the run is complete and every answer is right; 19 of 33 judged searches meet the 500 ms mark, and the 14 that do not were put to Ivan and recorded by PRD decisions 87 and 90 (section 5.5) |
-| 3. The security review at each step has passed, and nothing it found is left open without Ivan's acceptance | Each piece's adversarial review and re-review ended **Merge** (section 1). Every blocker and should-fix was fixed in its pull request, with two exceptions: T11a's finding 1, a fault already on `main`, was fixed by #101; T11b's finding 3 became a named limit. Three named limits were accepted by Ivan on 29 November 2026 at 18:08 ET (section 3.1). The proof's misses went to Ivan before T11 closes (spec §13.6 rule 7) and are recorded by PRD decisions 87 and 90 (section 5.5). The open nits of T11g and T11h that point to this record are answered in section 3.2. | Yes |
+| 2. The tests named in the specification pass, and each HLS item has at least one | T11-01 to T11-46, T11-49 to T11-57 and T11-58 to T11-60 run in CI, on SQLite in the main job and on PostgreSQL 16 in the PostgreSQL job, as each piece's record shows (spec §16 maps each rule of E2.1 and E2.3 to its tests). T11-43 is the upgrade rehearsal. **T11-47 and T11-48 are the proof's**: section 5. | Yes for CI. T11-47 holds (section 5.2). T11-48: the run is complete and every answer is right; 19 of 33 judged searches meet the 500 ms mark, and the 14 that do not were put to the owner and recorded by PRD decisions 87 and 90 (section 5.5) |
+| 3. The security review at each step has passed, and nothing it found is left open without the owner's acceptance | Each piece's adversarial review and re-review ended **Merge** (section 1). Every blocker and should-fix was fixed in its pull request, with two exceptions: T11a's finding 1, a fault already on `main`, was fixed by #101; T11b's finding 3 became a named limit. Three named limits were accepted by the owner on 29 November 2026 at 18:08 ET (section 3.1). The proof's misses went to the owner before T11 closes (spec §13.6 rule 7) and are recorded by PRD decisions 87 and 90 (section 5.5). The open nits of T11g and T11h that point to this record are answered in section 3.2. | Yes |
 | 4. Where the task changes a database, existing data survives the change and the previous release still runs | Two migrations, additions only: `20261129000100_ListingSearchWordList` (T11a) and `20261130000100_ListingSearchWordStatistics` (T11f, a statistics target and no data). The release migration check (T11-40); the upgrade rehearsal from the last release in every piece's CI, in which the previous release writes a listing on the new schema and a second participant finds it by search (T11-43); rows of the previous release are stale and refilled (T11-44, T11-54); the database check's fingerprint leaves the search columns out (T11-57); the statistics target after migrate, Down and Up (T11-58). | Yes |
 | 5. Where the task touches the contract between the Platform and the engine, the contract tests pass on both sides | Not touched. The search answer keeps every field and gains `nextCursor` (T11-01). | Not applicable |
-| 6. What is needed to run the task's work is in place: its alerts, and a note for the operator if anything is done by hand | No alert is added (spec §10.4). The operator's note is in the plan, section 12, points 1 to 10, with the search's two engine settings and the memory rule (point 10), and goes with the release note. A proposal for an alarm on a run of newest-first time-limit lines goes to Ivan with the release note, as a deployment change outside T11. Nothing is done by hand: the refill runs in the migrate step and in the engine. | Yes |
+| 6. What is needed to run the task's work is in place: its alerts, and a note for the operator if anything is done by hand | No alert is added (spec §10.4). The operator's note is in the plan, section 12, points 1 to 10, with the search's two engine settings and the memory rule (point 10), and goes with the release note. A proposal for an alarm on a run of newest-first time-limit lines goes to the owner with the release note, as a deployment change outside T11. Nothing is done by hand: the refill runs in the migrate step and in the engine. | Yes |
 | 7. The General Plan's private tracker names the pull request or the document that proves it | Pull requests #99 to #106, #108 to #110, #114 and this one; the eight piece records, the listing-read fix's record and this record, which holds the proof | Yes, when the tracker's T11 row names them |
 
-Releasing to production is not part of closing. It is the next step, with Ivan's recorded OK (plan section 12).
+Releasing to production is not part of closing. It is the next step, with the owner's recorded OK (plan section 12).
 
 ## 3. Accepted limits, and findings recorded
 
-### 3.1 The three limits Ivan accepted on 29 November 2026
+### 3.1 The three limits the owner accepted on 29 November 2026
 
-Accepted by Ivan on 29 November 2026 at 18:08 ET, as recommended. Each is written in the specification, section 5.10.
+Accepted by the owner on 29 November 2026 at 18:08 ET, as recommended. Each is written in the specification, section 5.10.
 
 | # | Limit | Until | Where it comes from |
 |---|-------|-------|---------------------|
@@ -96,25 +96,25 @@ Each place is marked "Corrected at T11's close" in the specification. No other r
 | 9.4, points 5 to 7, and "Who runs it" | The refill's sweeps; its stop after three sweeps that fill nothing; a fault in one listing logged and the pass going on, ten in a row ending it, at most two Error lines a pass; an idle pass sends one statement; the migrate step's fault line; the setting that turns the engine's pass off | T11a, findings 2, 3, 4, 6 and 7 |
 | 9.5 | No statement but the refill selects a text column (SQLite's statement 2 compares them); the load's known race | T11b, departures and finding 4 |
 | 10.2, rule 6 | The search's warm-up once at start, and the setting that turns it off | T11b, finding 2 |
-| 10.2, the time limit | **The limit stays 2,000 ms**, and stays at least about 1.5 times the slowest single call of the searches expected to answer (every search but the known limits), cold first calls included, checked again at each growth step's load test; at the close about 1.7 times | PRD decision 90, and Ivan's answer at the close on how the rule reads |
+| 10.2, the time limit | **The limit stays 2,000 ms**, and stays at least about 1.5 times the slowest single call of the searches expected to answer (every search but the known limits), cold first calls included, checked again at each growth step's load test; at the close about 1.7 times | PRD decision 90, and the owner's answer at the close on how the rule reads |
 | 10.2, known limits at 10 million listings | N17, F9, M1, M2 and B2, B3 (decision 87, its fourth kind widened by decision 90); N13, N18 and F5 (decision 90); the five searches near the target (N1, N2, N10, N11, B1); with both final runs' figures | PRD decisions 87 and 90 |
 | 13.3, 13.5 | N19 rebuilt as common words (1%, 3%, 5%) under a filter of a category, a state and a city that leaves 30 shown listings; the category-state word set dropped; each search's own word in a round | T11e, findings 1 and 2 |
 | 13.6, rules 2 and 6 | The cold step as built, the engine's own start-up work, the call refused before round 1; answers compared with a reference in exact order | T11e, findings 3 and 4 |
-| 13.6, rules 7 and 8 | The misses went to Ivan and stay judged; the time limit as decided | PRD decisions 87 and 90 |
+| 13.6, rules 7 and 8 | The misses went to the owner and stay judged; the time limit as decided | PRD decisions 87 and 90 |
 | 13.7 | Index 7 by its name; a whole-index read counts as a full read; the harness's `VACUUM ANALYZE` and join settings; what the test proves and what the proof must show | T11a 5; T11c 1, 2; T11d 4, 5 |
 | 13.8 | The choices the tool fixed; the indexes made fresh by the data maker; plans read warm after the run; a 422's time as a lower bound; item 6 states both slowest calls; the proof connects by `127.0.0.1` | T11e, departures and nits; the first final run (section 5.1) |
 | 17 | A note for T22 on a lone surrogate in a free-text filter | T11d, finding 6 |
 | T11-38, T11-54 | Worded for what is built (selects no text column; the per-listing fault handling) | T11b departures; T11a findings 4 and 7 |
 
-The architecture step (sections 4.4 and 8.1, and its time-limit paragraph) and the plan (sections 3, 6, 7, 8, 11 and 12) carry the matching corrections, marked the same way. The plan's release note (section 12) names what release 9 holds; section 6 below says what is left to Ivan in it.
+The architecture step (sections 4.4 and 8.1, and its time-limit paragraph) and the plan (sections 3, 6, 7, 8, 11 and 12) carry the matching corrections, marked the same way. The plan's release note (section 12) names what release 9 holds; section 6 below says what is left to the owner in it.
 
 ## 5. The speed proof
 
-E2.3 by Ivan's answer to question 2: a **local** proof, for one caller at a time (spec §13.1). The hosted check at this size joins the load test of the growth step that reaches it (HLS X6).
+E2.3 by the owner's answer to question 2: a **local** proof, for one caller at a time (spec §13.1). The hosted check at this size joins the load test of the growth step that reaches it (HLS X6).
 
 ### 5.1 The runs
 
-The 10-million-listing database was made once (29 November 2026) and timed four times. **The proof is run 4, the clean run.** Run 3 is shown beside it because Ivan's decision 90 records both; runs 1 and 2 are named for the record.
+The 10-million-listing database was made once (29 November 2026) and timed four times. **The proof is run 4, the clean run.** Run 3 is shown beside it because the owner's decision 90 records both; runs 1 and 2 are named for the record.
 
 | Run | Output folder | Engine and tool | Started | Timed run | Judged searches passed | What it shows |
 |-----|---------------|-----------------|---------|----------:|-----------------------:|---------------|
@@ -389,11 +389,11 @@ The 95th percentile is the 190th of 200 calls in order; the pass mark is **500 m
 | B6 | 2,151; 200; not judged | 4,156; 200; not judged | 4,173; 200; not judged | 4,227; 200; not judged |
 | **Passed** | **19 of 33** | **24 of 33** | 12 of 33 | 21 of 33 |
 
-### 5.5 Misses, and Ivan's decisions
+### 5.5 Misses, and the owner's decisions
 
-Every judged search that missed went to Ivan before T11 closes, with its numbers, as a plain question with a recommended answer (spec §13.6 rule 7). None was settled by a silent cap, by taking it off the list, or by raising the time limit. The specification was changed first (spec §10.2, "Known limits at 10 million listings").
+Every judged search that missed went to the owner before T11 closes, with its numbers, as a plain question with a recommended answer (spec §13.6 rule 7). None was settled by a silent cap, by taking it off the list, or by raising the time limit. The specification was changed first (spec §10.2, "Known limits at 10 million listings").
 
-| Searches | Miss in run 4 | Ivan's decision |
+| Searches | Miss in run 4 | The owner's decision |
 |----------|---------------|-----------------|
 | N17: a word held only by listings older than a year | 95th percentile 2,130 ms; 134 of 200 refused | **PRD decision 87** (2 December 2026, 15:08 ET): a known limit at 10 million listings on a 4 GB database server |
 | F9: a 10% word in a one-month window | 200 of 200 refused | **PRD decision 87** |
@@ -461,7 +461,7 @@ Read with `EXPLAIN (ANALYZE, BUFFERS)` on the statement the public search call s
 
 ### 5.7 The time limit (spec §10.2, §13.6 rule 8)
 
-The specification's first rule raised the limit to twice the slowest newest-first call of the proof. That went to Ivan. **The limit stays 2,000 ms** (PRD decision 90), and the rule now reads (spec §10.2): the limit stays at least about **1.5 times the slowest single call of the searches expected to answer**, cold first calls included. Every search of spec §13.5 is counted but the known limits (N13, N17, N18, F5, F9, M1, M2, and best match on a 0.4% word, B2 and B3); the five searches near the target are counted; best match on a word of 1% or more (B4 to B6) is not judged and not counted. The rule is checked again at each growth step's load test, and if a later measurement breaks the 1.5 times, the value goes to Ivan.
+The specification's first rule raised the limit to twice the slowest newest-first call of the proof. That went to the owner. **The limit stays 2,000 ms** (PRD decision 90), and the rule now reads (spec §10.2): the limit stays at least about **1.5 times the slowest single call of the searches expected to answer**, cold first calls included. Every search of spec §13.5 is counted but the known limits (N13, N17, N18, F5, F9, M1, M2, and best match on a 0.4% word, B2 and B3); the five searches near the target are counted; best match on a word of 1% or more (B4 to B6) is not judged and not counted. The rule is checked again at each growth step's load test, and if a later measurement breaks the 1.5 times, the value goes to the owner.
 
 | What | Value |
 |------|-------|
@@ -522,7 +522,7 @@ The specification's first rule raised the limit to twice the slowest newest-firs
 
 ### 5.9 The writes on the filled table (spec §13.8, item 7; no pass mark)
 
-Run 4's own. These go to Ivan with this record. The target for calls other than search belongs to the load test (HLS X6).
+Run 4's own. These go to the owner with this record. The target for calls other than search belongs to the load test (HLS X6).
 
 | Write | Calls | Failed | First ms | Median ms | 95th percentile ms | Slowest ms |
 |-------|------:|-------:|---------:|----------:|-------------------:|-----------:|
@@ -551,7 +551,7 @@ The listing at the caps: SearchNames (cap 5,000) 5,000; SearchDescriptions (cap 
 - **The time limit's rule** (section 5.7): checked again at each growth step's load test.
 - The three limits accepted on 29 November 2026 (section 3.1) stay until T18 and T51; the General Plan's private tracker holds each as a dated follow-up.
 - The hooks spec §17 names for later tasks, the note for T22 among them.
-- **Release 9**, the next step, with Ivan's recorded OK, by the procedure built in T09 (plan section 12): T11 with T11f, T11g and T11h, and the listing-read fix (#101). `main` also holds T12 (#113, #115), whose own plan releases it after T12 closes and gives its part of the note for a shared release; whether release 9 carries it is Ivan's choice when the note is sent.
+- **Release 9**, the next step, with the owner's recorded OK, by the procedure built in T09 (plan section 12): T11 with T11f, T11g and T11h, and the listing-read fix (#101). `main` also holds T12 (#113, #115), whose own plan releases it after T12 closes and gives its part of the note for a shared release; whether release 9 carries it is the owner's choice when the note is sent.
 - `scripts/upgrade-rehearsal/run.sh` connects by `localhost` (section 5.1): harmless in CI on Linux, left as it is.
 
 ## 7. The review

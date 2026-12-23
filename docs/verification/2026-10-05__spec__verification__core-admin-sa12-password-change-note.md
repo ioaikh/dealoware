@@ -62,7 +62,7 @@ Proof (same method as Security QA item-5 confirm): deleting the item 5 block (li
 ## Active holds
 
 - Build and deploy stay held. This is a paper gate, not a build unlock.
-- No admin.core deploy or attach until A11, the PR #11 conditions, and Ivan's OK via Bot Manager.
+- No admin.core deploy or attach until A11, the PR #11 conditions, and the owner's OK via Bot Manager.
 - Full Spec PASS waits on Security QA confirm of tip `47491c1a…`.
 - UI/UX QA cross-checks after Spec QA (including Chief UI/UX (a)–(c)).
 - Main Spec `25f2647…` and passed siblings (`1a7b342c…`, `8a194eb9…`, `0a3db5f4…`, `eb63276f…`) stay untouched.

@@ -67,4 +67,4 @@ The reviewer found:
 2. With the toggle off, search can still match a deleted referenced name. This behaviour was already there before this change. Soft-delete cascades keep it from happening on consistent data.
 3. A detail page's own query (the toggle and the list state) is not kept across sign-in.
 4. Links in table cells are under 24 px high, under the WCAG 2.5.8 inline exception. At 1280 px the Offers table scrolls sideways inside its own region.
-5. New copy (labels, detail headings, "Apply filters", "No matches") is listed in the builder's report. Ivan approved the T04 wording on 26 Nov 2026.
+5. New copy (labels, detail headings, "Apply filters", "No matches") is listed in the builder's report. The owner approved the T04 wording on 26 Nov 2026.

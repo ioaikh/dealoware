@@ -21,7 +21,7 @@ public sealed record SearchSummary
 }
 
 /// <summary>The time limit as confirmed against the slowest newest-first call (spec §10.2, §13.6 rule 8).</summary>
-public sealed record TimeLimitCheck(double SlowestNewestMs, string SlowestNewestSearch, int LimitMs, bool Raised, bool GoesToIvan);
+public sealed record TimeLimitCheck(double SlowestNewestMs, string SlowestNewestSearch, int LimitMs, bool Raised, bool GoesToOwner);
 
 /// <summary>The pass mark of spec §13.6 and the time limit of §10.2, as plain arithmetic.</summary>
 public static class ProofStats
@@ -68,15 +68,15 @@ public static class ProofStats
     /// <summary>
     /// The time limit against the slowest single newest-first call (spec §10.2): it stays
     /// 2,000 ms if that is at least twice the slowest call; otherwise twice the call, rounded up
-    /// to the next 500 ms. Above 5,000 ms the value goes to Ivan.
+    /// to the next 500 ms. Above 5,000 ms the value goes to the owner.
     /// </summary>
     public static TimeLimitCheck TimeLimit(double slowestNewestMs, string search)
     {
         var twice = 2 * slowestNewestMs;
         if (StartingLimitMs >= twice)
-            return new TimeLimitCheck(slowestNewestMs, search, StartingLimitMs, Raised: false, GoesToIvan: false);
+            return new TimeLimitCheck(slowestNewestMs, search, StartingLimitMs, Raised: false, GoesToOwner: false);
         var raised = (int)Math.Ceiling(twice / LimitStepMs) * LimitStepMs;
-        return new TimeLimitCheck(slowestNewestMs, search, raised, Raised: true, GoesToIvan: raised > CeilingMs);
+        return new TimeLimitCheck(slowestNewestMs, search, raised, Raised: true, GoesToOwner: raised > CeilingMs);
     }
 
     /// <summary>The summary of one search from its calls, the first call being the cold one.</summary>

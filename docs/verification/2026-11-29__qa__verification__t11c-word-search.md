@@ -46,7 +46,7 @@ The SQLite path keeps T11b's simple match.
 | 3 | Nit | `ListingSearch.cs` | A word typed twice: spec §9.5 read literally would make "lam lam" ask more than "lam", against §5.1 rule 6. Repeats are sent once, and an earlier copy of the last word gives way to its start | Recorded, to be written into the specification at T11's close; a call test through the route added in `3d16b26` |
 | 4 | Nit | `ListingSearchPageTests.cs` | T11-29 read the expected rank from the code under test | `3d16b26`: also asserts the rank is above 0 on PostgreSQL and 0 on SQLite |
 | 5 | Nit | `ListingSearchStore.cs` | Only the known-flaw test guarded the rank's last argument | `3d16b26`: a T11-19 case where a long listing with the word in its name comes before a short one with it in a property |
-| 6 | Nit | T11-55 (T11b's test) | On a busy local machine, loading the largest listing can run past the 2,000 ms limit; the test database is not dropped between local runs | Recorded. It passes in CI on a fresh database. The cost of loading very large listings within the limit is the first of the limits put to Ivan |
+| 6 | Nit | T11-55 (T11b's test) | On a busy local machine, loading the largest listing can run past the 2,000 ms limit; the test database is not dropped between local runs | Recorded. It passes in CI on a fresh database. The cost of loading very large listings within the limit is the first of the limits put to the owner |
 
 ## Departures from the plan, recorded
 

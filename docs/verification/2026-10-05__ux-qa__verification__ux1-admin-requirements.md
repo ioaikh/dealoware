@@ -158,7 +158,7 @@ After those three are done, B03 is resolved by citation. Then the Spec, SA, A7 B
 - **Spec QA evidence for the status-list note**: Spec QA reports it is now consistent (sha256 `865e62f1…`). B03 still waits on two things: Chief Spec updating line 26 of the note, and the SA §3.9 amendment.
 - **Addendum Part A `5183af82`**: not verified yet. It gets the full review when Parts A–D arrive.
 
-## Re-verification 4: addendum Parts A–D and sign-in Spec set (written 2026-10-05 ~8:58pm ET, cleared by Ivan via Bot Manager 8:57pm ET)
+## Re-verification 4: addendum Parts A–D and sign-in Spec set (written 2026-10-05 ~8:58pm ET, cleared by the owner via Bot Manager 8:57pm ET)
 
 Verdict: **PASS** on addendum `ux/2026-10-05__ux__addendum__ux1-admin-ui-requirements.md` sha256 `599d6a18` (mirror in uiux-out matches) and findings `ux/2026-10-05__ux__findings__ux1-admin-requirements.md` sha256 `8efb1d30` (53 rows: 15 blockers, 34 majors, 4 minors).
 

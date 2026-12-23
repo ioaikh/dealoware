@@ -26,13 +26,13 @@
 2. **Security PASS file** under `docs/verification/` (prior SD-step pattern `YYYY-MM-DD__security__verification__<story>-sd-qa-confirm.md`).
 3. **Bot Manager merges.**
 
-Deploy waits for Ivan's OK via Bot Manager.
+Deploy waits for the owner's OK via Bot Manager.
 
 ## Active holds
 - Merge waits for the Dev Code QA PASS file.
 - Merge waits for the Security PASS file.
 - Bot Manager does the merge, and only after the PASS files above exist.
-- Deploy waits for Ivan's OK via Bot Manager.
+- Deploy waits for the owner's OK via Bot Manager.
 - Merge waits for the Chief Docs PR(s) that land KB-only cites on main: no Docs PR yet for `verification/2026-10-05__security__verification__core-admin-route-prefix-note-c5e9d232-qa-confirm.md` (`0cdc9eca…`); `verification/2026-10-05__spec__verification__core-admin-path-prefix-note.md` (`3345b184…`); `specs/2026-10-05__spec__spec__core-admin-path-prefix-note.md` (`60116f1d…`); `/workspace/security-out/2026-10-05-admin-core-exposure-pr11-review.md` (`68230a47…`); `/workspace/security-out/2026-10-05-a11-admin-core-predeploy-review-v0.md` (`76e3170b…`); `qa/2026-10-05__qa__test-design__core-admin-dashboard.md (prior tip on main at 41677bb3)` (`8df39255…`); `verification/2026-10-05__sa__verification__core-admin-route-prefix-note.md` (`a09ea9cc…`); `architecture/2026-10-05__ca__architecture__core-admin-route-prefix-note.md` (`c5e9d232…`); `verification/2026-10-05__security__verification__core-admin-path-prefix-note-60116f1d-qa-confirm.md` (`f706e4bc…`).
 
 ## Out of scope (Dev Plan Step 12 and §7)

@@ -63,7 +63,7 @@
 ## Active holds
 
 - No Stories, code, CDK, spend or provisioning until A6 Test design passes.
-- No deploy until Ivan approves.
+- No deploy until the owner approves.
 - A7 stays closed until H4 passes live.
 - The H1 hardening redeploy is a separate track.
 - No password values, AWS account IDs, keys or SES identities may be invented.

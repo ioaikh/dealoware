@@ -95,7 +95,7 @@ Unmapped addendum UXR items: **none**. Orphan design UXR IDs: **none**.
 5. Audit viewer UXR-D12/D13/D16 follow the step-15 Story UI/UX gate.
 6. Spec decisions still open: OQ14 Offers stat, OQ15 audit-log search, OQ17 Turnstile on S-A10, OQ19 deleted-ID page.
 7. X08 CI wiring still with DevOps (OQ10).
-8. Deploy held until Ivan OK; no live admin.core calls.
+8. Deploy held until the owner's OK; no live admin.core calls.
 9. No secrets / AWS account IDs invented.
 
 PoC $0.

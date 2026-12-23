@@ -67,7 +67,7 @@ The Platform provides an AI Assistant to conduct negotiation on behalf of the Pa
 Through integration with agentic systems — from chats to bots such as Claude or Grok Bot — as well as basic UI.
 
 ## Later CEO decisions (appendix; not in original paragraph)
-Confirmed by Ivan after the original brief; recorded in `CEO-ORIGINAL-BRIEF.md` appendix:
+Confirmed by the owner after the original brief; recorded in `CEO-ORIGINAL-BRIEF.md` appendix:
 1. **License:** Apache License 2.0  
 2. **Code:** public GitHub https://github.com/ioaikh/dealoware ; hosted platform remains AIKnowHow / Dealoware (not “free hosted fork as the platform”)  
 3. **Separation:** Keep MotorMarket / DC4 live systems, inventory, SFTP, and test logins out of Dealoware work  

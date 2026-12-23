@@ -14,7 +14,7 @@
 
 Canonical how Dealoware uses **GitHub Issues** for Stories, bugs, CQ refactors, and pipeline status — before any PoC Stories are opened.
 
-**Rule:** Do **not** open PoC Stories until CEO (Ivan) OKs this setup (via Bot Manager).
+**Rule:** Do **not** open PoC Stories until CEO (the owner) OKs this setup (via Bot Manager).
 
 ---
 
@@ -63,7 +63,7 @@ Under `.github/ISSUE_TEMPLATE/` (repo):
 
 ### 2.4 Projects
 
-**Not enabled.** GitHub Projects V2 needs project scopes not present on the current token. Tracking = **labels + milestones + templates**. Escalate to COO → CEO if Ivan wants Projects boards later (scopes/org settings; no spend assumed).
+**Not enabled.** GitHub Projects V2 needs project scopes not present on the current token. Tracking = **labels + milestones + templates**. Escalate to COO → CEO if the owner wants Projects boards later (scopes/org settings; no spend assumed).
 
 ---
 

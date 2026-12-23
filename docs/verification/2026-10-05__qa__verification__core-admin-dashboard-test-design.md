@@ -196,10 +196,10 @@ Dev Plan Steps 1–13 (`plans/…core-admin-dashboard.md` §4) mapped in design 
 
 **Independent of Chief QA self-score; not a rubber-stamp.**
 
-- Chief QA stamped Status **PASS** on the design itself; this file is the **independent** QAQA verification required by Ivan’s 1:32pm stage QA rule and the A6 checklist row.
-- **A6 may close on this PASS.** Soft HOLD invent A6 docs PR lifts on this PASS. Soft HOLD invent Stories/code Soft HOLD A7 until H4 live PASS **remains**. Soft HOLD deploy until Ivan OK **remains**. Soft HOLD invent password/AWS **remains**.
+- Chief QA stamped Status **PASS** on the design itself; this file is the **independent** QAQA verification required by the owner’s 1:32pm stage QA rule and the A6 checklist row.
+- **A6 may close on this PASS.** Soft HOLD invent A6 docs PR lifts on this PASS. Soft HOLD invent Stories/code Soft HOLD A7 until H4 live PASS **remains**. Soft HOLD deploy until the owner's OK **remains**. Soft HOLD invent password/AWS **remains**.
 
-**Locks line (this verification):** Soft HOLD multi-provider (org; not re-scored here) · Gate #26/#27 CLOSED (org; not re-scored here) · Soft HOLD Spec Steps 2–4 (unchanged; not re-scored) · Soft HOLD invent Stories/code Soft HOLD A7 until H4 live PASS · Soft HOLD deploy until Ivan OK · Soft HOLD invent password/AWS · **PoC $0**.
+**Locks line (this verification):** Soft HOLD multi-provider (org; not re-scored here) · Gate #26/#27 CLOSED (org; not re-scored here) · Soft HOLD Spec Steps 2–4 (unchanged; not re-scored) · Soft HOLD invent Stories/code Soft HOLD A7 until H4 live PASS · Soft HOLD deploy until the owner's OK · Soft HOLD invent password/AWS · **PoC $0**.
 
 ---
 

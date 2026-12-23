@@ -7,7 +7,7 @@
 | Implements | High Level Specification, version 14, items **E3.5**, **E3.6**, **E3.11** and **E3.13**, and the T13 parts of **E1.3**, **E1.4**, **A1** and **A6**, and nothing else |
 | Follows | The [T13 architecture step](../architecture/2026-12-03__sa__architecture__t13-agreed-state.md): fits the General architecture, version 14, whose section 3.10 lists the changes to what is built as C18 |
 | Followed by | The [T13 implementation plan](../plans/2026-12-03__devplan__plan__t13-agreed-state.md) |
-| Ivan's answers | The six groundwork questions were answered on 3 December 2026, questions 1 to 4 by 09:17 ET and 5 and 6 at 09:26 ET, and are PRD version 15, decisions 91 to 96 (section 1.3). No question is open. |
+| The owner's answers | The six groundwork questions were answered on 3 December 2026, questions 1 to 4 by 09:17 ET and 5 and 6 at 09:26 ET, and are PRD version 15, decisions 91 to 96 (section 1.3). No question is open. |
 | Corrected at T13's close | Two places where the build showed this text wrong, as T13a's review found (T13a's record, "Spec errata"). Each is marked "Corrected at T13's close": section 13, the row "Accept and the owner's removal", and test T13-11. No other rule changed. |
 | Where it is kept | In the public engine repository, by General Plan rule 6. The private plan documents are cited by name, version and item, section or decision number only. |
 
@@ -37,9 +37,9 @@ HLS version 14 splits E3's finish line by task. T13's bullet: the two participan
 
 The [architecture step, section 5](../architecture/2026-12-03__sa__architecture__t13-agreed-state.md#5-boundaries) lists each item left out and its task. In short: contact at any time (T14); the end-time task, lists in pages, withdraw, the database's open-offer rule and checks on terms (T15); request keys and the unalterable history (T16); events, telling participants, the signed deal (T17); speed limits (T18); refusing an assistant key (T20); attaching strategies (T21); the doorway's real accept (T22); Held moves (T23); suspension (T24); a visitor's view of a Reserved listing (T39).
 
-### 1.3 Ivan's answers
+### 1.3 The owner's answers
 
-PRD version 15, GA version 14, HLS version 14 and GP version 13 were independently reviewed and accepted by Ivan on 3 December 2026 by 10:26 ET. A rule that rests on an answer is marked **(decision n)**.
+PRD version 15, GA version 14, HLS version 14 and GP version 13 were independently reviewed and accepted by the owner on 3 December 2026 by 10:26 ET. A rule that rests on an answer is marked **(decision n)**.
 
 | Question | Answer, and time (ET) | PRD decision | Rules here that rest on it |
 |----------|-----------------------|--------------|----------------------------|
@@ -371,7 +371,7 @@ The nine items of C18 (architecture step, section 4.2). In short: an accept ends
 
 ### 16.2 The previous release
 
-A rollback redeploys it on the new schema (GP, "When a task is closed", item 4). **Its migrate step** is expected to refuse the new table (section 15.2, rule 3). T13a's rehearsal step settles it: if the previous release's migrate passes, the rollback is as before; if it fails, the rollback path is settled before T13's release and brought to Ivan with the release note. Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it and its API needs nothing from it; whether the release procedure's rollback runs that step is confirmed in the private release note. **Its API**, inferred from its code: Paused and Agreed show as `3` and `4`; every action on them is refused, because it acts only on Open; Reserved listings stay Reserved and cannot be completed or reopened; the pause-limit task does not run; its accept and removal work as before on Open negotiations. No data is lost. Deals freeze until the roll-forward.
+A rollback redeploys it on the new schema (GP, "When a task is closed", item 4). **Its migrate step** is expected to refuse the new table (section 15.2, rule 3). T13a's rehearsal step settles it: if the previous release's migrate passes, the rollback is as before; if it fails, the rollback path is settled before T13's release and brought to the owner with the release note. Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it and its API needs nothing from it; whether the release procedure's rollback runs that step is confirmed in the private release note. **Its API**, inferred from its code: Paused and Agreed show as `3` and `4`; every action on them is refused, because it acts only on Open; Reserved listings stay Reserved and cannot be completed or reopened; the pause-limit task does not run; its accept and removal work as before on Open negotiations. No data is lost. Deals freeze until the roll-forward.
 
 ### 16.3 Callers inside the repository
 

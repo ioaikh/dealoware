@@ -8,7 +8,7 @@
 | Follows | The specification, which follows the [T13 architecture step](../architecture/2026-12-03__sa__architecture__t13-agreed-state.md) |
 | Pieces | **T13a**, the accept, the party moves, the database and every engine test; **T13b**, complete, reopen, the pause limit and the console; **T13c**, the callers outside the engine's code (section 2) |
 | Then | The closing pull request (section 7) |
-| Release | A separate step after T13 closes, with Ivan's recorded OK (section 8) |
+| Release | A separate step after T13 closes, with the owner's recorded OK (section 8) |
 | Where it is kept | In the public engine repository, by General Plan rule 6. The private plan documents are cited by name, version and item or section number only. |
 
 "Spec §n" below means section n of the T13 specification. Test numbers (T13-nn) are the spec's, section 17.3.
@@ -68,7 +68,7 @@
 | `docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md` | S6 (`:318-335`): the negotiation becomes Agreed; a dated note at its head |
 | `.github/workflows/ci.yml` | `FullyQualifiedName~NegotiationDeal` in the filter (`:141`), and the step's name (`:137`) |
 | `e2e/console/lists.spec.ts`, `e2e/console/seed_entities.py` and any other spec whose counts the new rows change | The five statuses in the negotiation list's filter (`lists.spec.ts:53`); a Reserved listing seeded with its Agreed negotiation, its holding reservation and one Paused negotiation (`seed_entities.py:40`, `:193-212`), with `ListingReservations` added first to the tables it empties (`:36`); the other specs' counts of listings, negotiations and offers checked. The enum's new names reach the console's filter in this piece, and the browser tests run on every pull request. |
-| `scripts/upgrade-rehearsal/run.sh` | One step after this commit's migrate (`:150`): the previous release's migrate runs again on the new schema, and its exit code is checked (spec §15.2, rule 3; §16.2). Read from the code, it is expected to exit 1, because the previous release's grant step refuses `ListingReservations`. If it does, the step is not loosened to pass: it checks the rollback path that is then settled, T13a's record states the finding, and the path is brought to Ivan with the release note before T13's release (section 8). Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it; the step then accepts either exit 0 (once the previous release itself has T13 and knows the table) or exit 1 with the "in neither list" refusal and no grant changed (its search-text refill may have run before the refusal), and checks that its API runs, as steps 5 and 6 already prove. |
+| `scripts/upgrade-rehearsal/run.sh` | One step after this commit's migrate (`:150`): the previous release's migrate runs again on the new schema, and its exit code is checked (spec §15.2, rule 3; §16.2). Read from the code, it is expected to exit 1, because the previous release's grant step refuses `ListingReservations`. If it does, the step is not loosened to pass: it checks the rollback path that is then settled, T13a's record states the finding, and the path is brought to the owner with the release note before T13's release (section 8). Recommended: a rollback skips the previous release's migrate, because the schema is ahead of it; the step then accepts either exit 0 (once the previous release itself has T13 and knows the table) or exit 1 with the "in neither list" refusal and no grant changed (its search-text refill may have run before the refusal), and checks that its API runs, as steps 5 and 6 already prove. |
 
 ### Tests to write first
 
@@ -195,7 +195,7 @@ The **closing pull request** (`claude/t13-close`) holds any wording fix found on
 |------|------------------|
 | 1. Merged, automated tests pass | T13a, T13b, T13c and the closing pull request are merged, and CI is green on `main` |
 | 2. The spec's tests pass; each HLS item has one | T13-01 to T13-40 *(corrected at T13's close: this said T13-38; the documents' review added T13-39 and T13-40)*. Spec §17.1 maps every rule of E3.5, E3.6, E3.11, E3.13 and T13's parts of E1.3, E1.4, A1 and A6 to its tests. |
-| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Any known limit a review leaves goes to Ivan before the closing pull request, as a plain question with a recommended answer. |
+| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Any known limit a review leaves goes to the owner before the closing pull request, as a plain question with a recommended answer. |
 | 4. Existing data survives; the previous release still runs | T13-35, T13-36; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched: the Platform is not built. The accept, complete and reopen are part of the API the Platform will call (T25 onward). |
 | 6. Alerts and an operator's note | The pause-limit task writes Error lines only on a fault, with its type, at most two a pass, which the alarms outside the engine count, as they count the search refill's. The operator's note is in section 8. |
@@ -203,9 +203,9 @@ The **closing pull request** (`claude/t13-close`) holds any wording fix found on
 
 Releasing to production is not part of closing. It is the next step.
 
-## 8. Release note for Ivan's OK: T13's part
+## 8. Release note for the owner's OK: T13's part
 
-Nothing is released until Ivan has recorded his OK for this release. T13 can go out alone, or with T14, which depends on it. If it goes out with another task, this is its part of the note.
+Nothing is released until the owner has recorded his OK for this release. T13 can go out alone, or with T14, which depends on it. If it goes out with another task, this is its part of the note.
 
 **What is released.** `main` at the commit where T13's closing pull request merged.
 
@@ -224,9 +224,9 @@ Nothing is released until Ivan has recorded his OK for this release. T13 can go 
 
 **Checks before the release.**
 
-1. One read-only look in the admin console on the live engine: the "accepts" total, and the negotiations list for any Open negotiation that already holds an accepted offer, or whose listing's owner is not one of its parties. Recorded in the private release note. Whatever it shows, nothing breaks; a found row is listed for Ivan with what T13 would do with it (architecture step, section 7).
+1. One read-only look in the admin console on the live engine: the "accepts" total, and the negotiations list for any Open negotiation that already holds an accepted offer, or whose listing's owner is not one of its parties. Recorded in the private release note. Whatever it shows, nothing breaks; a found row is listed for the project owner with what T13 would do with it (architecture step, section 7).
 2. Whether the restore test's check needs to know the new table is confirmed in the private release note, and the release waits for a passed restore test within the age the procedure requires.
-3. The rollback path. If T13a's rehearsal step showed that the previous release's migrate refuses the new schema, the note says how a rollback runs (recommended: without the previous release's migrate, because the schema is ahead), and Ivan's OK covers it.
+3. The rollback path. If T13a's rehearsal step showed that the previous release's migrate refuses the new schema, the note says how a rollback runs (recommended: without the previous release's migrate, because the schema is ahead), and the owner's OK covers it.
 
 **Checks after the release.**
 
@@ -234,7 +234,7 @@ Nothing is released until Ivan has recorded his OK for this release. T13 can go 
 2. The migrate step's log shows the new migration applied.
 3. The engine's log shows no Error line from the pause-limit task in its first minutes.
 4. The console's engine settings screen shows the pause limit at 7.
-5. A deal end to end needs participants and listings. If records marked as test records must be written for it, that waits for Ivan's separate OK. Otherwise it is first proved by the Stage 1 exit run (T19).
+5. A deal end to end needs participants and listings. If records marked as test records must be written for it, that waits for the owner's separate OK. Otherwise it is first proved by the Stage 1 exit run (T19).
 
 **If it has to be rolled back.** Redeploy the previous release, named when this note is sent, by the rollback path settled above. The new table, column and row stay, and the previous release's API runs on them. Paused and Agreed negotiations then show as "3" and "4", and nothing can be done in them; reserved listings stay reserved; the pause limit is not applied. No data is lost. Rolling forward again unfreezes them.
 
@@ -247,4 +247,4 @@ Nothing is released until Ivan has recorded his OK for this release. T13 can go 
 3. An agreed negotiation cannot be changed in the console. A paused one can only be closed.
 4. The pause limit can be changed on the engine settings screen; the change applies from the task's next pass, within a minute, and is recorded in the audit log.
 
-**What Ivan is asked.** One recorded OK for this release.
+**What the owner is asked.** One recorded OK for this release.

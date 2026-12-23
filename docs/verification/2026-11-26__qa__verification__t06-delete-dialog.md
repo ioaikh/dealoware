@@ -65,7 +65,7 @@ A third pass read 21f0c95, a Firefox fix. Firefox reported Playwright's own `pag
 
 ## The owner's decisions
 
-On 26 Nov 2026 Ivan accepted the six limits below (with T06a's) and approved the new wording, including "This confirmation is no longer valid." in place of the test design's "This confirmation expired."
+On 26 Nov 2026 the owner accepted the six limits below (with T06a's) and approved the new wording, including "This confirmation is no longer valid." in place of the test design's "This confirmation expired."
 
 ## New wording, for the owner's approval
 

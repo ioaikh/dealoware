@@ -57,7 +57,7 @@
 7. SA has not locked TOTP period or recovery-code count (OQ2; 6 digits locked).
 8. X08 CI: DevOps owns pipeline wiring; QA owns catalog (OQ10).
 9. UI/UX QA cross-checks of the three Spec notes follow Spec PASS; OQ13 addendum drift goes to Chief UI/UX.
-10. Deploy stays held until Ivan OK; admin.core deploy/attach also waits on A11 and PR #11 conditions. No live admin.core calls.
+10. Deploy stays held until the owner's OK; admin.core deploy/attach also waits on A11 and PR #11 conditions. No live admin.core calls.
 11. No password values, keys, AWS account IDs or SES identities.
 
 PoC $0.

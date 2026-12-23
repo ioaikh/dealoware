@@ -5,7 +5,7 @@
 | Task | T13 of the General Plan, version 13 (Stage 1): the Agreed state, the after-deal rule, and a single item agreed only once, which now means one agreed deal at a time |
 | Date | 2026-12-03 |
 | Checked against | General architecture, version 14: the labelling rule, §2 (the row for the negotiation rules), §3.10 (C18), §5 (who can act; Flow D), §6 (Listings and search; Negotiation; Strategies and the assistant doorway; Keys, callers and limits; Events; Admin console), §9, §11, §12 and §14 (O14, closed). High Level Specification, version 14: items E1.3, E1.4, E3.5, E3.6, E3.11, E3.13, A1 and A6, the finish lines of E1 and E3 (T13's parts), rules 1 to 4, and §6. Product requirements, version 15: NEG-7, NEG-8, NEG-14 and decisions 30, 61, 81 and 91 to 96. General Plan, version 13: the T13 row, rules 1 to 6, and "When a task is closed". |
-| Result | **Fits the General architecture, version 14.** GA §3.10 lists the nine changes to built behaviour as C18, with Ivan's approval; this step labels them Changed (section 4.2). Everything else T13 needs is Kept or Added. Two things the groundwork did not foresee are settled here as design inside the decisions: placing and countering must also check the negotiation inside their transaction (section 4.4), and the accept's check on the owner refuses only when the owner is not a party at all (section 4.5). No question is left for Ivan (section 8). |
+| Result | **Fits the General architecture, version 14.** GA §3.10 lists the nine changes to built behaviour as C18, with the project owner's approval; this step labels them Changed (section 4.2). Everything else T13 needs is Kept or Added. Two things the groundwork did not foresee are settled here as design inside the decisions: placing and countering must also check the negotiation inside their transaction (section 4.4), and the accept's check on the owner refuses only when the owner is not a party at all (section 4.5). No question is left for the project owner (section 8). |
 | Followed by | The [T13 specification](../specs/2026-12-03__spec__spec__t13-agreed-state.md), then the [T13 implementation plan](../plans/2026-12-03__devplan__plan__t13-agreed-state.md). The three documents are merged together, as T12's were. |
 | Where it is kept | In the public engine repository. General Plan rule 6 makes engine task documents public. The plan documents above them are private, so they are cited here by name, version and item, section or decision number only. |
 
@@ -29,10 +29,10 @@ HLS version 14 splits E3's finish line by task. T13's bullet, in short: the two 
 
 | GA section | What it says, in short | What it means for T13 |
 |------------|------------------------|-----------------------|
-| The labelling rule | Each item is Kept, Added or Changed. A Changed item needs Ivan's approval and a line in §3. | The nine items of C18 are Changed and approved (section 4.2). The rest is Kept or Added. |
+| The labelling rule | Each item is Kept, Added or Changed. A Changed item needs the owner's approval and a line in §3. | The nine items of C18 are Changed and approved (section 4.2). The rest is Kept or Added. |
 | §2, the row for the negotiation rules | Kept, except the intent rule (C16) and the rules around a deal (C18). | T13 changes only what happens at and after an accept, and the party moves' safety against each other. |
 | §2, PostgreSQL and schema changes | PostgreSQL is the only production database; schema changes run as their own step. | One migration, which only adds (section 4.3). |
-| §3.10, C18 | The nine changes, approved by Ivan on 3 December 2026 at 09:26 ET, with the owner move and the paused single item chosen by 09:17 ET. | T13's core. Section 4.2 checks each against the code. |
+| §3.10, C18 | The nine changes, approved by the project owner on 3 December 2026 at 09:26 ET, with the owner move and the paused single item chosen by 09:17 ET. | T13's core. Section 4.2 checks each against the code. |
 | §5, who can act | A visitor reads only. An account holder and a full key act as their owner. An assistant key works only at the doorway. | Only a party accepts; only the owner completes or reopens. Refusing an assistant key there is T20's (section 5). |
 | §5, Flow D | The engine marks the negotiation Agreed and records that each side may see the other's contact. For a single item it marks the listing Reserved and pauses the other negotiations, in one step, so a single item is held by one agreed deal at a time. A paused single item is reserved too. | The accept does exactly this (section 4.4). Reading contact at any time is T14's; the signed deal is T17's. |
 | §6, Listings and search | The removal closes Open and Paused negotiations, or expires those past their end time, and leaves an Agreed one as it is (C18). | Section 4.2, item 6. |
@@ -43,7 +43,7 @@ HLS version 14 splits E3's finish line by task. T13's bullet, in short: the two 
 | §6, Admin console | Paused and Agreed in the lists; the operator's close of a Paused negotiation; the refused owner move; the pause limit as an engine setting (C18; decisions 91 and 95). | Sections 4.2 and 4.3. |
 | §9, Data | Negotiations and offers live in the engine database. | One new table of reservations and one new column; no personal data (section 4.3). |
 | §11, Security | "One item agreed twice": the accept and the reservation are one database step, and the database allows one agreed deal at a time. Identity before accept. | Section 4.5. |
-| §12, Running it | A schema change leaves the previous release able to run. Production releases wait for Ivan's OK. Each change has a builder and a different reviewer. | The migration only adds; the previous release's API runs on it. Its migrate step is checked by a new rehearsal step (section 7; specification §15.2, §16.2). |
+| §12, Running it | A schema change leaves the previous release able to run. Production releases wait for the owner's OK. Each change has a builder and a different reviewer. | The migration only adds; the previous release's API runs on it. Its migrate step is checked by a new rehearsal step (section 7; specification §15.2, §16.2). |
 | §14, O14 | Closed by decision 91. | The refused owner move (section 4.2, item 7). |
 
 ## 3. Existing engine parts T13 reuses
@@ -83,7 +83,7 @@ The routes of accept, decline, counter, place and close, and their answers. The 
 
 ### 4.2 Changed
 
-All nine are GA §3.10, C18, **approved by Ivan, decision 96**, on 3 December 2026 at 09:26 ET (question 6). Items 7 and 9 rest on decisions 91 and 92, chosen by 09:17 ET (questions 1 and 2).
+All nine are GA §3.10, C18, **approved by the owner, decision 96**, on 3 December 2026 at 09:26 ET (question 6). Items 7 and 9 rest on decisions 91 and 92, chosen by 09:17 ET (questions 1 and 2).
 
 | # | Changed | What is built today | What it touches |
 |---|---------|---------------------|-----------------|
@@ -182,7 +182,7 @@ T13 builds only the items of its GP row (GP rule 3).
 - **T17.** Write the events inside T13's transactions: paused, resumed, closed by the limit, reserved, completed, reopened, and the deal with its copy of the listing as it stood at the accept.
 - **T18.** Speed limits on complete and reopen.
 - **T20.** Refuse an assistant key at complete and reopen.
-- **T21.** Only the owner's side should count for "treat as single", or a buyer's strategy could reserve the owner's repeatable listing. T21 brings this to Ivan. The hook's answer is read only for a repeatable listing, so no strategy can loosen the rule. A repeatable listing that a strategy reserved, and that its owner then completes, is Completed for good: no move leads out of Completed but to Removed. T21 says whether the owner should be warned before completing such a listing, or whether a reopen is the expected way out.
+- **T21.** Only the owner's side should count for "treat as single", or a buyer's strategy could reserve the owner's repeatable listing. T21 brings this to the project owner. The hook's answer is read only for a repeatable listing, so no strategy can loosen the rule. A repeatable listing that a strategy reserved, and that its owner then completes, is Completed for good: no move leads out of Completed but to Removed. T21 says whether the owner should be warned before completing such a listing, or whether a reopen is the expected way out.
 - **T22.** The doorway's accept and the waiting accept call T13's accept, never a copy.
 - **T23.** Held → Reserved is not a move; T23 brings its own moves. An accept on a Held repeatable listing is an ordinary deal until then.
 - **T24.** A suspended owner's Reserved listings: the pause limit is the safety net for the paused buyers.
@@ -196,16 +196,16 @@ T13 builds only the items of its GP row (GP rule 3).
 | Test churn | Test listings are single by default, so every old accept now reserves its listing and pauses others. About 58 accept calls in 14 test files. | Where the reservation is not the test's point, its listing is made repeatable, so every assertion about the listing and the other negotiations stays. The reviewer checks each changed test against its old version (specification §12). |
 | Race tests change meaning | T10's accept races assumed the accept does not hold the listing; their hooks watch for a tracked offer save, which the accept no longer makes. | Each T10-31, T10-32 and admin accept race is mapped to its T13 form, with the hook moved to the same moment of the new accept (specification §12). New single-item races are added. |
 | Deadlocks | A new write that took rows out of R6 order could deadlock with an edit or a removal. | R6 order everywhere; one PostgreSQL test per pair. A deadlock is still a clean 409. |
-| Rollback | The previous release does not know Paused (3) and Agreed (4). Those negotiations show as "3" and "4", and every action on them is refused, because the old code acts only on Open. Reserved listings stay Reserved. The pause-limit task does not run. Its migrate step gives the API's login its rights and refuses a table it does not list, and `ListingReservations` is new to it. | Its API breaks nothing and loses nothing; deals freeze until the roll-forward. T13a adds a rehearsal step that runs the previous release's migrate after this commit's; if it fails, the rollback path (recommended: skip the previous release's migrate, because the schema is ahead) is settled and brought to Ivan with the release note. |
+| Rollback | The previous release does not know Paused (3) and Agreed (4). Those negotiations show as "3" and "4", and every action on them is refused, because the old code acts only on Open. Reserved listings stay Reserved. The pause-limit task does not run. Its migrate step gives the API's login its rights and refuses a table it does not list, and `ListingReservations` is new to it. | Its API breaks nothing and loses nothing; deals freeze until the roll-forward. T13a adds a rehearsal step that runs the previous release's migrate after this commit's; if it fails, the rollback path (recommended: skip the previous release's migrate, because the schema is ahead) is settled and brought to the owner with the release note. |
 | Old data | A negotiation from before T13 may hold an Accepted offer and still be Open; after T13 its parties could offer and accept again, which would reserve the listing. A negotiation from the retired call may not have the owner as a party. | The accept refuses to reserve when the owner is not a party (section 4.5). Before the release, one read-only look in the console at the "accepts" total and the negotiation list on the live engine, recorded in the private release note. |
-| Whose strategy counts | A buyer's strategy could reserve the owner's repeatable listing. | T21 decides, with Ivan (section 6). |
+| Whose strategy counts | A buyer's strategy could reserve the owner's repeatable listing. | T21 decides, with the project owner (section 6). |
 | Paused buyers learn of the deal | A paused buyer learns that the item was agreed elsewhere. | Intended by E3.6. No identity is shown. |
 | Two engine copies | Both run the pause-limit pass. | Conditional statements; a test runs two passes at once. |
 | No copy of the listing at the accept | A repeatable listing can be edited after its deal. | T17's. No real deals happen before the invite beta, which comes after T17. |
 
-## 8. Ivan's answers, and what is settled from the documents
+## 8. The owner's answers, and what is settled from the documents
 
-### 8.1 Ivan's answers
+### 8.1 The owner's answers
 
 Six questions of the T13 groundwork were asked in plain language, each with a recommended answer. **All six were answered as recommended on 3 December 2026: questions 1 to 4 by 09:17 ET, questions 5 and 6 at 09:26 ET.** They are PRD version 15, decisions 91 to 96.
 
@@ -218,7 +218,7 @@ Six questions of the T13 groundwork were asked in plain language, each with a re
 | 5. The pause limit, and the end time while paused | 7 days, an engine setting the operator can change; the end time keeps running | 95 |
 | 6. The nine changes to built behaviour, and the document updates | Approved: C18, PRD version 15, GA version 14, HLS version 14 | 96 |
 
-**The higher documents come first (GP rule 2).** PRD version 15, GA version 14, HLS version 14 and GP version 13 were independently reviewed and accepted by Ivan on 3 December 2026 by 10:26 ET. T13 builds once these three documents merge; T12, which it depends on, closed on 3 December 2026 (GP rule 4).
+**The higher documents come first (GP rule 2).** PRD version 15, GA version 14, HLS version 14 and GP version 13 were independently reviewed and accepted by the owner on 3 December 2026 by 10:26 ET. T13 builds once these three documents merge; T12, which it depends on, closed on 3 December 2026 (GP rule 4).
 
 ### 8.2 Settled from the documents
 
@@ -229,4 +229,4 @@ Six questions of the T13 groundwork were asked in plain language, each with a re
 - **The operator cannot cancel a frozen offer.** E3.11 says closing is the only action in a paused negotiation, for the operator too; decision 94 keeps the offers frozen.
 - **The live check does not read the pause limit.** A Paused negotiation exists only on a Reserved listing, which refuses every start at its claim, so the limit can never decide a start.
 - **The accept expires the lapsed Open negotiations it would otherwise pause**, and the pause-limit task also expires Paused ones past their end time. Both follow decision 95: the end time keeps running.
-- **No question remains for Ivan.** One point may reach him with the release note, not before: the rollback path, if T13a's new rehearsal step shows that the previous release's migrate step refuses the new schema (specification §16.2).
+- **No question remains for the owner.** One point may reach him with the release note, not before: the rollback path, if T13a's new rehearsal step shows that the previous release's migrate step refuses the new schema (specification §16.2).

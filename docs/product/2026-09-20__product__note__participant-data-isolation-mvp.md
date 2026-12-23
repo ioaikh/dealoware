@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Date** | 2026-09-20 |
-| **Source** | CEO intake (Ivan) via Bot Manager |
+| **Source** | CEO intake (the owner) via Bot Manager |
 | **GitHub** | [#18](https://github.com/ioaikh/dealoware/issues/18) |
 | **Stage** | MVP+ (`stage:mvp`) — **not PoC** |
 | **Status** | Captured · backlog |

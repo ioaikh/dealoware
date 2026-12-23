@@ -6,7 +6,7 @@
 | Branch | `claude/t11b-search-call` from T11a (`5503cff`, merged into `main` as #100), pull request #102; build `79ef1da` to `d769763`; review fixes `86be04b` and `f7ebbe3` |
 | Date | 2026-11-29 |
 | Review | One independent, adversarial reviewer, with three lenses: correctness against the specification; security and safety; tests and CI. It did not write the change. It ran the tests on SQLite and on a throwaway PostgreSQL 16, tried eight mutations and five probes in a scratch copy, read the PostgreSQL job's results file, and re-reviewed the fixes. |
-| Result | **Merge.** No blocker. Should-fix 1 and 2 and nit 5 are fixed. Should-fix 3 is a limit put to Ivan with the two the plan already names (plan section 11, item 3). Nit 4 is recorded as a known race. |
+| Result | **Merge.** No blocker. Should-fix 1 and 2 and nit 5 are fixed. Should-fix 3 is a limit put to the owner with the two the plan already names (plan section 11, item 3). Nit 4 is recorded as a known race. |
 
 ## What was built
 
@@ -44,7 +44,7 @@
 |---|----------|-------|---------|---------------|
 | 1 | Should fix | `ListingSearchStore.cs`, `ListingSearch.cs` | No test checked the load statements' rules or the short page; two mutations survived | Fixed in `f7ebbe3`: a test on both databases and both orders pauses, removes, or moves to the caller the last listing of a page of 2 just before the load; every load mutation now fails it |
 | 2 | Should fix | `ListingSearch.cs` | The first search of a process counted query compilation against the time limit (216 to 516 ms cold) | Fixed in `86be04b`: the warm-up at start |
-| 3 | Should fix, for Ivan | spec §10.1, §10.2 | Because the limit also covers loading the page, two or three listings at the largest allowed size on one page get 422 for every caller of their words (measured on PostgreSQL: 1 such listing 1.1 to 2.1 s; 2, one 422 in two tries; 3, always 422) | As the specification states. Put to Ivan as a limit accepted until T18, which sets size limits, together with the two limits plan section 11 names |
+| 3 | Should fix, for the owner | spec §10.1, §10.2 | Because the limit also covers loading the page, two or three listings at the largest allowed size on one page get 422 for every caller of their words (measured on PostgreSQL: 1 such listing 1.1 to 2.1 s; 2, one 422 in two tries; 3, always 422) | As the specification states. Put to the owner as a limit accepted until T18, which sets size limits, together with the two limits plan section 11 names |
 | 4 | Nit | spec §9.5 | A listing paused between two load statements can come back with no entities, since the five load statements each repeat the rules and run without a transaction (§5.4) | Recorded as a known race: it shows less than was visible a moment before, never more |
 | 5 | Nit | `SearchEndpoints.cs` | The time-limit line was written by the route, so a later direct caller (T22, T39) would write none | Fixed in `86be04b`: written by `ListingSearch`, same template and category |
 
