@@ -55,6 +55,9 @@ public class StrategyDefaultsRequest
 {
     public long? EndsAfterMinutes { get; set; }
 
+    /// <summary>Not kept: the profile keeps durations only; sent with a value, refused as on an original.</summary>
+    public DateTimeOffset? LatestEndAt { get; set; }
+
     public decimal? LowestValue { get; set; }
 
     public decimal? HighestValue { get; set; }

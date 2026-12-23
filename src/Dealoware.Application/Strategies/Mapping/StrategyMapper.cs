@@ -149,6 +149,7 @@ public static class StrategyMapper
             LowestValue: request.LowestValue,
             HighestValue: request.HighestValue,
             Currency: request.Currency,
+            LatestEndAt: request.LatestEndAt,
             EndsAfterMinutes: request.EndsAfterMinutes,
             NoLimit: request.NoLimit);
     }
