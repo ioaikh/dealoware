@@ -41,7 +41,7 @@ public class StrategyCopyResponse
 /// <summary>
 /// T21b (task document 3.2): the original a copy was made from, for display only: its ID, its
 /// version when copied, and whether it is unchanged since (<c>same</c>), edited (<c>changed</c>)
-/// or deleted (<c>deleted</c>).
+/// or deleted (<c>deleted</c>). T62: and, on a start copy, the listing copy it was made from.
 /// </summary>
 public class StrategyCopiedFromResponse
 {
@@ -50,6 +50,12 @@ public class StrategyCopiedFromResponse
     public uint Version { get; set; }
 
     public string State { get; set; } = string.Empty;
+
+    /// <summary>
+    /// T62 (task document 2.2, 3.2): the listing's copy this copy was made from at the
+    /// negotiation's start; null for a copy made by attaching.
+    /// </summary>
+    public Guid? ListingCopyId { get; set; }
 }
 
 /// <summary>T21b (task document 3.2): <c>GET</c>, <c>PUT</c> and <c>PATCH /artifacts/{id}/strategy</c>.</summary>

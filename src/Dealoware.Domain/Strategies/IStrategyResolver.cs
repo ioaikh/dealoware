@@ -16,12 +16,16 @@ public sealed record AppliedStrategy(AttachedStrategy Copy, StrategyTargetKind F
 /// <list type="number">
 /// <item>The caller must be a party to the negotiation; otherwise none applies.</item>
 /// <item>That side's live copy on the negotiation applies.</item>
-/// <item>Otherwise, if that side owns the negotiation's listing, its live copy on the listing
-/// applies. A listing copy whose owner is no longer the listing's owner is ignored.</item>
+/// <item>Otherwise, only for a negotiation whose marker
+/// (<see cref="Negotiations.Negotiation.StrategyCopiedAtStart"/>) is false, if that side owns the
+/// negotiation's listing, its live copy on the listing applies. A listing copy whose owner is no
+/// longer the listing's owner is ignored. T62 (task document 2.3): a negotiation started from T62,
+/// or filled since (2.9), is marked, so there the listing's copy never applies; a seller who
+/// detaches the negotiation's copy leaves none applying there.</item>
 /// <item>Otherwise none applies.</item>
 /// </list>
 /// One SQL statement reads the side's live copies on the negotiation and on its listing, joined to
-/// the listing's owner, so on PostgreSQL it reads one consistent picture; the choice between the
+/// the listing's owner (a left join, used only for rule 3), so on PostgreSQL it reads one consistent picture; the choice between the
 /// two rows is made in code. It never reads <c>Strategies</c>, so nothing done to an original
 /// changes its answer. It takes no lock, and filters on no status of the negotiation or the
 /// listing: each caller checks the statuses it needs.

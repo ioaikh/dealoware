@@ -58,6 +58,14 @@ public interface IStrategyCopyRepository
     /// <summary>The side's live copy on the target, with its original's state, read in one statement; null when none.</summary>
     Task<StrategyCopyView?> GetLiveAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// T62 (task document 2.2, 2.8): the side's live copy on the target as stored, one statement
+    /// on <c>AttachedStrategies</c> alone, no lock; null when none. The start reads the seller's
+    /// listing copy with it after its claim on the listing row, which every writer of that copy
+    /// takes first.
+    /// </summary>
+    Task<AttachedStrategy?> GetLiveCopyAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default);
+
     /// <summary>The highest version of the side's copies on the target, live or detached; null when there is none.</summary>
     Task<uint?> HighestVersionAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default);
 
@@ -85,7 +93,9 @@ public interface IStrategyCopyRepository
 
     /// <summary>
     /// The live copies of the owner's originals named, in one query, ordered by the time they
-    /// were attached (then by ID). For the originals' <c>copies</c>.
+    /// were attached (then by ID). For the originals' <c>copies</c>. T62 (task document 3.5): a
+    /// start copy (<see cref="AttachedStrategy.SourceCopyId"/> set) only while its negotiation is
+    /// Open or Paused and not soft-deleted; every other live copy as in T21.
     /// </summary>
     Task<IReadOnlyList<AttachedStrategy>> GetLiveCopiesOfAsync(
         string ownerParticipantId,

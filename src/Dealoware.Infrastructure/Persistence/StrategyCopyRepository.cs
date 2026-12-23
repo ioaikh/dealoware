@@ -109,6 +109,14 @@ public class StrategyCopyRepository : IStrategyCopyRepository
             : new StrategyCopyView(row.Copy, StrategyCopyView.StateOf(row.Copy, row.Kept, row.Version));
     }
 
+    public Task<AttachedStrategy?> GetLiveCopyAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default)
+        => _context.AttachedStrategies.AsNoTracking()
+            .Where(a => a.OwnerParticipantId == ownerParticipantId
+                        && a.TargetKind == targetKind
+                        && a.TargetId == targetId
+                        && a.DetachedAt == null)
+            .FirstOrDefaultAsync(cancellationToken);
+
     public Task<uint?> HighestVersionAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default)
         => _context.AttachedStrategies.AsNoTracking()
             .Where(a => a.OwnerParticipantId == ownerParticipantId && a.TargetKind == targetKind && a.TargetId == targetId)
@@ -176,8 +184,14 @@ public class StrategyCopyRepository : IStrategyCopyRepository
             return [];
 
         var ids = strategyIds.ToList();
+        // T62 (task document 3.5, 2.13): a start copy is listed only while its negotiation is
+        // live, so the list does not grow with every negotiation ever started on a listing.
         return await _context.AttachedStrategies.AsNoTracking()
             .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DetachedAt == null && ids.Contains(a.SourceStrategyId))
+            .Where(a => a.SourceCopyId == null
+                        || _context.Negotiations.Any(n => n.Id == a.TargetId
+                                                          && n.DeletedAt == null
+                                                          && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)))
             .OrderBy(a => a.AttachedAt)
             .ThenBy(a => a.Id)
             .ToListAsync(cancellationToken);

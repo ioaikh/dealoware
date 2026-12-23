@@ -80,7 +80,8 @@ public static class StrategyMapper
             {
                 StrategyId = copy.SourceStrategyId,
                 Version = copy.SourceVersion,
-                State = StateName(view.State)
+                State = StateName(view.State),
+                ListingCopyId = copy.SourceCopyId
             },
             Guardrails = canReadGuardrails ? ToDto(copy.Guardrails) : null
         };
@@ -129,7 +130,8 @@ public static class StrategyMapper
             ListingId = copy.TargetKind == StrategyTargetKind.Listing ? copy.TargetId : null,
             NegotiationId = copy.TargetKind == StrategyTargetKind.Negotiation ? copy.TargetId : null,
             AttachedAt = copy.AttachedAt,
-            UpdatedAt = copy.UpdatedAt
+            UpdatedAt = copy.UpdatedAt,
+            ListingCopyId = copy.SourceCopyId
         };
     }
 

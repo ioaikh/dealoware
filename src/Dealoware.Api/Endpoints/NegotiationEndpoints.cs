@@ -7,6 +7,7 @@ using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
@@ -35,6 +36,9 @@ namespace Dealoware.Api.Endpoints;
 /// active, the own listing, the intents, and the caller's live negotiation on the listing.
 /// T10 (spec §5.8, §11.3): placing an offer claims the listing at the content
 /// version the offer records; 409 when the listing changed during the request.
+/// T62 (task document 2.2): in the start's transaction, after the negotiation is added, the
+/// seller's live copy on the listing is copied onto it for the seller's side (the start copy),
+/// and the negotiation is marked; its answer does not change.
 /// </summary>
 public static class NegotiationEndpoints
 {
@@ -173,6 +177,7 @@ public static class NegotiationEndpoints
         IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
         IEngineEventLog eventLog,
+        IStrategyCopyRepository strategyCopies,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
@@ -190,7 +195,7 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, speedSettings,
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, speedSettings,
             platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
     }
 
@@ -203,6 +208,7 @@ public static class NegotiationEndpoints
         IParticipantRepository participantRepository,
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
+        IStrategyCopyRepository strategyCopies,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         bool verifiedEmailRule,
         CancellationToken cancellationToken)
@@ -281,6 +287,19 @@ public static class NegotiationEndpoints
                     return false;
 
                 await negotiationRepository.AddAsync(negotiation!, ct);
+
+                // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
+                // one, is copied onto the new negotiation for the seller's side, as stored, by the
+                // engine (the policy is not asked: the caller is the buyer). Read with no lock of its
+                // own: every writer of that copy takes the listing row first, which the claim above
+                // holds, so it is one committed state. Made after every check, so the start's
+                // answer and refusals never depend on it (4.3).
+                if (await strategyCopies.GetLiveCopyAsync(listing.OwnerParticipantId, StrategyTargetKind.Listing, request.ArtifactId, ct) is { } listingCopy)
+                {
+                    var startedAt = StrategyRules.ToStoredInstant(negotiation!.CreatedAt);
+                    await strategyCopies.AddAsync(AttachedStrategy.CopyAtStart(listingCopy, negotiation.Id, 0u, startedAt, startedAt), ct);
+                }
+
                 eventLog.Stage(EngineEvent.Record(
                     EngineEvent.NegotiationStarted, DateTimeOffset.UtcNow, sub, negotiationId: negotiation!.Id));
                 response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);

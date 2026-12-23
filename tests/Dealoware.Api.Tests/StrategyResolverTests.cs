@@ -21,6 +21,12 @@ namespace Dealoware.Api.Tests;
 /// one negotiation, through <see cref="IStrategyResolver"/> and through the <c>applies</c> member of
 /// <c>GET /negotiations/{id}/strategy</c>, and the operator's owner move, which detaches the old
 /// owner's listing copy. On both databases (the PostgreSQL CI job runs this class by name). T21-16.
+/// <para>
+/// T62 (task document 2.3, T62-09, T62-24): the listing's copy applies only on a negotiation whose
+/// start did not run T62's copy step (the marker false). T21's tests of that rule make their
+/// negotiation so in the store (<see cref="StrategyTestSupport.UnmarkAsync"/>), as a release
+/// before T62 started it; the tests of T62-09 prove the rule on marked negotiations.
+/// </para>
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyResolverTests
@@ -44,6 +50,22 @@ public class StrategyResolverTests
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
         return (owner, buyer, listing, negotiation);
+    }
+
+    /// <summary>As <see cref="NegotiationAsync"/>, the negotiation then made one a release before T62 started (unmarked).</summary>
+    private async Task<(ListingParty Owner, ListingParty Buyer, Guid Listing, Guid Negotiation)> UnmarkedNegotiationAsync()
+    {
+        var made = await NegotiationAsync();
+        await UnmarkAsync(_factory, made.Negotiation);
+        return made;
+    }
+
+    /// <summary>A second buyer's negotiation on the listing, made one a release before T62 started (unmarked).</summary>
+    private async Task<Guid> UnmarkedOtherAsync(Guid listing)
+    {
+        var other = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        await UnmarkAsync(_factory, other);
+        return other;
     }
 
     private async Task<AppliedStrategy?> ResolveAsync(Guid negotiation, string sub)
@@ -77,8 +99,8 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_TheNegotiationsCopyOverTheListings_TheListingsInTheOtherNegotiations()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
-        var other = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
+        var other = await UnmarkedOtherAsync(listing);
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         var onNegotiation = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
 
@@ -100,7 +122,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_OnlyTheListingsCopy_ItApplies_FromTheListing()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
 
         var answer = await ReadTargetAsync(owner.Client, OnNegotiation(negotiation));
@@ -115,7 +137,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_TheBuyer_NoneFromTheSellersListingCopy_OnlyItsOwnCopy()
     {
-        var (owner, buyer, listing, negotiation) = await NegotiationAsync();
+        var (owner, buyer, listing, negotiation) = await UnmarkedNegotiationAsync();
         var sellers = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
 
         Assert.Equal(JsonValueKind.Null, (await AppliesAsync(buyer.Client, negotiation)).ValueKind);
@@ -133,7 +155,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_ANonPartyOrAnUnknownNegotiation_None()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var stranger = await ListingTestHarness.RegisterAsync(_factory, "strategy-stranger");
         await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
@@ -152,7 +174,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_ANonPartyListingOwnerWithACopy_None()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
         var session = await ListingTestHarness.AdminSessionAsync(_factory);
         using (var close = await owner.Client.PostAsync($"/negotiations/{negotiation}/close", null))
@@ -174,7 +196,7 @@ public class StrategyResolverTests
     public async Task T21_16_ASoftDeletedNegotiationOrARemovedOrCompletedListing_TheCopyStillResolves()
     {
         var (owner, _, listing, negotiation) = await NegotiationAsync();
-        var other = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        var other = await UnmarkedOtherAsync(listing);
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         var onNegotiation = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
 
@@ -200,7 +222,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_AfterDetach_TheListingsCopyAgain_ThenNone()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
 
@@ -220,11 +242,13 @@ public class StrategyResolverTests
     public async Task T21_16_AfterTheOriginalIsEditedOrDeleted_StillTheCopy_WithItsOwnContent()
     {
         var (owner, _, listing, negotiation) = await NegotiationAsync();
+        // T62: the other negotiation started before the listing's copy, as a release before T62
+        // started it, so the listing's copy applies there (T21's rule 3).
+        var other = await UnmarkedOtherAsync(listing);
         var listingOriginal = await CreateIdAsync(owner.Client, ListingOriginal);
         var negotiationOriginal = await CreateIdAsync(owner.Client, NegotiationOriginal);
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), listingOriginal);
         var onNegotiation = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), negotiationOriginal);
-        var other = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
 
         foreach (var id in new[] { listingOriginal, negotiationOriginal })
         {
@@ -258,7 +282,7 @@ public class StrategyResolverTests
     [InlineData(NegotiationStatus.Expired)]
     public async Task T21_16_NoStatusIsFiltered_AnEndedNegotiationStillHasItsCopy(NegotiationStatus status)
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         await NegotiationDealHelper.SetNegotiationStatusAsync(_factory, negotiation, status);
 
@@ -271,7 +295,7 @@ public class StrategyResolverTests
     [Fact]
     public async Task T21_16_AListingCopyOfAFormerOwner_IsIgnored()
     {
-        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var (owner, _, listing, negotiation) = await UnmarkedNegotiationAsync();
         var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
         await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
         await ReadAsync(_factory, db => db.Artifacts.Where(a => a.Id == listing)
@@ -339,12 +363,125 @@ public class StrategyResolverTests
         Assert.NotNull(await ResolveAsync(negotiation, owner.Sub));
     }
 
+    // ---- T62-09: the rule from T62 (task document 2.3) -----------------------------------------
+
+    // A negotiation started from T62 is marked. Its start copy applies, from the negotiation; a
+    // listing copy attached after the start never applies there; the same listing copy applies,
+    // from the listing, on an unmarked negotiation of the same listing, as in T21.
+    [Fact]
+    public async Task T62_09_AMarkedNegotiation_ItsOwnCopyApplies_NeverTheListings_AnUnmarkedOneAsInT21()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var bare = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        var old = await UnmarkedOtherAsync(listing);
+        var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var copied = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        Assert.True(await MarkedAsync(_factory, bare));
+        Assert.True(await MarkedAsync(_factory, copied));
+
+        // The start copy, made from the listing's copy, applies where it was made.
+        var start = Assert.Single(await SideRowsAsync(_factory, owner.Sub, copied));
+        Assert.Equal(IdOf(onListing), start.SourceCopyId);
+        AssertApplies(await AppliesAsync(owner.Client, copied), start.Id, "negotiation");
+        Assert.Equal((start.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(copied, owner.Sub)));
+
+        // Started before the listing had a copy: none applies, the listing's copy attached since never.
+        Assert.Null(await ResolveAsync(bare, owner.Sub));
+        Assert.Equal(JsonValueKind.Null, (await AppliesAsync(owner.Client, bare)).ValueKind);
+
+        // Unmarked: the listing's copy, as T21's rule 3.
+        Assert.Equal((IdOf(onListing), StrategyTargetKind.Listing), Of(await ResolveAsync(old, owner.Sub)));
+        AssertApplies(await AppliesAsync(owner.Client, old), IdOf(onListing), "listing");
+
+        // Not a party: none, marked or not.
+        Assert.Null(await ResolveAsync(copied, "participant:not-a-party"));
+        Assert.Null(await ResolveAsync(old, "participant:not-a-party"));
+    }
+
+    // Point A: a seller who detaches the negotiation's copy leaves none applying there; the
+    // listing's copy does not come back. A copy attached there afterwards applies.
+    [Fact]
+    public async Task T62_09_AMarkedNegotiation_TheSellerDetachesItsCopy_NoneApplies_TheListingsDoesNotComeBack()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var negotiation = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        Assert.NotNull(await ResolveAsync(negotiation, owner.Sub));
+
+        using (var detach = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
+            Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+
+        Assert.Null(await ResolveAsync(negotiation, owner.Sub));
+        Assert.Equal(JsonValueKind.Null, (await AppliesAsync(owner.Client, negotiation)).ValueKind);
+
+        var attached = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
+        AssertApplies(await AppliesAsync(owner.Client, negotiation), IdOf(attached), "negotiation");
+    }
+
+    // The listing is joined only for rule 3, by a left join: a marked negotiation whose listing row
+    // is gone (as no route of the engine leaves it) still resolves its own copy; an unmarked one
+    // there has its own copy too, and no listing copy.
+    [Fact]
+    public async Task T62_09_AMarkedNegotiationWhoseListingRowIsMissing_StillResolvesItsOwnCopy()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var negotiation = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        var start = Assert.Single(await SideRowsAsync(_factory, owner.Sub, negotiation));
+
+        Assert.Equal(1, await ReadAsync(_factory, db => db.Database.ExecuteSqlRawAsync("DELETE FROM \"Artifacts\" WHERE \"Id\" = {0}", listing)));
+
+        Assert.Equal((start.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+        await UnmarkAsync(_factory, negotiation);
+        Assert.Equal((start.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+        using (var detach = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
+            Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+        Assert.Null(await ResolveAsync(negotiation, owner.Sub));
+    }
+
+    // One statement, on a marked and an unmarked negotiation alike, naming only the copies, the
+    // negotiations and the listings, with the listing left-joined.
+    [Fact]
+    public async Task T62_09_TheResolverSendsOneStatement_WithTheListingLeftJoined()
+    {
+        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var old = await UnmarkedOtherAsync(listing);
+        await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var log = new CommandLog();
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(log))));
+
+        foreach (var id in new[] { negotiation, old })
+        {
+            using var scope = host.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+            await db.Database.OpenConnectionAsync();
+            log.Commands.Clear();
+
+            await scope.ServiceProvider.GetRequiredService<IStrategyResolver>().ForSideAsync(id, owner.Sub);
+
+            var sql = Assert.Single(log.Commands);
+            Assert.Matches(new Regex("LEFT JOIN\\s+\"Artifacts\"", RegexOptions.IgnoreCase), sql);
+            Assert.Contains("\"StrategyCopiedAtStart\"", sql, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"Strategies\"", sql, StringComparison.Ordinal);
+        }
+    }
+
+    private static (Guid, StrategyTargetKind) Of(AppliedStrategy? applied)
+    {
+        Assert.NotNull(applied);
+        return (applied.Copy.Id, applied.From);
+    }
+
     // ---- T21-16: the operator's owner move detaches the old owner's listing copy ---------------
 
     [Fact]
     public async Task T21_16_TheOwnerMove_DetachesTheOldOwnersListingCopy_OwnerMoved_ItNeverAppliesAgain()
     {
-        var (owner, buyer, listing, closed) = await NegotiationAsync();
+        var (owner, buyer, listing, closed) = await UnmarkedNegotiationAsync();
         var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
         var session = await ListingTestHarness.AdminSessionAsync(_factory);
         var original = await CreateIdAsync(owner.Client, ListingOriginal);
