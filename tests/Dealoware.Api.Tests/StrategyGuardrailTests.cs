@@ -107,6 +107,33 @@ public class StrategyGuardrailTests
         Assert.True(stored.AcceptedTermsJson!.Length <= 2004);
     }
 
+    // The times in a write's answer are the ones a later read gives: cut to the microsecond, as
+    // PostgreSQL keeps them, before they are saved (on both databases; the PostgreSQL CI job runs
+    // this class by name).
+    [Fact]
+    public async Task T21_01_CreatedAtAndUpdatedAt_InTheAnswersOfPostPutAndPatch_AreTheOnesALaterGetGives()
+    {
+        var owner = await OwnerAsync();
+
+        var created = await CreateAsync(owner.Client, AllEight());
+        var id = created.GetProperty("id").GetGuid();
+        AssertSameTimes(created, await GetAsync(owner.Client, id));
+
+        using (var put = await PutAsync(owner.Client, id, """{"name":"Put","guardrails":{"maxRounds":3}}"""))
+            AssertSameTimes(await JsonOfAsync(put, HttpStatusCode.OK), await GetAsync(owner.Client, id));
+
+        using (var patch = await PatchAsync(owner.Client, id, """{"strategyBody":"Patched"}"""))
+            AssertSameTimes(await JsonOfAsync(patch, HttpStatusCode.OK), await GetAsync(owner.Client, id));
+
+        static void AssertSameTimes(JsonElement answer, JsonElement read)
+        {
+            Assert.Equal(read.GetProperty("createdAt").GetDateTimeOffset(), answer.GetProperty("createdAt").GetDateTimeOffset());
+            Assert.Equal(read.GetProperty("updatedAt").ValueKind, answer.GetProperty("updatedAt").ValueKind);
+            if (read.GetProperty("updatedAt").ValueKind != JsonValueKind.Null)
+                Assert.Equal(read.GetProperty("updatedAt").GetDateTimeOffset(), answer.GetProperty("updatedAt").GetDateTimeOffset());
+        }
+    }
+
     // ---- T21-02 -------------------------------------------------------------------------------
 
     [Fact]

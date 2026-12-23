@@ -147,7 +147,9 @@ public static class StrategyEndpoints
         if (!MayWrite(fieldPolicy, principal, sub))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-        var now = clock.GetUtcNow();
+        // The time cut to the microsecond, as PostgreSQL keeps it: an answer's createdAt and
+        // updatedAt are then the ones a later read gives (also in the edit and the delete below).
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
         var (guardrails, guardrailErrors) = StrategyRules.Validate(StrategyMapper.ToInput(request.Guardrails), now, stored: null);
         var errors = StrategyRules.NameAndBodyFaults(request.Name, request.StrategyBody).Concat(guardrailErrors).ToList();
         if (errors.Count > 0)
@@ -297,7 +299,7 @@ public static class StrategyEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        var now = clock.GetUtcNow();
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
         var strategy = await strategyRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
         if (strategy is null)
             return Results.NotFound();
@@ -379,7 +381,7 @@ public static class StrategyEndpoints
         if (!MayWrite(fieldPolicy, FieldPrincipal.User(sub), sub))
             return Results.NotFound();
 
-        var now = clock.GetUtcNow();
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
         var deleted = await unitOfWork.ExecuteAsync(
             async ct => await strategyRepository.DeleteAsync(id, sub, now, ct) == 1,
             cancellationToken);
