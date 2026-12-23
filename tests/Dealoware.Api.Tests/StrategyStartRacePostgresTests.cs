@@ -1,0 +1,487 @@
+using System.Net;
+using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Strategies;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static Dealoware.Api.Tests.StrategyTestSupport;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T62a (task document 2.8, "The races"): the start copy and the fill against the writes they
+/// race with. A start against an attach, an edit and a detach of the listing's copy, both orders
+/// and together: the start copy is exactly one committed state of the listing copy, or none. A
+/// start against the operator's owner move, both orders: the new owner's copy (or none), never the
+/// old owner's; or the move refused. The fill against an attach and a detach on the same
+/// negotiation, both orders: at most one live seller copy, a copy after a detach first. The fill
+/// against an edit and a detach of the listing's copy, both orders: one committed state, or none.
+/// No deadlock and no lost answer. These need row locks, so they run on PostgreSQL only
+/// (<see cref="PostgresOnlyFactAttribute"/>); the PostgreSQL CI job runs this class by its name.
+/// "First" means it holds its rows inside its transaction when the other starts, and the other is
+/// seen to wait on them. T62-17.
+/// </summary>
+[Collection("WebAppTests")]
+public class StrategyStartRacePostgresTests
+{
+    private const int Rounds = 3;
+
+    private const string Before = """{"name":"TEST before","strategyBody":"Before.","guardrails":{"maxRounds":3,"stricterAfterDeal":true}}""";
+
+    private const string After = """{"name":"TEST after","strategyBody":"After.","guardrails":{"maxRounds":7}}""";
+
+    private const string EditToAfter = """{"name":"TEST after","strategyBody":"After.","guardrails":{"maxRounds":7,"stricterAfterDeal":false}}""";
+
+    private readonly IsolatedWebApplicationFactory _factory;
+
+    public StrategyStartRacePostgresTests(IsolatedWebApplicationFactory factory)
+    {
+        _factory = factory;
+    }
+
+    /// <summary>The three writes of the listing's copy a start or a fill races with.</summary>
+    public enum Change
+    {
+        /// <summary>Attach an original where the seller has no listing copy.</summary>
+        Attach,
+
+        /// <summary>Edit the seller's listing copy.</summary>
+        Edit,
+
+        /// <summary>Detach the seller's listing copy.</summary>
+        Detach
+    }
+
+    private sealed record Setup(ListingParty Seller, ListingParty Buyer, Guid Listing, Guid After);
+
+    /// <summary>A seller's listing, a buyer, and the seller's "after" original; the listing copy made from "before", except for the attach.</summary>
+    private async Task<Setup> SetUpAsync(Change change)
+    {
+        var seller = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-seller");
+        var buyer = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var after = await CreateIdAsync(seller.Client, After);
+        if (change != Change.Attach)
+            await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, Before));
+        return new Setup(seller, buyer, listing, after);
+    }
+
+    private static Task<HttpResponseMessage> SendChangeAsync(HttpClient seller, Setup setup, Change change) => change switch
+    {
+        Change.Attach => AttachAsync(seller, OnListing(setup.Listing), setup.After),
+        Change.Edit => EditCopyAsync(seller, OnListing(setup.Listing), EditToAfter),
+        _ => DetachAsync(seller, OnListing(setup.Listing))
+    };
+
+    private static async Task AssertChangeDoneAsync(HttpResponseMessage response, Change change)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        var expected = change == Change.Detach ? HttpStatusCode.NoContent : HttpStatusCode.OK;
+        Assert.True(response.StatusCode == expected, $"{change}: {(int)response.StatusCode} {text}");
+    }
+
+    /// <summary>A copy's content: its name, body and guardrails.</summary>
+    private static string Content(AttachedStrategy a) => $"{a.Name}|{a.StrategyBody}|{a.Guardrails}";
+
+    /// <summary>The seller's listing copy rows, oldest first: the states the listing copy went through.</summary>
+    private Task<List<AttachedStrategy>> ListingRowsAsync(Setup setup) => SideRowsAsync(_factory, setup.Seller.Sub, setup.Listing);
+
+    /// <summary>
+    /// The start copy, given whether the change committed before the start read the listing copy:
+    /// the "before" content from the listing copy of that time, the "after" content from the copy
+    /// the change left, or none (no copy before an attach, none after a detach).
+    /// </summary>
+    private async Task AssertStartCopyAsync(Setup setup, Guid negotiation, Change change, bool changeFirst)
+    {
+        var listingRows = await ListingRowsAsync(setup);
+        var startRows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
+        var expectNone = change == Change.Attach ? !changeFirst : change == Change.Detach && changeFirst;
+        if (expectNone)
+        {
+            Assert.Empty(startRows);
+            return;
+        }
+
+        var start = Assert.Single(startRows);
+        Assert.Null(start.DetachedAt);
+        var name = changeFirst && change != Change.Detach ? "TEST after" : "TEST before";
+        Assert.Equal(name, start.Name);
+        // The listing copy it came from held that very content when it was read.
+        var source = Assert.Single(listingRows, r => r.Id == start.SourceCopyId);
+        if (change == Change.Edit && !changeFirst)
+        {
+            Assert.Equal("TEST after", source.Name);
+            Assert.Equal("Before.", start.StrategyBody);
+            Assert.Equal(3, start.MaxRounds);
+        }
+        else
+        {
+            Assert.Equal(Content(source), Content(start));
+        }
+    }
+
+    private static Func<HttpContext, bool> IsStart
+        => context => HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Value == "/negotiations";
+
+    private static Func<HttpContext, bool> IsStrategyWrite
+        => context => !HttpMethods.IsGet(context.Request.Method)
+                      && context.Request.Path.Value!.EndsWith("/strategy", StringComparison.Ordinal);
+
+    private static async Task<Guid> CreatedIdAsync(HttpResponseMessage start)
+    {
+        var text = await start.Content.ReadAsStringAsync();
+        Assert.True(start.StatusCode == HttpStatusCode.Created, $"start: {(int)start.StatusCode} {text}");
+        return System.Text.Json.JsonDocument.Parse(text).RootElement.GetProperty("id").GetGuid();
+    }
+
+    // ---- A start against a write of the listing's copy ------------------------------------------
+
+    /// <summary>
+    /// The change holds the listing row (and its own) inside its transaction when the start
+    /// begins; the start waits at its claim of the listing row, then reads the changed copy.
+    /// </summary>
+    private async Task ChangeFirstThenStartAsync(Change change)
+    {
+        var setup = await SetUpAsync(change);
+        Task<HttpResponseMessage>? start = null;
+        await using var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStrategyWrite, afterWrite: async () =>
+        {
+            start = NegotiationStartHelper.StartAsync(setup.Buyer.Client, setup.Listing);
+            await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, ListingTestHarness.ListingRowClaim);
+            Assert.False(start.IsCompleted);
+        });
+        using var seller = ListingTestHarness.ClientOf(host, setup.Seller);
+
+        using (var changed = await SendChangeAsync(seller, setup, change))
+            await AssertChangeDoneAsync(changed, change);
+        Assert.NotNull(start);
+        using var started = await start;
+        await AssertStartCopyAsync(setup, await CreatedIdAsync(started), change, changeFirst: true);
+    }
+
+    /// <summary>
+    /// The start holds the listing row, its copy read and added, when the change begins; the change
+    /// waits at its hold of the listing row, then changes the listing copy only.
+    /// </summary>
+    private async Task StartFirstThenChangeAsync(Change change)
+    {
+        var setup = await SetUpAsync(change);
+        Task<HttpResponseMessage>? changing = null;
+        await using var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStart, afterWrite: async () =>
+        {
+            changing = SendChangeAsync(setup.Seller.Client, setup, change);
+            await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, ListingTestHarness.ListingRowClaim);
+            Assert.False(changing.IsCompleted);
+        });
+        using var buyer = ListingTestHarness.ClientOf(host, setup.Buyer);
+
+        using var started = await NegotiationStartHelper.StartAsync(buyer, setup.Listing);
+        var negotiation = await CreatedIdAsync(started);
+        Assert.NotNull(changing);
+        using (var changed = await changing)
+            await AssertChangeDoneAsync(changed, change);
+        await AssertStartCopyAsync(setup, negotiation, change, changeFirst: false);
+    }
+
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_AStartAgainstTheListingCopysAttach_EditAndDetach_TheChangeFirst_TheStartCopiesTheChangedState()
+    {
+        foreach (var change in Enum.GetValues<Change>())
+            await ChangeFirstThenStartAsync(change);
+    }
+
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_AStartAgainstTheListingCopysAttach_EditAndDetach_TheStartFirst_TheStartCopiesTheStateBefore()
+    {
+        foreach (var change in Enum.GetValues<Change>())
+            await StartFirstThenChangeAsync(change);
+    }
+
+    /// <summary>
+    /// The start and the change sent together, several times over: both answered, and the start
+    /// copy is one of the two committed states as a whole. Which one is read from the start copy
+    /// itself; the ordered tests carry the claim that it follows the order of the commits.
+    /// </summary>
+    [PostgresOnlyFact]
+    public async Task T62_17_AStartAndTheListingCopysAttach_EditOrDetach_Together_OneStateOrTheOther()
+    {
+        foreach (var change in Enum.GetValues<Change>())
+        {
+            for (var round = 0; round < Rounds; round++)
+            {
+                var setup = await SetUpAsync(change);
+                var answers = await Task.WhenAll(
+                    Task.Run(() => SendChangeAsync(setup.Seller.Client, setup, change)),
+                    Task.Run(() => NegotiationStartHelper.StartAsync(setup.Buyer.Client, setup.Listing)));
+                try
+                {
+                    await AssertChangeDoneAsync(answers[0], change);
+                    var negotiation = await CreatedIdAsync(answers[1]);
+                    var start = (await SideRowsAsync(_factory, setup.Seller.Sub, negotiation)).SingleOrDefault();
+                    var changeFirst = change switch
+                    {
+                        Change.Attach => start is not null,
+                        Change.Detach => start is null,
+                        _ => start!.Name == "TEST after"
+                    };
+                    await AssertStartCopyAsync(setup, negotiation, change, changeFirst);
+                }
+                finally
+                {
+                    foreach (var answer in answers)
+                        answer.Dispose();
+                }
+            }
+        }
+    }
+
+    // ---- A start against the operator's owner move -----------------------------------------------
+
+    // The move first: it holds the listing row when the start begins; the start waits at its claim,
+    // then reads the new owner, who has no listing copy yet: no start copy, and never the old
+    // owner's (detached by the move).
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_TheOwnerMoveFirst_TheStartWaits_ThenCopiesNothingOfTheOldOwners()
+    {
+        var setup = await SetUpAsync(Change.Edit);
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        Task<HttpResponseMessage>? start = null;
+        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, async () =>
+        {
+            start = NegotiationStartHelper.StartAsync(setup.Buyer.Client, setup.Listing);
+            await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, ListingTestHarness.ListingRowClaim);
+            Assert.False(start.IsCompleted);
+        });
+
+        using (var move = await NegotiationDealHelper.OwnerMoveAsync(host, setup.Listing, newOwner.Sub, session))
+            Assert.True(move.StatusCode == HttpStatusCode.OK, $"move: {(int)move.StatusCode} {await move.Content.ReadAsStringAsync()}");
+        Assert.NotNull(start);
+        using var started = await start;
+        var negotiation = await CreatedIdAsync(started);
+
+        var stored = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == negotiation));
+        Assert.Contains(newOwner.Sub, new[] { stored.PartyAParticipantId, stored.PartyBParticipantId });
+        Assert.True(stored.StrategyCopiedAtStart);
+        Assert.Empty(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
+        Assert.Empty(await SideRowsAsync(_factory, newOwner.Sub, negotiation));
+        Assert.Equal(AttachedStrategy.ReasonOwnerMoved, Assert.Single(await ListingRowsAsync(setup)).DetachReason);
+    }
+
+    // The start first: it holds the listing row, the old owner's copy read and copied, when the move
+    // begins; the move waits, then finds an Open negotiation and is refused. The old owner keeps
+    // the listing and its copy.
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_TheStartFirst_TheOwnerMoveWaits_ThenIsRefused_TheStartCopyIsTheOwners()
+    {
+        var setup = await SetUpAsync(Change.Edit);
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        Task<HttpResponseMessage>? move = null;
+        await using var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStart, afterWrite: async () =>
+        {
+            move = NegotiationDealHelper.OwnerMoveAsync(_factory, setup.Listing, newOwner.Sub, session);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(move.IsCompleted);
+        });
+        using var buyer = ListingTestHarness.ClientOf(host, setup.Buyer);
+
+        using var started = await NegotiationStartHelper.StartAsync(buyer, setup.Listing);
+        var negotiation = await CreatedIdAsync(started);
+        Assert.NotNull(move);
+        // The start's claim sets the listing's version to itself, so the move's edit token still
+        // matches: it is refused for the Open negotiation (decision 91).
+        using (var refused = await move)
+            await NegotiationDealHelper.AssertOwnerMoveRefusedAsync(refused, NegotiationDealHelper.OwnerMoveLive(1));
+
+        Assert.Equal(setup.Seller.Sub, (await ListingTestHarness.ListingAsync(_factory, setup.Listing)).OwnerParticipantId);
+        var listingCopy = Assert.Single(await ListingRowsAsync(setup));
+        Assert.Null(listingCopy.DetachedAt);
+        var start = Assert.Single(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
+        Assert.Equal((listingCopy.Id, Content(listingCopy)), (start.SourceCopyId!.Value, Content(start)));
+    }
+
+    // ---- The fill against a write on the negotiation or of the listing's copy ----------------------
+
+    /// <summary>
+    /// A negotiation as a release before T62 left it: started with no listing copy, the seller's
+    /// listing copy ("before") attached afterwards, the marker false; and, when
+    /// <paramref name="withNegotiationCopy"/>, a live copy of the seller's on the negotiation.
+    /// Nothing else in the store is due when it returns.
+    /// </summary>
+    private async Task<(Setup Setup, Guid Negotiation)> UnfilledAsync(bool withNegotiationCopy)
+    {
+        await RunFillAsync();
+        var setup = await SetUpAsync(Change.Attach);
+        var negotiation = await NegotiationStartHelper.StartIdAsync(setup.Buyer.Client, setup.Listing);
+        if (withNegotiationCopy)
+            await AttachOkAsync(setup.Seller.Client, OnNegotiation(negotiation), await CreateIdAsync(setup.Seller.Client));
+        await AttachOkAsync(setup.Seller.Client, OnListing(setup.Listing), await CreateIdAsync(setup.Seller.Client, Before));
+        await UnmarkAsync(_factory, negotiation);
+        return (setup, negotiation);
+    }
+
+    private async Task<StrategyFillResult> RunFillAsync(ListingSearchHookInterceptor? hook = null)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<DealowareDbContext>>();
+        if (hook is not null)
+            options = new DbContextOptionsBuilder<DealowareDbContext>(options).AddInterceptors(hook).Options;
+        await using var db = new DealowareDbContext(options);
+        return await StrategyFill.RunAsync(db);
+    }
+
+    /// <summary>
+    /// A hook on the fill's first read of the copies, which comes after both its holds (the listing
+    /// row, then the negotiation's by the marker's update): <paramref name="other"/> is sent then
+    /// and seen to wait on a row the fill holds.
+    /// </summary>
+    private ListingSearchHookInterceptor FillHeld(Func<Task<HttpResponseMessage>> other, Action<Task<HttpResponseMessage>> sent)
+    {
+        var once = 0;
+        var hook = new ListingSearchHookInterceptor { Marker = "FROM \"AttachedStrategies\"" };
+        hook.Hook = async _ =>
+        {
+            if (Interlocked.Exchange(ref once, 1) == 1)
+                return;
+            var sending = other();
+            sent(sending);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(sending.IsCompleted);
+        };
+        return hook;
+    }
+
+    /// <summary>The write holds its rows when the fill begins; the fill is seen to wait on one of them.</summary>
+    private WebApplicationFactory<Program> WriteHeld(Func<Task<StrategyFillResult>> fill, Action<Task<StrategyFillResult>> started)
+        => NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStrategyWrite, afterWrite: async () =>
+        {
+            var running = Task.Run(fill);
+            started(running);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(running.IsCompleted);
+        });
+
+    // An attach on the negotiation first: the fill waits, then finds the seller's live copy and
+    // makes none. The fill first: it makes the start copy; the attach waits, then replaces it.
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_TheFillAgainstAnAttachOnTheNegotiation_BothOrders_AtMostOneLiveSellerCopy()
+    {
+        // The attach first.
+        {
+            var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: false);
+            var original = await CreateIdAsync(setup.Seller.Client);
+            Task<StrategyFillResult>? fill = null;
+            await using (var host = WriteHeld(() => RunFillAsync(), t => fill = t))
+            {
+                using var seller = ListingTestHarness.ClientOf(host, setup.Seller);
+                await AttachOkAsync(seller, OnNegotiation(negotiation), original);
+            }
+
+            Assert.NotNull(fill);
+            Assert.Equal(new StrategyFillResult(1, 0), await fill);
+            var rows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
+            Assert.Equal((original, (DateTimeOffset?)null, (Guid?)null), (Assert.Single(rows).SourceStrategyId, rows[0].DetachedAt, rows[0].SourceCopyId));
+            Assert.True(await MarkedAsync(_factory, negotiation));
+        }
+
+        // The fill first.
+        {
+            var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: false);
+            var original = await CreateIdAsync(setup.Seller.Client);
+            Task<HttpResponseMessage>? attach = null;
+            var hook = FillHeld(() => AttachAsync(setup.Seller.Client, OnNegotiation(negotiation), original), t => attach = t);
+
+            Assert.Equal(new StrategyFillResult(1, 1), await RunFillAsync(hook));
+            Assert.NotNull(attach);
+            using (var attached = await attach)
+                await JsonOfAsync(attached, HttpStatusCode.OK);
+            var rows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
+            Assert.Equal(2, rows.Count);
+            Assert.Equal((0u, AttachedStrategy.ReasonReplaced), (rows[0].Version, rows[0].DetachReason));
+            Assert.NotNull(rows[0].SourceCopyId);
+            Assert.Equal((1u, original, (DateTimeOffset?)null), (rows[1].Version, rows[1].SourceStrategyId, rows[1].DetachedAt));
+        }
+    }
+
+    // A detach on the negotiation first: the fill waits, then copies the listing copy at the next
+    // version. The fill first: it finds the live copy and makes none; the detach waits, then
+    // detaches it, leaving none.
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_TheFillAgainstADetachOnTheNegotiation_BothOrders_ACopyAfterADetachFirst()
+    {
+        // The detach first.
+        {
+            var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: true);
+            Task<StrategyFillResult>? fill = null;
+            await using (var host = WriteHeld(() => RunFillAsync(), t => fill = t))
+            {
+                using var seller = ListingTestHarness.ClientOf(host, setup.Seller);
+                using var detach = await DetachAsync(seller, OnNegotiation(negotiation));
+                Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+            }
+
+            Assert.NotNull(fill);
+            Assert.Equal(new StrategyFillResult(1, 1), await fill);
+            var rows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
+            Assert.Equal([(0u, AttachedStrategy.ReasonDetached), (1u, (string?)null)], rows.Select(r => (r.Version, r.DetachReason)).ToArray());
+            Assert.Equal(Assert.Single(await ListingRowsAsync(setup)).Id, rows[1].SourceCopyId);
+        }
+
+        // The fill first.
+        {
+            var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: true);
+            Task<HttpResponseMessage>? detach = null;
+            var hook = FillHeld(() => DetachAsync(setup.Seller.Client, OnNegotiation(negotiation)), t => detach = t);
+
+            Assert.Equal(new StrategyFillResult(1, 0), await RunFillAsync(hook));
+            Assert.NotNull(detach);
+            using (var detached = await detach)
+                Assert.Equal(HttpStatusCode.NoContent, detached.StatusCode);
+            var row = Assert.Single(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
+            Assert.Equal(AttachedStrategy.ReasonDetached, row.DetachReason);
+            Assert.True(await MarkedAsync(_factory, negotiation));
+        }
+    }
+
+    // An edit or a detach of the listing's copy first: the fill waits at its hold of the listing
+    // row, then copies the edited state, or makes none. The fill first: it copies the state before;
+    // the change waits, then changes the listing copy only.
+    [PostgresOnlyFact]
+    public async Task T62_17_PostgresOrdered_TheFillAgainstAnEditAndADetachOfTheListingCopy_BothOrders_OneCommittedStateOrNone()
+    {
+        foreach (var change in new[] { Change.Edit, Change.Detach })
+        {
+            // The change first.
+            {
+                var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: false);
+                Task<StrategyFillResult>? fill = null;
+                await using (var host = WriteHeld(() => RunFillAsync(), t => fill = t))
+                {
+                    using var seller = ListingTestHarness.ClientOf(host, setup.Seller);
+                    using var changed = await SendChangeAsync(seller, setup, change);
+                    await AssertChangeDoneAsync(changed, change);
+                }
+
+                Assert.NotNull(fill);
+                Assert.Equal(new StrategyFillResult(1, change == Change.Edit ? 1 : 0), await fill);
+                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: true);
+            }
+
+            // The fill first.
+            {
+                var (setup, negotiation) = await UnfilledAsync(withNegotiationCopy: false);
+                Task<HttpResponseMessage>? changing = null;
+                var hook = FillHeld(() => SendChangeAsync(setup.Seller.Client, setup, change), t => changing = t);
+
+                Assert.Equal(new StrategyFillResult(1, 1), await RunFillAsync(hook));
+                Assert.NotNull(changing);
+                using (var changed = await changing)
+                    await AssertChangeDoneAsync(changed, change);
+                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: false);
+            }
+        }
+    }
+}
