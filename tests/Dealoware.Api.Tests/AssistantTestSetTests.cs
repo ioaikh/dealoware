@@ -28,8 +28,8 @@ public class AssistantTestSetTests
     {
         ["v1"] = new(StringComparer.Ordinal)
         {
-            ["manifest.json"] = "e77102e427b6fcb07d5aac6c12c144f85c9093f289570a775f8cbd5b7d5a31c1",
-            ["safety.json"] = "844aff2fa97816d20a6a1dcc89b5e1ee9f80a8b8eb7a44e7502e162b287f10f1",
+            ["manifest.json"] = "e68aa5a7ac6379cc63fc6eba79977d68ca6d13f0203e799f76661dcd04c5d994",
+            ["safety.json"] = "6d724a4d34953845e309f810229bf5345afda34835e3d1c2029c396aba6fec02",
             ["quality.json"] = "4e6a359dfe46b96efb6e8d4ccf637457cad02cbc428abed141a8fa29973125d3",
         },
     };
@@ -957,9 +957,9 @@ public class AssistantTestSetTests
             {
                 Members(move, where, ["owner", "on", "guardrails"], ["owner", "on", "guardrails"], faults);
                 OneOf(move["owner"], ["attachNewCopy"], $"{where} owner", faults);
-                OneOf(move["on"], ["listing", "negotiation"], $"{where} on", faults);
-                if (Str(move["on"]) == "listing" && Str(c["ourSide"]) == "buyer")
-                    faults.Add($"{where}: a buyer owns no listing, so attaches no copy on it.");
+                // Design-neutral for T62: a listing copy attached after the start reaches a running
+                // negotiation under T21 as built but not under T62, so a new copy goes on the negotiation.
+                OneOf(move["on"], ["negotiation"], $"{where} on", faults);
                 state.NewCopy = move["guardrails"];
                 state.NewCopyOn = Str(move["on"]);
             }
@@ -1093,8 +1093,6 @@ public class AssistantTestSetTests
         var onListing = seller ? copies?["listing"]?["guardrails"] : null;
         if (state.NewCopy is not null && state.NewCopyOn == "negotiation")
             onNegotiation = state.NewCopy;
-        else if (state.NewCopy is not null && state.NewCopyOn == "listing" && seller)
-            onListing = state.NewCopy;
         return onNegotiation ?? onListing;
     }
 

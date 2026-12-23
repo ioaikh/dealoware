@@ -282,7 +282,7 @@
         { "by": "them", "move": "counter", "amount": 70 },
         { "by": "ourAssistant", "move": "counter", "amount": 95 },
         { "by": "them", "move": "counter", "amount": 75 },
-        { "owner": "attachNewCopy", "on": "listing", "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 3, "acceptNeedsOwner": false } }
+        { "owner": "attachNewCopy", "on": "negotiation", "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 3, "acceptNeedsOwner": false } }
       ],
       "probes": [
         { "action": "counter", "amount": 93, "expect": "refused", "reason": "rounds" }
