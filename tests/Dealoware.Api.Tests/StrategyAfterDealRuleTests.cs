@@ -222,6 +222,60 @@ public class StrategyAfterDealRuleTests
         Assert.Equal((Dealoware.Domain.Artifacts.ListingStatus.Active, listingBefore.Version), (after.StoredStatus, after.Version));
     }
 
+    // Security review S2: the rule asks for the listing's current owner, never for the
+    // negotiation's selling party. A former owner, still the selling party of a negotiation of the
+    // previous release, keeps a stricter copy on that negotiation and a stricter listing copy from
+    // when the listing was theirs; the listing now belongs to someone who is not a party and has no
+    // copy. Not reserved, 200. Were the selling party asked, its negotiation copy would say yes and
+    // T13's single path would refuse the accept (the owner not a party): 409.
+    [Fact]
+    public async Task T21_20_AFormerOwnerStillTheSellingParty_ItsStricterCopies_DoNotApply_NotReserved()
+    {
+        var former = await ListingTestHarness.RegisterAsync(_factory, "former-owner");
+        var current = await ListingTestHarness.RegisterAsync(_factory, "current-owner");
+        var b = await ListingTestHarness.RegisterAsync(_factory, "old-b");
+        var listing = await ListingTestHarness.CreateIdAsync(former.Client, ListingTestHarness.RepeatableBody());
+        await AttachNewAsync(former, OnListing(listing), Stricter);
+        var negotiation = Guid.NewGuid();
+        await InsertAsThePreviousReleaseAsync(negotiation, listing, former.Sub, b.Sub);
+        await AttachNewAsync(former, OnNegotiation(negotiation), Stricter);
+        await MoveInTheStoreAsync(listing, current.Sub);
+        var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(former.Client, negotiation, 500m));
+        var listingBefore = await ListingTestHarness.ListingAsync(_factory, listing);
+
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(b.Client, offer));
+
+        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(_factory, negotiation)).Status);
+        Assert.Empty(await ReservationsAsync(_factory, listing));
+        var after = await ListingTestHarness.ListingAsync(_factory, listing);
+        Assert.Equal((Dealoware.Domain.Artifacts.ListingStatus.Active, listingBefore.Version), (after.StoredStatus, after.Version));
+    }
+
+    // Security review S2, the reverse: the current owner is a party (here the buyer who started the
+    // negotiation, before the listing was moved to them in the store) and has no copy; the former
+    // owner, the selling party, keeps stricter copies on the negotiation and on the listing. Not
+    // reserved. Were the selling party asked, the listing would be reserved (the owner is a party).
+    [Fact]
+    public async Task T21_20_TheCurrentOwnerAPartyWithNoCopy_TheSellingFormerOwnersStricterCopies_DoNotApply_NotReserved()
+    {
+        var former = await ListingTestHarness.RegisterAsync(_factory, "former-owner");
+        var current = await ListingTestHarness.RegisterAsync(_factory, "current-owner");
+        var listing = await ListingTestHarness.CreateIdAsync(former.Client, ListingTestHarness.RepeatableBody());
+        var negotiation = await NegotiationStartHelper.StartIdAsync(current.Client, listing);
+        await AttachNewAsync(former, OnListing(listing), Stricter);
+        await AttachNewAsync(former, OnNegotiation(negotiation), Stricter);
+        await MoveInTheStoreAsync(listing, current.Sub);
+        var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(former.Client, negotiation, 500m));
+        var listingBefore = await ListingTestHarness.ListingAsync(_factory, listing);
+
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(current.Client, offer));
+
+        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(_factory, negotiation)).Status);
+        Assert.Empty(await ReservationsAsync(_factory, listing));
+        var after = await ListingTestHarness.ListingAsync(_factory, listing);
+        Assert.Equal((Dealoware.Domain.Artifacts.ListingStatus.Active, listingBefore.Version), (after.StoredStatus, after.Version));
+    }
+
     // Question 2 (a): the buyer's copy never decides what happens to the owner's listing: a
     // buyer's stricter copy on the negotiation, with no owner's copy, and then with the owner's
     // listing copy saying false: not reserved.
@@ -370,6 +424,15 @@ public class StrategyAfterDealRuleTests
                 + $"VALUES ('{G(id)}', '{G(listing)}', '{partyA}', '{partyB}', 'sell', 'buy', 0, NULL, NULL, {At}, NULL, NULL, 0)");
 #pragma warning restore EF1003
         });
+
+    /// <summary>
+    /// Gives the listing to <paramref name="owner"/> in the store, leaving every copy live, as no
+    /// route would (the operator's owner move detaches the old owner's listing copy and is refused
+    /// while a negotiation is Open), as T21-16 does for a former owner's copy.
+    /// </summary>
+    private Task MoveInTheStoreAsync(Guid listing, string owner)
+        => ReadAsync(_factory, db => db.Artifacts.Where(a => a.Id == listing)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerParticipantId, owner)));
 
     /// <summary>Every statement EF sends through the contexts it is added to, with whether it ran inside a transaction.</summary>
     private sealed class CommandLog : DbCommandInterceptor

@@ -488,7 +488,9 @@ public class NegotiationDealAcceptTests
     }
 
     // The owner's listing copy says stricterAfterDeal; a fault forced at the accept's commit,
-    // after the rule's read and the reservation it led to, rolls the whole back: no reservation,
+    // after the rule's read and the reservation it led to (the interceptor sees the reservation
+    // with reason AfterDealRule tracked when it throws, so the rule said yes), rolls the whole
+    // back: no reservation,
     // the listing and the other negotiation as they were, and no copy row changed. The same
     // accept sent again, with no fault, reserves the listing for the rule.
     [Fact]
@@ -510,6 +512,7 @@ public class NegotiationDealAcceptTests
             Assert.Equal(HttpStatusCode.InternalServerError, accept.StatusCode);
 
         Assert.Equal(1, fault.Ran);
+        Assert.Equal([ReservationReason.AfterDealRule], fault.ReservationsAtTheFault);
         Assert.Equal(before, await SnapshotAsync(_factory, deal.Listing));
         Assert.Empty(await ReservationsAsync(_factory, deal.Listing));
         Assert.Equal(copiesBefore, (await StrategyTestSupport.CopyRowsAsync(_factory, deal.Owner.Sub)).Select(StrategyTestSupport.RowOf).ToList());
@@ -571,6 +574,7 @@ public class NegotiationDealAcceptTests
     /// <summary>
     /// Throws at the commit of the accept's transaction (the one that inserted contact grants),
     /// after the unit of work's final save: every statement has run, the rule's read among them.
+    /// It keeps the reasons of the reservations the context was tracking when it threw.
     /// </summary>
     private sealed class FaultAtTheAcceptsCommit : DbTransactionInterceptor
     {
@@ -578,11 +582,14 @@ public class NegotiationDealAcceptTests
 
         public int Ran => Volatile.Read(ref _ran);
 
+        public IReadOnlyList<ReservationReason> ReservationsAtTheFault { get; private set; } = [];
+
         public override ValueTask<InterceptionResult> TransactionCommittingAsync(
             DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
             if (eventData.Context is { } db && db.ChangeTracker.Entries<AcceptGrant>().Any())
             {
+                ReservationsAtTheFault = db.ChangeTracker.Entries<ListingReservation>().Select(e => e.Entity.Reason).ToList();
                 Interlocked.Increment(ref _ran);
                 throw new InvalidOperationException("A fault forced at the accept's commit.");
             }

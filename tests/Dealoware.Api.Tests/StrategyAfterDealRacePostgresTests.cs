@@ -156,7 +156,9 @@ public class StrategyAfterDealRacePostgresTests
     /// The change holds its rows inside its transaction when the accept starts. The accept waits
     /// on the target row (at its listing claim, or at its move to Agreed); the original's delete
     /// holds no row the accept takes, so the accept runs to its end then. The change commits
-    /// first, and the accept's read sees it.
+    /// first and the accept's read sees it, except for the original's delete, which the accept
+    /// does not wait on: it commits after the accept, and the rule's answer is the same either way
+    /// (T21-19's <c>AfterTheOriginalIsDeleted</c> covers a delete committed before the accept).
     /// </summary>
     private async Task ChangeFirstAsync(Change change, bool onNegotiation)
     {
@@ -286,6 +288,13 @@ public class StrategyAfterDealRacePostgresTests
     /// one of the two orders. On the negotiation, the attach's and the edit's answers tell which
     /// order it was (200: the change first; 409: the accept first), and the reservation follows it;
     /// the delete never changes the rule's answer.
+    /// <para>
+    /// These runs prove consistency, not ordering: where the answers are the same in both orders
+    /// (on the listing, and the detach on the negotiation), the order is read from the reservation
+    /// itself, so they check that the outcome is one of the two orders as a whole (events, pauses,
+    /// copy rows) and that nothing deadlocks or is lost. The ordered tests above carry the claim
+    /// that the reservation follows the order of the commits.
+    /// </para>
     /// </summary>
     private async Task TogetherAsync(Change change, bool onNegotiation)
     {
@@ -308,7 +317,8 @@ public class StrategyAfterDealRacePostgresTests
                 }
                 else
                 {
-                    // Either order is possible and both answer the same; the reservation says which.
+                    // Either order is possible and both answer the same; the reservation says which,
+                    // so this checks consistency only (the ordered tests carry the ordering claim).
                     changeFirst = Reserved(change, changeFirst: true)
                         == (await ReservationsAsync(_factory, race.Deal.Listing)).Count > 0;
                 }
