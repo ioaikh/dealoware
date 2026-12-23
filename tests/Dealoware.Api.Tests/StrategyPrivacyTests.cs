@@ -67,7 +67,6 @@ public class StrategyPrivacyTests
             highestValue = decimal.Parse(side.Highest, System.Globalization.CultureInfo.InvariantCulture),
             currency = "USD",
             maxRounds = 7,
-            latestEndAt = $"{side.EndDate}T00:00:00Z",
             acceptNeedsOwner = false,
             acceptedTerms = new[] { $"{side.Marker} term {where}" },
             stricterAfterDeal = true
@@ -78,7 +77,8 @@ public class StrategyPrivacyTests
     private static async Task AttachMarkedAsync(Side side, string target, string where)
     {
         var id = await CreateIdAsync(side.Party.Client, MarkedOriginal(side, where));
-        var copy = await AttachOkAsync(side.Party.Client, target, id);
+        // T62 (T62-24): the end time, a secret too, is the attach's parameter.
+        var copy = await AttachOkAsync(side.Party.Client, target, id, new { latestEndAt = $"{side.EndDate}T00:00:00Z" });
         side.Secrets.Add(id.ToString());
         side.Secrets.Add(copy.GetProperty("copyId").GetGuid().ToString());
     }

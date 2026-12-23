@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -15,12 +16,30 @@ namespace Dealoware.Api.Tests;
 /// </summary>
 internal static class StrategyTestSupport
 {
-    /// <summary>The eight guardrail members, in the order every answer carries them (task document 3.2).</summary>
+    /// <summary>The eight guardrail members, in the order every copy's answer carries them (task document 3.2).</summary>
     public static readonly string[] GuardrailMembers =
     [
         "lowestValue", "highestValue", "currency", "maxRounds", "latestEndAt",
         "acceptNeedsOwner", "acceptedTerms", "stricterAfterDeal"
     ];
+
+    /// <summary>
+    /// T62 (task document 3.2): an original's guardrail members, in the order its answers carry
+    /// them: the end time's default as a duration and the "no limit" defaults in place of the date.
+    /// </summary>
+    public static readonly string[] OriginalGuardrailMembers =
+    [
+        "lowestValue", "highestValue", "currency", "maxRounds", "endsAfterMinutes", "noLimit",
+        "acceptNeedsOwner", "acceptedTerms", "stricterAfterDeal"
+    ];
+
+    /// <summary>
+    /// T62 (T62-24): the guardrails of every original the helpers created or edited, by ID, as
+    /// last answered; the attach helpers send, as the parameters, "no limit" for each parameter
+    /// the original has no default for, so a copy holds exactly what T21 copied (a guardrail the
+    /// original leaves out has no limit).
+    /// </summary>
+    private static readonly ConcurrentDictionary<Guid, JsonElement> KnownOriginals = new();
 
     public static Task<HttpResponseMessage> SendAsync(HttpClient client, HttpMethod method, string path, string? json = null)
     {
@@ -31,13 +50,59 @@ internal static class StrategyTestSupport
     }
 
     public static Task<HttpResponseMessage> PostAsync(HttpClient client, string json)
-        => SendAsync(client, HttpMethod.Post, "/strategies", json);
+        => RememberingAsync(SendAsync(client, HttpMethod.Post, "/strategies", json));
 
     public static Task<HttpResponseMessage> PutAsync(HttpClient client, Guid id, string json)
-        => SendAsync(client, HttpMethod.Put, $"/strategies/{id}", json);
+        => RememberingAsync(SendAsync(client, HttpMethod.Put, $"/strategies/{id}", json));
 
     public static Task<HttpResponseMessage> PatchAsync(HttpClient client, Guid id, string json)
-        => SendAsync(client, HttpMethod.Patch, $"/strategies/{id}", json);
+        => RememberingAsync(SendAsync(client, HttpMethod.Patch, $"/strategies/{id}", json));
+
+    /// <summary>Keeps the guardrails of an original answered with 200 or 201 (the answer's content is buffered, so the test reads it again).</summary>
+    private static async Task<HttpResponseMessage> RememberingAsync(Task<HttpResponseMessage> sending)
+    {
+        var response = await sending;
+        if (response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Created)
+        {
+            var text = await response.Content.ReadAsStringAsync();
+            Remember(JsonDocument.Parse(text).RootElement);
+        }
+
+        return response;
+    }
+
+    /// <summary>T62: keeps an original's guardrails, from any answer of it.</summary>
+    public static void Remember(JsonElement original)
+    {
+        if (original.ValueKind == JsonValueKind.Object
+            && original.TryGetProperty("id", out var id)
+            && original.TryGetProperty("guardrails", out var guardrails)
+            && guardrails.ValueKind == JsonValueKind.Object)
+            KnownOriginals[id.GetGuid()] = guardrails.Clone();
+    }
+
+    /// <summary>
+    /// T62 (T62-24): the <c>parameters</c> that keep T21's meaning for an original the helpers
+    /// know: "no limit" for each parameter it has no default for; null when it has a default for
+    /// each, or is not known (then nothing is sent).
+    /// </summary>
+    public static object? NeutralParameters(Guid strategyId)
+    {
+        if (!KnownOriginals.TryGetValue(strategyId, out var g))
+            return null;
+
+        var named = g.TryGetProperty("noLimit", out var n) && n.ValueKind == JsonValueKind.Array
+            ? n.EnumerateArray().Select(e => e.GetString()).ToHashSet()
+            : [];
+        var noLimit = new List<string>();
+        if (!named.Contains("endTime") && (!g.TryGetProperty("endsAfterMinutes", out var end) || end.ValueKind == JsonValueKind.Null))
+            noLimit.Add("endTime");
+        if (!named.Contains("lowestValue") && g.GetProperty("lowestValue").ValueKind == JsonValueKind.Null)
+            noLimit.Add("lowestValue");
+        if (!named.Contains("highestValue") && g.GetProperty("highestValue").ValueKind == JsonValueKind.Null)
+            noLimit.Add("highestValue");
+        return noLimit.Count == 0 ? null : new { noLimit };
+    }
 
     /// <summary>The answer's JSON, after checking its status.</summary>
     public static async Task<JsonElement> JsonOfAsync(HttpResponseMessage response, HttpStatusCode expected)
@@ -60,7 +125,9 @@ internal static class StrategyTestSupport
     public static async Task<JsonElement> GetAsync(HttpClient client, Guid id)
     {
         using var response = await client.GetAsync($"/strategies/{id}");
-        return await JsonOfAsync(response, HttpStatusCode.OK);
+        var answer = await JsonOfAsync(response, HttpStatusCode.OK);
+        Remember(answer);
+        return answer;
     }
 
     /// <summary>The faults a 400 lists (<c>errors.errors</c>, the validation shape <c>main</c> uses).</summary>
@@ -70,15 +137,28 @@ internal static class StrategyTestSupport
         return body.GetProperty("errors").GetProperty("errors").EnumerateArray().Select(e => e.GetString()!).ToArray();
     }
 
-    /// <summary>A guardrails body of every member at its default, as the answers carry it.</summary>
+    /// <summary>
+    /// A guardrails body of every member at its default, as the answers carry it: a copy's eight,
+    /// or (T62) an original's, with no end-time default and no "no limit" default.
+    /// </summary>
     public static void AssertDefaults(JsonElement guardrails)
     {
-        Assert.Equal(GuardrailMembers, guardrails.EnumerateObject().Select(p => p.Name).ToArray());
+        if (guardrails.TryGetProperty("noLimit", out var noLimit))
+        {
+            Assert.Equal(OriginalGuardrailMembers, guardrails.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("endsAfterMinutes").ValueKind);
+            Assert.Equal(0, noLimit.GetArrayLength());
+        }
+        else
+        {
+            Assert.Equal(GuardrailMembers, guardrails.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("latestEndAt").ValueKind);
+        }
+
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("lowestValue").ValueKind);
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("highestValue").ValueKind);
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("currency").ValueKind);
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("maxRounds").ValueKind);
-        Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("latestEndAt").ValueKind);
         Assert.True(guardrails.GetProperty("acceptNeedsOwner").GetBoolean());
         Assert.Equal(0, guardrails.GetProperty("acceptedTerms").GetArrayLength());
         Assert.False(guardrails.GetProperty("stricterAfterDeal").GetBoolean());
@@ -104,9 +184,19 @@ internal static class StrategyTestSupport
     /// <summary>The address of the caller's copy on its side of a negotiation.</summary>
     public static string OnNegotiation(Guid negotiation) => $"/negotiations/{negotiation}/strategy";
 
-    /// <summary>Attaches an original (<c>PUT .../strategy</c>), the answer whatever it is.</summary>
-    public static Task<HttpResponseMessage> AttachAsync(HttpClient client, string target, Guid strategyId)
-        => SendAsync(client, HttpMethod.Put, target, JsonSerializer.Serialize(new { strategyId }));
+    /// <summary>
+    /// Attaches an original (<c>PUT .../strategy</c>), the answer whatever it is. T62 (T62-24): with
+    /// <paramref name="parameters"/> when given, else the original's neutral parameters
+    /// (<see cref="NeutralParameters"/>).
+    /// </summary>
+    public static Task<HttpResponseMessage> AttachAsync(HttpClient client, string target, Guid strategyId, object? parameters = null)
+        => SendAsync(client, HttpMethod.Put, target, AttachBody(strategyId, parameters ?? NeutralParameters(strategyId)));
+
+    /// <summary>T62: an attach's body: the original, and the parameters when there are any.</summary>
+    public static string AttachBody(Guid strategyId, object? parameters, bool? saveAsMyDefaults = null)
+        => parameters is null && saveAsMyDefaults is null
+            ? JsonSerializer.Serialize(new { strategyId })
+            : JsonSerializer.Serialize(new { strategyId, parameters, saveAsMyDefaults });
 
     /// <summary>Edits the caller's copy (<c>PATCH .../strategy</c>), the answer whatever it is.</summary>
     public static Task<HttpResponseMessage> EditCopyAsync(HttpClient client, string target, string json)
@@ -120,9 +210,9 @@ internal static class StrategyTestSupport
         => answer.TryGetProperty("copy", out var copy) ? copy : answer.GetProperty("attached");
 
     /// <summary>Attaches; 200 or the test fails. The copy answered.</summary>
-    public static async Task<JsonElement> AttachOkAsync(HttpClient client, string target, Guid strategyId)
+    public static async Task<JsonElement> AttachOkAsync(HttpClient client, string target, Guid strategyId, object? parameters = null)
     {
-        using var response = await AttachAsync(client, target, strategyId);
+        using var response = await AttachAsync(client, target, strategyId, parameters);
         return CopyIn(await JsonOfAsync(response, HttpStatusCode.OK));
     }
 
@@ -184,14 +274,38 @@ internal static class StrategyTestSupport
             a.LowestValue, a.HighestValue, a.Currency, a.MaxRounds, a.LatestEndAt?.UtcTicks, a.AcceptNeedsOwner, a.AcceptedTermsJson,
             a.StricterAfterDeal, a.Version, a.AttachedAt.UtcTicks, a.UpdatedAt?.UtcTicks, a.DetachedAt?.UtcTicks, a.DetachReason);
 
-    /// <summary>The name, body and guardrails of an answer (an original or a copy), as one JSON text.</summary>
+    /// <summary>
+    /// The name, body and guardrails of an answer (an original or a copy), as one JSON text. T62:
+    /// an original's guardrails in a copy's shape, as a copy made from it with "no limit" for each
+    /// parameter it has no default for holds them (the end time none; an original with an
+    /// end-time default is not compared this way).
+    /// </summary>
     public static string ContentOf(JsonElement strategyOrCopy)
-        => JsonSerializer.Serialize(new
+    {
+        var guardrails = strategyOrCopy.GetProperty("guardrails");
+        if (guardrails.TryGetProperty("noLimit", out _))
+        {
+            Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("endsAfterMinutes").ValueKind);
+            guardrails = JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement>
+            {
+                ["lowestValue"] = guardrails.GetProperty("lowestValue"),
+                ["highestValue"] = guardrails.GetProperty("highestValue"),
+                ["currency"] = guardrails.GetProperty("currency"),
+                ["maxRounds"] = guardrails.GetProperty("maxRounds"),
+                ["latestEndAt"] = JsonSerializer.SerializeToElement<object?>(null),
+                ["acceptNeedsOwner"] = guardrails.GetProperty("acceptNeedsOwner"),
+                ["acceptedTerms"] = guardrails.GetProperty("acceptedTerms"),
+                ["stricterAfterDeal"] = guardrails.GetProperty("stricterAfterDeal"),
+            });
+        }
+
+        return JsonSerializer.Serialize(new
         {
             name = strategyOrCopy.GetProperty("name").GetString(),
             strategyBody = strategyOrCopy.GetProperty("strategyBody").GetString(),
-            guardrails = strategyOrCopy.GetProperty("guardrails")
+            guardrails
         });
+    }
 
     /// <summary>Writes <paramref name="count"/> originals for <paramref name="sub"/> straight to the store.</summary>
     public static Task SeedAsync(WebApplicationFactory<Program> host, string sub, int count)

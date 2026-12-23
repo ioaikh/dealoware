@@ -12,6 +12,7 @@ namespace Dealoware.Domain.FieldAcl;
 /// | DisplayName   | R/W  | R/W (soft)    | Read (soft)           | Deny     | N/A                        |
 /// | StrategyBody  | R/W  | R/W (owner)   | Deny                  | Deny     | Deny                       |
 /// | StrategyGuardrails, StrategyAttachment (T21) | R/W | Read (owner) | Deny | Deny | Deny  |
+/// | StrategyDefaults (T62) | R/W | Deny        | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -50,7 +51,8 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.BotName.Name,
         FieldClass.BotScope.Name,
         FieldClass.StrategyGuardrails.Name,
-        FieldClass.StrategyAttachment.Name
+        FieldClass.StrategyAttachment.Name,
+        FieldClass.StrategyDefaults.Name
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -214,6 +216,11 @@ public sealed class FieldPolicy : IFieldPolicy
 
         if (fieldClass == FieldClass.StrategyGuardrails || fieldClass == FieldClass.StrategyAttachment)
             return EvaluateStrategyLimits(principalType, action);
+
+        // T62 (task document 2.15): the profile defaults are their owner's alone; an assistant
+        // neither reads nor writes them.
+        if (fieldClass == FieldClass.StrategyDefaults)
+            return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write or FieldAction.List;
         
         return false;
     }

@@ -100,7 +100,9 @@ public class StrategyStartMigrationTests
         // The fill sets the marker without moving UpdatedAt: the restore test's hash leaves it out
         // (task document 2.9, 3.7), and nothing else of the negotiation.
         Assert.Equal(["StrategyCopiedAtStart"], DatabaseCheck.UnhashedColumns["Negotiations"]);
-        Assert.Equal(["Artifacts", "Negotiations"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
+        // T62e (task document 3.7): the conversion of the originals' end-time dates.
+        Assert.Equal(["EndsAfterMinutes", "LatestEndAt"], DatabaseCheck.UnhashedColumns["Strategies"]);
+        Assert.Equal(["Artifacts", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
 
         Assert.Contains((ParticipantStrategyDefaults.TableName, "CreatedAt"), SqliteDateTimeOffsetRewrite.Columns);
         Assert.Contains((ParticipantStrategyDefaults.TableName, "UpdatedAt"), SqliteDateTimeOffsetRewrite.Columns);

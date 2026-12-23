@@ -4,8 +4,10 @@ namespace Dealoware.Domain.Strategies;
 /// T62 (E5.2, PRD decisions 117 and 118, task document 2.15, 3.6): a person's own default
 /// parameters, one row per participant who has saved any: the end time as a duration, the lowest
 /// and highest value, the currency, and which of them default to "no limit". Strategy data, as
-/// private as guardrails (field class <c>StrategyDefaults</c>, from T62e). Mapped by migration 25,
-/// with no behaviour yet; the routes and the save at an assignment are T62e's.
+/// private as guardrails (field class <c>StrategyDefaults</c>). Read and written only for its
+/// owner: <c>GET</c> and <c>PUT /profile/strategy-defaults</c>, and an assignment's read and its
+/// save when the person asks (<see cref="IStrategyDefaultsRepository"/>). Every write is one
+/// insert-or-update statement keyed on the participant.
 /// </summary>
 public sealed class ParticipantStrategyDefaults
 {
@@ -38,6 +40,9 @@ public sealed class ParticipantStrategyDefaults
     public DateTimeOffset CreatedAt { get; private set; }
 
     public DateTimeOffset UpdatedAt { get; private set; }
+
+    /// <summary>The four defaults as an assignment reads them.</summary>
+    public ParameterDefaults Defaults => new(EndsAfterMinutes, LowestValue, HighestValue, Currency, NoLimit);
 
     private ParticipantStrategyDefaults() { }
 }

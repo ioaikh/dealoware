@@ -532,6 +532,8 @@ app.MapProfileEndpoints();
 app.MapStrategyEndpoints();
 // T21b: the copies of strategies on listings and negotiations
 app.MapStrategyCopyEndpoints();
+// T62e: a person's own default strategy parameters
+app.MapStrategyDefaultsEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

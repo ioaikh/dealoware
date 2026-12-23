@@ -150,12 +150,13 @@ public static class StrategyEndpoints
         // The time cut to the microsecond, as PostgreSQL keeps it: an answer's createdAt and
         // updatedAt are then the ones a later read gives (also in the edit and the delete below).
         var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
-        var (guardrails, guardrailErrors) = StrategyRules.Validate(StrategyMapper.ToInput(request.Guardrails), now, stored: null);
+        // T62 (task document 2.14, 3.3): the end time's default only as a duration; "no limit" defaults.
+        var (guardrails, endsAfterMinutes, noLimit, guardrailErrors) = StrategyRules.ValidateDefaults(StrategyMapper.ToInput(request.Guardrails));
         var errors = StrategyRules.NameAndBodyFaults(request.Name, request.StrategyBody).Concat(guardrailErrors).ToList();
         if (errors.Count > 0)
             return Invalid(errors);
 
-        var (strategy, createErrors) = Strategy.Create(sub, request.Name, request.StrategyBody, guardrails, now);
+        var (strategy, createErrors) = Strategy.Create(sub, request.Name, request.StrategyBody, guardrails, now, endsAfterMinutes, noLimit);
 
         if (createErrors.Count > 0)
             return Invalid(createErrors);
@@ -270,8 +271,8 @@ public static class StrategyEndpoints
     /// <summary>
     /// T21 (question 7 (a), task document 2.8, 3.1, 3.3, 3.4): the edit of an original. The checks,
     /// in this order: sign-in (401); the strategy the caller's and not deleted (404); the policy's
-    /// Write on the guardrails (404 when denied); the body (400, every fault listed; the end time
-    /// checked only when <c>guardrails</c> is sent with another instant than the stored one); a
+    /// Write on the guardrails (404 when denied); the body (400, every fault listed; T62: the end
+    /// time's default only as a duration, <c>latestEndAt</c> refused); a
     /// <c>version</c> sent that is not the one read here is not saved (409, as below).
     /// Then one transaction whose one statement is the save: it changes the row only while it is
     /// the caller's, not deleted, and at the version read here, and moves that version. A save that matches nothing
@@ -317,12 +318,17 @@ public static class StrategyEndpoints
         errors.AddRange(StrategyRules.NameAndBodyFaults(name, body));
 
         var guardrails = strategy.Guardrails;
+        var endsAfterMinutes = strategy.EndsAfterMinutes;
+        var noLimit = strategy.NoLimitDefaults;
         if (replace || request.Guardrails is not null)
         {
-            var (checkedGuardrails, guardrailErrors) = StrategyRules.Validate(
-                StrategyMapper.ToInput(request.Guardrails), now, strategy.LatestEndAt);
+            // T62 (task document 2.14, 3.3): the end time's default only as a duration.
+            var (checkedGuardrails, checkedMinutes, checkedNoLimit, guardrailErrors) = StrategyRules.ValidateDefaults(
+                StrategyMapper.ToInput(request.Guardrails));
             errors.AddRange(guardrailErrors);
             guardrails = checkedGuardrails ?? guardrails;
+            endsAfterMinutes = checkedMinutes;
+            noLimit = checkedNoLimit;
         }
 
         if (errors.Count > 0)
@@ -334,7 +340,7 @@ public static class StrategyEndpoints
         var saved = false;
         if (request.Version is not { } sent || (uint)sent == expected)
         {
-            strategy.ApplyEdit(name, body, guardrails, expected, now);
+            strategy.ApplyEdit(name, body, guardrails, expected, now, endsAfterMinutes, noLimit);
             saved = await unitOfWork.ExecuteAsync(
                 async ct => await strategyRepository.SaveEditAsync(strategy, expected, ct) == 1,
                 cancellationToken);

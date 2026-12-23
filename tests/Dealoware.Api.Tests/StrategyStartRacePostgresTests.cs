@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Net;
+using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
@@ -486,6 +488,222 @@ public class StrategyStartRacePostgresTests
                 using (var changed = await changing)
                     await AssertChangeDoneAsync(changed, change);
                 await AssertStartCopyAsync(setup, negotiation, change, changeFirst: false);
+            }
+        }
+    }
+
+    // ---- T62-32: the profile defaults' writes ------------------------------------------------------
+
+    /// <summary>The start of every write of the profile defaults row, as PostgreSQL shows it.</summary>
+    private const string DefaultsWrite = "INSERT INTO \"ParticipantStrategyDefaults\"";
+
+    private const string DefaultsRoute = "/profile/strategy-defaults";
+
+    private static Func<HttpContext, bool> IsDefaultsPut
+        => context => HttpMethods.IsPut(context.Request.Method) && context.Request.Path.Value == DefaultsRoute;
+
+    /// <summary>
+    /// A participant with two listings and two originals with no defaults (two, so two assignments
+    /// do not queue on one original's hold, which comes before the defaults are read); no profile
+    /// defaults yet.
+    /// </summary>
+    private async Task<(ListingParty Owner, Guid First, Guid Second, Guid Bare, Guid OtherBare)> DefaultsSetUpAsync()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-owner");
+        var first = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var second = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var bare = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+        var otherBare = await CreateIdAsync(owner.Client, """{"name":"TEST none either"}""");
+        return (owner, first, second, bare, otherBare);
+    }
+
+    /// <summary>An assignment on the listing that saves its parameters to the profile.</summary>
+    private static Task<HttpResponseMessage> SavingAsync(HttpClient client, Guid listing, Guid strategy, object parameters)
+        => SendAsync(client, HttpMethod.Put, OnListing(listing),
+            System.Text.Json.JsonSerializer.Serialize(new { strategyId = strategy, parameters, saveAsMyDefaults = true }));
+
+    private static Task<HttpResponseMessage> DefaultsPutAsync(HttpClient client, object body)
+        => SendAsync(client, HttpMethod.Put, DefaultsRoute, System.Text.Json.JsonSerializer.Serialize(body));
+
+    private Task<ParticipantStrategyDefaults?> DefaultsRowAsync(string sub)
+        => ReadAsync(_factory, db => (
+                from d in db.ParticipantStrategyDefaults.AsNoTracking()
+                join p in db.Participants on d.ParticipantId equals p.Id
+                where p.Sub == sub
+                select d)
+            .SingleOrDefaultAsync());
+
+    private static string Values(ParticipantStrategyDefaults row)
+        => string.Join('|',
+            row.EndsAfterMinutes?.ToString(CultureInfo.InvariantCulture),
+            row.LowestValue?.ToString("0.00", CultureInfo.InvariantCulture),
+            row.HighestValue?.ToString("0.00", CultureInfo.InvariantCulture),
+            row.Currency,
+            row.NoLimit.ToString(CultureInfo.InvariantCulture),
+            row.Version.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>The 200 answer's <c>defaultsNotSaved</c>; null when it is left out.</summary>
+    private static async Task<string?> NotSavedAsync(HttpResponseMessage response)
+        => (await JsonOfAsync(response, HttpStatusCode.OK)).TryGetProperty("defaultsNotSaved", out var text) ? text.GetString() : null;
+
+    private static async Task AssertStatusAsync(HttpResponseMessage response, HttpStatusCode expected, string what)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == expected, $"{what}: {(int)response.StatusCode} {text}");
+    }
+
+    /// <summary>The assignment's parameters: the end time and "no limit" for both prices, all saved on a first write.</summary>
+    private static readonly object SavedEnd = new { endsAfterMinutes = 30, noLimit = new[] { "lowestValue", "highestValue" } };
+
+    // The assignment first: it holds the defaults row (its first write) when the PUT begins; the PUT
+    // waits at its write of the row, then is refused for the version it read (none, 0), or, with no
+    // version, replaces the whole set: the last write wins.
+    [PostgresOnlyFact]
+    public async Task T62_32_PostgresOrdered_AnAssignmentsSaveFirst_ThenAPut_RefusedForItsVersion_OrTheLastWrite()
+    {
+        foreach (var withVersion in new[] { true, false })
+        {
+            var (owner, listing, _, bare, _) = await DefaultsSetUpAsync();
+            object body = withVersion ? new { lowestValue = 10, currency = "USD", version = 0 } : new { lowestValue = 10, currency = "USD" };
+            Task<HttpResponseMessage>? put = null;
+            await using (var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStrategyWrite, afterWrite: async () =>
+                         {
+                             put = DefaultsPutAsync(owner.Client, body);
+                             await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, DefaultsWrite);
+                             Assert.False(put.IsCompleted);
+                         }))
+            {
+                using var client = ListingTestHarness.ClientOf(host, owner);
+                using var saved = await SavingAsync(client, listing, bare, SavedEnd);
+                await AssertStatusAsync(saved, HttpStatusCode.OK, "assignment");
+            }
+
+            Assert.NotNull(put);
+            using var answered = await put;
+            var row = (await DefaultsRowAsync(owner.Sub))!;
+            if (withVersion)
+            {
+                await AssertErrorAsync(answered, HttpStatusCode.Conflict, StrategyDefaultsEndpoints.ChangedByAnother, 1u);
+                Assert.Equal("30||||6|1", Values(row));
+            }
+            else
+            {
+                await AssertStatusAsync(answered, HttpStatusCode.OK, "put");
+                Assert.Equal("|10.00||USD|0|2", Values(row));
+            }
+        }
+    }
+
+    // The PUT first: it holds the row when the assignment begins; the assignment, which read the
+    // defaults as committed (none), waits at its save; its save is conditional on the version it
+    // read (none), so once the PUT commits it writes nothing: the assignment is made, its answer
+    // says why, and the row is the PUT's.
+    [PostgresOnlyFact]
+    public async Task T62_32_PostgresOrdered_APutFirst_ThenAnAssignmentsSave_WhichFindsTheRowChanged_NothingSaved()
+    {
+        var (owner, listing, _, bare, _) = await DefaultsSetUpAsync();
+        Task<HttpResponseMessage>? saving = null;
+        await using (var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsDefaultsPut, afterWrite: async () =>
+                     {
+                         saving = SavingAsync(owner.Client, listing, bare, SavedEnd);
+                         await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, DefaultsWrite);
+                         Assert.False(saving.IsCompleted);
+                     }))
+        {
+            using var client = ListingTestHarness.ClientOf(host, owner);
+            using var put = await DefaultsPutAsync(client, new { lowestValue = 10, currency = "USD", version = 0 });
+            await AssertStatusAsync(put, HttpStatusCode.OK, "put");
+        }
+
+        Assert.NotNull(saving);
+        using (var saved = await saving)
+            Assert.Equal(StrategyParameters.DefaultsChanged, await NotSavedAsync(saved));
+        Assert.Equal("|10.00||USD|0|1", Values((await DefaultsRowAsync(owner.Sub))!));
+    }
+
+    // Two assignments that both save, on two listings: the second, which read none, waits at its
+    // write of the row; once the first commits, its save, conditional on the version it read,
+    // writes nothing: it is made, its answer says why, and the row is the first's.
+    [PostgresOnlyFact]
+    public async Task T62_32_PostgresOrdered_TwoAssignmentsThatBothSave_TheSecondFindsTheRowChanged_NothingSaved()
+    {
+        var (owner, first, second, bare, otherBare) = await DefaultsSetUpAsync();
+        Task<HttpResponseMessage>? later = null;
+        await using (var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStrategyWrite, afterWrite: async () =>
+                     {
+                         later = SavingAsync(owner.Client, second, otherBare, new { endsAfterMinutes = 45, highestValue = 100, currency = "EUR", noLimit = new[] { "lowestValue" } });
+                         await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, DefaultsWrite);
+                         Assert.False(later.IsCompleted);
+                     }))
+        {
+            using var client = ListingTestHarness.ClientOf(host, owner);
+            using var saved = await SavingAsync(client, first, bare, SavedEnd);
+            await AssertStatusAsync(saved, HttpStatusCode.OK, "first assignment");
+        }
+
+        Assert.NotNull(later);
+        using (var saved = await later)
+            Assert.Equal(StrategyParameters.DefaultsChanged, await NotSavedAsync(saved));
+        Assert.Equal("30||||6|1", Values((await DefaultsRowAsync(owner.Sub))!));
+    }
+
+    // Sent together, several times over: both answered, no deadlock, the row one of the two orders.
+    [PostgresOnlyFact]
+    public async Task T62_32_AnAssignmentAndAPut_AndTwoAssignments_Together_BothAnswered_OneOrderOrTheOther()
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            {
+                var (owner, listing, _, bare, _) = await DefaultsSetUpAsync();
+                var answers = await Task.WhenAll(
+                    Task.Run(() => SavingAsync(owner.Client, listing, bare, SavedEnd)),
+                    Task.Run(() => DefaultsPutAsync(owner.Client, new { lowestValue = 10, currency = "USD" })));
+                try
+                {
+                    var notSaved = await NotSavedAsync(answers[0]);
+                    await AssertStatusAsync(answers[1], HttpStatusCode.OK, "put");
+                    // The PUT last: its set. The save after the PUT, having read it: its columns
+                    // over the PUT's set (the PUT's lowest value read as a default). The save
+                    // having read none, after the PUT's row was made: nothing saved, and said so.
+                    var row = Values((await DefaultsRowAsync(owner.Sub))!);
+                    Assert.Contains((row, notSaved), new (string, string?)[]
+                    {
+                        ("|10.00||USD|0|2", null), ("30|10.00||USD|4|2", null), ("|10.00||USD|0|1", StrategyParameters.DefaultsChanged)
+                    });
+                }
+                finally
+                {
+                    foreach (var answer in answers)
+                        answer.Dispose();
+                }
+            }
+
+            {
+                var (owner, first, second, bare, otherBare) = await DefaultsSetUpAsync();
+                var answers = await Task.WhenAll(
+                    Task.Run(() => SavingAsync(owner.Client, first, bare, SavedEnd)),
+                    Task.Run(() => SavingAsync(owner.Client, second, otherBare, new { endsAfterMinutes = 45, highestValue = 100, currency = "EUR", noLimit = new[] { "lowestValue" } })));
+                try
+                {
+                    var firstNotSaved = await NotSavedAsync(answers[0]);
+                    var secondNotSaved = await NotSavedAsync(answers[1]);
+                    // Both read none: the first to write is saved, the other finds the row
+                    // changed and says so. One read the other's: it saves only what still had no
+                    // default (the currency, or nothing).
+                    var row = Values((await DefaultsRowAsync(owner.Sub))!);
+                    Assert.Contains((row, firstNotSaved, secondNotSaved), new (string, string?, string?)[]
+                    {
+                        ("30||||6|1", null, StrategyParameters.DefaultsChanged),
+                        ("45||100.00|EUR|2|1", StrategyParameters.DefaultsChanged, null),
+                        ("30|||EUR|6|2", null, null),
+                        ("45||100.00|EUR|2|1", null, null),
+                    });
+                }
+                finally
+                {
+                    foreach (var answer in answers)
+                        answer.Dispose();
+                }
             }
         }
     }

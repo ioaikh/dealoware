@@ -37,21 +37,24 @@ public class StrategyStartCopyTests
           "strategyBody": "Hold at the asking price.",
           "guardrails": {
             "lowestValue": 90, "highestValue": 150.5, "currency": "USD", "maxRounds": 4,
-            "latestEndAt": "2031-01-31T10:00:00Z", "acceptNeedsOwner": false,
+            "acceptNeedsOwner": false,
             "acceptedTerms": ["Pick-up only"], "stricterAfterDeal": true
           }
         }
         """;
 
+    /// <summary>T62e: the end time is asked at assignment, not kept in the original (T62-24).</summary>
+    private static readonly object ListingEnd = new { latestEndAt = "2031-01-31T10:00:00Z" };
+
     private Task<ListingParty> PartyAsync(string role) => ListingTestHarness.RegisterAsync(_factory, role);
 
     /// <summary>A seller's listing whose live copy is made from <see cref="ListingOriginal"/>; the original's ID and the listing copy's answer.</summary>
-    private async Task<(ListingParty Seller, Guid Listing, Guid Original, JsonElement ListingCopy)> ListingWithCopyAsync(string original = ListingOriginal)
+    private async Task<(ListingParty Seller, Guid Listing, Guid Original, JsonElement ListingCopy)> ListingWithCopyAsync(string original = ListingOriginal, object? parameters = null)
     {
         var seller = await PartyAsync("strategy-seller");
         var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
         var id = await CreateIdAsync(seller.Client, original);
-        var copy = await AttachOkAsync(seller.Client, OnListing(listing), id);
+        var copy = await AttachOkAsync(seller.Client, OnListing(listing), id, parameters ?? ListingEnd);
         return (seller, listing, id, copy);
     }
 
@@ -203,7 +206,7 @@ public class StrategyStartCopyTests
         Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
         await AssertNothingOnAsync(seller.Client, negotiation);
 
-        await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal));
+        await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal), ListingEnd);
         await AssertNothingOnAsync(seller.Client, negotiation);
         Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
     }
@@ -299,9 +302,10 @@ public class StrategyStartCopyTests
         {
             name = "TEST twenty terms",
             strategyBody = "Every term.",
-            guardrails = new { maxRounds = 3, latestEndAt = "2031-01-31T10:00:00Z", acceptedTerms = terms }
+            guardrails = new { maxRounds = 3, acceptedTerms = terms }
         });
-        var (seller, listing, _, listingCopy) = await ListingWithCopyAsync(original);
+        var (seller, listing, _, listingCopy) = await ListingWithCopyAsync(original,
+            new { latestEndAt = "2031-01-31T10:00:00Z", noLimit = new[] { "lowestValue", "highestValue" } });
         var passed = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow.AddDays(-3));
         await ReadAsync(_factory, db => db.AttachedStrategies.Where(a => a.Id == IdOf(listingCopy))
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.LatestEndAt, passed)));
@@ -334,7 +338,7 @@ public class StrategyStartCopyTests
         var buyer = await PartyAsync("strategy-buyer");
         var with = await ListingTestHarness.CreateIdAsync(seller.Client);
         var without = await ListingTestHarness.CreateIdAsync(seller.Client);
-        await AttachOkAsync(seller.Client, OnListing(with), await CreateIdAsync(seller.Client, ListingOriginal));
+        await AttachOkAsync(seller.Client, OnListing(with), await CreateIdAsync(seller.Client, ListingOriginal), ListingEnd);
 
         var answers = new Dictionary<Guid, List<string>>();
         foreach (var listing in new[] { with, without })

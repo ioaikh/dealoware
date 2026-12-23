@@ -70,6 +70,8 @@ public class StrategyRepository : IStrategyRepository
                 .SetProperty(s => s.AcceptNeedsOwner, edited.AcceptNeedsOwner)
                 .SetProperty(s => s.AcceptedTermsJson, edited.AcceptedTermsJson)
                 .SetProperty(s => s.StricterAfterDeal, edited.StricterAfterDeal)
+                .SetProperty(s => s.EndsAfterMinutes, edited.EndsAfterMinutes)
+                .SetProperty(s => s.NoLimitDefaults, edited.NoLimitDefaults)
                 .SetProperty(s => s.UpdatedAt, edited.UpdatedAt)
                 .SetProperty(s => s.Version, edited.Version),
                 cancellationToken);
