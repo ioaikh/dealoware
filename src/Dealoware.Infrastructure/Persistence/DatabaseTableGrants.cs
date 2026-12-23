@@ -43,6 +43,9 @@ public static class DatabaseTableGrants
         "ApiKeyCredentials",
         "Artifacts",
         "ArtifactValues",
+        // T21: a copy's edit and its detach update its row; the engine never deletes one (the
+        // delete scan of DatabaseCheckCommandTests keeps it out of HardDeleteTables).
+        "AttachedStrategies",
         "CallbackAddresses",
         "CallbackChallengeWindows",
         "DeliveryDestinations",

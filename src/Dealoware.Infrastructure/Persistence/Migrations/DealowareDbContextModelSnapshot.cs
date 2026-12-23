@@ -1916,19 +1916,141 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("SpeedWindows", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Strategies.AttachedStrategy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("AcceptNeedsOwner")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("AcceptedTermsJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("AcceptedTerms");
+
+                    b.Property<DateTimeOffset>("AttachedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DetachReason")
+                        .HasMaxLength(24)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DetachedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("HighestValue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTimeOffset?>("LatestEndAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("LowestValue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("MaxRounds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerParticipantId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SourceStrategyId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("SourceVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("StrategyBody")
+                        .HasMaxLength(10000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("StricterAfterDeal")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("TargetId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("TargetKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SourceStrategyId")
+                        .HasDatabaseName("IX_AttachedStrategies_Source_Live")
+                        .HasFilter("\"DetachedAt\" IS NULL");
+
+                    b.HasIndex("OwnerParticipantId", "TargetKind", "TargetId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AttachedStrategies_Live")
+                        .HasFilter("\"DetachedAt\" IS NULL");
+
+                    b.HasIndex("OwnerParticipantId", "TargetKind", "TargetId", "Version")
+                        .HasDatabaseName("IX_AttachedStrategies_Side");
+
+                    b.ToTable("AttachedStrategies", (string)null);
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Strategies.Strategy", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("AcceptNeedsOwner")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("AcceptedTermsJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("AcceptedTerms");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("HighestValue")
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(true);
+
+                    b.Property<DateTimeOffset?>("LatestEndAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("LowestValue")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("MaxRounds")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("Name")
                         .HasMaxLength(500)
@@ -1943,8 +2065,19 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10000)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("StricterAfterDeal")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
 
                     b.HasKey("Id");
 

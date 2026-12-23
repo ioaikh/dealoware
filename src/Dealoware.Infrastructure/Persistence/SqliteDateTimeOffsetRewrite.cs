@@ -67,6 +67,10 @@ public static class SqliteDateTimeOffsetRewrite
         ("Artifacts", "CreatedAt"),
         ("Artifacts", "DeletedAt"),
         ("Artifacts", "UpdatedAt"),
+        ("AttachedStrategies", "AttachedAt"),
+        ("AttachedStrategies", "DetachedAt"),
+        ("AttachedStrategies", "LatestEndAt"),
+        ("AttachedStrategies", "UpdatedAt"),
         ("Bots", "CancelledAt"),
         ("Bots", "CreatedAt"),
         ("Bots", "UpdatedAt"),
@@ -127,6 +131,7 @@ public static class SqliteDateTimeOffsetRewrite
         ("SpeedWindows", "ChangedAt"),
         ("SpeedWindows", "WindowStartedAt"),
         ("Strategies", "CreatedAt"),
+        ("Strategies", "LatestEndAt"),
         ("Strategies", "UpdatedAt"),
         ("TimePeriods", "End"),
         ("TimePeriods", "Start")

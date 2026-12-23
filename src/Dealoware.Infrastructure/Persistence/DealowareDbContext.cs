@@ -29,6 +29,9 @@ public class DealowareDbContext : DbContext
 
     public DbSet<Strategy> Strategies => Set<Strategy>();
 
+    /// <summary>T21 (E5.2): the copies of strategies attached to listings and negotiations.</summary>
+    public DbSet<AttachedStrategy> AttachedStrategies => Set<AttachedStrategy>();
+
     /// <summary>
     /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
     /// </summary>
@@ -222,6 +225,8 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AcceptGrantEntityConfiguration());
         
         modelBuilder.ApplyConfiguration(new StrategyEntityConfiguration());
+        // T21: the copies attached to listings and negotiations
+        modelBuilder.ApplyConfiguration(new AttachedStrategyEntityConfiguration());
         
         // Stage C #68: Per-Participant budgets
         modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());
