@@ -13,6 +13,11 @@ namespace Dealoware.Api.Tests;
 /// list, search, listing or connector, and no event or deal record, before or after an accept,
 /// holds the other side's original or copy ID, guardrails, terms, body or name, nor tells whether
 /// it has one; <c>GET /negotiations/{id}/strategy</c> by each party shows only its own side. T21-22.
+/// <para>
+/// T62 (task document 4.3, T62-11): the same for the seller's start copy, made from the listing's
+/// copy at the start: the start's answer and every read after it are as for a twin listing with no
+/// copy, and the buyer reads nothing of it.
+/// </para>
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyPrivacyTests
@@ -257,5 +262,85 @@ public class StrategyPrivacyTests
 
         await AttachMarkedAsync(buyer, OnNegotiation(negotiation), "negotiation");
         Assert.Equal(empty, (await ReadTargetAsync(seller.Party.Client, OnNegotiation(negotiation))).GetRawText());
+    }
+
+    // ---- T62-11: the start copy -----------------------------------------------------------------
+
+    /// <summary>The seller's start copy on the negotiation, its ID kept as the seller's secret.</summary>
+    private async Task<Guid> KeepStartCopyAsync(Side seller, Guid negotiation)
+    {
+        var row = Assert.Single(await SideRowsAsync(_factory, seller.Party.Sub, negotiation), r => r.DetachedAt is null);
+        Assert.NotNull(row.SourceCopyId);
+        seller.Secrets.Add(row.Id.ToString());
+        return row.Id;
+    }
+
+    [Fact]
+    public async Task T62_11_TheSellersStartCopy_ChangesNoAnswerOfTheStartOrAfterIt_AndTheBuyerReadsNoneOfIt_BeforeAndAfterTheAccept()
+    {
+        var seller = await SellerAsync(_factory);
+        var buyer = await BuyerAsync(_factory);
+        var word = $"Sealed{Guid.NewGuid():N}";
+        var twinWord = $"Sealed{Guid.NewGuid():N}";
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Party.Client, ListingTestHarness.Body($"{word} bike"));
+        var twinListing = await ListingTestHarness.CreateIdAsync(seller.Party.Client, ListingTestHarness.Body($"{twinWord} bike"));
+        // The listing's copy before the start, so the start copies it; the twin has none.
+        await AttachMarkedAsync(seller, OnListing(listing), "listing");
+        var mark = await EventTestSupport.MarkAsync(_factory);
+
+        string started, twinStarted;
+        using (var start = await NegotiationStartHelper.StartAsync(buyer.Party.Client, listing))
+            started = $"{(int)start.StatusCode} {Normalised(start.Headers.Location?.ToString() ?? "", word)} {Normalised(await start.Content.ReadAsStringAsync(), word)}";
+        using (var start = await NegotiationStartHelper.StartAsync(buyer.Party.Client, twinListing))
+            twinStarted = $"{(int)start.StatusCode} {Normalised(start.Headers.Location?.ToString() ?? "", twinWord)} {Normalised(await start.Content.ReadAsStringAsync(), twinWord)}";
+        Assert.StartsWith("201", started, StringComparison.Ordinal);
+        Assert.Equal(twinStarted, started);
+        AssertHoldsNone("the start's answer", started, seller, buyer);
+
+        var negotiation = (await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().Where(n => n.ArtifactId == listing).Select(n => n.Id).ToListAsync())).Single();
+        var twinNegotiation = (await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().Where(n => n.ArtifactId == twinListing).Select(n => n.Id).ToListAsync())).Single();
+        var startCopy = await KeepStartCopyAsync(seller, negotiation);
+        Assert.Empty(await SideRowsAsync(_factory, seller.Party.Sub, twinNegotiation));
+
+        // Where only the seller has a copy, the buyer reads none.
+        var empty = """{"negotiationId":"$","attached":null,"applies":null}""".Replace("$", negotiation.ToString());
+        Assert.Equal(empty, (await ReadTargetAsync(buyer.Party.Client, OnNegotiation(negotiation))).GetRawText());
+
+        var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(seller.Party.Client, negotiation, 500m));
+        var twinOffer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(seller.Party.Client, twinNegotiation, 500m));
+        await AttachMarkedAsync(buyer, OnNegotiation(negotiation), "negotiation");
+        await AttachMarkedAsync(buyer, OnNegotiation(twinNegotiation), "twin");
+
+        // The seller's own read: the start copy, applying from the negotiation.
+        Assert.Equal(startCopy, (await ReadTargetAsync(seller.Party.Client, OnNegotiation(negotiation))).GetProperty("attached").GetProperty("copyId").GetGuid());
+
+        async Task AssertSealedAsync(string when)
+        {
+            foreach (var side in new[] { buyer, seller })
+            {
+                var reads = await ReadsAsync(side.Party, listing, negotiation, offer, word);
+                var twin = await ReadsAsync(side.Party, twinListing, twinNegotiation, twinOffer, twinWord);
+                foreach (var (row, text) in reads)
+                    AssertHoldsNone($"{side.Marker}'s {row} {when}", text, seller, buyer);
+                foreach (var row in reads.Keys.Except(["negotiations", "offers", "listings"]))
+                {
+                    var (withCopy, without) = (Normalised(reads[row], word), Normalised(twin[row], twinWord));
+                    Assert.True(withCopy == without, $"{side.Marker}'s {row} {when} differs from its twin's:\n{withCopy}\n{without}");
+                }
+            }
+
+            await AssertOnlyItsOwnSideAsync(seller, buyer, negotiation);
+            await AssertOnlyItsOwnSideAsync(buyer, seller, negotiation);
+        }
+
+        await AssertSealedAsync("before the accept");
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Party.Client, offer));
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Party.Client, twinOffer));
+        await AssertSealedAsync("after the accept");
+
+        var stored = await StoredMessagesAsync(listing, negotiation, mark);
+        Assert.NotEmpty(stored);
+        foreach (var message in stored)
+            AssertHoldsNone("an event or deal record", message, seller, buyer);
     }
 }
