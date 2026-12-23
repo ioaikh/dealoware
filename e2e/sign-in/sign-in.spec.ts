@@ -50,6 +50,8 @@ const API_RECOVERY = '/admin/api/auth/sign-in/recovery';
 const API_ME = '/admin/api/me';
 // Where "Back to sign in" gives the pending sign-in up.
 const API_SIGN_OUT = '/admin/api/auth/sign-out';
+// Where every signed-in page asks, as it loads, how long its session has left (session-timer.js).
+const API_SESSION = '/admin/api/session';
 const THE_THREE_PAGES = [SIGN_IN, CODE, RECOVERY];
 const SITE_KEY = 'e2e-site-key';
 
@@ -315,6 +317,22 @@ async function expectNotSignedIn(page: Page): Promise<void> {
   expect(cookies.find((c) => c.name === 'dw_admin_session')).toBeUndefined();
   const me = await page.request.get('/admin/api/me');
   expect(me.status()).toBe(401);
+}
+
+/**
+ * The signed-in page's own question as it loads: how long has this session left
+ * (session-timer.js)? After its answer the page asks nothing for many minutes. A test that
+ * ends the session under a signed-in page (cookies cleared, the owner seeded again) and then
+ * opens a page of its own waits for this answer first. Otherwise the question may still be
+ * out, or not yet sent, when the session goes: the gate's 401 makes the page load itself
+ * anew, and the gate sends it to /admin/sign-in#ended, a navigation of the page's own that
+ * cuts off the test's page.goto (net::ERR_ABORTED in Chromium, "interrupted by another
+ * navigation" in WebKit). Start waiting before the step that opens the signed-in page; the
+ * sign-in pages do not ask this.
+ */
+function sessionTimerAnswer(page: Page): Promise<Response> {
+  return page.waitForResponse((response) =>
+    new URL(response.url()).pathname === API_SESSION && response.request().method() === 'GET');
 }
 
 async function expectNoHorizontalScroll(page: Page): Promise<void> {
@@ -1204,12 +1222,14 @@ test('recovery-code sign-in: from the code page and back, a code typed in lower 
   const real = owner.recoveryCodes[3];
   const typed = ` ${real.toLowerCase().replace(/-/g, ' ')} `;
   await field.fill(typed);
+  const settled = sessionTimerAnswer(page);
   await signInButton(page).click();
   await expectSignedIn(page, HOME);
   expect(seen.recoveries).toHaveLength(2);
   expect(seen.recoveries[1].postDataJSON()).toEqual({ recoveryCode: typed.trim() });
 
   // The code is spent: a second sign-in with it is refused like any wrong code.
+  await settled;
   await page.context().clearCookies();
   await page.goto(SIGN_IN);
   await fillSignIn(page, owner.email, owner.password);
@@ -1448,6 +1468,7 @@ test('no clear answer on step 2, but the code did go through: the page finds thi
     });
 
     await page.locator('#code').fill(authenticatorCode(owner.secret!));
+    const settled = sessionTimerAnswer(page);
     await Promise.all([
       page.waitForRequest((request) => request.isNavigationRequest() && request.url() === ORIGIN + HOME),
       signInButton(page).click(),
@@ -1456,6 +1477,8 @@ test('no clear answer on step 2, but the code did go through: the page finds thi
     await expectSignedIn(page, HOME);
     expect(seen.codes, lost).toHaveLength(1);
     expect(seen.signedInChecks, lost).toHaveLength(1);
+    // The next round ends this session under the open /admin/ and opens sign-in itself.
+    await settled;
   }
 });
 

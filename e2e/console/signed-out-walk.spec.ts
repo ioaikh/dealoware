@@ -123,6 +123,21 @@ async function signInHere(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+/**
+ * The answer to the question the signed-in page at this path asks as it loads: how long has
+ * this session left (session-timer.js)? After it the page asks nothing for many minutes. A
+ * test that ends the session under an open page waits for it first: a question still out, or
+ * not yet sent, when the session goes gets the gate's 401, and the page then loads itself
+ * anew on its own and lands on sign-in, racing the test's own next step (a click lands on the
+ * wrong page, or not at all). Start waiting before the step that opens the page. The path is
+ * checked because the page before may be a signed-in one too.
+ */
+function sessionTimerAnswer(page: Page, path: string): Promise<Response> {
+  return page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/admin/api/session' && response.request().method() === 'GET'
+    && new URL(response.frame().url()).pathname === path);
+}
+
 async function signIn(page: Page): Promise<void> {
   await page.goto(SIGN_IN);
   await signInHere(page);
@@ -233,6 +248,7 @@ test('TD-ADM-UI-na-X01 step 2, TD-ADM-179: signed in, an unknown address, an id 
 
 test('TD-ADM-UI-na-B13 steps 1 and 2: a session that ends while a list is open: the record link goes to sign-in with no record data, and signing in opens that record', async ({ page }) => {
   await signIn(page);
+  const settled = sessionTimerAnswer(page, '/admin/participants');
   await page.goto('/admin/participants?q=Alex%20Rivera');
   const record = `/admin/participants/${seeded.participants['Alex Rivera'].id}`;
   // The record's link carries the list's query, so that its page can lead back to the same view.
@@ -240,6 +256,7 @@ test('TD-ADM-UI-na-B13 steps 1 and 2: a session that ends while a list is open: 
   await expect(link).toBeVisible();
 
   // The session ends on the server (seeding the owner again ends every session), as after 30 idle minutes.
+  await settled;
   owner = seedOwner({ enrolled: true });
 
   const replies = await repliesDuring(page, async () => {
@@ -258,6 +275,7 @@ test('TD-ADM-UI-na-B13 steps 1 and 2: a session that ends while a list is open: 
 test('TD-ADM-UI-na-B13 step 3: a session that ends during an edit save goes to sign-in with no record data, and nothing is saved', async ({ page }) => {
   await signIn(page);
   const record = `/admin/participants/${seeded.participants['Alex Rivera'].id}`;
+  const settled = sessionTimerAnswer(page, record);
   await page.goto(record);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const name = page.getByLabel('Display name', { exact: true });
@@ -267,6 +285,7 @@ test('TD-ADM-UI-na-B13 step 3: a session that ends during an edit save goes to s
   await expect(save).toBeEnabled();
 
   // The session ends on the server while the edit is open.
+  await settled;
   owner = seedOwner({ enrolled: true });
 
   const replies = await repliesDuring(page, async () => {

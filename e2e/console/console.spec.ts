@@ -123,6 +123,21 @@ async function signIn(page: Page): Promise<void> {
   await page.waitForLoadState('load');
 }
 
+/**
+ * The answer to the question the signed-in page at this path asks as it loads: how long has
+ * this session left (session-timer.js)? After it the page asks nothing for many minutes. A
+ * test that ends the session under an open page waits for it first: a question still out, or
+ * not yet sent, when the session goes gets the gate's 401, and the page then loads itself
+ * anew on its own and lands on sign-in, racing the test's own next step (a page.goto or
+ * reload is cut off; a click lands on the wrong page). Start waiting before the step that
+ * opens the page. The path is checked because the page before may be a signed-in one too.
+ */
+function sessionTimerAnswer(page: Page, path: string): Promise<Response> {
+  return page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/admin/api/session' && response.request().method() === 'GET'
+    && new URL(response.frame().url()).pathname === path);
+}
+
 async function expectSignedOut(page: Page): Promise<void> {
   const cookies = await page.context().cookies();
   expect(cookies.find((c) => c.name === 'dw_admin_session')).toBeUndefined();
@@ -459,10 +474,12 @@ test('a signed-in page asked for without a session goes to sign-in with the sess
 
 test('a session that ends mid-way: the next page goes to sign-in, and signing in returns to the same list view with its checked query', async ({ page }) => {
   await signIn(page);
+  let settled = sessionTimerAnswer(page, '/admin/offers');
   await page.goto('/admin/offers?status=open&sort=amount&bogus=1');
   await expectShell(page, 'Offers · Dealoware admin', 'Offers', '/admin/offers');
 
   // The server ends every session (as the idle or 8-hour limit would); the browser still holds its cookie.
+  await settled;
   owner = seedOwner({ enrolled: true });
   expect((await page.context().cookies()).find((c) => c.name === 'dw_admin_session')).toBeDefined();
 
@@ -472,6 +489,7 @@ test('a session that ends mid-way: the next page goes to sign-in, and signing in
   await expectSignInWith(page, SESSION_ENDED);
   // The page asked for is not in the sign-in address, nor in any step's address or body.
   expect(new URL(page.url()).search).toBe('');
+  settled = sessionTimerAnswer(page, '/admin/offers');
   await signInHere(page);
   await expect(page).toHaveURL(ORIGIN + '/admin/offers?sort=amount&status=Open');
   await expectShell(page, 'Offers · Dealoware admin', 'Offers', '/admin/offers');
@@ -484,6 +502,7 @@ test('a session that ends mid-way: the next page goes to sign-in, and signing in
   expect((await page.context().cookies()).find((c) => c.name === 'dw_admin_return')).toBeUndefined();
 
   // And by a nav link: the session ends again, the owner clicks Negotiations, signs in, and is there.
+  await settled;
   owner = seedOwner({ enrolled: true });
   await page.getByRole('navigation', { name: 'Admin' }).getByRole('link', { name: 'Negotiations', exact: true }).click();
   await expectSignInWith(page, SESSION_ENDED);
