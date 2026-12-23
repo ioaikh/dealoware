@@ -733,6 +733,51 @@ public class StrategyAttachTests
         Assert.True(sent > 100);
     }
 
+    // ---- T62-30 -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// T62-30 (task document 2.4, 2.14): the same-original exception compares the parameters too.
+    /// The same unchanged original with the same parameters changes nothing; another parameter
+    /// makes a new copy, the old one <c>replaced</c>.
+    /// </summary>
+    [Fact]
+    public async Task T62_30_TheSameOriginal_TheSameParameters_NothingChanges_AnotherParameter_ANewCopy()
+    {
+        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var id = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+        var targets = new (string Path, Guid Target, object Same, object Other)[]
+        {
+            (OnListing(listing), listing,
+                new { endsAfterMinutes = 60, noLimit = new[] { "highestValue", "lowestValue" } },
+                new { endsAfterMinutes = 61, noLimit = new[] { "lowestValue", "highestValue" } }),
+            (OnNegotiation(negotiation), negotiation,
+                new { latestEndAt = "2031-01-31T10:00:00Z", lowestValue = 5, currency = "USD", noLimit = new[] { "highestValue" } },
+                new { latestEndAt = "2031-01-31T10:00:00Z", lowestValue = 6, currency = "USD", noLimit = new[] { "highestValue" } }),
+        };
+
+        foreach (var (path, target, same, other) in targets)
+        {
+            var first = await AttachOkAsync(owner.Client, path, id, same);
+            var again = await AttachOkAsync(owner.Client, path, id, same);
+            Assert.Equal(first.GetRawText(), again.GetRawText());
+            Assert.Single(await SideRowsAsync(_factory, owner.Sub, target));
+
+            var changed = await AttachOkAsync(owner.Client, path, id, other);
+            Assert.NotEqual(first.GetProperty("copyId").GetGuid(), changed.GetProperty("copyId").GetGuid());
+            Assert.Equal(1u, changed.GetProperty("version").GetUInt32());
+            var rows = await SideRowsAsync(_factory, owner.Sub, target);
+            Assert.Equal(2, rows.Count);
+            Assert.Equal(AttachedStrategy.ReasonReplaced, rows.Single(r => r.Id == first.GetProperty("copyId").GetGuid()).DetachReason);
+        }
+
+        // On a negotiation a duration counts from each assignment, so it is never the same copy.
+        var timed = new { endsAfterMinutes = 60, noLimit = new[] { "lowestValue", "highestValue" } };
+        var once = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), id, timed);
+        await Task.Delay(5);
+        var twice = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), id, timed);
+        Assert.NotEqual(once.GetProperty("copyId").GetGuid(), twice.GetProperty("copyId").GetGuid());
+    }
+
     private async Task<JsonElement> OneOfListAsync(HttpClient client, Guid id)
     {
         using var list = await client.GetAsync("/strategies");

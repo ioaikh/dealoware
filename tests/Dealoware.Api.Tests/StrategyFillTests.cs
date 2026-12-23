@@ -327,6 +327,128 @@ public class StrategyFillTests
         Assert.Single(await SideRowsAsync(_factory, made.Seller.Sub, made.Negotiation));
     }
 
+    // ---- T62-26: the fill and a listing copy's duration ----------------------------------------------
+
+    // Two negotiations started a day apart get start copies ending a day apart (2.9, 2.14).
+    [Fact]
+    public async Task T62_26_TheFill_TwoNegotiationsStartedADayApart_GetEndTimesADayApart()
+    {
+        await DrainAsync();
+        var seller = await PartyAsync("strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var negotiations = new List<Guid>();
+        for (var i = 0; i < 2; i++)
+            negotiations.Add(await NegotiationStartHelper.StartIdAsync((await PartyAsync("strategy-buyer")).Client, listing));
+        await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal), new { endsAfterMinutes = 1440, noLimit = new[] { "highestValue" } });
+        var first = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow.AddDays(-3));
+        for (var i = 0; i < 2; i++)
+        {
+            var startedAt = first.AddDays(i);
+            var id = negotiations[i];
+            await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == id).ExecuteUpdateAsync(s => s.SetProperty(n => n.CreatedAt, startedAt)));
+            await UnmarkAsync(_factory, id);
+        }
+
+        Assert.Equal(new StrategyFillResult(2, 2), await FillAsync());
+
+        var ends = new List<DateTimeOffset?>();
+        foreach (var id in negotiations)
+            ends.Add(Assert.Single(await SideRowsAsync(_factory, seller.Sub, id)).LatestEndAt);
+        Assert.Equal(first.AddDays(1), ends[0]);
+        Assert.Equal(first.AddDays(2), ends[1]);
+    }
+
+    // A stored duration outside 1 to 525,600, which no call writes, is held to that range: the
+    // negotiation is marked, its copy made, its end time the start plus 1 minute (2.2, 4.3).
+    [Fact]
+    public async Task T62_26_TheFill_AStoredDurationOfMinus2000000000_OneMarked_OneCopy_TheStartPlusOneMinute()
+    {
+        await DrainAsync();
+        var made = await PreviousReleaseAsync();
+#pragma warning disable EF1002
+        // A value no call writes: only a hand-written row could hold it.
+        await ReadAsync(_factory, db => db.Database.ExecuteSqlRawAsync(
+            "UPDATE \"AttachedStrategies\" SET \"EndsAfterMinutes\" = -2000000000, \"LatestEndAt\" = NULL WHERE \"Id\" = {0}", made.ListingCopy));
+#pragma warning restore EF1002
+
+        Assert.Equal(new StrategyFillResult(1, 1), await FillAsync());
+
+        Assert.True(await MarkedAsync(_factory, made.Negotiation));
+        var row = Assert.Single(await SideRowsAsync(_factory, made.Seller.Sub, made.Negotiation));
+        Assert.Equal(StrategyRules.ToStoredInstant((await StoredAsync(made.Negotiation)).CreatedAt).AddMinutes(1), row.LatestEndAt);
+    }
+
+    // ---- T62-29: the originals' end times ------------------------------------------------------------
+
+    /// <summary>An original of <paramref name="owner"/>'s, with <paramref name="date"/> written as a T21 release wrote it, from its last change.</summary>
+    private async Task<(Guid Id, DateTimeOffset UpdatedAt, uint Version)> T21OriginalAsync(ListingParty owner, Func<DateTimeOffset, DateTimeOffset> date, int? minutes = null)
+    {
+        var id = await CreateIdAsync(owner.Client, """{"name":"TEST a T21 original"}""");
+        var stored = (await OriginalAsync(id))!;
+        var end = StrategyRules.ToStoredInstant(date(stored.UpdatedAt));
+        await ReadAsync(_factory, db => db.Strategies.Where(s => s.Id == id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.LatestEndAt, end).SetProperty(x => x.EndsAfterMinutes, minutes)));
+        return (id, stored.UpdatedAt, stored.Version);
+    }
+
+    private Task<Strategy?> OriginalAsync(Guid id) => StrategyTestSupport.StoredAsync(_factory, id);
+
+    [Fact]
+    public async Task T62_29_TheFill_ConvertsAnOriginalsDate_ToTheMinutesFromItsLastChange_RoundedDown_VersionAndUpdatedAtKept()
+    {
+        await DrainAsync();
+        var owner = await PartyAsync("strategy-owner");
+        var cases = new List<((Guid Id, DateTimeOffset UpdatedAt, uint Version) Original, int? Expected)>
+        {
+            (await T21OriginalAsync(owner, at => at.AddDays(3).AddMinutes(5).AddSeconds(59)), 3 * 1440 + 5),
+            (await T21OriginalAsync(owner, at => at.AddSeconds(30)), 1),
+            (await T21OriginalAsync(owner, at => at), null),
+            (await T21OriginalAsync(owner, at => at.AddHours(-1)), null),
+            (await T21OriginalAsync(owner, at => at.AddDays(400)), 525600),
+            // A duration held and a date written back by the previous release: the duration kept.
+            (await T21OriginalAsync(owner, at => at.AddDays(1), minutes: 77), 77),
+        };
+
+        var result = await FillAsync();
+        Assert.Equal((0, 0, 6, 1), (result.Negotiations, result.Copies, result.Originals, result.Clamped));
+        Assert.Equal("Strategy end times converted: Originals=6, Clamped=1", result.ConversionLine);
+
+        foreach (var ((id, updatedAt, version), expected) in cases)
+        {
+            var row = (await OriginalAsync(id))!;
+            Assert.Equal((expected, (DateTimeOffset?)null, version, updatedAt), (row.EndsAfterMinutes, row.LatestEndAt, row.Version, row.UpdatedAt));
+        }
+
+        // The answer shows the duration; a second run changes nothing.
+        var answer = await GetAsync(owner.Client, cases[0].Original.Id);
+        Assert.Equal(3 * 1440 + 5, answer.GetProperty("guardrails").GetProperty("endsAfterMinutes").GetInt32());
+        Assert.Equal(0u, answer.GetProperty("version").GetUInt32());
+        var again = await FillAsync();
+        Assert.Equal((0, 0), (again.Originals, again.Clamped));
+    }
+
+    [Fact]
+    public async Task T62_29_TheMigrateStep_AndTheEnginesRun_ConvertTheOriginals()
+    {
+        await DrainAsync();
+        var owner = await PartyAsync("strategy-owner");
+        var byStep = await T21OriginalAsync(owner, at => at.AddMinutes(90));
+        var output = new StringWriter(CultureInfo.InvariantCulture);
+        using (var scope = _factory.Services.CreateScope())
+            Assert.Equal(0, await DatabaseMigrateCommand.FillStrategyCopiesAsync(scope.ServiceProvider.GetRequiredService<DealowareDbContext>(), output));
+        Assert.Equal(
+            "Strategy copies filled: Negotiations=0, Copies=0" + Environment.NewLine
+            + "Strategy end times converted: Originals=1, Clamped=0" + Environment.NewLine,
+            output.ToString());
+        Assert.Equal(90, (await OriginalAsync(byStep.Id))!.EndsAfterMinutes);
+
+        var byRun = await T21OriginalAsync(owner, at => at.AddDays(500));
+        var service = _factory.Services.GetServices<IHostedService>().OfType<StrategyFillService>().Single();
+        var result = await service.RunOnceAsync(CancellationToken.None);
+        Assert.Equal((1, 1), (result.Originals, result.Clamped));
+        Assert.Equal((525600, (DateTimeOffset?)null), ((await OriginalAsync(byRun.Id))!.EndsAfterMinutes, (await OriginalAsync(byRun.Id))!.LatestEndAt));
+    }
+
     // ---- T62-16: the migrate step -------------------------------------------------------------------
 
     private static readonly Regex AnyId = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
