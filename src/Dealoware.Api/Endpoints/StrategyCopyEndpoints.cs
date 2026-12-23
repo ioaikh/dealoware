@@ -144,7 +144,7 @@ public static class StrategyCopyEndpoints
         if (request.StrategyId is not { } text || !Guid.TryParse(text, out var strategyId))
             return Invalid([StrategyIdFault]);
 
-        var now = clock.GetUtcNow();
+        var now = NowAsStored(clock);
         IResult? refused = null;
         StrategyCopyView? answered = null;
         AttachedStrategy? made = null;
@@ -232,7 +232,7 @@ public static class StrategyCopyEndpoints
             return Results.NotFound(new { error = NothingAttached });
 
         var copy = read.Copy;
-        var now = clock.GetUtcNow();
+        var now = NowAsStored(clock);
         var errors = new List<string>();
         if (StrategyRules.VersionFault(request.Version) is { } versionFault)
             errors.Add(versionFault);
@@ -314,7 +314,7 @@ public static class StrategyCopyEndpoints
         if (!MayWrite(fieldPolicy, FieldPrincipal.User(sub), sub, FieldClass.StrategyAttachment))
             return Results.NotFound();
 
-        var now = clock.GetUtcNow();
+        var now = NowAsStored(clock);
         var held = await unitOfWork.ExecuteAsync(
             async ct =>
             {
@@ -348,6 +348,13 @@ public static class StrategyCopyEndpoints
             _ => Results.NotFound()
         };
     }
+
+    /// <summary>
+    /// The time of the request in UTC, cut to the microsecond, as PostgreSQL's <c>timestamptz</c>
+    /// keeps it: the copy's times in a write's answer are then the ones a later read gives, on
+    /// both databases.
+    /// </summary>
+    private static DateTimeOffset NowAsStored(TimeProvider clock) => StrategyRules.ToStoredInstant(clock.GetUtcNow());
 
     private static object Answer(StrategyTargetKind kind, Guid id, StrategyCopyView? view, FieldPrincipal principal, IFieldPolicy fieldPolicy)
     {
