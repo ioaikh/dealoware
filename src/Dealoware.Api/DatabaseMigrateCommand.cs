@@ -38,6 +38,12 @@ namespace Dealoware.Api;
 /// version starts. It exits 1 if the pass fails, or leaves stale listings that were last
 /// changed before it started.
 /// </para>
+/// <para>
+/// T62 (task document 2.9, 3.7): then the fill of the strategy copies
+/// (<see cref="FillStrategyCopiesAsync"/>), so every Open or Paused negotiation an older release
+/// started gets its own copy of the seller's listing copy before the new version serves. It
+/// exits 1 if the fill fails.
+/// </para>
 /// </summary>
 public static class DatabaseMigrateCommand
 {
@@ -132,6 +138,12 @@ public static class DatabaseMigrateCommand
             return 1;
         }
 
+        // T62 (task document 2.9): every open negotiation gets its own copy before the release serves.
+        if (await FillStrategyCopiesAsync(db, output).ConfigureAwait(false) != 0)
+        {
+            return 1;
+        }
+
         if (db.Database.IsNpgsql()
             && !await DatabaseRoles.ApplyAppGrantsAsync(
                 (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output).ConfigureAwait(false))
@@ -168,5 +180,33 @@ public static class DatabaseMigrateCommand
 
         await output.WriteLineAsync(result.Line).ConfigureAwait(false);
         return result.StaleLeft == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// T62 (task document 2.9, 3.7): the fill of the strategy copies, as the migrate step runs it.
+    /// It prints the fill's line, <c>Strategy copies filled: Negotiations=n, Copies=m</c> (counts
+    /// only, never an ID), and returns 0; on a fault it prints
+    /// <c>Strategy copy fill failed: </c> and the fault's type only, never its text, and returns
+    /// 1. A run again skips what is already filled. <c>DEALOWARE_STRATEGY_FILL_DISABLED</c> turns
+    /// off only the engine's background run, never this one.
+    /// </summary>
+    public static async Task<int> FillStrategyCopiesAsync(DealowareDbContext db, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(output);
+
+        StrategyFillResult result;
+        try
+        {
+            result = await StrategyFill.RunAsync(db, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await output.WriteLineAsync($"Strategy copy fill failed: {ex.GetType().Name}").ConfigureAwait(false);
+            return 1;
+        }
+
+        await output.WriteLineAsync(result.Line).ConfigureAwait(false);
+        return 0;
     }
 }
