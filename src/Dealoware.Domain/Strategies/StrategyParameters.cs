@@ -39,6 +39,18 @@ public static class StrategyParameters
     /// <summary>Task document 3.3: the currency not found while a price is set.</summary>
     public const string CurrencyMissing = "currency is needed: neither this strategy nor your profile has a default currency.";
 
+    /// <summary>
+    /// Task document 3.2, 3.3 (the owner's answer of 23 December 2026): an assignment's save to
+    /// the profile skipped because the profile's currency is not the copy's.
+    /// </summary>
+    public const string DefaultsCurrencyDiffers = "Your defaults were not saved: your profile's currency is different from this assignment's.";
+
+    /// <summary>Task document 3.2, 3.3: a save skipped because the profile's lowest value would be above its highest.</summary>
+    public const string DefaultsLowestAboveHighest = "Your defaults were not saved: your profile's lowest value would be above its highest value.";
+
+    /// <summary>Task document 3.2, 3.3: a save skipped because the profile would fail another check of <c>PUT /profile/strategy-defaults</c>.</summary>
+    public const string DefaultsNotValid = "Your defaults were not saved: your profile would not be a valid set of defaults.";
+
     /// <summary>The bit of a name of <c>noLimit</c>; 0 for any other text.</summary>
     public static int BitOf(string? name) => name switch
     {
@@ -154,7 +166,9 @@ public static class StrategyParameters
     /// <para>
     /// What may be saved to the profile: the parameters that had no default, neither the
     /// strategy's nor the profile's, for which the request gave a value or "no limit"; never a
-    /// date for the end time (the profile keeps durations only).
+    /// date for the end time (the profile keeps durations only). A price saved with a value while
+    /// the profile holds no currency takes the currency found for this copy with it (the owner's
+    /// answer of 23 December 2026), so the profile never holds a price without its currency.
     /// </para>
     /// </summary>
     public static (ResolvedParameters? Resolved, IReadOnlyList<string> Errors) Resolve(
@@ -234,15 +248,68 @@ public static class StrategyParameters
                 endsAt = StrategyRules.EndOf(at, m);
         }
 
+        // A price saved with a value takes its currency with it when the profile has none: the
+        // currency found for this copy (given, the strategy's or the profile's), not only a given one.
+        if (SavesAPrice(save, given.LowestValue, given.HighestValue) && profile.Currency is null)
+            save |= ParameterColumns.Currency;
+
         var saved = new ParameterDefaults(
             given.EndsAfterMinutes,
             given.LowestValue,
             given.HighestValue,
-            given.Currency,
+            save.HasFlag(ParameterColumns.Currency) ? currency : given.Currency,
             given.NoLimit & AllBits);
 
         return (new ResolvedParameters(endsAt, keptMinutes, lowest, highest, currency, save, saved), []);
     }
+
+    /// <summary>
+    /// Task document 2.14 ("Saving to the profile", the owner's answer of 23 December 2026): why
+    /// an assignment's save would leave <paramref name="profile"/> (the caller's defaults as read
+    /// in the assignment's transaction) in a state it must not be in; null when the save may be
+    /// made. In order: a price saved with a value while the profile holds another currency than
+    /// the copy's (<see cref="DefaultsCurrencyDiffers"/>); then the profile as it would be after
+    /// the save checked as <c>PUT /profile/strategy-defaults</c> checks a set: the lowest value
+    /// above the highest (<see cref="DefaultsLowestAboveHighest"/>), any other fault
+    /// (<see cref="DefaultsNotValid"/>). On a clash nothing is saved (no partial save); the
+    /// assignment itself is not refused. A fixed text: no value is named.
+    /// </summary>
+    public static string? SaveClash(ParameterDefaults profile, ResolvedParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        var columns = parameters.Unknown;
+        if (columns == ParameterColumns.None)
+            return null;
+
+        var saved = parameters.Given;
+        if (SavesAPrice(columns, saved.LowestValue, saved.HighestValue)
+            && profile.Currency is not null
+            && !string.Equals(profile.Currency, parameters.Currency, StringComparison.Ordinal))
+            return DefaultsCurrencyDiffers;
+
+        var mask = (columns.HasFlag(ParameterColumns.EndTime) ? EndTimeBit : 0)
+                   | (columns.HasFlag(ParameterColumns.LowestValue) ? LowestValueBit : 0)
+                   | (columns.HasFlag(ParameterColumns.HighestValue) ? HighestValueBit : 0);
+        var merged = new StrategyGuardrailsInput(
+            LowestValue: columns.HasFlag(ParameterColumns.LowestValue) ? saved.LowestValue : profile.LowestValue,
+            HighestValue: columns.HasFlag(ParameterColumns.HighestValue) ? saved.HighestValue : profile.HighestValue,
+            Currency: columns.HasFlag(ParameterColumns.Currency) ? saved.Currency : profile.Currency,
+            EndsAfterMinutes: columns.HasFlag(ParameterColumns.EndTime) ? saved.EndsAfterMinutes : profile.EndsAfterMinutes,
+            NoLimit: NamesOf((profile.NoLimit & ~mask) | (saved.NoLimit & mask)));
+        var faults = StrategyRules.ValidateDefaults(merged).Errors;
+        if (faults.Count == 0)
+            return null;
+        return faults.Count == 1 && faults[0] == StrategyRules.LowestAboveHighest
+            ? DefaultsLowestAboveHighest
+            : DefaultsNotValid;
+    }
+
+    /// <summary>Whether a save of <paramref name="columns"/> writes a price with a value (not "no limit").</summary>
+    private static bool SavesAPrice(ParameterColumns columns, decimal? lowest, decimal? highest)
+        => (columns.HasFlag(ParameterColumns.LowestValue) && lowest is not null)
+           || (columns.HasFlag(ParameterColumns.HighestValue) && highest is not null);
 
     private static (decimal? Value, bool Found) Price(
         decimal? given,

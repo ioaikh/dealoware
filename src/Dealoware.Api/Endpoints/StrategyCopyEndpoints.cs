@@ -136,7 +136,10 @@ public static class StrategyCopyEndpoints
     /// four as found), nothing stored. The same unchanged original changes nothing only when the
     /// parameters found are also the copy's. With <c>saveAsMyDefaults</c> true, the parameters
     /// given that had no default are saved to the profile, after the copy rows (last), in the
-    /// same transaction; that save is made also when the copy is unchanged. A save that writes
+    /// same transaction; that save is made also when the copy is unchanged. A save that would
+    /// leave the profile with a price in another currency, or as a set its own <c>PUT</c> refuses,
+    /// is skipped as a whole, and the answer's <c>defaultsNotSaved</c> says why (the assignment is
+    /// still made). A save that writes
     /// nothing because the participant is no longer active answers 401, and the whole transaction
     /// is rolled back (no copy stored).
     /// </para>
@@ -182,6 +185,7 @@ public static class StrategyCopyEndpoints
         IResult? refused = null;
         StrategyCopyView? answered = null;
         AttachedStrategy? made = null;
+        string? defaultsNotSaved = null;
 
         await unitOfWork.ExecuteAsync(
             async ct =>
@@ -218,7 +222,8 @@ public static class StrategyCopyEndpoints
                     // Attaching the same unchanged original again, with the same parameters,
                     // changes nothing (task document 2.4, 2.14); a save asked for is still made.
                     answered = live;
-                    var saved = await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
+                    var (saved, clash) = await SaveToProfileAsync(defaults, sub, save, profile, parameters, at, ct);
+                    defaultsNotSaved = clash;
                     if (saved == ProfileSave.ParticipantInactive)
                     {
                         refused = Results.Unauthorized();
@@ -234,7 +239,9 @@ public static class StrategyCopyEndpoints
                 var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
                 made = AttachedStrategy.CopyOf(original, kind, id, version, at, parameters);
                 await copies.AddAsync(made, ct);
-                if (await SaveToProfileAsync(defaults, sub, save, parameters, at, ct) == ProfileSave.ParticipantInactive)
+                var (outcome, notSaved) = await SaveToProfileAsync(defaults, sub, save, profile, parameters, at, ct);
+                defaultsNotSaved = notSaved;
+                if (outcome == ProfileSave.ParticipantInactive)
                 {
                     // The participant was deactivated after sign-in: the whole assignment is
                     // rolled back, nothing stored.
@@ -251,7 +258,7 @@ public static class StrategyCopyEndpoints
 
         var view = answered ?? new StrategyCopyView(made!, CopiedFromState.Same);
         var applies = await AppliesAsync(resolver, kind, id, sub, cancellationToken);
-        return Results.Ok(Answer(kind, id, view, applies, principal, fieldPolicy));
+        return Results.Ok(Answer(kind, id, view, applies, principal, fieldPolicy, defaultsNotSaved));
     }
 
     /// <summary>
@@ -427,25 +434,34 @@ public static class StrategyCopyEndpoints
     /// given that had no default are written to the caller's profile defaults, last. Whether
     /// anything was written.
     /// </summary>
-    private static async Task<ProfileSave> SaveToProfileAsync(
+    /// <summary>
+    /// Task document 2.14 ("Saving to the profile"): the save asked with <c>saveAsMyDefaults</c>,
+    /// checked first against <paramref name="profile"/>, the caller's defaults as read in this
+    /// transaction (<see cref="StrategyParameters.SaveClash"/>). On a clash nothing is written,
+    /// and the fixed text says why; the assignment goes on.
+    /// </summary>
+    private static async Task<(ProfileSave Outcome, string? Clash)> SaveToProfileAsync(
         IStrategyDefaultsRepository defaults,
         string sub,
         bool save,
+        ParameterDefaults? profile,
         ResolvedParameters parameters,
         DateTimeOffset at,
         CancellationToken cancellationToken)
     {
         if (!save || parameters.Unknown == ParameterColumns.None)
-            return ProfileSave.Nothing;
+            return (ProfileSave.Nothing, null);
+        if (StrategyParameters.SaveClash(profile ?? ParameterDefaults.None, parameters) is { } clash)
+            return (ProfileSave.Nothing, clash);
         return await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, at, cancellationToken) > 0
-            ? ProfileSave.Saved
-            : ProfileSave.ParticipantInactive;
+            ? (ProfileSave.Saved, null)
+            : (ProfileSave.ParticipantInactive, null);
     }
 
     /// <summary>What an assignment's save to the profile did.</summary>
     private enum ProfileSave
     {
-        /// <summary>Not asked, or nothing to save.</summary>
+        /// <summary>Not asked, nothing to save, or skipped on a clash.</summary>
         Nothing,
 
         /// <summary>The row written.</summary>
@@ -502,16 +518,18 @@ public static class StrategyCopyEndpoints
         StrategyCopyView? view,
         AppliedStrategy? applies,
         FieldPrincipal principal,
-        IFieldPolicy fieldPolicy)
+        IFieldPolicy fieldPolicy,
+        string? defaultsNotSaved = null)
     {
         var copy = StrategyMapper.ToCopyResponse(view, principal, fieldPolicy);
         return kind == StrategyTargetKind.Listing
-            ? new ListingStrategyResponse { ListingId = id, Copy = copy }
+            ? new ListingStrategyResponse { ListingId = id, Copy = copy, DefaultsNotSaved = defaultsNotSaved }
             : new NegotiationStrategyResponse
             {
                 NegotiationId = id,
                 Attached = copy,
-                Applies = StrategyMapper.ToAppliesResponse(applies, principal, fieldPolicy)
+                Applies = StrategyMapper.ToAppliesResponse(applies, principal, fieldPolicy),
+                DefaultsNotSaved = defaultsNotSaved
             };
     }
 

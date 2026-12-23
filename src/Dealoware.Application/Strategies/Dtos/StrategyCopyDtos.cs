@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Dealoware.Domain.Strategies;
 
 namespace Dealoware.Application.Strategies.Dtos;
@@ -152,6 +153,13 @@ public class ListingStrategyResponse
 
     /// <summary>The owner's live copy on the listing; null when nothing is attached.</summary>
     public StrategyCopyResponse? Copy { get; set; }
+
+    /// <summary>
+    /// T62 (task document 2.14, 3.2): on an attach with <c>saveAsMyDefaults</c> true whose save was
+    /// skipped, why (a fixed text, no value named); left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultsNotSaved { get; set; }
 }
 
 /// <summary>
@@ -168,6 +176,13 @@ public class NegotiationStrategyResponse
 
     /// <summary>T21c: the copy that applies to the caller's side; null when none applies.</summary>
     public StrategyAppliesResponse? Applies { get; set; }
+
+    /// <summary>
+    /// T62 (task document 2.14, 3.2): on an attach with <c>saveAsMyDefaults</c> true whose save was
+    /// skipped, why (a fixed text, no value named); left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultsNotSaved { get; set; }
 }
 
 /// <summary>

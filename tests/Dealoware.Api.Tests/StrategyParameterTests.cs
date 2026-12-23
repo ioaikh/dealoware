@@ -55,6 +55,17 @@ public class StrategyParameterTests
         return CopyIn(await JsonOfAsync(response, HttpStatusCode.OK));
     }
 
+    /// <summary>An assignment; 200 or the test fails. The whole answer (the copy and <c>defaultsNotSaved</c>).</summary>
+    private static async Task<JsonElement> AssignAnswerAsync(HttpClient client, string target, Guid strategyId, object? parameters = null, bool? save = null)
+    {
+        using var response = await AssignAsync(client, target, strategyId, parameters, save);
+        return await JsonOfAsync(response, HttpStatusCode.OK);
+    }
+
+    /// <summary>The answer's <c>defaultsNotSaved</c>; null when it is left out.</summary>
+    private static string? NotSavedOf(JsonElement answer)
+        => answer.TryGetProperty("defaultsNotSaved", out var text) ? text.GetString() : null;
+
     private static async Task<JsonElement> SetProfileAsync(HttpClient client, object body)
     {
         using var response = await SendAsync(client, HttpMethod.Put, ProfileRoute, JsonSerializer.Serialize(body));
@@ -358,7 +369,9 @@ public class StrategyParameterTests
 
         // With it: the end time, the highest value and the currency; not the lowest, which
         // overrode the strategy's "no limit" default.
-        var copy = await AssignOkAsync(owner.Client, OnListing(listing), original, given, true);
+        var answer = await AssignAnswerAsync(owner.Client, OnListing(listing), original, given, true);
+        Assert.Null(NotSavedOf(answer));
+        var copy = CopyIn(answer);
         Assert.Equal(P(null, 90, 25m, 300m, "EUR"), Parameters(copy));
         var row = (await ProfileRowAsync(owner.Sub))!;
         Assert.Equal((90, (decimal?)null, (decimal?)300m, "EUR", 0, 1u), (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version));
@@ -370,11 +383,78 @@ public class StrategyParameterTests
         copy = await AssignOkAsync(owner.Client, OnNegotiation(negotiation), bare, new { noLimit = new[] { "lowestValue" } });
         Assert.Equal(P(TimeOf(copy.GetProperty("attachedAt")).AddMinutes(90), null, null, 300m, "EUR"), Parameters(copy));
 
-        // Values that override the profile's defaults are not saved; the lowest, which had none, is.
-        copy = await AssignOkAsync(owner.Client, OnListing(listing), bare, new { endsAfterMinutes = 30, lowestValue = 1, highestValue = 2, currency = "GBP" }, true);
-        Assert.Equal(P(null, 30, 1m, 2m, "GBP"), Parameters(copy));
+        // A price that had no default, given in another currency than the profile's (the owner's
+        // answer of 23 December 2026): the assignment is made, nothing is saved, the answer says why.
+        answer = await AssignAnswerAsync(owner.Client, OnListing(listing), bare, new { endsAfterMinutes = 30, lowestValue = 1, highestValue = 2, currency = "GBP" }, true);
+        Assert.Equal(P(null, 30, 1m, 2m, "GBP"), Parameters(CopyIn(answer)));
+        Assert.Equal(StrategyParameters.DefaultsCurrencyDiffers, NotSavedOf(answer));
+        row = (await ProfileRowAsync(owner.Sub))!;
+        Assert.Equal((90, (decimal?)null, (decimal?)300m, "EUR", 0, 1u), (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version));
+
+        // In the profile's currency: values that override the profile's defaults are not saved;
+        // the lowest, which had none, is.
+        answer = await AssignAnswerAsync(owner.Client, OnListing(listing), bare, new { endsAfterMinutes = 30, lowestValue = 1, highestValue = 2, currency = "EUR" }, true);
+        Assert.Null(NotSavedOf(answer));
         row = (await ProfileRowAsync(owner.Sub))!;
         Assert.Equal((90, (decimal?)1m, (decimal?)300m, "EUR", 0, 2u), (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version));
+    }
+
+    // A price saved while the profile holds no currency takes the copy's currency with it, here
+    // the strategy's, so the profile reads back as a set its own PUT takes. A later price whose
+    // copy's currency (again the strategy's) is another one is not saved.
+    [Fact]
+    public async Task T62_27_APriceSavedWithNoProfileCurrency_TakesTheCopysCurrency_TheSetReadsBackAndSavesAsItIs()
+    {
+        var (owner, listing, negotiation) = await TargetsAsync();
+        var euros = await CreateIdAsync(owner.Client, """{"name":"TEST euros","guardrails":{"currency":"EUR","noLimit":["highestValue"]}}""");
+        var answer = await AssignAnswerAsync(owner.Client, OnListing(listing), euros, new { lowestValue = 100, noLimit = new[] { "endTime" } }, true);
+        Assert.Null(NotSavedOf(answer));
+        var row = (await ProfileRowAsync(owner.Sub))!;
+        Assert.Equal(((int?)null, (decimal?)100m, (decimal?)null, "EUR", StrategyParameters.EndTimeBit),
+            (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit));
+
+        // The set read back is taken by the profile's own PUT, unchanged.
+        var read = await ProfileAsync(owner.Client);
+        var sentBack = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(read.GetRawText())!;
+        sentBack.Remove("updatedAt");
+        Assert.Equal(row.Version + 1, (await SetProfileAsync(owner.Client, sentBack)).GetProperty("version").GetUInt32());
+
+        // A strategy in dollars with no highest default (nor has the profile one): the highest
+        // given is a price in dollars, which the profile (in euros) does not take; the assignment
+        // is made.
+        var dollars = await CreateIdAsync(owner.Client, """{"name":"TEST dollars","guardrails":{"currency":"USD","noLimit":["endTime","lowestValue"]}}""");
+        var before = (await ProfileRowAsync(owner.Sub))!;
+        answer = await AssignAnswerAsync(owner.Client, OnNegotiation(negotiation), dollars, new { highestValue = 500 }, true);
+        Assert.Equal(StrategyParameters.DefaultsCurrencyDiffers, NotSavedOf(answer));
+        Assert.Equal("USD", Parameters(CopyIn(answer)).Currency);
+        var after = (await ProfileRowAsync(owner.Sub))!;
+        Assert.Equal((before.HighestValue, before.NoLimit, before.Version), (after.HighestValue, after.NoLimit, after.Version));
+    }
+
+    // The profile as it would be after the save would fail its own PUT's checks (its lowest
+    // above the highest saved): nothing is saved, not even the end time, the assignment is made
+    // and the answer says why; the same when the same unchanged original is attached again.
+    [Fact]
+    public async Task T62_27_ASaveThatWouldPutTheProfilesLowestAboveItsHighest_SavesNothing_TheAssignmentIsMade_AlsoWhenUnchanged()
+    {
+        var (owner, listing, _) = await TargetsAsync();
+        await SetProfileAsync(owner.Client, new { lowestValue = 200, currency = "USD" });
+        var before = (await ProfileRowAsync(owner.Sub))!;
+        var lowestNoLimit = await CreateIdAsync(owner.Client, """{"name":"TEST no lowest","guardrails":{"noLimit":["lowestValue"]}}""");
+        var parameters = new { highestValue = 50, noLimit = new[] { "endTime" } };
+
+        var answer = await AssignAnswerAsync(owner.Client, OnListing(listing), lowestNoLimit, parameters, true);
+        Assert.Equal(StrategyParameters.DefaultsLowestAboveHighest, NotSavedOf(answer));
+        Assert.Equal(P(null, null, null, 50m, "USD"), Parameters(CopyIn(answer)));
+        var copy = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+
+        answer = await AssignAnswerAsync(owner.Client, OnListing(listing), lowestNoLimit, parameters, true);
+        Assert.Equal(StrategyParameters.DefaultsLowestAboveHighest, NotSavedOf(answer));
+        Assert.Equal(copy.Id, Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)).Id);
+
+        var row = (await ProfileRowAsync(owner.Sub))!;
+        Assert.Equal((before.EndsAfterMinutes, before.LowestValue, before.HighestValue, before.Currency, before.NoLimit, before.Version, before.UpdatedAt),
+            (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version, row.UpdatedAt));
     }
 
     [Fact]
