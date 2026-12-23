@@ -143,16 +143,26 @@ internal static partial class NegotiationDealHelper
     /// store's, so a session seeded through the first host is still valid.
     /// </summary>
     public static WebApplicationFactory<Program> WithAdminAfterClaim(WebApplicationFactory<Program> host, Func<Task> afterClaim)
+        => WithAdminAfterClaim(host, _ => afterClaim());
+
+    /// <summary>
+    /// As <see cref="WithAdminAfterClaim(WebApplicationFactory{Program}, Func{Task})"/>, with the
+    /// write's own context given to <paramref name="afterClaim"/>, so it can read, inside the
+    /// write's transaction, what the write has done so far.
+    /// </summary>
+    public static WebApplicationFactory<Program> WithAdminAfterClaim(WebApplicationFactory<Program> host, Func<DealowareDbContext, Task> afterClaim)
     {
         var hooked = host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
-            var once = new OnceOnly(afterClaim);
+            var once = new OnceOnly<DealowareDbContext>(afterClaim);
             services.RemoveAll<IAdminAuditUnitOfWork>();
-            services.AddScoped<IAdminAuditUnitOfWork>(sp => new ClaimHookedAdminUnitOfWork(
-                new AdminAuditUnitOfWork(
-                    sp.GetRequiredService<DealowareDbContext>(),
-                    sp.GetRequiredService<IAdminAuditRepository>()),
-                once));
+            services.AddScoped<IAdminAuditUnitOfWork>(sp =>
+            {
+                var db = sp.GetRequiredService<DealowareDbContext>();
+                return new ClaimHookedAdminUnitOfWork(
+                    new AdminAuditUnitOfWork(db, sp.GetRequiredService<IAdminAuditRepository>()),
+                    () => once.RunAsync(db));
+            });
         }));
         hooked.Services.GetRequiredService<FakeAdminClock>().UtcNow = host.Services.GetRequiredService<FakeAdminClock>().UtcNow;
         return hooked;
@@ -177,6 +187,15 @@ internal static partial class NegotiationDealHelper
 
         public Task RunAsync()
             => Interlocked.Exchange(ref _act, null) is { } run ? run() : Task.CompletedTask;
+    }
+
+    /// <summary>An action on one argument, run at most once, however many requests reach it.</summary>
+    private sealed class OnceOnly<T>(Func<T, Task> act)
+    {
+        private Func<T, Task>? _act = act;
+
+        public Task RunAsync(T argument)
+            => Interlocked.Exchange(ref _act, null) is { } run ? run(argument) : Task.CompletedTask;
     }
 
     private sealed class HookedEngineUnitOfWork(
@@ -209,7 +228,7 @@ internal static partial class NegotiationDealHelper
         }
     }
 
-    private sealed class ClaimHookedAdminUnitOfWork(IAdminAuditUnitOfWork inner, OnceOnly afterClaim) : IAdminAuditUnitOfWork
+    private sealed class ClaimHookedAdminUnitOfWork(IAdminAuditUnitOfWork inner, Func<Task> afterClaim) : IAdminAuditUnitOfWork
     {
         public Task ExecutePairedAsync(
             Func<CancellationToken, Task> mutateAsync,
@@ -225,7 +244,7 @@ internal static partial class NegotiationDealHelper
                 async ct =>
                 {
                     await mutateAsync(ct);
-                    await afterClaim.RunAsync();
+                    await afterClaim();
                 },
                 auditEntries,
                 cancellationToken);

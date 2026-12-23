@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`). Each section below names the endpoint blobs it was checked against; T18's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs Ivan's go through BM (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), and the speed limits and token checks (15-Speed-Limits-and-Token-Checks).\n",
+		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing.\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), and strategies, guardrails and copies (16-Strategies-and-Copies).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -176,6 +176,26 @@
 		},
 		{
 			"key": "addAttempts",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "strategyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "listingCopyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "buyerStrategyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "buyerCopyId",
 			"value": "",
 			"type": "string"
 		}
@@ -5312,6 +5332,1472 @@
 							]
 						},
 						"description": "GET /callbacks with ApiKey {{speedDemoApiKey}}. Expect 200 and an empty array: none of the eleven attempts stored an address."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "16-Strategies-and-Copies",
+			"description": "Strategies, their guardrails, and copies on a listing or a negotiation (T21). The seller makes an original with guardrails, sees a body with three faults refused, edits it with a stale version (409) and with the version it read, then attaches it to the repeatable sell listing: a copy is put there, which the seller then edits there alone (stricterAfterDeal on). The buyer starts a negotiation on the listing, makes an original of their own and attaches it to their side; each side reads only its own side, with the copy that applies (the buyer's copy on the negotiation; the seller's copy on the listing). The buyer detaches, the seller deletes the original (the copy stays), and an accept then reserves the repeatable listing because the seller's copy says stricterAfterDeal. The folder ends with the copy detached and the listing reopened.\n\nNot covered here: an assistant bot key or its token is refused (403 { error: An assistant key works only at the assistant doorway. }) on every strategy route, and a full bot key or a Platform pass acts as the owner; making bots and passes needs the Platform's signature (T20), which this collection does not send. The operator's owner move, which detaches the old owner's listing copy, is an admin route. Requires seller, buyer and observer ApiKeys from 01-Auth and 08-Negative-Cases, and artifactId from 02-Artifact.",
+			"item": [
+				{
+					"name": "Seller Creates a Strategy with Guardrails",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The strategy, its guardrails and its Location\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.have.property('id');",
+									"    pm.expect(jsonData.ownerParticipantId).to.eql(pm.collectionVariables.get('sellerSub'));",
+									"    pm.expect(jsonData.version).to.eql(0);",
+									"    pm.expect(jsonData.guardrails.currency).to.eql('USD');",
+									"    pm.expect(jsonData.guardrails.lowestValue).to.eql(80);",
+									"    pm.expect(jsonData.guardrails.maxRounds).to.eql(6);",
+									"    pm.expect(jsonData.guardrails.latestEndAt).to.be.null;",
+									"    pm.expect(jsonData.guardrails.acceptNeedsOwner).to.be.true;",
+									"    pm.expect(jsonData.guardrails.stricterAfterDeal).to.be.false;",
+									"    pm.expect(jsonData.guardrails.acceptedTerms).to.eql(['Pick-up only', 'Cash on collection']);",
+									"    pm.expect(jsonData.copies).to.eql([]);",
+									"    pm.expect(pm.response.headers.get('Location')).to.eql('/strategies/' + jsonData.id);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"strategyId\", jsonData.id);",
+									"console.log(\"Strategy created\");"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "POST /strategies (T21) — the seller makes an original. Auth: ApiKey {{sellerApiKey}}. Body { name?, strategyBody?, guardrails? }: a name of at most 500 characters, a body of at most 10,000, and the eight guardrails (lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal); a member left out takes its default. The currency is upper-cased and each accepted term stored trimmed. Response 201 with the strategy: version 0, all eight guardrails, copies []. At most 100 originals not deleted per participant (409 { error: You have the most strategies allowed. Delete one first. }). Captures strategyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST bikes\",\n  \"strategyBody\": \"Open at the asking price; never below the lowest value.\",\n  \"guardrails\": {\n    \"lowestValue\": 80,\n    \"highestValue\": 120,\n    \"currency\": \"usd\",\n    \"maxRounds\": 6,\n    \"acceptedTerms\": [\n      \"Pick-up only\",\n      \"  Cash on collection  \"\n    ]\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Guardrails That Do Not Hold → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"Every fault is listed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.errors.errors).to.include('lowestValue must not be above highestValue.');",
+									"    pm.expect(jsonData.errors.errors).to.include('currency is needed when lowestValue or highestValue is set.');",
+									"    pm.expect(jsonData.errors.errors).to.include('maxRounds must be a whole number from 1 to 100.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "POST /strategies (T21) with guardrails that fail three rules at once: lowestValue above highestValue, no currency while a value is set, maxRounds 0. Expect 400 in the validation shape, every fault listed under errors, and nothing stored.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST wrong\",\n  \"guardrails\": {\n    \"lowestValue\": 150,\n    \"highestValue\": 120,\n    \"maxRounds\": 0\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "List Strategies (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The new strategy is listed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.be.an('array');",
+									"    pm.expect(jsonData.map(function (s) { return s.id; })).to.include(pm.collectionVariables.get('strategyId'));",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "GET /strategies (T21) — the caller's originals not deleted, the newest change first, each with its guardrails and its live copies. Auth: ApiKey {{sellerApiKey}}."
+					},
+					"response": []
+				},
+				{
+					"name": "Edit with a Stale Version → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 409\", function () {",
+									"    pm.response.to.have.status(409);",
+									"});",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"The stored version is given back\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('The strategy was changed by another request. Read it again.');",
+									"    pm.expect(jsonData.version).to.eql(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "PATCH /strategies/{id} (T21) naming version 5 while 0 is stored. Expect 409 { error, version } with the stored version, and nothing changed. version is optional: sent, it must be the stored one, so an edit made from a page read earlier never overwrites a newer edit.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST bikes, stale\",\n  \"version\": 5\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Edit with the Version Read (Seller)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Only the name changed, and the version moved\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.name).to.eql('TEST bikes, firm');",
+									"    pm.expect(jsonData.version).to.eql(1);",
+									"    pm.expect(jsonData.guardrails.lowestValue).to.eql(80);",
+									"    pm.expect(jsonData.guardrails.maxRounds).to.eql(6);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "PATCH /strategies/{id} (T21) with the version read. PATCH changes only the members sent (guardrails, when sent, replaces the whole set); PUT takes the same members and replaces name, body and guardrails, an absent member taking its default. Response 200 with version 1.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST bikes, firm\",\n  \"version\": 0\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Another Participant Reads the Strategy → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "GET /strategies/{id} (T21) with the buyer's key. Expect 404, no body: another participant's strategy answers as one that does not exist."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Attaches the Strategy to the Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"A copy of the original as it is now\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.listingId).to.eql(pm.collectionVariables.get('artifactId'));",
+									"    pm.expect(jsonData.copy.name).to.eql('TEST bikes, firm');",
+									"    pm.expect(jsonData.copy.version).to.eql(0);",
+									"    pm.expect(jsonData.copy.updatedAt).to.be.null;",
+									"    pm.expect(jsonData.copy.copiedFrom.strategyId).to.eql(pm.collectionVariables.get('strategyId'));",
+									"    pm.expect(jsonData.copy.copiedFrom.version).to.eql(1);",
+									"    pm.expect(jsonData.copy.copiedFrom.state).to.eql('same');",
+									"    pm.expect(jsonData.copy.guardrails.lowestValue).to.eql(80);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"listingCopyId\", jsonData.copy.copyId);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "PUT /artifacts/{id}/strategy (T21) — the seller attaches one of their originals to their own listing: a copy of its name, body and guardrails as stored now is put on the listing, for the seller's side. Auth: ApiKey {{sellerApiKey}}. Body { strategyId }. Response 200 { listingId, copy }. The listing must be the caller's, not removed and not Completed (409 { error: A completed listing takes no strategy. }); the original the caller's and not deleted (404 { error: Strategy not found. }). One live copy per side and target: attaching again replaces it. Captures listingCopyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"strategyId\": \"{{strategyId}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Attach the Same Original Again → the Same Copy",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Nothing changed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.copy.copyId).to.eql(pm.collectionVariables.get('listingCopyId'));",
+									"    pm.expect(jsonData.copy.version).to.eql(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "PUT /artifacts/{id}/strategy (T21) again with the same original, unchanged since and its copy never edited: nothing changes and the same copy is answered, so the PUT is safe to repeat. Once the original or the copy has changed, attaching again makes a new copy from the original and drops the copy's own edits.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"strategyId\": \"{{strategyId}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Buyer Cannot Read the Seller's Listing Copy → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /artifacts/{id}/strategy (T21) with the buyer's key. Expect 404, no body: a listing that is not the caller's answers as one that does not exist."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Edits the Listing's Copy (Stricter After a Deal)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The copy alone is edited\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.copy.copyId).to.eql(pm.collectionVariables.get('listingCopyId'));",
+									"    pm.expect(jsonData.copy.version).to.eql(1);",
+									"    pm.expect(jsonData.copy.updatedAt).to.not.be.null;",
+									"    pm.expect(jsonData.copy.guardrails.lowestValue).to.eql(90);",
+									"    pm.expect(jsonData.copy.guardrails.stricterAfterDeal).to.be.true;",
+									"    pm.expect(jsonData.copy.guardrails.maxRounds).to.be.null;",
+									"    pm.expect(jsonData.copy.copiedFrom.state).to.eql('same');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "PATCH /artifacts/{id}/strategy (T21) — the seller edits the copy on the listing, and nothing else: not the original, not another copy of it. Auth: ApiKey {{sellerApiKey}}. Body { name?, strategyBody?, guardrails?, version? }, with the checks and the version check of PATCH /strategies/{id}; guardrails replaces the whole set (maxRounds, not sent, is now none). stricterAfterDeal true: an accept on this repeatable listing will reserve it as if it were a single item. 404 { error: No strategy is attached here. } where the caller has no live copy.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"guardrails\": {\n    \"lowestValue\": 90,\n    \"highestValue\": 120,\n    \"currency\": \"USD\",\n    \"stricterAfterDeal\": true\n  },\n  \"version\": 0\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Original Is Unchanged, and Lists Its Copy",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The original as it was; its copy listed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.version).to.eql(1);",
+									"    pm.expect(jsonData.guardrails.lowestValue).to.eql(80);",
+									"    pm.expect(jsonData.guardrails.stricterAfterDeal).to.be.false;",
+									"    pm.expect(jsonData.copies.length).to.eql(1);",
+									"    pm.expect(jsonData.copies[0].copyId).to.eql(pm.collectionVariables.get('listingCopyId'));",
+									"    pm.expect(jsonData.copies[0].listingId).to.eql(pm.collectionVariables.get('artifactId'));",
+									"    pm.expect(jsonData.copies[0].updatedAt).to.not.be.null;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "GET /strategies/{id} (T21). The copy's edit changed nothing of the original; copies lists its live copy { copyId, listingId, attachedAt, updatedAt }, updatedAt set since the copy was edited."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Starts a Negotiation on the Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Negotiation is Open\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(jsonData.partyAParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"negotiationId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations — the buyer starts on the repeatable sell listing, as in 03-Negotiation (the earlier negotiations on it are Agreed, Closed or Expired). Auth: ApiKey {{buyerApiKey}}. Captures negotiationId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Creates a Strategy",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The buyer's own original\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.ownerParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.guardrails.highestValue).to.eql(110);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"buyerStrategyId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "POST /strategies (T21) — the buyer's own original. Auth: ApiKey {{buyerApiKey}}. Captures buyerStrategyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST buyer plan\",\n  \"strategyBody\": \"Stay under the budget.\",\n  \"guardrails\": {\n    \"highestValue\": 110,\n    \"currency\": \"USD\"\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Attaches It to the Buyer's Side",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The buyer's copy applies to the buyer's side\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.negotiationId).to.eql(pm.collectionVariables.get('negotiationId'));",
+									"    pm.expect(jsonData.attached.name).to.eql('TEST buyer plan');",
+									"    pm.expect(jsonData.applies.copyId).to.eql(jsonData.attached.copyId);",
+									"    pm.expect(jsonData.applies.from).to.eql('negotiation');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"buyerCopyId\", jsonData.attached.copyId);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "PUT /negotiations/{id}/strategy (T21) — a party attaches one of their originals to their own side of the negotiation. Auth: ApiKey {{buyerApiKey}}. Body { strategyId }. Response 200 { negotiationId, attached, applies }: attached is the caller's copy on the negotiation; applies { copyId, from } names the copy the engine uses for the caller's side. The negotiation must be Open or Paused and not past its end time (409 { error: The negotiation has ended; it takes no strategy. }). Captures buyerCopyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"strategyId\": \"{{buyerStrategyId}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Seller's Side: the Listing Copy Applies",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Only the seller's own side\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.attached).to.be.null;",
+									"    pm.expect(jsonData.applies.copyId).to.eql(pm.collectionVariables.get('listingCopyId'));",
+									"    pm.expect(jsonData.applies.from).to.eql('listing');",
+									"    pm.expect(pm.response.text()).to.not.include(pm.collectionVariables.get('buyerCopyId'));",
+									"    pm.expect(pm.response.text()).to.not.include('TEST buyer plan');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /negotiations/{id}/strategy (T21) by the seller. The seller has no copy on the negotiation (attached null), so the copy on their listing applies to their side (from listing). The answer is for the caller's side only: the buyer's copy, and whether there is one, is never shown."
+					},
+					"response": []
+				},
+				{
+					"name": "A Non-Party Reads the Negotiation's Strategy → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{observerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /negotiations/{id}/strategy (T21) with the observer's key (08-Negative-Cases). Expect 404, no body: the caller is not a party."
+					},
+					"response": []
+				},
+				{
+					"name": "The Negotiation Shows No Strategy",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Nothing of either side's strategy\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    var text = pm.response.text();",
+									"    pm.expect(text).to.not.include(pm.collectionVariables.get('buyerCopyId'));",
+									"    pm.expect(text).to.not.include(pm.collectionVariables.get('buyerStrategyId'));",
+									"    pm.expect(text).to.not.include('TEST buyer plan');",
+									"    pm.expect(text).to.not.include('guardrails');",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}"
+							]
+						},
+						"description": "GET /negotiations/{id} by the seller. No answer of a negotiation, offer, history, search, listing or connector, and no event, carries a strategy, a copy or a guardrail (T21, S7)."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Detaches → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "DELETE /negotiations/{id}/strategy (T21) — the buyer detaches their copy. Works whatever the target's status. The copy is kept as history (detached), never deleted."
+					},
+					"response": []
+				},
+				{
+					"name": "Detach Again → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "DELETE /negotiations/{id}/strategy (T21) again: 204 also when nothing is attached."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer's Side: Nothing Applies",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"No copy on the buyer's side\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.attached).to.be.null;",
+									"    pm.expect(jsonData.applies).to.be.null;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /negotiations/{id}/strategy (T21) by the buyer: no copy on the negotiation, and the seller's listing copy never applies to the buyer's side."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Deletes the Original → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "DELETE /strategies/{id} (T21) — hides the original; never refused for a version. Its copies do not change: they stay live, keep applying, and can still be edited and detached."
+					},
+					"response": []
+				},
+				{
+					"name": "The Deleted Original → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{strategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{strategyId}}"
+							]
+						},
+						"description": "GET /strategies/{id} (T21) after the delete: 404, no body."
+					},
+					"response": []
+				},
+				{
+					"name": "The Listing's Copy Stays (Original Deleted)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The copy is live, unchanged, its original deleted\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.copy.copyId).to.eql(pm.collectionVariables.get('listingCopyId'));",
+									"    pm.expect(jsonData.copy.copiedFrom.state).to.eql('deleted');",
+									"    pm.expect(jsonData.copy.guardrails.stricterAfterDeal).to.be.true;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /artifacts/{id}/strategy (T21) by the seller: the copy stands alone; copiedFrom.state says the original is deleted (it is same or changed otherwise)."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Places Offer",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"offerId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/offers",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"offers"
+							]
+						},
+						"description": "POST /negotiations/{id}/offers — the seller offers. Auth: ApiKey {{sellerApiKey}}. Captures offerId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"amount\": 100,\n  \"currency\": \"USD\",\n  \"terms\": \"Pick-up only\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Accepts: the Stricter Copy Reserves the Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The offer is Accepted\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Accepted');",
+									"    pm.expect(pm.response.text()).to.not.include('stricterAfterDeal');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/offers/{{offerId}}/accept",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"offers",
+								"{{offerId}}",
+								"accept"
+							]
+						},
+						"description": "POST /offers/{id}/accept — the buyer accepts. Auth: ApiKey {{buyerApiKey}}. The answer is as always. The copy that applies to the listing owner's side says stricterAfterDeal, so the accept treats this repeatable listing as a single item: Reserved, and every other live negotiation on it Paused (T21, the stricter after-deal rule). The buyer's copy never decides it."
+					},
+					"response": []
+				},
+				{
+					"name": "The Repeatable Listing Is Reserved",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Reserved by the rule\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Reserved');",
+									"    pm.expect(jsonData.kind).to.eql('repeatable');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}"
+							]
+						},
+						"description": "GET /artifacts/{id} by the seller (owner only: any other caller gets 404): the repeatable listing is Reserved. As task document 4.4 says, this reservation is the one piece of strategy information anyone but the owner can learn: after the accept, the buyer and the parties of any paused negotiation learn that the seller's copy had stricterAfterDeal on for this deal. No other guardrail, copy, name, body, term or ID reaches them, and nothing before the accept."
+					},
+					"response": []
+				},
+				{
+					"name": "Attach to the Agreed Negotiation → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 409\", function () {",
+									"    pm.response.to.have.status(409);",
+									"});",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"An ended negotiation takes no strategy\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('The negotiation has ended; it takes no strategy.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{negotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{negotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "PUT /negotiations/{id}/strategy (T21) on the Agreed negotiation. Expect 409: an Agreed, Closed or Expired negotiation, or one past its end time, takes no copy and its copy takes no edit.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"strategyId\": \"{{buyerStrategyId}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Detaches the Listing's Copy → 204",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "DELETE /artifacts/{id}/strategy (T21) — the seller detaches the copy on the Reserved listing: a detach works whatever the listing's status, a removed listing included."
+					},
+					"response": []
+				},
+				{
+					"name": "The Listing Has No Copy",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"copy is null\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.listingId).to.eql(pm.collectionVariables.get('artifactId'));",
+									"    pm.expect(jsonData.copy).to.be.null;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /artifacts/{id}/strategy (T21) by the seller: nothing attached, copy null."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller Reopens the Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The listing is Active again\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Active');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/reopen",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"reopen"
+							]
+						},
+						"description": "POST /artifacts/{id}/reopen — owner only, no body. Auth: ApiKey {{sellerApiKey}}. The Reserved listing is Active again, as after any reservation (T13); the Agreed negotiation stays Agreed."
 					},
 					"response": []
 				}

@@ -36,6 +36,12 @@ public class StrategyAfterDealRacePostgresTests
 
     private const string FlagFalse = """{"guardrails":{"stricterAfterDeal":false}}""";
 
+    /// <summary>
+    /// How long the accept and the original's delete may take while the other holds its rows:
+    /// neither waits on the other, so a lock taken by mistake fails the test after this.
+    /// </summary>
+    private static readonly TimeSpan NoWaitLimit = TimeSpan.FromSeconds(30);
+
     private readonly IsolatedWebApplicationFactory _factory;
 
     public StrategyAfterDealRacePostgresTests(IsolatedWebApplicationFactory factory)
@@ -170,11 +176,13 @@ public class StrategyAfterDealRacePostgresTests
             accept = SendAcceptAsync(race.Deal.Buyer.Client, race);
             if (change == Change.Delete)
             {
-                (await accept).EnsureSuccessStatusCode();
+                // Bounded: should the delete ever hold a row the accept takes, this fails here
+                // instead of waiting for CI's own time limit.
+                (await accept.WaitAsync(NoWaitLimit)).EnsureSuccessStatusCode();
                 return;
             }
 
-            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, TargetRowWrite(onNegotiation));
             Assert.False(accept.IsCompleted);
         });
         using var owner = ListingTestHarness.ClientOf(host, race.Deal.Owner);
@@ -209,7 +217,7 @@ public class StrategyAfterDealRacePostgresTests
     }
 
     [PostgresOnlyFact]
-    public async Task T21_27_PostgresOrdered_TheOriginalsDeleteFirst_TheAcceptStillSeesTheCopy_Reserved()
+    public async Task T21_27_PostgresOrdered_TheOriginalsDeleteHoldsFirst_TheAcceptCommitsFirst_StillSeesTheCopy_Reserved()
     {
         foreach (var onNegotiation in new[] { false, true })
             await ChangeFirstAsync(Change.Delete, onNegotiation);
@@ -234,11 +242,12 @@ public class StrategyAfterDealRacePostgresTests
             changing = SendChangeAsync(race.Deal.Owner.Client, race);
             if (change == Change.Delete)
             {
-                (await changing).EnsureSuccessStatusCode();
+                // Bounded, as in the change first.
+                (await changing.WaitAsync(NoWaitLimit)).EnsureSuccessStatusCode();
                 return;
             }
 
-            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, TargetRowWrite(onNegotiation));
             Assert.False(changing.IsCompleted);
         });
         using var buyer = ListingTestHarness.ClientOf(host, race.Deal.Buyer);
@@ -360,6 +369,15 @@ public class StrategyAfterDealRacePostgresTests
         foreach (var onNegotiation in new[] { false, true })
             await TogetherAsync(Change.Delete, onNegotiation);
     }
+
+    /// <summary>
+    /// The start of the statement, as PostgreSQL shows it, that waits on the target row held by
+    /// the other request: with the change first, the accept's listing claim, or its move to
+    /// Agreed for a change on the negotiation; with the accept first, the change's hold of its
+    /// target. Each is a conditional update of the listing's or the negotiation's row.
+    /// </summary>
+    private static string TargetRowWrite(bool onNegotiation)
+        => onNegotiation ? "UPDATE \"Negotiations\"" : ListingTestHarness.ListingRowClaim;
 
     /// <summary>The same host and store, with the engine's unit of work wrapped: <paramref name="afterWrite"/> runs inside the transaction, once the write has succeeded and before it commits.</summary>
     private WebApplicationFactory<Program> WithUnitOfWork(Func<Task> afterWrite)

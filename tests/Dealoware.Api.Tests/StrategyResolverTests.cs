@@ -423,10 +423,14 @@ public class StrategyResolverTests
         var before = RowOf(Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)));
         var etag = await ListingTestHarness.AdminETagAsync(_factory, session, listing);
         // The hook runs inside the move's transaction once its body has run, the detach included.
-        var hookRan = false;
-        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, () =>
+        // It reads the copy row on the move's own context, so inside that transaction: the row is
+        // detached there (owner-moved) before the collision, so the rollback below undoes a detach
+        // that was made, not one the move never reached.
+        AttachedStrategy? inTheMove = null;
+        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, async db =>
         {
-            hookRan = true;
+            inTheMove = await db.AttachedStrategies.AsNoTracking()
+                .SingleAsync(a => a.OwnerParticipantId == owner.Sub && a.TargetId == listing);
             throw new DbUpdateConcurrencyException("A collision forced after the detach.");
         });
 
@@ -434,7 +438,9 @@ public class StrategyResolverTests
                    JsonSerializer.Serialize(new { ownerParticipantId = newOwner.Sub }), etag))
             Assert.Equal(HttpStatusCode.Conflict, move.StatusCode);
 
-        Assert.True(hookRan);
+        Assert.NotNull(inTheMove);
+        Assert.NotNull(inTheMove.DetachedAt);
+        Assert.Equal(AttachedStrategy.ReasonOwnerMoved, inTheMove.DetachReason);
         Assert.Equal(owner.Sub, (await ListingTestHarness.ListingAsync(_factory, listing)).OwnerParticipantId);
         var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
         Assert.Equal(before, RowOf(row));
