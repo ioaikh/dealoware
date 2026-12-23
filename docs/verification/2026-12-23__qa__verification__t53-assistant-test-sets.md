@@ -4,7 +4,7 @@
 |-------|-------|
 | Scope | General Plan step T53, HLS X9 (the safety set) and X11 (the quality set), with the pass marks and the number of runs that HLS section 6 leaves to this task, as the owner's answers of 23 Dec 2026 settle them. Nothing of T22 (sending the probes to the real doorway) or T37 (running the cases on a model) |
 | Task document | `docs/specs/2026-12-23__spec__spec__t53-assistant-test-sets.md` (one document in place of the architecture step, the specification and the implementation plan, as for T15 to T21); the answers in its 5.3, the known limits in its 5.5 |
-| Pieces | One pull request, T53a (section 7), branch `claude/t53-assistant-sets` from `main` at `7637665`. Merge: to be filled at merge |
+| Pieces | One pull request, T53a (section 7), branch `claude/t53-assistant-sets` from `main` at `7637665` (with `main` at `efe0600` merged in). Merged as pull request #144 at head `420808b`, merge commit `a505ebc`, 23 Dec 2026 09:28 ET |
 | Source | Written again from the task document's 3.1 to 3.8 and section 6. The 13 Dec draft (`2e21a4f`, `tests/assistant-sets/v1/` and its loader test) was read as reference only; nothing was cherry-picked from it (task document 5.1, F1 to F20) |
 | Reviews | The task document: one independent review and its re-check (23 Dec), **accept after fixes**, the fixes made (task document 5.2). The build: two independent reviews (23 Dec, of head `a48719b`), one against the task document and one for security and public data, each **accept after fixes**; the fixes made, in the task document's 5.2b and below |
 | Released | **Nothing to release.** T53 adds three data files, one test class, a `.gitattributes` with one rule (and a comment) and documentation; it changes no engine code, no migration and no answer (task document 2.4) |
@@ -143,11 +143,11 @@ None needed a version 2.
 
 ## CI
 
-To be filled at merge: the run of the pull request's head, with the counts from its results files (`.trx`), not the log.
+The run of the pull request's head, with the counts read from its results files (`.trx`), not the log. All nine checks passed. Build & Test's count is `main`'s 4,738 plus the 13 tests of `AssistantTestSetTests`, all passed.
 
 | Piece | Head | Run (pull request) | Build & Test (SQLite) | PostgreSQL Sec Tests |
 |-------|------|--------------------|-----------------------|----------------------|
-| T53a | to be filled at merge | to be filled at merge | to be filled at merge | to be filled at merge |
+| T53a | `420808b` | 51349685538 | 4,751 executed, 4,751 passed, 0 failed (`AssistantTestSetTests` 13 of 13 passed) | 2,085 executed, 2,085 passed, 0 failed |
 
 ## Known limits
 
