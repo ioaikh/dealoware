@@ -5,6 +5,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -404,6 +405,42 @@ public class StrategyCopyTests
 
         var live = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing), r => r.DetachedAt is null);
         Assert.Equal(("TEST bikes", 2u, (DateTimeOffset?)null), (live.Name, live.Version, live.UpdatedAt));
+    }
+
+    // The answer of a copy's PATCH reads the copy again after the commit: the original edited
+    // after the PATCH read the copy (as "same") and before its transaction is answered "changed".
+    [Fact]
+    public async Task T21_14_ACopysPatchAnswer_ReadsTheOriginalsStateAfterTheCommit()
+    {
+        var (owner, listing, original, copy) = await CopiedAsync();
+        Assert.Equal("same", copy.GetProperty("copiedFrom").GetProperty("state").GetString());
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IEngineUnitOfWork>();
+            services.AddScoped<IEngineUnitOfWork>(sp => new BeforeTransactionUnitOfWork(
+                new EngineUnitOfWork(sp.GetRequiredService<DealowareDbContext>()),
+                async () =>
+                {
+                    using var patch = await PatchAsync(owner.Client, original, """{"name":"Original edited"}""");
+                    Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+                }));
+        }));
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        var edited = await EditCopyOkAsync(client, OnListing(listing), """{"strategyBody":"Only here."}""");
+
+        Assert.Equal("Only here.", edited.GetProperty("strategyBody").GetString());
+        Assert.Equal("TEST bikes", edited.GetProperty("name").GetString());
+        Assert.Equal("changed", edited.GetProperty("copiedFrom").GetProperty("state").GetString());
+    }
+
+    private sealed class BeforeTransactionUnitOfWork(IEngineUnitOfWork inner, Func<Task> beforeTransaction) : IEngineUnitOfWork
+    {
+        public async Task<bool> ExecuteAsync(Func<CancellationToken, Task<bool>> writeAsync, CancellationToken cancellationToken = default)
+        {
+            await beforeTransaction();
+            return await inner.ExecuteAsync(writeAsync, cancellationToken);
+        }
     }
 
     // ---- T21-18, a copy's edit: the policy is asked for Write on the guardrails too ------------

@@ -396,8 +396,6 @@ public class StrategyAttachTests
         Assert.Empty(await CopyRowsAsync(_factory, stranger.Sub));
     }
 
-    // Past its end time but not yet marked Expired (the clock moved): the negotiation counts as
-    // Expired, as the accept's own write does; its stored row is left as it is.
     // A negotiation the operator soft-deleted is not found for an attach, an edit or a read (404,
     // no body); the copy attached before stays as it was. Another's original on a negotiation that
     // is refused too gets the strategy's answer: the original's row is taken first (task document 3.4).
@@ -432,6 +430,8 @@ public class StrategyAttachTests
         Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
     }
 
+    // Past its end time but not yet marked Expired (the clock moved): the negotiation counts as
+    // Expired, as the accept's own write does; its stored row is left as it is.
     [Theory]
     [InlineData(NegotiationStatus.Open)]
     [InlineData(NegotiationStatus.Paused)]
