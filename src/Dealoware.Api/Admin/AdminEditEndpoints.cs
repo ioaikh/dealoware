@@ -8,6 +8,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -284,6 +285,8 @@ public static partial class AdminEditEndpoints
         IAdminAuditUnitOfWork unitOfWork,
         IAdminAuditRecorder recorder,
         IAdminClock clock,
+        IStrategyCopyRepository strategyCopies,
+        TimeProvider engineClock,
         CancellationToken cancellationToken)
     {
         var (request, refusal) = await ReadRequestAsync(
@@ -461,6 +464,24 @@ public static partial class AdminEditEndpoints
                     && !await db.Participants.AnyAsync(p => p.Sub == newOwnerSub && p.DeletedAt == null, ct))
                 {
                     throw new StaleEditException();
+                }
+
+                // T21c (task document 2.4, 2.8): a move to another owner detaches the old owner's
+                // live copy of a strategy on the listing (owner-moved), last, after the listing's
+                // claim, so an attach or a copy edit on the listing queues on that row: one that
+                // committed first is detached here, one that waited finds the listing no longer
+                // its caller's. The copy's time is read from the engine's clock every copy time
+                // comes from, once the listing is held, cut to the microsecond. Nothing else of
+                // the move changes: its answer and its audit row are as built.
+                if (newOwnerSub is not null && !string.Equals(newOwnerSub, hadOwner, StringComparison.Ordinal))
+                {
+                    await strategyCopies.DetachLiveAsync(
+                        hadOwner,
+                        StrategyTargetKind.Listing,
+                        id,
+                        AttachedStrategy.ReasonOwnerMoved,
+                        StrategyRules.ToStoredInstant(engineClock.GetUtcNow()),
+                        ct);
                 }
             },
             () => AdminReadEndpoints.ReadArtifactAsync(
