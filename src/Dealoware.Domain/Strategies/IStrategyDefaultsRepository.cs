@@ -28,4 +28,11 @@ public interface IStrategyDefaultsRepository
     /// participant is not active.
     /// </summary>
     Task<int> ReplaceAsync(string sub, ParameterDefaults values, uint? expectedVersion, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether the caller's participant is active and not deleted, read with no lock: after a
+    /// write that matched nothing, it tells a participant no longer active (401) from an
+    /// out-of-date version (409).
+    /// </summary>
+    Task<bool> IsActiveAsync(string sub, CancellationToken cancellationToken = default);
 }

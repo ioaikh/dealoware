@@ -5,6 +5,7 @@ using Dealoware.Api.Endpoints;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Speed;
 using Dealoware.Domain.Strategies;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -211,6 +212,18 @@ public class StrategyDefaultsTests
                 await AssertBare404Async(get);
             using (var put = await PutAsync(owner.Client, new { endsAfterMinutes = 60 }))
                 await AssertBare404Async(put);
+
+            // An assignment that asks to save needs Read too (with Read denied the profile would
+            // be taken as empty, and the save would overwrite what it holds); one that does not
+            // ask is not refused.
+            var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+            var bare = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+            var parameters = new { endsAfterMinutes = 30, noLimit = new[] { "lowestValue", "highestValue" } };
+            using (var saving = await SendAsync(owner.Client, HttpMethod.Put, OnListing(listing), AttachBody(bare, parameters, saveAsMyDefaults: true)))
+                await AssertBare404Async(saving);
+            Assert.Empty(await SideRowsAsync(host, owner.Sub, listing));
+            using (var plain = await SendAsync(owner.Client, HttpMethod.Put, OnListing(listing), AttachBody(bare, parameters)))
+                Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
             Assert.Null(await RowAsync(host, owner.Sub));
         }
 
@@ -267,6 +280,70 @@ public class StrategyDefaultsTests
         using (var byPass = await PlatformTestSupport.WithPassAsync(host, pass, HttpMethod.Put, Route, new { endsAfterMinutes = 77 }))
             Assert.Equal(HttpStatusCode.OK, byPass.StatusCode);
         Assert.Equal(77, (await RowAsync(host, owner.Sub))!.EndsAfterMinutes);
+    }
+
+    // ---- A participant deactivated after sign-in ------------------------------------------------
+
+    // The write matches nothing because the participant is no longer active: 401, also when a
+    // version was sent (not 409), and nothing changes.
+    [Fact]
+    public async Task T62_28_AParticipantDeactivatedAfterSignIn_ThePut_401_EvenWithAVersion_NothingChanged()
+    {
+        var owner = await PartyAsync();
+        await PutOkAsync(owner.Client, new { endsAfterMinutes = 60, version = 0 });
+        var landed = 0;
+        await using var host = WithUnitOfWork(beforeTransaction: async () =>
+        {
+            landed++;
+            await SetActiveAsync(owner.Sub, false);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        foreach (var body in new object[] { new { endsAfterMinutes = 99, version = 1 }, new { endsAfterMinutes = 99 } })
+        {
+            using var response = await PutAsync(client, body);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            await SetActiveAsync(owner.Sub, true);
+        }
+
+        Assert.Equal(2, landed);
+        var row = (await RowAsync(_factory, owner.Sub))!;
+        Assert.Equal((60, 1u), (row.EndsAfterMinutes, row.Version));
+    }
+
+    // An assignment whose save matches nothing because the participant is no longer active: 401,
+    // and the whole transaction is rolled back: no copy, no profile row. Both a new copy and the
+    // same unchanged original attached again.
+    [Fact]
+    public async Task T62_27_AParticipantDeactivatedAfterSignIn_AnAssignmentThatSaves_401_NothingStored()
+    {
+        var owner = await PartyAsync();
+        var fresh = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var copied = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var bare = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+        var parameters = new { endsAfterMinutes = 30, noLimit = new[] { "lowestValue", "highestValue" } };
+        await AttachOkAsync(owner.Client, OnListing(copied), bare, parameters);
+        var kept = Assert.Single(await SideRowsAsync(_factory, owner.Sub, copied)).Id;
+        var landed = 0;
+        await using var host = WithUnitOfWork(beforeTransaction: async () =>
+        {
+            landed++;
+            await SetActiveAsync(owner.Sub, false);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        foreach (var listing in new[] { fresh, copied })
+        {
+            using var response = await SendAsync(client, HttpMethod.Put, OnListing(listing), AttachBody(bare, parameters, saveAsMyDefaults: true));
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            await SetActiveAsync(owner.Sub, true);
+        }
+
+        Assert.Equal(2, landed);
+        Assert.Empty(await SideRowsAsync(_factory, owner.Sub, fresh));
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, copied));
+        Assert.Equal((kept, (DateTimeOffset?)null), (row.Id, row.DetachedAt));
+        Assert.Null(await RowAsync(_factory, owner.Sub));
     }
 
     [Fact]
@@ -334,6 +411,32 @@ public class StrategyDefaultsTests
         foreach (var action in new[] { FieldAction.Read, FieldAction.Write, FieldAction.List })
             Assert.Equal(allowed, policy.Evaluate(principal, FieldClass.StrategyDefaults, action, resource));
         Assert.False(policy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.ShareOutbound, resource));
+    }
+
+    private Task<int> SetActiveAsync(string sub, bool active)
+        => ReadAsync(_factory, db => db.Participants.Where(p => p.Sub == sub).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, active)));
+
+    /// <summary>
+    /// The same host and store, with the engine's unit of work wrapped: <paramref name="beforeTransaction"/>
+    /// runs once the request has signed the caller in and checked the body, just before its
+    /// transaction begins.
+    /// </summary>
+    private WebApplicationFactory<Program> WithUnitOfWork(Func<Task> beforeTransaction)
+        => _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IEngineUnitOfWork>();
+            services.AddScoped<IEngineUnitOfWork>(sp => new HookedEngineUnitOfWork(
+                new EngineUnitOfWork(sp.GetRequiredService<DealowareDbContext>()),
+                beforeTransaction));
+        }));
+
+    private sealed class HookedEngineUnitOfWork(IEngineUnitOfWork inner, Func<Task> beforeTransaction) : IEngineUnitOfWork
+    {
+        public async Task<bool> ExecuteAsync(Func<CancellationToken, Task<bool>> writeAsync, CancellationToken cancellationToken = default)
+        {
+            await beforeTransaction();
+            return await inner.ExecuteAsync(writeAsync, cancellationToken);
+        }
     }
 
     private WebApplicationFactory<Program> WithPolicy(IFieldPolicy policy)

@@ -128,15 +128,17 @@ public static class StrategyCopyEndpoints
     /// <para>
     /// T62 (task document 2.14, 2.15, 2.8): an assignment. The body's checks also take the
     /// parameters' faults of form (listed with <c>strategyId</c>'s), before anything is read; with
-    /// <c>saveAsMyDefaults</c> true the policy's Write on StrategyDefaults is asked with the other
-    /// policy check (404). In the transaction, the caller's profile defaults are read (no lock;
+    /// <c>saveAsMyDefaults</c> true the policy's Write and Read on StrategyDefaults are asked with
+    /// the other policy check (404), as the profile's own <c>PUT</c> asks them. In the transaction, the caller's profile defaults are read (no lock;
     /// none when the policy denies Read on StrategyDefaults) after the original's hold, and after
     /// the target's hold each parameter is found: given, else the original's default, else the
     /// profile's; with none, 400 with one fault per missing parameter (and T21's faults on the
     /// four as found), nothing stored. The same unchanged original changes nothing only when the
     /// parameters found are also the copy's. With <c>saveAsMyDefaults</c> true, the parameters
     /// given that had no default are saved to the profile, after the copy rows (last), in the
-    /// same transaction; that save is made also when the copy is unchanged.
+    /// same transaction; that save is made also when the copy is unchanged. A save that writes
+    /// nothing because the participant is no longer active answers 401, and the whole transaction
+    /// is rolled back (no copy stored).
     /// </para>
     /// </summary>
     private static async Task<IResult> AttachAsync(
@@ -158,8 +160,12 @@ public static class StrategyCopyEndpoints
 
         var principal = FieldPrincipal.User(sub);
         var save = request.SaveAsMyDefaults == true;
+        var readsProfile = fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub));
+
+        // A save also needs Read, as the profile's own PUT does: with Read denied the profile
+        // would be taken as empty, and the save would overwrite defaults that exist.
         if (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyAttachment)
-            || (save && !MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyDefaults)))
+            || (save && (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyDefaults) || !readsProfile)))
             return Results.NotFound();
 
         var now = NowAsStored(clock);
@@ -173,7 +179,6 @@ public static class StrategyCopyEndpoints
             return Invalid(faults);
 
         var strategyId = Guid.Parse(request.StrategyId!);
-        var readsProfile = fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub));
         IResult? refused = null;
         StrategyCopyView? answered = null;
         AttachedStrategy? made = null;
@@ -213,7 +218,14 @@ public static class StrategyCopyEndpoints
                     // Attaching the same unchanged original again, with the same parameters,
                     // changes nothing (task document 2.4, 2.14); a save asked for is still made.
                     answered = live;
-                    return await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
+                    var saved = await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
+                    if (saved == ProfileSave.ParticipantInactive)
+                    {
+                        refused = Results.Unauthorized();
+                        return false;
+                    }
+
+                    return saved == ProfileSave.Saved;
                 }
 
                 if (live is not null)
@@ -222,7 +234,14 @@ public static class StrategyCopyEndpoints
                 var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
                 made = AttachedStrategy.CopyOf(original, kind, id, version, at, parameters);
                 await copies.AddAsync(made, ct);
-                await SaveToProfileAsync(defaults, sub, save, parameters, at, ct);
+                if (await SaveToProfileAsync(defaults, sub, save, parameters, at, ct) == ProfileSave.ParticipantInactive)
+                {
+                    // The participant was deactivated after sign-in: the whole assignment is
+                    // rolled back, nothing stored.
+                    refused = Results.Unauthorized();
+                    return false;
+                }
+
                 return true;
             },
             cancellationToken);
@@ -408,7 +427,7 @@ public static class StrategyCopyEndpoints
     /// given that had no default are written to the caller's profile defaults, last. Whether
     /// anything was written.
     /// </summary>
-    private static async Task<bool> SaveToProfileAsync(
+    private static async Task<ProfileSave> SaveToProfileAsync(
         IStrategyDefaultsRepository defaults,
         string sub,
         bool save,
@@ -417,8 +436,23 @@ public static class StrategyCopyEndpoints
         CancellationToken cancellationToken)
     {
         if (!save || parameters.Unknown == ParameterColumns.None)
-            return false;
-        return await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, at, cancellationToken) > 0;
+            return ProfileSave.Nothing;
+        return await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, at, cancellationToken) > 0
+            ? ProfileSave.Saved
+            : ProfileSave.ParticipantInactive;
+    }
+
+    /// <summary>What an assignment's save to the profile did.</summary>
+    private enum ProfileSave
+    {
+        /// <summary>Not asked, or nothing to save.</summary>
+        Nothing,
+
+        /// <summary>The row written.</summary>
+        Saved,
+
+        /// <summary>Nothing written: the participant is no longer active (401, all rolled back).</summary>
+        ParticipantInactive,
     }
 
     /// <summary>The target's hold for an attach or an edit: null when held, else the answer (404 with no body, or 409).</summary>

@@ -96,10 +96,13 @@ public static class StrategyDefaultsEndpoints
         uint? expected = request.Version is { } v ? (uint)v : null;
         ParticipantStrategyDefaults? stored = null;
         var written = false;
+        var active = true;
         await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 written = await defaults.ReplaceAsync(sub, values, expected, StrategyRules.ToStoredInstant(clock.GetUtcNow()), ct) == 1;
+                if (!written)
+                    active = await defaults.IsActiveAsync(sub, ct);
                 stored = await defaults.GetAsync(sub, ct);
                 return written;
             },
@@ -107,8 +110,9 @@ public static class StrategyDefaultsEndpoints
 
         if (!written)
         {
-            // Nothing changed: an out-of-date version, or the participant no longer active.
-            return expected is not null
+            // Nothing changed: the participant no longer active (401, also when a version was
+            // sent), else an out-of-date version (409).
+            return active && expected is not null
                 ? Results.Conflict(new { error = ChangedByAnother, version = stored?.Version ?? 0u })
                 : Results.Unauthorized();
         }

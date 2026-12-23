@@ -118,6 +118,9 @@ public sealed class StrategyDefaultsRepository : IStrategyDefaultsRepository
         return _db.Database.ExecuteSqlRawAsync(sql, parameters, cancellationToken);
     }
 
+    public Task<bool> IsActiveAsync(string sub, CancellationToken cancellationToken = default)
+        => _db.Participants.AsNoTracking().AnyAsync(p => p.Sub == sub && p.IsActive && p.DeletedAt == null, cancellationToken);
+
     private bool Postgres => _db.Database.IsNpgsql();
 
     private List<DbParameter> ValueParameters(string sub, ParameterDefaults values, DateTimeOffset now)
