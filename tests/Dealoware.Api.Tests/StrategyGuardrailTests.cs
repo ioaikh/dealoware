@@ -415,6 +415,35 @@ public class StrategyGuardrailTests
         Assert.Null(stored.HighestValue);
     }
 
+    // The edit reads version 0, another edit commits version 1, and the edit sends version 1 (its
+    // page knew of it). Its members were merged from version 0, so saving against version 1 would
+    // undo the other edit's guardrails: it is 409 with the stored version, nothing changed.
+    [Fact]
+    public async Task T21_06_AVersionSentThatIsNotTheOneRead_Is409_TheOtherEditKept()
+    {
+        var owner = await OwnerAsync();
+        var id = await CreateIdAsync(owner.Client);
+        var landed = 0;
+        await using var host = WithReadHook(afterFirstRead: async () =>
+        {
+            landed++;
+            using var other = await PatchAsync(owner.Client, id, """{"guardrails":{"maxRounds":5}}""");
+            Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using var response = await PatchAsync(client, id, """{"name":"X","version":1}""");
+
+        Assert.Equal(1, landed);
+        var body = await JsonOfAsync(response, HttpStatusCode.Conflict);
+        Assert.Equal(StrategyEndpoints.ChangedByAnother, body.GetProperty("error").GetString());
+        Assert.Equal(1u, body.GetProperty("version").GetUInt32());
+        var stored = await StoredAsync(_factory, id);
+        Assert.Equal(5, stored!.MaxRounds);
+        Assert.Equal("TEST strategy", stored.Name);
+        Assert.Equal(1u, stored.Version);
+    }
+
     [Fact]
     public async Task T21_06_AnEditOvertakenByTheDelete_Is404_ADeleteAfterAnEditItDidNotRead_Is204()
     {
@@ -602,6 +631,46 @@ public class StrategyGuardrailTests
             services.AddScoped<IEngineUnitOfWork>(sp => new HookedUnitOfWork(
                 new EngineUnitOfWork(sp.GetRequiredService<DealowareDbContext>()), beforeTransaction));
         }));
+
+    /// <summary>The same host and store, with the strategy store wrapped: <paramref name="afterFirstRead"/> runs once, just after the first read of a strategy by ID returns.</summary>
+    private WebApplicationFactory<Program> WithReadHook(Func<Task> afterFirstRead)
+        => _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            var ran = 0;
+            services.RemoveAll<IStrategyRepository>();
+            services.AddScoped<IStrategyRepository>(sp => new ReadHookedStrategyRepository(
+                new StrategyRepository(sp.GetRequiredService<DealowareDbContext>()),
+                async () =>
+                {
+                    if (Interlocked.Exchange(ref ran, 1) == 0)
+                        await afterFirstRead();
+                }));
+        }));
+
+    private sealed class ReadHookedStrategyRepository(IStrategyRepository inner, Func<Task> afterRead) : IStrategyRepository
+    {
+        public async Task<Strategy?> GetByIdForOwnerAsync(Guid id, string ownerParticipantId, CancellationToken cancellationToken = default)
+        {
+            var read = await inner.GetByIdForOwnerAsync(id, ownerParticipantId, cancellationToken);
+            await afterRead();
+            return read;
+        }
+
+        public Task<IReadOnlyList<Strategy>> GetByOwnerAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
+            => inner.GetByOwnerAsync(ownerParticipantId, cancellationToken);
+
+        public Task<int> CountKeptAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
+            => inner.CountKeptAsync(ownerParticipantId, cancellationToken);
+
+        public Task AddAsync(Strategy strategy, CancellationToken cancellationToken = default)
+            => inner.AddAsync(strategy, cancellationToken);
+
+        public Task<int> SaveEditAsync(Strategy edited, uint expectedVersion, CancellationToken cancellationToken = default)
+            => inner.SaveEditAsync(edited, expectedVersion, cancellationToken);
+
+        public Task<int> DeleteAsync(Guid id, string ownerParticipantId, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => inner.DeleteAsync(id, ownerParticipantId, now, cancellationToken);
+    }
 
     private sealed class HookedUnitOfWork(IEngineUnitOfWork inner, Func<Task> beforeTransaction) : IEngineUnitOfWork
     {

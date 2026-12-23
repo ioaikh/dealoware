@@ -262,10 +262,10 @@ public static class StrategyEndpoints
     /// T21 (question 7 (a), task document 2.8, 3.1, 3.3, 3.4): the edit of an original. The checks,
     /// in this order: sign-in (401); the strategy the caller's and not deleted (404); the policy's
     /// Write on the guardrails (404 when denied); the body (400, every fault listed; the end time
-    /// checked only when <c>guardrails</c> is sent with another instant than the stored one).
+    /// checked only when <c>guardrails</c> is sent with another instant than the stored one); a
+    /// <c>version</c> sent that is not the one read here is not saved (409, as below).
     /// Then one transaction whose one statement is the save: it changes the row only while it is
-    /// the caller's, not deleted, and at the version expected, the <c>version</c> sent or, when
-    /// none is sent, the one read here, and moves that version. A save that matches nothing
+    /// the caller's, not deleted, and at the version read here, and moves that version. A save that matches nothing
     /// changes nothing, and the strategy is read again: 404 when it is now deleted, else 409 with
     /// the stored version. No copy changes.
     /// </summary>
@@ -318,12 +318,17 @@ public static class StrategyEndpoints
         if (errors.Count > 0)
             return Invalid(errors);
 
-        var expected = request.Version is { } sent ? (uint)sent : strategy.Version;
-        strategy.ApplyEdit(name, body, guardrails, expected, now);
-
-        var saved = await unitOfWork.ExecuteAsync(
-            async ct => await strategyRepository.SaveEditAsync(strategy, expected, ct) == 1,
-            cancellationToken);
+        // The save is always against the version read here, which the members kept were merged
+        // from; a version sent that is not that one is out of date: nothing is saved, so 409 at once.
+        var expected = strategy.Version;
+        var saved = false;
+        if (request.Version is not { } sent || (uint)sent == expected)
+        {
+            strategy.ApplyEdit(name, body, guardrails, expected, now);
+            saved = await unitOfWork.ExecuteAsync(
+                async ct => await strategyRepository.SaveEditAsync(strategy, expected, ct) == 1,
+                cancellationToken);
+        }
 
         if (!saved)
         {
