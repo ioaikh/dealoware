@@ -174,7 +174,53 @@ public class StrategyAfterDealRuleTests
         await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
     }
 
+    // Settled in T21d (task document 5.4): the rule reads the copy's stricterAfterDeal alone. A
+    // copy whose latestEndAt has passed still applies its flag: the end time stops the assistant
+    // only (question 6), and the stricter rule applies at every accept (2.2).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T21_19_ACopyPastItsLatestEndTime_StillReserved(bool onNegotiation)
+    {
+        var (deal, other) = await RepeatableAsync();
+        await AttachNewAsync(deal.Owner, TargetOf(deal, onNegotiation), Stricter);
+        DateTimeOffset? past = DateTimeOffset.UtcNow.AddDays(-1);
+        Assert.Equal(1, await ReadAsync(_factory, db => db.AttachedStrategies
+            .Where(a => a.OwnerParticipantId == deal.Owner.Sub && a.DetachedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LatestEndAt, past))));
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+    }
+
     // ---- T21-20: whose copy, which listing, whoever accepts ------------------------------------
+
+    // Settled in T21d (task document 5.4): in a negotiation the listing's owner is not a party to
+    // (a negotiation of the previous release, T13-07), the owner has no side, so no copy of theirs
+    // applies (2.5, rule 1) and the rule says no, whatever their listing copy says: the accept is
+    // 200, the repeatable listing is not reserved, and T13's "cannot be reserved" refusal is never
+    // reached through a strategy.
+    [Fact]
+    public async Task T21_20_TheOwnerNotAParty_TheOwnersStricterListingCopy_DoesNotApply_NotReserved()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "owner");
+        var a = await ListingTestHarness.RegisterAsync(_factory, "old-a");
+        var b = await ListingTestHarness.RegisterAsync(_factory, "old-b");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+        await AttachNewAsync(owner, OnListing(listing), Stricter);
+        var negotiation = Guid.NewGuid();
+        await InsertAsThePreviousReleaseAsync(negotiation, listing, a.Sub, b.Sub);
+        var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(a.Client, negotiation, 500m));
+        var listingBefore = await ListingTestHarness.ListingAsync(_factory, listing);
+
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(b.Client, offer));
+
+        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(_factory, negotiation)).Status);
+        Assert.Empty(await ReservationsAsync(_factory, listing));
+        var after = await ListingTestHarness.ListingAsync(_factory, listing);
+        Assert.Equal((Dealoware.Domain.Artifacts.ListingStatus.Active, listingBefore.Version), (after.StoredStatus, after.Version));
+    }
 
     // Question 2 (a): the buyer's copy never decides what happens to the owner's listing: a
     // buyer's stricter copy on the negotiation, with no owner's copy, and then with the owner's
@@ -306,6 +352,24 @@ public class StrategyAfterDealRuleTests
             await AssertReservedByTheRuleAsync(host, deal, other, mark, accepted);
         }
     }
+
+    /// <summary>
+    /// A negotiation with the previous release's columns named (no <c>PausedAt</c>), as
+    /// <c>NegotiationDealAcceptTests</c> writes one: party A sells, party B buys, and neither owns
+    /// the listing.
+    /// </summary>
+    private Task InsertAsThePreviousReleaseAsync(Guid id, Guid listing, string partyA, string partyB)
+        => ReadAsync(_factory, db =>
+        {
+            string G(Guid g) => g.ToString("D").ToUpperInvariant();
+            const string At = "'2026-11-20T08:00:00.0000000Z'";
+#pragma warning disable EF1003 // test constants and IDs the test made, as literals so each database coerces them
+            return db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO \"Negotiations\" (\"Id\", \"ArtifactId\", \"PartyAParticipantId\", \"PartyBParticipantId\", \"PartyAIntent\", "
+                + "\"PartyBIntent\", \"Status\", \"StartsAt\", \"EndsAt\", \"CreatedAt\", \"UpdatedAt\", \"DeletedAt\", \"Version\") "
+                + $"VALUES ('{G(id)}', '{G(listing)}', '{partyA}', '{partyB}', 'sell', 'buy', 0, NULL, NULL, {At}, NULL, NULL, 0)");
+#pragma warning restore EF1003
+        });
 
     /// <summary>Every statement EF sends through the contexts it is added to, with whether it ran inside a transaction.</summary>
     private sealed class CommandLog : DbCommandInterceptor
