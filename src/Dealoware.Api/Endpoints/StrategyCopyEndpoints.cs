@@ -432,11 +432,6 @@ public static class StrategyCopyEndpoints
     }
 
     /// <summary>
-    /// T62 (task document 2.14, "Saving to the profile"): when the request asks, the parameters
-    /// given that had no default are written to the caller's profile defaults, last. Whether
-    /// anything was written.
-    /// </summary>
-    /// <summary>
     /// Task document 2.14 ("Saving to the profile"): the save asked with <c>saveAsMyDefaults</c>,
     /// checked first against <paramref name="profile"/>, the caller's defaults as read in this
     /// transaction (<see cref="StrategyParameters.SaveClash"/>). On a clash nothing is written,
