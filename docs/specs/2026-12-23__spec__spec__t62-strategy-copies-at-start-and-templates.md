@@ -549,6 +549,7 @@ Not deviations, recorded so the owner can check them: the start's answer unchang
 12. **The conversion of the originals' dates** (2.9) measures from the original's last change, the nearest stored time to when the date was chosen; it can differ from what the person meant, and a date already passed then gives no default. The person sees the duration on the strategy and can change it. With T21 and T62 in one release, no production rows are converted.
 13. **An unmarked negotiation reading a listing copy that holds only a duration** (2.3, rule 3: one the previous release started during a release) sees no end time until the engine's fill copies for it, within minutes.
 14. **Assigning is not safe to repeat with `saveAsMyDefaults`** beyond what T21's attach already is: sent again, the same values are saved again, which changes nothing but the defaults' version.
+15. **The restore check leaves out the originals' end-time columns for a time** (3.7): `DatabaseCheck.UnhashedColumns` excludes `Strategies.EndsAfterMinutes` and `Strategies.LatestEndAt` because the conversion (2.9) rewrites both without moving `UpdatedAt`. Meanwhile a restore that lost or changed them on unchanged rows would not be seen. Follow-up: remove the entry in the first release after every environment's migrate step has printed `Strategy end times converted` and 35 days have passed, so that the oldest backup a restore test uses is later than the conversion.
 
 ### 5.5 Questions and points for the owner
 

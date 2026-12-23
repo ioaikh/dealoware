@@ -123,7 +123,10 @@ public static class DatabaseCheck
             ["Negotiations"] = ["StrategyCopiedAtStart"],
             // T62e (task document 2.9, 3.7): the conversion of the originals' end-time dates to
             // durations moves neither Version nor UpdatedAt, so an original converted after the
-            // cutoff would otherwise differ from a copy restored to it.
+            // cutoff would otherwise differ from a copy restored to it. For a time only: remove
+            // this entry in the first release after every environment's migrate step has printed
+            // "Strategy end times converted" and 35 days have passed (the oldest backup a restore
+            // test uses is then later than the conversion). Task document 5.4 tracks it.
             ["Strategies"] = ["EndsAfterMinutes", "LatestEndAt"],
         };
 
