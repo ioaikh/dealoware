@@ -872,7 +872,19 @@ public class StrategyRacePostgresTests
                 {
                     Assert.Contains(answers[0].StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.NotFound });
                     if (answers[0].StatusCode == HttpStatusCode.NotFound)
-                        await AssertBare404Async(answers[0]);
+                    {
+                        var text = await answers[0].Content.ReadAsStringAsync();
+                        // The edit checks the target and reads the live copy before its transaction,
+                        // in two statements: a move that commits between them leaves the target
+                        // still the caller's and the copy detached, so the edit's 404 is the one
+                        // with "No strategy is attached here." (correctness review C1). An attach
+                        // reads nothing outside its transaction: always the bare 404.
+                        if (edit && text.Length > 0)
+                            await AssertErrorAsync(answers[0], HttpStatusCode.NotFound, StrategyCopyEndpoints.NothingAttached);
+                        else
+                            await AssertBare404Async(answers[0]);
+                    }
+
                     await AssertMovedAsync(answers[1]);
                     var rows = await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner);
                     Assert.Equal(edit || answers[0].StatusCode == HttpStatusCode.NotFound ? 1 : 2, rows.Count);
