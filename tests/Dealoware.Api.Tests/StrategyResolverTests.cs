@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
@@ -10,6 +11,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static Dealoware.Api.Tests.StrategyTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -264,6 +266,27 @@ public class StrategyResolverTests
                 $"tables {string.Join(", ", tables)} in: {sql}");
             Assert.DoesNotContain("\"Strategies\"", sql, StringComparison.Ordinal);
         }
+    }
+
+    // Settled in T21c (task document 5.4): where the policy denies reading a copy as such
+    // (StrategyAttachment), applies is null, as attached is; the copy still applies.
+    [Fact]
+    public async Task T21_16_APolicyThatDeniesReadingAttachments_AnswersAppliesNull_AsAttached()
+    {
+        var (owner, _, _, negotiation) = await NegotiationAsync();
+        await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IFieldPolicy>();
+            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(new FieldPolicy(), FieldAction.Read, FieldClass.StrategyAttachment));
+        }));
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        var answer = await ReadTargetAsync(client, OnNegotiation(negotiation));
+
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("attached").ValueKind);
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("applies").ValueKind);
+        Assert.NotNull(await ResolveAsync(negotiation, owner.Sub));
     }
 
     // ---- T21-16: the operator's owner move detaches the old owner's listing copy ---------------
