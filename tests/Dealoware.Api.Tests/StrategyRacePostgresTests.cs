@@ -16,7 +16,8 @@ namespace Dealoware.Api.Tests;
 /// second waits on the first's row; these need row locks, so they run on PostgreSQL only
 /// (<see cref="PostgresOnlyFactAttribute"/>); the PostgreSQL CI job runs this class by its name.
 /// T21-25 (originals) and T21-26; T21b adds the copies: T21-23, T21-24, the copies' part of
-/// T21-25 and its edit of an original against an attach of it. Each has two
+/// T21-25 and its edit of an original against an attach of it; T21c adds T21-28, the operator's
+/// owner move against an attach and against a copy edit on the listing. Each has two
 /// forms: one with the order forced (the first request holds the row inside its transaction, the
 /// second is started then and seen to wait on it, as T10-35 does), and one with no order
 /// arranged, sent together several times over.
@@ -706,6 +707,183 @@ public class StrategyRacePostgresTests
 
         var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
         Assert.Equal(("Edited first", AttachedStrategy.ReasonDetached, 1u), (row.Name, row.DetachReason, row.Version));
+    }
+
+    // ---- T21-28 -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// An owner's listing with no negotiation (so the operator may move it), two originals of
+    /// theirs (the first attached there when <paramref name="attached"/>), a new owner, an admin
+    /// session and the listing's edit token, read before any race starts.
+    /// </summary>
+    private async Task<(ListingParty Owner, Guid Listing, string Path, List<Guid> Originals, string NewOwner, Guid Session, string ETag)> MovableAsync(bool attached)
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(2);
+        if (attached)
+            await AttachOkAsync(owner.Client, path, ids[0]);
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        var etag = await ListingTestHarness.AdminETagAsync(_factory, session, listing);
+        return (owner, listing, path, ids, newOwner.Sub, session, etag);
+    }
+
+    /// <summary>The operator's owner move of the listing (E5) through <paramref name="host"/>.</summary>
+    private static Task<HttpResponseMessage> MoveAsync(WebApplicationFactory<Program> host, Guid listing, string newOwner, Guid session, string etag)
+        => ListingTestHarness.AdminSendAsync(host, HttpMethod.Patch, $"/admin/api/artifacts/{listing}", session,
+            JsonSerializer.Serialize(new { ownerParticipantId = newOwner }), etag);
+
+    private static async Task AssertMovedAsync(HttpResponseMessage move)
+    {
+        var text = await move.Content.ReadAsStringAsync();
+        Assert.True(move.StatusCode == HttpStatusCode.OK, $"the move: {(int)move.StatusCode}: {text}");
+    }
+
+    /// <summary>After the move: the listing is the new owner's, and the old owner has no live copy there; every copy of theirs there detached as owner-moved, or replaced before it.</summary>
+    private async Task<List<AttachedStrategy>> AssertNoLiveCopyOfTheOldOwnerAsync(ListingParty owner, Guid listing, string newOwner)
+    {
+        Assert.Equal(newOwner, (await ListingTestHarness.ListingAsync(_factory, listing)).OwnerParticipantId);
+        var rows = await SideRowsAsync(_factory, owner.Sub, listing);
+        Assert.DoesNotContain(rows, r => r.DetachedAt is null);
+        Assert.All(rows, r => Assert.Contains(r.DetachReason, new[] { AttachedStrategy.ReasonOwnerMoved, AttachedStrategy.ReasonReplaced }));
+        Assert.All(rows, r => Assert.True(r.DetachedAt >= r.AttachedAt));
+        return rows;
+    }
+
+    // An attach first: it holds the listing's row inside its transaction when the move starts; the
+    // move waits on the row, then claims it (the attach moved none of its columns) and detaches
+    // the copy just made: owner-moved.
+    [PostgresOnlyFact]
+    public async Task T21_28_PostgresOrdered_AnAttachFirst_TheOwnerMoveWaits_ThenDetachesTheNewCopy()
+    {
+        var m = await MovableAsync(attached: false);
+        Task<HttpResponseMessage>? move = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            move = MoveAsync(_factory, m.Listing, m.NewOwner, m.Session, m.ETag);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(move.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, m.Owner);
+
+        Guid copyId;
+        using (var attach = await AttachAsync(client, m.Path, m.Originals[0]))
+            copyId = CopyIn(await JsonOfAsync(attach, HttpStatusCode.OK)).GetProperty("copyId").GetGuid();
+        Assert.NotNull(move);
+        using (var waited = await move)
+            await AssertMovedAsync(waited);
+
+        var row = Assert.Single(await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner));
+        Assert.Equal((copyId, AttachedStrategy.ReasonOwnerMoved), (row.Id, row.DetachReason));
+    }
+
+    // The move first: it has claimed the listing and detached the old owner's copy inside its
+    // transaction when the attach (of another original) starts; the attach waits on the listing's
+    // row, then finds it no longer the caller's: 404 with no body, no copy made.
+    [PostgresOnlyFact]
+    public async Task T21_28_PostgresOrdered_TheOwnerMoveFirst_TheAttachWaits_Then404_NoCopyMade()
+    {
+        var m = await MovableAsync(attached: true);
+        Task<HttpResponseMessage>? attach = null;
+        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, async () =>
+        {
+            attach = AttachAsync(m.Owner.Client, m.Path, m.Originals[1]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(attach.IsCompleted);
+        });
+
+        using (var move = await MoveAsync(host, m.Listing, m.NewOwner, m.Session, m.ETag))
+            await AssertMovedAsync(move);
+        Assert.NotNull(attach);
+        using (var waited = await attach)
+            await AssertBare404Async(waited);
+
+        var row = Assert.Single(await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner));
+        Assert.Equal((m.Originals[0], AttachedStrategy.ReasonOwnerMoved), (row.SourceStrategyId, row.DetachReason));
+    }
+
+    // A copy edit first: it holds the listing's row and has saved the copy when the move starts;
+    // the move waits, then detaches the edited copy: owner-moved, the edit kept on the row.
+    [PostgresOnlyFact]
+    public async Task T21_28_PostgresOrdered_ACopyEditFirst_TheOwnerMoveWaits_ThenDetachesTheEditedCopy()
+    {
+        var m = await MovableAsync(attached: true);
+        Task<HttpResponseMessage>? move = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            move = MoveAsync(_factory, m.Listing, m.NewOwner, m.Session, m.ETag);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(move.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, m.Owner);
+
+        using (var patch = await EditCopyAsync(client, m.Path, """{"name":"Edited first","version":0}"""))
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(move);
+        using (var waited = await move)
+            await AssertMovedAsync(waited);
+
+        var row = Assert.Single(await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner));
+        Assert.Equal(("Edited first", 1u, AttachedStrategy.ReasonOwnerMoved), (row.Name, row.Version, row.DetachReason));
+    }
+
+    // The move first: the copy edit read the live copy before, then waits on the listing's row,
+    // and finds the listing no longer the caller's: 404 with no body; the copy is not edited.
+    [PostgresOnlyFact]
+    public async Task T21_28_PostgresOrdered_TheOwnerMoveFirst_TheCopyEditWaits_Then404_TheCopyNotEdited()
+    {
+        var m = await MovableAsync(attached: true);
+        Task<HttpResponseMessage>? patch = null;
+        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, async () =>
+        {
+            patch = EditCopyAsync(m.Owner.Client, m.Path, """{"name":"Too late","version":0}""");
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(patch.IsCompleted);
+        });
+
+        using (var move = await MoveAsync(host, m.Listing, m.NewOwner, m.Session, m.ETag))
+            await AssertMovedAsync(move);
+        Assert.NotNull(patch);
+        using (var waited = await patch)
+            await AssertBare404Async(waited);
+
+        var row = Assert.Single(await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner));
+        Assert.Equal(("TEST original 0", 0u, (DateTimeOffset?)null, AttachedStrategy.ReasonOwnerMoved), (row.Name, row.Version, row.UpdatedAt, row.DetachReason));
+    }
+
+    // Together, several times: an attach (replacing the live copy) or a copy edit, sent with the
+    // move. The move always lands; the attach or the edit is 200 or 404; no live copy of the old
+    // owner remains.
+    [PostgresOnlyFact]
+    public async Task T21_28_AnAttachOrACopyEditAndTheOwnerMove_Together_NoLiveCopyOfTheOldOwnerRemains()
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            foreach (var edit in new[] { false, true })
+            {
+                var m = await MovableAsync(attached: true);
+                var answers = await TogetherAsync(
+                [
+                    edit
+                        ? () => EditCopyAsync(m.Owner.Client, m.Path, """{"name":"Edited together","version":0}""")
+                        : () => AttachAsync(m.Owner.Client, m.Path, m.Originals[1]),
+                    () => MoveAsync(_factory, m.Listing, m.NewOwner, m.Session, m.ETag)
+                ]);
+                try
+                {
+                    Assert.Contains(answers[0].StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.NotFound });
+                    if (answers[0].StatusCode == HttpStatusCode.NotFound)
+                        await AssertBare404Async(answers[0]);
+                    await AssertMovedAsync(answers[1]);
+                    var rows = await AssertNoLiveCopyOfTheOldOwnerAsync(m.Owner, m.Listing, m.NewOwner);
+                    Assert.Equal(edit || answers[0].StatusCode == HttpStatusCode.NotFound ? 1 : 2, rows.Count);
+                    Assert.Equal(AttachedStrategy.ReasonOwnerMoved, rows[^1].DetachReason);
+                }
+                finally
+                {
+                    DisposeAll(answers);
+                }
+            }
+        }
     }
 
     /// <summary>The same host and store, with the engine's unit of work wrapped: <paramref name="afterWrite"/> runs inside the transaction, once the write has succeeded and before it commits.</summary>
