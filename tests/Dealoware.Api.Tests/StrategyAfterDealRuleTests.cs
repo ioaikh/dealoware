@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
-using Dealoware.Domain.Artifacts;
-using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -58,41 +56,6 @@ public class StrategyAfterDealRuleTests
     }
 
     private static string TargetOf(Deal deal, bool onNegotiation) => onNegotiation ? OnNegotiation(deal.Negotiation) : OnListing(deal.Listing);
-
-    /// <summary>
-    /// The rule said yes: one reservation, for the agreed negotiation and its offer, reason
-    /// <c>AfterDealRule</c>; the listing Reserved; the other negotiation Paused; and since
-    /// <paramref name="mark"/> the events of T17's single path: <c>listing-reserved</c> and the
-    /// other's <c>negotiation-paused</c>.
-    /// </summary>
-    private static async Task AssertReservedByTheRuleAsync(WebApplicationFactory<Program> host, Deal deal, Side other, long mark, Guid? offer = null)
-    {
-        var reservation = Assert.Single(await ReservationsAsync(host, deal.Listing));
-        Assert.Equal((deal.Negotiation, offer ?? deal.Offer, ReservationReason.AfterDealRule), (reservation.NegotiationId, reservation.OfferId, reservation.Reason));
-        Assert.Null(reservation.ReleasedAt);
-        Assert.Equal(ListingStatus.Reserved, (await ListingTestHarness.ListingAsync(host, deal.Listing)).StoredStatus);
-        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(host, deal.Negotiation)).Status);
-        Assert.Equal(NegotiationStatus.Paused, (await ListingTestHarness.NegotiationAsync(host, other.Negotiation)).Status);
-        var moves = await MovesAsync(host, deal.Listing, mark);
-        Assert.Equal([(EngineEvent.ListingReserved, (Guid?)null), (EngineEvent.NegotiationPaused, other.Negotiation)], moves);
-    }
-
-    /// <summary>The rule said no: no reservation, the listing Active, the other negotiation Open, no reserve or pause event since <paramref name="mark"/>.</summary>
-    private static async Task AssertNotReservedAsync(WebApplicationFactory<Program> host, Deal deal, Side other, long mark)
-    {
-        Assert.Empty(await ReservationsAsync(host, deal.Listing));
-        Assert.Equal(ListingStatus.Active, (await ListingTestHarness.ListingAsync(host, deal.Listing)).StoredStatus);
-        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(host, deal.Negotiation)).Status);
-        Assert.Equal(NegotiationStatus.Open, (await ListingTestHarness.NegotiationAsync(host, other.Negotiation)).Status);
-        Assert.Empty(await MovesAsync(host, deal.Listing, mark));
-    }
-
-    /// <summary>The <c>listing-reserved</c> and <c>negotiation-paused</c> events of the listing since <paramref name="mark"/>, with the negotiation each names.</summary>
-    private static async Task<List<(string Type, Guid? Negotiation)>> MovesAsync(WebApplicationFactory<Program> host, Guid listing, long mark)
-        => (await EventTestSupport.EventsOfListingAsync(host, listing, mark))
-            .Where(e => e.Type is EngineEvent.ListingReserved or EngineEvent.NegotiationPaused)
-            .Select(e => (e.Type, e.NegotiationId))
-            .ToList();
 
     /// <summary>The buyer accepts the owner's offer; 200 or the test fails. The event mark taken just before.</summary>
     private async Task<long> BuyerAcceptsAsync(Deal deal)
