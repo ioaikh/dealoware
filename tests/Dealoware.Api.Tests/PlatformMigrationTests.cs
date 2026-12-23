@@ -10,7 +10,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T20-28 (task document 3.6, 3.7): migration 23, <c>20261213175511_T20PlatformCaller</c>, is the
-/// 23rd, followed only by T21's (migration 24); it only adds, and passes the release check; the database check's lists and the
+/// 23rd, followed only by T21's (migration 24) and T62's (migration 25); it only adds, and passes the release check; the database check's lists and the
 /// grants hold the new tables; on both databases the new unique indexes hold (one live key per
 /// bot, one use per nonce, one participant and one bot per <c>platformRef</c>) and NULLs never
 /// collide in them, so the previous release's rows fit. SQLite always; the PostgreSQL case when
@@ -23,17 +23,18 @@ public class PlatformMigrationTests
     private static readonly string[] Tables = ["Bots", "PlatformPasses", "PlatformUses"];
 
     [Fact]
-    public void T20_28_TheMigration_Is23rd_FollowedOnlyByT21s_AndPassesTheReleaseCheck()
+    public void T20_28_TheMigration_Is23rd_FollowedOnlyByT21sAndT62s_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T21's migration (24) comes after it.
-        Assert.Equal(24, ordered.Count);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^1]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^2]);
+        // T21's migration (24) and T62's (25) come after it.
+        Assert.Equal(25, ordered.Count);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^1]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^2]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^3]);
         Assert.Equal(22, ordered.IndexOf(T20PlatformCaller.MigrationId));
         Assert.Equal("20261213175511_T20PlatformCaller", T20PlatformCaller.MigrationId);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^3]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^4]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

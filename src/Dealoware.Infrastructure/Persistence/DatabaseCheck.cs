@@ -76,6 +76,8 @@ public static class DatabaseCheck
             ["Offers"] = "CreatedAt",
             ["ParticipantBudgets"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
+            // T62: a row's first save stamps CreatedAt; UpdatedAt moves with every save.
+            ["ParticipantStrategyDefaults"] = "CreatedAt",
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
@@ -144,6 +146,8 @@ public static class DatabaseCheck
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
             ["ParticipantBudgets"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],
+            // T62: every save of a person's defaults sets UpdatedAt.
+            ["ParticipantStrategyDefaults"] = ["UpdatedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],

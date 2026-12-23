@@ -1,0 +1,37 @@
+namespace Dealoware.Domain.Strategies;
+
+/// <summary>
+/// T62 (E5.2, PRD decisions 117 and 118, task document 2.15, 3.6): a person's own default
+/// parameters, one row per participant who has saved any: the end time as a duration, the lowest
+/// and highest value, the currency, and which of them default to "no limit". Strategy data, as
+/// private as guardrails (field class <c>StrategyDefaults</c>, from T62e). Mapped by migration 25,
+/// with no behaviour yet; the routes and the save at an assignment are T62e's.
+/// </summary>
+public sealed class ParticipantStrategyDefaults
+{
+    public const string TableName = "ParticipantStrategyDefaults";
+
+    /// <summary>The participant's row (<c>Participants.Id</c>); the key, and a foreign key that cascades.</summary>
+    public Guid ParticipantId { get; private set; }
+
+    /// <summary>The end time's default as a duration in whole minutes; null when none.</summary>
+    public int? EndsAfterMinutes { get; private set; }
+
+    public decimal? LowestValue { get; private set; }
+
+    public decimal? HighestValue { get; private set; }
+
+    public string? Currency { get; private set; }
+
+    /// <summary>Which parameters default to "no limit" (1 the end time, 2 the lowest value, 4 the highest value).</summary>
+    public int NoLimit { get; private set; }
+
+    /// <summary>The concurrency token, as on <see cref="Strategy.Version"/>.</summary>
+    public uint Version { get; private set; }
+
+    public DateTimeOffset CreatedAt { get; private set; }
+
+    public DateTimeOffset UpdatedAt { get; private set; }
+
+    private ParticipantStrategyDefaults() { }
+}

@@ -91,6 +91,16 @@ public sealed class Negotiation
     public DateTimeOffset? PausedAt { get; private set; }
 
     /// <summary>
+    /// T62 (task document 2.2, 2.3, 2.9): the marker. True when the start ran the copy step of
+    /// T62 (with or without a listing copy to copy), or when the fill has filled the negotiation;
+    /// false on a negotiation started by a release before T62, or by the previous release during
+    /// a release or after a rollback, until the fill reaches it. For such a negotiation the
+    /// seller's listing copy still applies (T21's rule 3); for a marked one only the side's own
+    /// copy on the negotiation does. Database default false. Never shown.
+    /// </summary>
+    public bool StrategyCopiedAtStart { get; private set; }
+
+    /// <summary>
     /// Navigation property for Offers in this negotiation.
     /// </summary>
     private readonly List<Offer> _offers = new();
@@ -231,7 +241,10 @@ public sealed class Negotiation
             // Persist as UTC: PostgreSQL timestamptz (Npgsql) only accepts offset zero.
             StartsAt = startsAt?.ToUniversalTime(),
             EndsAt = endsAt?.ToUniversalTime(),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            // T62 (task document 2.2): every start from T62 runs the copy step, in the start's
+            // own transaction, with or without a listing copy to copy.
+            StrategyCopiedAtStart = true
         };
 
         return (negotiation, null);

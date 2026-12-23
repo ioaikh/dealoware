@@ -89,6 +89,19 @@ public sealed class Strategy
     /// <summary>T21 (question 7): the concurrency token; every edit and the delete move it.</summary>
     public uint Version { get; private set; }
 
+    /// <summary>
+    /// T62 (task document 2.14, 3.6): the end time's default as a duration in whole minutes; null
+    /// when none. Mapped by migration 25; read and written from T62e on.
+    /// </summary>
+    public int? EndsAfterMinutes { get; private set; }
+
+    /// <summary>
+    /// T62 (task document 2.14, 3.6): which parameters default to "no limit" (1 the end time, 2
+    /// the lowest value, 4 the highest value). Database default 0. Mapped by migration 25; read
+    /// and written from T62e on.
+    /// </summary>
+    public int NoLimitDefaults { get; private set; }
+
     /// <summary>The eight guardrails as one value.</summary>
     public StrategyGuardrails Guardrails => new(
         LowestValue,

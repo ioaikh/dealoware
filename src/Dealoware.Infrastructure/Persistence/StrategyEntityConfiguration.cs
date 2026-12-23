@@ -44,6 +44,14 @@ public class StrategyEntityConfiguration : IEntityTypeConfiguration<Strategy>
             .IsConcurrencyToken()
             .HasDefaultValue(0u);
 
+        // T62 (task document 3.6): the end time's default as a duration, and the "no limit"
+        // defaults (not null, database default 0, so the previous release's insert stays valid).
+        builder.Property(s => s.EndsAfterMinutes);
+        builder.Property(s => s.NoLimitDefaults)
+            .IsRequired()
+            .HasDefaultValue(0)
+            .ValueGeneratedNever();
+
         builder.Ignore(s => s.Guardrails);
 
         builder.HasIndex(s => s.OwnerParticipantId)
@@ -91,6 +99,10 @@ public class AttachedStrategyEntityConfiguration : IEntityTypeConfiguration<Atta
         builder.Property(a => a.UpdatedAt);
         builder.Property(a => a.DetachedAt);
         builder.Property(a => a.DetachReason).HasMaxLength(AttachedStrategy.DetachReasonMax);
+        // T62 (task document 3.6): the listing copy a start copy was made from (no foreign key),
+        // and a listing copy's end time as a duration. Both nullable.
+        builder.Property(a => a.SourceCopyId);
+        builder.Property(a => a.EndsAfterMinutes);
         builder.Ignore(a => a.Guardrails);
 
         builder.HasIndex(a => new { a.OwnerParticipantId, a.TargetKind, a.TargetId })
@@ -104,6 +116,34 @@ public class AttachedStrategyEntityConfiguration : IEntityTypeConfiguration<Atta
         builder.HasIndex(a => a.SourceStrategyId)
             .HasFilter(LiveFilter)
             .HasDatabaseName(SourceLiveIndex);
+    }
+}
+
+/// <summary>
+/// T62 (task document 2.15, 3.6): a person's default parameters, one row per participant, keyed
+/// by the participant's row and removed with it (cascade). The values and the currency are mapped
+/// as on <c>Strategies</c>; <c>NoLimit</c> not null with a database default 0; <c>Version</c> the
+/// engine's concurrency version. The API may change the table (an insert-or-update per save).
+/// </summary>
+public class ParticipantStrategyDefaultsEntityConfiguration : IEntityTypeConfiguration<ParticipantStrategyDefaults>
+{
+    public void Configure(EntityTypeBuilder<ParticipantStrategyDefaults> builder)
+    {
+        builder.ToTable(ParticipantStrategyDefaults.TableName);
+        builder.HasKey(d => d.ParticipantId);
+        builder.Property(d => d.ParticipantId).ValueGeneratedNever();
+        builder.HasOne<Dealoware.Domain.Participants.Participant>()
+            .WithMany()
+            .HasForeignKey(d => d.ParticipantId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Property(d => d.EndsAfterMinutes);
+        builder.Property(d => d.LowestValue).HasColumnType(StrategyGuardrailColumns.ValueType);
+        builder.Property(d => d.HighestValue).HasColumnType(StrategyGuardrailColumns.ValueType);
+        builder.Property(d => d.Currency).HasMaxLength(StrategyRules.CurrencyLength);
+        builder.Property(d => d.NoLimit).IsRequired().HasDefaultValue(0).ValueGeneratedNever();
+        builder.Property(d => d.Version).IsConcurrencyToken().HasDefaultValue(0u);
+        builder.Property(d => d.CreatedAt).IsRequired();
+        builder.Property(d => d.UpdatedAt).IsRequired();
     }
 }
 
