@@ -383,6 +383,40 @@ public class StrategyAttachTests
 
     // Past its end time but not yet marked Expired (the clock moved): the negotiation counts as
     // Expired, as the accept's own write does; its stored row is left as it is.
+    // A negotiation the operator soft-deleted is not found for an attach, an edit or a read (404,
+    // no body); the copy attached before stays as it was. Another's original on a negotiation that
+    // is refused too gets the strategy's answer: the original's row is taken first (task document 3.4).
+    [Fact]
+    public async Task T21_12_ASoftDeletedNegotiation_PutPatchAndGet_404NoBody_AndBothRefused_StrategyNotFound()
+    {
+        var (owner, buyer, _, negotiation) = await NegotiationAsync();
+        var path = OnNegotiation(negotiation);
+        var id = await CreateIdAsync(buyer.Client);
+        await AttachOkAsync(buyer.Client, path, id);
+        var before = RowOf(Assert.Single(await CopyRowsAsync(_factory, buyer.Sub)));
+        await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == negotiation)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, DateTimeOffset.UtcNow)));
+
+        using (var put = await AttachAsync(buyer.Client, path, await CreateIdAsync(buyer.Client)))
+            await AssertBare404Async(put);
+        using (var patch = await EditCopyAsync(buyer.Client, path, """{"name":"x","version":0}"""))
+            await AssertBare404Async(patch);
+        using (var get = await buyer.Client.GetAsync(path))
+            await AssertBare404Async(get);
+        Assert.Equal(before, RowOf(Assert.Single(await CopyRowsAsync(_factory, buyer.Sub))));
+
+        // Both refused: another's original on a negotiation the caller is not a party to, and
+        // another's original on the soft-deleted negotiation.
+        var stranger = await PartyAsync("strategy-stranger");
+        var (_, _, _, others) = await NegotiationAsync();
+        using (var both = await AttachAsync(stranger.Client, OnNegotiation(others), id))
+            await AssertErrorAsync(both, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+        using (var deleted = await AttachAsync(owner.Client, path, id))
+            await AssertErrorAsync(deleted, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+        Assert.Empty(await CopyRowsAsync(_factory, stranger.Sub));
+        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+    }
+
     [Theory]
     [InlineData(NegotiationStatus.Open)]
     [InlineData(NegotiationStatus.Paused)]
@@ -446,13 +480,12 @@ public class StrategyAttachTests
     public async Task T21_13_OnAnEndedNegotiation_ANegotiationTheOperatorDeleted_AndARemovedListing_204()
     {
         var (owner, buyer, listing, negotiation) = await NegotiationAsync();
-        var (_, closedBuyer, _, closed) = await NegotiationAsync();
-        var ownerOfClosed = closedBuyer;
+        var (_, partyOfClosed, _, closed) = await NegotiationAsync();
         var id = await CreateIdAsync(owner.Client);
-        var closedId = await CreateIdAsync(ownerOfClosed.Client);
+        var closedId = await CreateIdAsync(partyOfClosed.Client);
         await AttachOkAsync(owner.Client, OnListing(listing), id);
         await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), await CreateIdAsync(buyer.Client));
-        await AttachOkAsync(ownerOfClosed.Client, OnNegotiation(closed), closedId);
+        await AttachOkAsync(partyOfClosed.Client, OnNegotiation(closed), closedId);
 
         await ListingTestHarness.SetRemovedAsync(_factory, listing);
         await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == negotiation)
@@ -463,7 +496,7 @@ public class StrategyAttachTests
                  {
                      (owner, OnListing(listing), listing),
                      (buyer, OnNegotiation(negotiation), negotiation),
-                     (ownerOfClosed, OnNegotiation(closed), closed),
+                     (partyOfClosed, OnNegotiation(closed), closed),
                  })
         {
             using var detach = await DetachAsync(party.Client, path);
@@ -585,7 +618,9 @@ public class StrategyAttachTests
     {
         await using var host = new PlatformTestHost();
         var owner = await PlatformTestSupport.PlatformPartyAsync(host);
+        var buyer = await PlatformTestSupport.PlatformPartyAsync(host);
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
         var pass = await PlatformTestSupport.IssuePassAsync(host, owner.Sub, PlatformTestSupport.NewSession());
         Task<HttpResponseMessage> Send(HttpMethod method, string target, object? body = null)
             => PlatformTestSupport.WithPassAsync(host, pass, method, target, body);
@@ -594,16 +629,22 @@ public class StrategyAttachTests
         using (var created = await Send(HttpMethod.Post, "/strategies", new { name = "By pass", guardrails = new { maxRounds = 3 } }))
             id = (await JsonOfAsync(created, HttpStatusCode.Created)).GetProperty("id").GetGuid();
 
-        using (var put = await Send(HttpMethod.Put, OnListing(listing), new { strategyId = id }))
-            Assert.Equal(3, (await JsonOfAsync(put, HttpStatusCode.OK)).GetProperty("copy").GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
-        using (var patch = await Send(HttpMethod.Patch, OnListing(listing), new { guardrails = new { maxRounds = 7 }, version = 0 }))
-            Assert.Equal(7, (await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("copy").GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
-        using (var get = await Send(HttpMethod.Get, OnListing(listing)))
-            Assert.Equal(1u, (await JsonOfAsync(get, HttpStatusCode.OK)).GetProperty("copy").GetProperty("version").GetUInt32());
-        using (var delete = await Send(HttpMethod.Delete, OnListing(listing)))
-            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-        var row = Assert.Single(await CopyRowsAsync(host, owner.Sub));
-        Assert.Equal((7, AttachedStrategy.ReasonDetached), (row.MaxRounds!.Value, row.DetachReason));
+        foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
+        {
+            using (var put = await Send(HttpMethod.Put, path, new { strategyId = id }))
+                Assert.Equal(3, CopyIn(await JsonOfAsync(put, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
+            using (var patch = await Send(HttpMethod.Patch, path, new { guardrails = new { maxRounds = 7 }, version = 0 }))
+                Assert.Equal(7, CopyIn(await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
+            using (var get = await Send(HttpMethod.Get, path))
+                Assert.Equal(1u, CopyIn(await JsonOfAsync(get, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+            using (var delete = await Send(HttpMethod.Delete, path))
+                Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        }
+
+        var rows = await CopyRowsAsync(host, owner.Sub);
+        Assert.Equal([listing, negotiation], rows.Select(r => r.TargetId).ToArray());
+        Assert.All(rows, row => Assert.Equal((7, AttachedStrategy.ReasonDetached), (row.MaxRounds!.Value, row.DetachReason)));
+        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
     }
 
     // ---- T21-29 -------------------------------------------------------------------------------

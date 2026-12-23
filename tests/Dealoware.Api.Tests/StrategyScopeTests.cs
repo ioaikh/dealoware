@@ -34,8 +34,8 @@ public class StrategyScopeTests
         }
     }
 
-    /// <summary>A Platform-made owner with an original copied onto a listing and their side of a negotiation.</summary>
-    private static async Task<(ListingParty Owner, Guid Strategy, Guid Listing, Guid Negotiation)> SetUpAsync(PlatformTestHost host)
+    /// <summary>A Platform-made owner with an original copied onto a listing and their side of a negotiation the buyer started.</summary>
+    private static async Task<(ListingParty Owner, ListingParty Buyer, Guid Strategy, Guid Listing, Guid Negotiation)> SetUpAsync(PlatformTestHost host)
     {
         var owner = await PlatformPartyAsync(host);
         var buyer = await PlatformPartyAsync(host);
@@ -44,7 +44,7 @@ public class StrategyScopeTests
         var strategy = await CreateIdAsync(owner.Client, """{"name":"TEST limits","guardrails":{"maxRounds":3}}""");
         await AttachOkAsync(owner.Client, OnListing(listing), strategy);
         await AttachOkAsync(owner.Client, OnNegotiation(negotiation), strategy);
-        return (owner, strategy, listing, negotiation);
+        return (owner, buyer, strategy, listing, negotiation);
     }
 
     /// <summary>Every strategy and copy row of the participant, as one string.</summary>
@@ -59,7 +59,7 @@ public class StrategyScopeTests
     public async Task T21_17_AnAssistantKeyAndItsToken_Are403_OnEveryT21Route_NothingChanged()
     {
         await using var host = new PlatformTestHost();
-        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var (owner, _, strategy, listing, negotiation) = await SetUpAsync(host);
         var assistant = await CreateBotAsync(host, owner.Sub, "assistant");
         var token = await SpeedTestSupport.TokenAsync(host, assistant.ApiKey);
         var before = await StateAsync(host, owner.Sub);
@@ -90,7 +90,7 @@ public class StrategyScopeTests
     {
         await using var host = new PlatformTestHost();
         // The owner's client signs in with a full bot's key (PlatformPartyAsync).
-        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var (owner, buyer, strategy, listing, negotiation) = await SetUpAsync(host);
         var pass = await IssuePassAsync(host, owner.Sub, NewSession());
 
         var failures = new List<string>();
@@ -113,14 +113,20 @@ public class StrategyScopeTests
         Assert.Equal(3, await host.ReadAsync(db => db.Strategies.CountAsync(s => s.OwnerParticipantId == owner.Sub && s.IsActive)));
         using (var delete = await WithPassAsync(host, pass, HttpMethod.Delete, $"/strategies/{strategy}"))
             Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-        Assert.All(await CopyRowsAsync(host, owner.Sub), row => Assert.Equal(owner.Sub, row.OwnerParticipantId));
+        // Every copy the two credentials made is the owner's: on each target the set-up's copy
+        // (replaced), then per credential one attach, its edit and its detach. None is the buyer's.
+        var rows = await CopyRowsAsync(host, owner.Sub);
+        Assert.Equal(6, rows.Count);
+        Assert.All(rows, row => Assert.NotNull(row.DetachedAt));
+        Assert.Equal([3, 3], rows.GroupBy(r => r.TargetId).Select(g => g.Count()).ToArray());
+        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
     }
 
     [Fact]
     public async Task T21_17_ThePlatformAlone_HasNoStrategyRoute_401_NothingChanged()
     {
         await using var host = new PlatformTestHost();
-        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var (owner, _, strategy, listing, negotiation) = await SetUpAsync(host);
         var before = await StateAsync(host, owner.Sub);
 
         var failures = new List<string>();
