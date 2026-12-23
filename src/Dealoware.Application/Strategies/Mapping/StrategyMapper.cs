@@ -86,6 +86,30 @@ public static class StrategyMapper
         };
     }
 
+    /// <summary>
+    /// T21c (task document 2.5, 3.2): the copy that applies to the caller's side, or null when
+    /// none does or the caller may not read a copy as such (StrategyAttachment), as for
+    /// <c>attached</c>.
+    /// </summary>
+    public static StrategyAppliesResponse? ToAppliesResponse(
+        AppliedStrategy? applied,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy)
+    {
+        if (applied is null)
+            return null;
+
+        var resourceContext = FieldResourceContext.ForSelfProfile(applied.Copy.OwnerParticipantId);
+        if (!fieldPolicy.Evaluate(principal, FieldClass.StrategyAttachment, FieldAction.Read, resourceContext))
+            return null;
+
+        return new StrategyAppliesResponse
+        {
+            CopyId = applied.Copy.Id,
+            From = applied.From == StrategyTargetKind.Negotiation ? "negotiation" : "listing"
+        };
+    }
+
     /// <summary>T21b (task document 3.2): <c>same</c>, <c>changed</c> or <c>deleted</c>.</summary>
     public static string StateName(CopiedFromState state) => state switch
     {

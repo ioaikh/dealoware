@@ -55,15 +55,15 @@ public static class StrategyCopyEndpoints
 
     private static void Map(RouteGroupBuilder group, StrategyTargetKind kind, string name, Type answer)
     {
-        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, CancellationToken ct)
-                => ReadAsync(context, kind, id, copies, fieldPolicy, ct))
+        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, CancellationToken ct)
+                => ReadAsync(context, kind, id, copies, resolver, fieldPolicy, ct))
             .WithName($"Get{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
 
-        group.MapPut("/{id:guid}/strategy", (HttpContext context, Guid id, AttachStrategyRequest request, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
-                => AttachAsync(context, kind, id, request, copies, fieldPolicy, unitOfWork, clock, ct))
+        group.MapPut("/{id:guid}/strategy", (HttpContext context, Guid id, AttachStrategyRequest request, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => AttachAsync(context, kind, id, request, copies, resolver, fieldPolicy, unitOfWork, clock, ct))
             .WithName($"Attach{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
@@ -71,8 +71,8 @@ public static class StrategyCopyEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
-        group.MapPatch("/{id:guid}/strategy", (HttpContext context, Guid id, UpdateStrategyRequest request, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
-                => EditAsync(context, kind, id, request, copies, fieldPolicy, unitOfWork, clock, ct))
+        group.MapPatch("/{id:guid}/strategy", (HttpContext context, Guid id, UpdateStrategyRequest request, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => EditAsync(context, kind, id, request, copies, resolver, fieldPolicy, unitOfWork, clock, ct))
             .WithName($"Edit{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
@@ -91,13 +91,16 @@ public static class StrategyCopyEndpoints
     /// <summary>
     /// <c>GET</c>: the caller's live copy on the target. 404, no body, when the listing is not the
     /// caller's or is removed, or the caller is not a party to the negotiation or it is
-    /// soft-deleted. The other side's copy is never read (S7).
+    /// soft-deleted. The other side's copy is never read (S7). T21c: on a negotiation, also which
+    /// copy applies to the caller's side (task document 2.5), the resolver asked for the caller's
+    /// own sub only; the <c>PUT</c> and <c>PATCH</c> answers carry it too, read after the commit.
     /// </summary>
     private static async Task<IResult> ReadAsync(
         HttpContext context,
         StrategyTargetKind kind,
         Guid id,
         IStrategyCopyRepository copies,
+        IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
         CancellationToken cancellationToken)
     {
@@ -109,7 +112,8 @@ public static class StrategyCopyEndpoints
             return Results.NotFound();
 
         var live = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
-        return Results.Ok(Answer(kind, id, live, FieldPrincipal.User(sub), fieldPolicy));
+        var applies = await AppliesAsync(resolver, kind, id, sub, cancellationToken);
+        return Results.Ok(Answer(kind, id, live, applies, FieldPrincipal.User(sub), fieldPolicy));
     }
 
     /// <summary>
@@ -128,6 +132,7 @@ public static class StrategyCopyEndpoints
         Guid id,
         AttachStrategyRequest request,
         IStrategyCopyRepository copies,
+        IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
         IEngineUnitOfWork unitOfWork,
         TimeProvider clock,
@@ -190,7 +195,8 @@ public static class StrategyCopyEndpoints
             return refused;
 
         var view = answered ?? new StrategyCopyView(made!, CopiedFromState.Same);
-        return Results.Ok(Answer(kind, id, view, principal, fieldPolicy));
+        var applies = await AppliesAsync(resolver, kind, id, sub, cancellationToken);
+        return Results.Ok(Answer(kind, id, view, applies, principal, fieldPolicy));
     }
 
     /// <summary>
@@ -213,6 +219,7 @@ public static class StrategyCopyEndpoints
         Guid id,
         UpdateStrategyRequest request,
         IStrategyCopyRepository copies,
+        IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
         IEngineUnitOfWork unitOfWork,
         TimeProvider clock,
@@ -298,7 +305,8 @@ public static class StrategyCopyEndpoints
         var answered = saved is not null && saved.Copy.Id == copy.Id && saved.Copy.Version == copy.Version
             ? saved
             : read with { Copy = copy };
-        return Results.Ok(Answer(kind, id, answered, principal, fieldPolicy));
+        var applies = await AppliesAsync(resolver, kind, id, sub, cancellationToken);
+        return Results.Ok(Answer(kind, id, answered, applies, principal, fieldPolicy));
     }
 
     /// <summary>
@@ -368,12 +376,37 @@ public static class StrategyCopyEndpoints
     /// </summary>
     private static DateTimeOffset NowAsStored(TimeProvider clock) => StrategyRules.ToStoredInstant(clock.GetUtcNow());
 
-    private static object Answer(StrategyTargetKind kind, Guid id, StrategyCopyView? view, FieldPrincipal principal, IFieldPolicy fieldPolicy)
+    /// <summary>
+    /// T21c (task document 2.5, 3.2): for a negotiation, the copy that applies to the caller's
+    /// side, read by the resolver after the route's own read or commit; none for a listing.
+    /// </summary>
+    private static Task<AppliedStrategy?> AppliesAsync(
+        IStrategyResolver resolver,
+        StrategyTargetKind kind,
+        Guid id,
+        string sub,
+        CancellationToken cancellationToken)
+        => kind == StrategyTargetKind.Negotiation
+            ? resolver.ForSideAsync(id, sub, cancellationToken)
+            : Task.FromResult<AppliedStrategy?>(null);
+
+    private static object Answer(
+        StrategyTargetKind kind,
+        Guid id,
+        StrategyCopyView? view,
+        AppliedStrategy? applies,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy)
     {
         var copy = StrategyMapper.ToCopyResponse(view, principal, fieldPolicy);
         return kind == StrategyTargetKind.Listing
             ? new ListingStrategyResponse { ListingId = id, Copy = copy }
-            : new NegotiationStrategyResponse { NegotiationId = id, Attached = copy };
+            : new NegotiationStrategyResponse
+            {
+                NegotiationId = id,
+                Attached = copy,
+                Applies = StrategyMapper.ToAppliesResponse(applies, principal, fieldPolicy)
+            };
     }
 
     private static async Task<string?> SubAsync(HttpContext context, CancellationToken cancellationToken)

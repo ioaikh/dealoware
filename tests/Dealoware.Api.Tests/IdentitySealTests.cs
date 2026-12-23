@@ -585,6 +585,89 @@ public class IdentitySealTests
 
     #endregion
 
+    #region T21-22 - Strategies and their copies stay with their owner, before and after an accept
+
+    /// <summary>
+    /// T21-22 (S7, task document 4.4): both parties keep an original and a copy on their side of
+    /// the negotiation, the owner one on the listing too. The start, the offer, each party's read
+    /// and the accept hold no strategy member and none of the other side's original or copy IDs,
+    /// names or bodies; before the accept every answer stays sealed.
+    /// </summary>
+    [Fact]
+    public async Task T21_22_BothSidesWithCopies_NoAnswerHoldsAStrategy_BeforeOrAfterAnAccept()
+    {
+        var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-plans-a-{Guid.NewGuid()}");
+        var (clientB, _, _) = await CreateAuthenticatedClientAsync($"seal-plans-b-{Guid.NewGuid()}");
+        var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
+        var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
+        var negResponse = await NegotiationStartHelper.StartAsync(clientB, artifact!.Id, "buy");
+        Assert.Equal(HttpStatusCode.Created, negResponse.StatusCode);
+        var negotiation = (await negResponse.Content.ReadFromJsonAsync<NegotiationResponse>())!.Id;
+
+        // Each side's secrets: its originals' and copies' IDs, names and bodies.
+        var secrets = new Dictionary<HttpClient, List<string>> { [clientA] = [], [clientB] = [] };
+        async Task<Guid> KeepAsync(HttpClient client, string target, string text)
+        {
+            var id = await StrategyTestSupport.CreateIdAsync(client, JsonSerializer.Serialize(new { name = $"Sealed name {text}", strategyBody = $"Sealed body {text}" }));
+            var copy = await StrategyTestSupport.AttachOkAsync(client, target, id);
+            var copyId = copy.GetProperty("copyId").GetGuid();
+            secrets[client].AddRange([id.ToString(), copyId.ToString(), $"Sealed name {text}", $"Sealed body {text}"]);
+            return copyId;
+        }
+
+        await KeepAsync(clientA, StrategyTestSupport.OnListing(artifact.Id), "owner listing");
+        // Each side's copy on the negotiation, which its own strategy read names.
+        var negotiationCopies = new Dictionary<HttpClient, Guid>
+        {
+            [clientA] = await KeepAsync(clientA, StrategyTestSupport.OnNegotiation(negotiation), "owner side"),
+            [clientB] = await KeepAsync(clientB, StrategyTestSupport.OnNegotiation(negotiation), "buyer side")
+        };
+
+        var answers = new List<(string Context, string Json, bool Sealed)>();
+        async Task<string> AddAsync(string context, Task<HttpResponseMessage> sending, bool isSealed)
+        {
+            using var response = await sending;
+            var json = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, $"{context}: {(int)response.StatusCode} {json}");
+            answers.Add((context, json, isSealed));
+            return json;
+        }
+
+        var offerJson = await AddAsync("offer", clientA.PostAsJsonAsync($"/negotiations/{negotiation}/offers",
+            new CreateOfferRequest { Amount = 1000m, Currency = "USD" }), isSealed: true);
+        var offer = JsonDocument.Parse(offerJson).RootElement.GetProperty("id").GetGuid();
+        await AddAsync("owner's read", clientA.GetAsync($"/negotiations/{negotiation}"), isSealed: true);
+        await AddAsync("buyer's read", clientB.GetAsync($"/negotiations/{negotiation}"), isSealed: true);
+        await AddAsync("accept", clientB.PostAsync($"/offers/{offer}/accept", null), isSealed: false);
+        await AddAsync("owner's read after", clientA.GetAsync($"/negotiations/{negotiation}"), isSealed: false);
+        await AddAsync("buyer's read after", clientB.GetAsync($"/negotiations/{negotiation}"), isSealed: false);
+
+        foreach (var (context, json, isSealed) in answers)
+        {
+            if (isSealed)
+            {
+                AssertNoContactPiiInJson(json, context);
+                AssertIdentitySealedFlag(json, context);
+            }
+
+            Assert.DoesNotContain("strateg", json, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("guardrail", json, StringComparison.OrdinalIgnoreCase);
+            foreach (var secret in secrets.Values.SelectMany(s => s))
+                Assert.DoesNotContain(secret, json, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Each party's own strategy read names its own copy only.
+        foreach (var (client, other) in new[] { (clientA, clientB), (clientB, clientA) })
+        {
+            var own = (await StrategyTestSupport.ReadTargetAsync(client, StrategyTestSupport.OnNegotiation(negotiation))).GetRawText();
+            Assert.Contains(negotiationCopies[client].ToString(), own, StringComparison.OrdinalIgnoreCase);
+            foreach (var secret in secrets[other])
+                Assert.DoesNotContain(secret, own, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    #endregion
+
     #region Health Endpoint - No Auth Required
 
     [Fact]

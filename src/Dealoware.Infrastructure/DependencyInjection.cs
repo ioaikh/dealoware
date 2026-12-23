@@ -117,6 +117,8 @@ public static class DependencyInjection
         services.AddScoped<IStrategyRepository, StrategyRepository>();
         // T21b: the copies attached to listings and negotiations, and the holds of their paths
         services.AddScoped<IStrategyCopyRepository, StrategyCopyRepository>();
+        // T21c: the copy that applies to one side of one negotiation (task document 2.5)
+        services.AddScoped<IStrategyResolver, StrategyResolver>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.
