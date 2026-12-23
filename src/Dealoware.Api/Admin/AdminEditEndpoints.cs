@@ -924,15 +924,64 @@ public static partial class AdminEditEndpoints
             buffer.Write(chunk, 0, read);
         }
 
+        JsonDocument document;
         try
         {
-            return JsonDocument.Parse(
+            document = JsonDocument.Parse(
                 buffer.GetBuffer().AsMemory(0, (int)buffer.Length),
                 new JsonDocumentOptions { MaxDepth = 4 });
         }
         catch (JsonException)
         {
             return null;
+        }
+
+        if (!EveryTextReadable(document.RootElement))
+        {
+            document.Dispose();
+            return null;
+        }
+
+        return document;
+    }
+
+    /// <summary>
+    /// False when a name or text in the body cannot be read as a .NET string: a lone surrogate
+    /// (<c>"\ud800"</c>) parses, but reading it throws. Refused as a body that is not JSON, as
+    /// the engine's other routes refuse it when they bind their bodies, not a 500.
+    /// </summary>
+    private static bool EveryTextReadable(JsonElement element)
+    {
+        try
+        {
+            Read(element);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+
+        static void Read(JsonElement element)
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var property in element.EnumerateObject())
+                    {
+                        _ = property.Name;
+                        Read(property.Value);
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in element.EnumerateArray())
+                        Read(item);
+                    break;
+                case JsonValueKind.String:
+                    _ = element.GetString();
+                    break;
+            }
         }
     }
 

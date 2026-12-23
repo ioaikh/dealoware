@@ -348,8 +348,13 @@ public class TextNulTests
         Assert.Equal(0, await NegotiationCountAsync(_factory, listing));
     }
 
+    /// <summary>
+    /// The admin edit reads its body itself. A lone surrogate parsed, then reading it threw: a 500
+    /// (shown by this test before the fix). It is now refused as a body that cannot be read, the
+    /// edit API's generic 400, and nothing changes.
+    /// </summary>
     [Fact]
-    public async Task LoneSurrogate_InAnAdminEdit_IsNo500()
+    public async Task LoneSurrogate_InAnAdminEdit_Is400_AsABodyThatCannotBeRead_NothingChanged()
     {
         var owner = await PartyAsync("surrogate-admin");
         var listing = await CreateIdAsync(owner.Client);
@@ -357,20 +362,30 @@ public class TextNulTests
         var session = await AdminSessionAsync(_factory);
         var listingTag = await AdminETagAsync(_factory, session, listing);
 
-        foreach (var json in new[] { """{"name":"a\ud800b"}""", """{"description":"\udc00"}""", """{"ownerParticipantId":"\ud800"}""" })
+        foreach (var json in new[]
+                 {
+                     """{"name":"a\ud800b"}""",
+                     """{"description":"\udc00"}""",
+                     """{"ownerParticipantId":"\ud800"}""",
+                     """{"\ud800":"x"}""",
+                 })
         {
             using var edit = await AdminSendAsync(_factory, HttpMethod.Patch, $"/admin/api/artifacts/{listing}", session, json, listingTag);
             var text = await edit.Content.ReadAsStringAsync();
             _output.WriteLine($"PATCH artifact {json}: {(int)edit.StatusCode} {text}");
-            Assert.NotEqual(HttpStatusCode.InternalServerError, edit.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, edit.StatusCode);
+            Assert.Equal(AdminGenericDeny, text);
         }
+
+        Assert.Equal(listingTag, await AdminETagAsync(_factory, session, listing));
 
         string participantTag;
         using (var read = await AdminSendAsync(_factory, HttpMethod.Get, $"/admin/api/participants/{participantId}", session))
             participantTag = Assert.Single(read.Headers.GetValues("ETag"));
         using var rename = await AdminSendAsync(_factory, HttpMethod.Patch, $"/admin/api/participants/{participantId}", session,
             """{"displayName":"a\ud800"}""", participantTag);
-        _output.WriteLine($"PATCH participant: {(int)rename.StatusCode} {await rename.Content.ReadAsStringAsync()}");
-        Assert.NotEqual(HttpStatusCode.InternalServerError, rename.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, rename.StatusCode);
+        Assert.Equal(AdminGenericDeny, await rename.Content.ReadAsStringAsync());
+        Assert.StartsWith("surrogate-admin-", await ReadAsync(_factory, db => db.Participants.Where(p => p.Id == participantId).Select(p => p.DisplayName).SingleAsync()));
     }
 }
