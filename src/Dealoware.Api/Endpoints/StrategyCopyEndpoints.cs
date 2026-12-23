@@ -165,6 +165,9 @@ public static class StrategyCopyEndpoints
                     return false;
                 }
 
+                // The clock read again once the rows are held, so a copy replaced by a request
+                // that waited here is never detached before its own attach time.
+                var at = NowAsStored(clock);
                 var live = await copies.GetLiveAsync(sub, kind, id, ct);
                 if (live is not null && live.Copy.IsUnchangedCopyOf(original))
                 {
@@ -174,10 +177,10 @@ public static class StrategyCopyEndpoints
                 }
 
                 if (live is not null)
-                    await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonReplaced, now, ct);
+                    await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonReplaced, at, ct);
 
                 var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
-                made = AttachedStrategy.CopyOf(original, kind, id, version, now);
+                made = AttachedStrategy.CopyOf(original, kind, id, version, at);
                 await copies.AddAsync(made, ct);
                 return true;
             },
@@ -269,7 +272,9 @@ public static class StrategyCopyEndpoints
                 if (request.Version is { } sent && (uint)sent != expected)
                     return false;
 
-                copy.ApplyEdit(name, body, guardrails, expected, now);
+                // The clock read again once the target is held (the time read before is the
+                // one the end time and the negotiation's end were checked against).
+                copy.ApplyEdit(name, body, guardrails, expected, NowAsStored(clock));
                 return await copies.SaveEditAsync(copy, expected, ct) == 1;
             },
             cancellationToken);
@@ -321,14 +326,14 @@ public static class StrategyCopyEndpoints
         if (!MayWrite(fieldPolicy, FieldPrincipal.User(sub), sub, FieldClass.StrategyAttachment))
             return Results.NotFound();
 
-        var now = NowAsStored(clock);
         var held = await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 if (!await copies.HoldForDetachAsync(kind, id, sub, ct))
                     return false;
 
-                await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonDetached, now, ct);
+                // The clock read once the target is held, after any attach or edit that held it first.
+                await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonDetached, NowAsStored(clock), ct);
                 return true;
             },
             cancellationToken);

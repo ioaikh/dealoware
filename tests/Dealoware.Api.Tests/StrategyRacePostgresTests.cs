@@ -231,6 +231,10 @@ public class StrategyRacePostgresTests
 
         var rows = await SideRowsAsync(_factory, owner.Sub, listing);
         Assert.Equal([(ids[0], AttachedStrategy.ReasonReplaced), (ids[1], (string?)null)], rows.Select(r => (r.SourceStrategyId, r.DetachReason)).ToArray());
+        // The second read the clock once the listing was its own: the first copy is not detached
+        // before its own attach time, and is detached when the second copy is attached.
+        Assert.True(rows[0].DetachedAt >= rows[0].AttachedAt);
+        Assert.Equal(rows[0].DetachedAt, rows[1].AttachedAt);
     }
 
     // The same, on the owner's side of a negotiation: the second waits on the negotiation's row,
