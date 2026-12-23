@@ -145,6 +145,56 @@ public class StrategyResolverTests
         await AssertBare404Async(get);
     }
 
+    // Rule 1 alone decides here (security review S1): after the operator moves the listing to a
+    // new owner who attaches a listing copy, the new owner owns the listing and has a live copy on
+    // it, but is not a party to the negotiation started under the old owner: none, and the route
+    // is a bare 404. Without the party filter the resolver would answer the new owner's copy.
+    [Fact]
+    public async Task T21_16_ANonPartyListingOwnerWithACopy_None()
+    {
+        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        using (var close = await owner.Client.PostAsync($"/negotiations/{negotiation}/close", null))
+            Assert.Equal(HttpStatusCode.OK, close.StatusCode);
+        using (var move = await NegotiationDealHelper.OwnerMoveAsync(_factory, listing, newOwner.Sub, session))
+            Assert.Equal(HttpStatusCode.OK, move.StatusCode);
+        await AttachOkAsync(newOwner.Client, OnListing(listing), await CreateIdAsync(newOwner.Client, ListingOriginal));
+        Assert.Null(Assert.Single(await SideRowsAsync(_factory, newOwner.Sub, listing)).DetachedAt);
+
+        Assert.Null(await ResolveAsync(negotiation, newOwner.Sub));
+        using var get = await newOwner.Client.GetAsync(OnNegotiation(negotiation));
+        await AssertBare404Async(get);
+    }
+
+    // Settled in T21c (task document 5.4): the resolver filters on no soft deletion of the
+    // negotiation and no removal of the listing, as on no status. The routes answer 404 there
+    // before asking it, so it is asked directly.
+    [Fact]
+    public async Task T21_16_ASoftDeletedNegotiationOrARemovedOrCompletedListing_TheCopyStillResolves()
+    {
+        var (owner, _, listing, negotiation) = await NegotiationAsync();
+        var other = await NegotiationStartHelper.StartIdAsync((await ListingTestHarness.RegisterAsync(_factory, "strategy-buyer")).Client, listing);
+        var onListing = await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var onNegotiation = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), await CreateIdAsync(owner.Client, NegotiationOriginal));
+
+        await NegotiationDealHelper.SoftDeleteNegotiationAsync(_factory, negotiation);
+        Assert.Equal((IdOf(onNegotiation), StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+
+        await ListingTestHarness.SetStatusAsync(_factory, listing, Dealoware.Domain.Artifacts.ListingStatus.Completed);
+        Assert.Equal((IdOf(onListing), StrategyTargetKind.Listing), Of(await ResolveAsync(other, owner.Sub)));
+
+        await ListingTestHarness.SetRemovedAsync(_factory, listing);
+        Assert.Equal((IdOf(onListing), StrategyTargetKind.Listing), Of(await ResolveAsync(other, owner.Sub)));
+        Assert.Equal((IdOf(onNegotiation), StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+
+        static (Guid, StrategyTargetKind) Of(AppliedStrategy? applied)
+        {
+            Assert.NotNull(applied);
+            return (applied.Copy.Id, applied.From);
+        }
+    }
+
     // After a detach of the negotiation's copy the listing's applies again; after the listing's
     // too, none.
     [Fact]
@@ -357,6 +407,61 @@ public class StrategyResolverTests
 
         Assert.Equal(before, (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList());
         Assert.Equal(2, (await GetAsync(owner.Client, original)).GetProperty("copies").GetArrayLength());
+    }
+
+    // Correctness review C3 (task document 5.4): a move that fails after its detach (here a
+    // collision forced once the rows are claimed and the copy detached, before the save) is
+    // rolled back whole: 409, the listing still the old owner's, the copy row unchanged and live.
+    [Fact]
+    public async Task T21_16_AMoveThatFailsAfterItsDetach_IsRolledBack_409_TheCopyUnchangedAndLive()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var before = RowOf(Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)));
+        var etag = await ListingTestHarness.AdminETagAsync(_factory, session, listing);
+        // The hook runs inside the move's transaction once its body has run, the detach included.
+        var hookRan = false;
+        await using var host = NegotiationDealHelper.WithAdminAfterClaim(_factory, () =>
+        {
+            hookRan = true;
+            throw new DbUpdateConcurrencyException("A collision forced after the detach.");
+        });
+
+        using (var move = await ListingTestHarness.AdminSendAsync(host, HttpMethod.Patch, $"/admin/api/artifacts/{listing}", session,
+                   JsonSerializer.Serialize(new { ownerParticipantId = newOwner.Sub }), etag))
+            Assert.Equal(HttpStatusCode.Conflict, move.StatusCode);
+
+        Assert.True(hookRan);
+        Assert.Equal(owner.Sub, (await ListingTestHarness.ListingAsync(_factory, listing)).OwnerParticipantId);
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        Assert.Equal(before, RowOf(row));
+        Assert.Null(row.DetachedAt);
+    }
+
+    // Spec review N3: a move sent with an edit token that another console write made stale is 409
+    // and detaches nothing.
+    [Fact]
+    public async Task T21_16_AMoveWithAStaleEditToken_409_DetachesNothing()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var newOwner = await ListingTestHarness.RegisterAsync(_factory, "strategy-new-owner");
+        var session = await ListingTestHarness.AdminSessionAsync(_factory);
+        await AttachOkAsync(owner.Client, OnListing(listing), await CreateIdAsync(owner.Client, ListingOriginal));
+        var stale = await ListingTestHarness.AdminETagAsync(_factory, session, listing);
+        using (var rename = await ListingTestHarness.AdminRenameAsync(_factory, session, listing, "Renamed first", stale))
+            Assert.Equal(HttpStatusCode.OK, rename.StatusCode);
+        var before = RowOf(Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)));
+
+        using (var move = await ListingTestHarness.AdminSendAsync(_factory, HttpMethod.Patch, $"/admin/api/artifacts/{listing}", session,
+                   JsonSerializer.Serialize(new { ownerParticipantId = newOwner.Sub }), stale))
+            Assert.Equal(HttpStatusCode.Conflict, move.StatusCode);
+
+        Assert.Equal(owner.Sub, (await ListingTestHarness.ListingAsync(_factory, listing)).OwnerParticipantId);
+        Assert.Equal(before, RowOf(Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing))));
     }
 
     /// <summary>Every statement EF sends through the contexts it is added to, as text.</summary>
