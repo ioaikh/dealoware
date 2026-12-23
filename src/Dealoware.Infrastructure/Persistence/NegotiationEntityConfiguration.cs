@@ -9,6 +9,20 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
     /// <summary>T18 (NEG-9): the initiating party and the creation time, for the daily start limit.</summary>
     public const string StartsIndex = "IX_Negotiations_PartyAParticipantId_CreatedAt";
 
+    /// <summary>
+    /// T62 (task document 3.6): the negotiations whose start did not run the copy step, by status,
+    /// for the fill (2.9). Filtered on the marker false, one text valid on both databases.
+    /// </summary>
+    public const string StrategyNotCopiedIndex = "IX_Negotiations_StrategyNotCopied";
+
+    /// <summary>
+    /// The filter of <see cref="StrategyNotCopiedIndex"/>, the same text on SQLite (3.23 and later)
+    /// and PostgreSQL. The fill's query reads <c>NOT "StrategyCopiedAtStart"</c>: PostgreSQL holds
+    /// the index's predicate in that same form, so it uses the index; SQLite matches a partial
+    /// index's terms by their text and scans instead, which matters only on a development store.
+    /// </summary>
+    public const string StrategyNotCopiedFilter = "\"StrategyCopiedAtStart\" = FALSE";
+
     public void Configure(EntityTypeBuilder<Negotiation> builder)
     {
         builder.ToTable("Negotiations");
@@ -67,5 +81,16 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
         builder.Property(n => n.Version)
             .IsConcurrencyToken()
             .HasDefaultValue(0u);
+
+        // T62 (task document 2.2, 3.6): the marker, not null with a database default false, so
+        // every row made before T62 and every insert of the previous release, which does not name
+        // it, read "not copied at the start". The engine always sends its own value (never
+        // generated), so a start's true is stored as set.
+        builder.Property(n => n.StrategyCopiedAtStart)
+            .IsRequired()
+            .HasDefaultValue(false)
+            .ValueGeneratedNever();
+        builder.HasIndex(n => n.Status, StrategyNotCopiedIndex)
+            .HasFilter(StrategyNotCopiedFilter);
     }
 }

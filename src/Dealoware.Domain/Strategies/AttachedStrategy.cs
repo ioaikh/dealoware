@@ -89,6 +89,21 @@ public sealed class AttachedStrategy
     /// <summary><see cref="ReasonDetached"/>, <see cref="ReasonReplaced"/> or <see cref="ReasonOwnerMoved"/>.</summary>
     public string? DetachReason { get; private set; }
 
+    /// <summary>
+    /// T62 (task document 2.2, 3.6): on a start copy, the listing copy it was made from at the
+    /// negotiation's start (or by the fill); null on every other copy. No foreign key: a start
+    /// copy stands alone whatever happens to the listing copy. Answered as
+    /// <c>copiedFrom.listingCopyId</c>.
+    /// </summary>
+    public Guid? SourceCopyId { get; private set; }
+
+    /// <summary>
+    /// T62 (task document 2.14, 3.6): on a listing copy, its end time as a duration in whole
+    /// minutes (then <see cref="LatestEndAt"/> is null); each start copy made from it ends at its
+    /// negotiation's start time plus the duration. Null on every other copy. Written from T62e on.
+    /// </summary>
+    public int? EndsAfterMinutes { get; private set; }
+
     /// <summary>The eight guardrails as one value.</summary>
     public StrategyGuardrails Guardrails => new(
         LowestValue,
@@ -144,14 +159,74 @@ public sealed class AttachedStrategy
     }
 
     /// <summary>
+    /// T62 (task document 2.2, 2.9): the start copy of <paramref name="listingCopy"/>, the seller's
+    /// live copy on the listing, for the seller's side of the negotiation: its name, body and
+    /// eight guardrails as they are stored, without being checked again (an end time that has
+    /// passed is copied as it is), as <see cref="CopyOf"/> copies an original. The end time: a
+    /// listing copy's duration becomes <paramref name="negotiationStartedAt"/> (the negotiation's
+    /// <c>CreatedAt</c>, cut to the microsecond as stored) plus the duration; a date is copied as
+    /// it is. <see cref="SourceStrategyId"/> and <see cref="SourceVersion"/> are the listing copy's,
+    /// so <c>copiedFrom.state</c> keeps T21's meaning, and <see cref="SourceCopyId"/> is the listing
+    /// copy's ID. <paramref name="version"/>: 0 at the start, one more than the highest of the
+    /// seller's copies there for the fill. Never edited yet (<see cref="UpdatedAt"/> null).
+    /// </summary>
+    public static AttachedStrategy CopyAtStart(
+        AttachedStrategy listingCopy,
+        Guid negotiationId,
+        uint version,
+        DateTimeOffset negotiationStartedAt,
+        DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(listingCopy);
+        if (listingCopy.TargetKind != StrategyTargetKind.Listing)
+            throw new ArgumentException("A start copy is made from a listing's copy.", nameof(listingCopy));
+
+        return new AttachedStrategy
+        {
+            Id = Guid.NewGuid(),
+            OwnerParticipantId = listingCopy.OwnerParticipantId,
+            TargetKind = StrategyTargetKind.Negotiation,
+            TargetId = negotiationId,
+            SourceStrategyId = listingCopy.SourceStrategyId,
+            SourceVersion = listingCopy.SourceVersion,
+            SourceCopyId = listingCopy.Id,
+            Name = listingCopy.Name,
+            StrategyBody = listingCopy.StrategyBody,
+            LowestValue = listingCopy.LowestValue,
+            HighestValue = listingCopy.HighestValue,
+            Currency = listingCopy.Currency,
+            MaxRounds = listingCopy.MaxRounds,
+            // A stored duration outside the range T62e admits (1 to 525,600 minutes) is held to it,
+            // so no stored value can make a start or the fill fail (task document 4.3).
+            LatestEndAt = listingCopy.EndsAfterMinutes is { } minutes
+                ? StrategyRules.ToStoredInstant(negotiationStartedAt).AddMinutes(
+                    Math.Clamp(minutes, StrategyRules.EndsAfterMinutesLowest, StrategyRules.EndsAfterMinutesHighest))
+                : listingCopy.LatestEndAt,
+            EndsAfterMinutes = null,
+            AcceptNeedsOwner = listingCopy.AcceptNeedsOwner,
+            AcceptedTermsJson = listingCopy.AcceptedTermsJson,
+            StricterAfterDeal = listingCopy.StricterAfterDeal,
+            Version = version,
+            AttachedAt = now,
+            UpdatedAt = null,
+            DetachedAt = null,
+            DetachReason = null
+        };
+    }
+
+    /// <summary>
     /// T21b (task document 2.4): whether attaching <paramref name="original"/> again would change
     /// nothing: this copy was made from that same original at its current version, and has not
-    /// been edited since.
+    /// been edited since. T62 (task document 2.2): never for a start copy
+    /// (<see cref="SourceCopyId"/> set), which may hold the listing copy's own edits.
     /// </summary>
     public bool IsUnchangedCopyOf(Strategy original)
     {
         ArgumentNullException.ThrowIfNull(original);
-        return SourceStrategyId == original.Id && SourceVersion == original.Version && UpdatedAt is null;
+        return SourceStrategyId == original.Id
+               && SourceVersion == original.Version
+               && UpdatedAt is null
+               && SourceCopyId is null;
     }
 
     /// <summary>

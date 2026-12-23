@@ -67,7 +67,9 @@ public class StrategyAttachTests
         Assert.Equal(version, copy.GetProperty("version").GetUInt32());
         Assert.Equal(JsonValueKind.Null, copy.GetProperty("updatedAt").ValueKind);
         var from = copy.GetProperty("copiedFrom");
-        Assert.Equal(["strategyId", "version", "state"], from.EnumerateObject().Select(p => p.Name).ToArray());
+        // T62 (task document 3.2): listingCopyId, null on a copy made by attaching.
+        Assert.Equal(["strategyId", "version", "state", "listingCopyId"], from.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(JsonValueKind.Null, from.GetProperty("listingCopyId").ValueKind);
         Assert.Equal(original.GetProperty("id").GetGuid(), from.GetProperty("strategyId").GetGuid());
         Assert.Equal(original.GetProperty("version").GetUInt32(), from.GetProperty("version").GetUInt32());
         Assert.Equal("same", from.GetProperty("state").GetString());
@@ -108,7 +110,9 @@ public class StrategyAttachTests
         foreach (var answer in new[] { await GetAsync(owner.Client, id), await OneOfListAsync(owner.Client, id) })
         {
             var link = Assert.Single(answer.GetProperty("copies").EnumerateArray());
-            Assert.Equal(["copyId", "listingId", "attachedAt", "updatedAt"], link.EnumerateObject().Select(p => p.Name).ToArray());
+            // T62 (task document 3.5): listingCopyId, null on a copy made by attaching.
+            Assert.Equal(["copyId", "listingId", "attachedAt", "updatedAt", "listingCopyId"], link.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(JsonValueKind.Null, link.GetProperty("listingCopyId").ValueKind);
             Assert.Equal(copyId, link.GetProperty("copyId").GetGuid());
             Assert.Equal(listing, link.GetProperty("listingId").GetGuid());
             Assert.Equal(copy.GetProperty("attachedAt").GetDateTimeOffset(), link.GetProperty("attachedAt").GetDateTimeOffset());

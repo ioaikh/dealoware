@@ -23,6 +23,13 @@ namespace Dealoware.Api.Tests;
 /// listing. The copy decides, never its original; the buyer's copy never does; a single listing
 /// never asks; whoever accepts, by key, full bot or pass. On both databases (the PostgreSQL CI
 /// job runs this class by name). T21-19 and T21-20.
+/// <para>
+/// T62 (task document 2.3, 2.6, T62-10, T62-24): the owner's listing copy applies only on a
+/// negotiation whose start did not run T62's copy step. T21's tests that attach a listing copy
+/// after the start make the agreed negotiation so in the store (<see cref="StrategyTestSupport.UnmarkAsync"/>),
+/// as a release before T62 started it; the others attach the listing copy before the start. The
+/// tests of T62-10 prove the rule on negotiations started from T62.
+/// </para>
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyAfterDealRuleTests
@@ -41,10 +48,15 @@ public class StrategyAfterDealRuleTests
     /// <summary>The flag edits of a copy or an original: the whole set replaced, the flag as given.</summary>
     private static string FlagEdit(bool stricter) => "{\"guardrails\":{\"stricterAfterDeal\":" + (stricter ? "true" : "false") + "}}";
 
-    /// <summary>A repeatable listing, the first buyer's negotiation with the owner's offer to accept, and another live negotiation on it.</summary>
+    /// <summary>
+    /// A repeatable listing, the first buyer's negotiation with the owner's offer to accept, and
+    /// another live negotiation on it. T62: the first negotiation made one a release before T62
+    /// started (unmarked), where the owner's listing copy, attached after the start, applies.
+    /// </summary>
     private async Task<(Deal Deal, Side Other)> RepeatableAsync()
     {
         var deal = await DealAsync(_factory, repeatable: true);
+        await UnmarkAsync(_factory, deal.Negotiation);
         return (deal, await AnotherSideAsync(_factory, deal));
     }
 
@@ -384,9 +396,10 @@ public class StrategyAfterDealRuleTests
             var owner = await PlatformTestSupport.PlatformPartyAsync(host);
             var buyer = await PlatformTestSupport.PlatformPartyAsync(host);
             var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+            // T62: the owner's listing copy before the starts, so each start copies it.
+            await AttachNewAsync(owner, OnListing(listing), Stricter);
             var deal = new Deal(owner, listing, await SideAsync(owner, buyer, listing));
             var other = await SideAsync(owner, await PlatformTestSupport.PlatformPartyAsync(host), listing, 480m);
-            await AttachNewAsync(owner, OnListing(listing), Stricter);
             var mark = await EventTestSupport.MarkAsync(host);
 
             Guid accepted;
@@ -406,6 +419,113 @@ public class StrategyAfterDealRuleTests
 
             await AssertReservedByTheRuleAsync(host, deal, other, mark, accepted);
         }
+    }
+
+    // ---- T62-10: the rule's input from T62 (task document 2.6) ----------------------------------
+
+    /// <summary>
+    /// A repeatable listing whose owner attached <paramref name="original"/> to it before any start;
+    /// then the first buyer's negotiation with the owner's offer to accept, and another live one.
+    /// Both started from T62, so each holds a start copy of the listing's copy for the owner.
+    /// </summary>
+    private async Task<(Deal Deal, Side Other)> RepeatableWithListingCopyAsync(string original)
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "owner");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+        await AttachNewAsync(owner, OnListing(listing), original);
+        var deal = new Deal(owner, listing, await SideAsync(owner, await ListingTestHarness.RegisterAsync(_factory, "buyer"), listing));
+        Assert.True(await MarkedAsync(_factory, deal.Negotiation));
+        Assert.NotNull(Assert.Single(await SideRowsAsync(_factory, owner.Sub, deal.Negotiation)).SourceCopyId);
+        return (deal, await AnotherSideAsync(_factory, deal));
+    }
+
+    // The listing copy's flag as it was at the start decides, through the start copy.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T62_10_TheListingCopysFlagAtTheStart_Decides(bool stricter)
+    {
+        var (deal, other) = await RepeatableWithListingCopyAsync(stricter ? Stricter : NotStricter);
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        if (stricter)
+            await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+        else
+            await AssertNotReservedAsync(_factory, deal, other, mark);
+    }
+
+    // The listing copy's flag changed after the start reaches only later negotiations: turned off,
+    // still reserved; turned on, still not.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T62_10_TheListingCopysFlagChangedAfterTheStart_DoesNotDecide(bool stricterAtTheStart)
+    {
+        var (deal, other) = await RepeatableWithListingCopyAsync(stricterAtTheStart ? Stricter : NotStricter);
+        Assert.Equal(!stricterAtTheStart, (await EditCopyOkAsync(deal.Owner.Client, OnListing(deal.Listing), FlagEdit(!stricterAtTheStart)))
+            .GetProperty("guardrails").GetProperty("stricterAfterDeal").GetBoolean());
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        if (stricterAtTheStart)
+            await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+        else
+            await AssertNotReservedAsync(_factory, deal, other, mark);
+    }
+
+    // The negotiation copy's flag edited decides, both ways.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T62_10_TheNegotiationCopysFlagEdited_Decides(bool stricterAtTheStart)
+    {
+        var (deal, other) = await RepeatableWithListingCopyAsync(stricterAtTheStart ? Stricter : NotStricter);
+        await EditCopyOkAsync(deal.Owner.Client, OnNegotiation(deal.Negotiation), FlagEdit(!stricterAtTheStart));
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        if (stricterAtTheStart)
+            await AssertNotReservedAsync(_factory, deal, other, mark);
+        else
+            await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+    }
+
+    // The negotiation's copy detached (point A): none applies, the listing's stricter copy does not
+    // come back, not reserved.
+    [Fact]
+    public async Task T62_10_TheNegotiationCopyDetached_NotReserved_TheListingsDoesNotComeBack()
+    {
+        var (deal, other) = await RepeatableWithListingCopyAsync(Stricter);
+        using (var detach = await DetachAsync(deal.Owner.Client, OnNegotiation(deal.Negotiation)))
+            Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        await AssertNotReservedAsync(_factory, deal, other, mark);
+    }
+
+    // The listing had no copy at the start: a stricter copy attached to it afterwards does not
+    // decide; not reserved. The same negotiation unmarked, as a release before T62 started it:
+    // the listing's copy decides, as in T21-19.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task T62_10_NoListingCopyAtTheStart_OneAttachedAfter_DecidesOnlyOnAnUnmarkedNegotiation(bool unmarked)
+    {
+        var deal = await DealAsync(_factory, repeatable: true);
+        var other = await AnotherSideAsync(_factory, deal);
+        Assert.Empty(await SideRowsAsync(_factory, deal.Owner.Sub, deal.Negotiation));
+        if (unmarked)
+            await UnmarkAsync(_factory, deal.Negotiation);
+        await AttachNewAsync(deal.Owner, OnListing(deal.Listing), Stricter);
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        if (unmarked)
+            await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+        else
+            await AssertNotReservedAsync(_factory, deal, other, mark);
     }
 
     /// <summary>
@@ -443,20 +563,25 @@ public class StrategyAfterDealRuleTests
     private sealed record Twin(Guid Listing, Guid Negotiation, Guid Offer, Guid OtherNegotiation, Guid OtherOffer, List<string> Secrets);
 
     /// <summary>A twin deal whose owner's listing copy, named and written with <paramref name="marker"/>, says <paramref name="stricter"/>.</summary>
-    private static async Task<Twin> TwinAsync(ListingParty owner, ListingParty buyer, ListingParty other, bool stricter, string marker)
+    private async Task<Twin> TwinAsync(ListingParty owner, ListingParty buyer, ListingParty other, bool stricter, string marker)
     {
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
-        var side = await SideAsync(owner, buyer, listing);
-        var otherSide = await SideAsync(owner, other, listing, 480m);
         var original = await CreateIdAsync(owner.Client, System.Text.Json.JsonSerializer.Serialize(new
         {
             name = $"{marker} name",
             strategyBody = $"{marker} body",
             guardrails = new { stricterAfterDeal = stricter, acceptedTerms = new[] { $"{marker} term" } }
         }));
+        // T62: the listing copy before the starts, so each start copies it for the owner's side;
+        // the start copies' IDs are the owner's too, and reach no other party either.
         var copy = await AttachOkAsync(owner.Client, OnListing(listing), original);
+        var side = await SideAsync(owner, buyer, listing);
+        var otherSide = await SideAsync(owner, other, listing, 480m);
+        var starts = new List<string>();
+        foreach (var negotiation in new[] { side.Negotiation, otherSide.Negotiation })
+            starts.Add(Assert.Single(await SideRowsAsync(_factory, owner.Sub, negotiation)).Id.ToString());
         return new Twin(listing, side.Negotiation, side.Offer, otherSide.Negotiation, otherSide.Offer,
-            [original.ToString(), copy.GetProperty("copyId").GetGuid().ToString()]);
+            [original.ToString(), copy.GetProperty("copyId").GetGuid().ToString(), .. starts]);
     }
 
     /// <summary>

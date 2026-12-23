@@ -79,4 +79,10 @@ public class StrategyCopyLinkResponse
     public DateTimeOffset AttachedAt { get; set; }
 
     public DateTimeOffset? UpdatedAt { get; set; }
+
+    /// <summary>
+    /// T62 (task document 3.2, 3.5): on a start copy, the listing copy it was made from; null on
+    /// every other copy.
+    /// </summary>
+    public Guid? ListingCopyId { get; set; }
 }

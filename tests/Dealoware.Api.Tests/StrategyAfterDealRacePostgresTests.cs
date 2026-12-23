@@ -75,6 +75,10 @@ public class StrategyAfterDealRacePostgresTests
     private async Task<Race> SetUpAsync(Change change, bool onNegotiation)
     {
         var deal = await DealAsync(_factory, repeatable: true);
+        // T62 (task document 2.3, T62-24): the agreed negotiation made one a release before T62
+        // started (unmarked), where the owner's listing copy, changed after the start, still
+        // applies, as these races of T21 need.
+        await UnmarkAsync(_factory, deal.Negotiation);
         var other = await AnotherSideAsync(_factory, deal);
         var original = await CreateIdAsync(deal.Owner.Client, Stricter);
         var (target, targetId) = onNegotiation ? (OnNegotiation(deal.Negotiation), deal.Negotiation) : (OnListing(deal.Listing), deal.Listing);

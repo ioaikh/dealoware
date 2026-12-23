@@ -32,6 +32,9 @@ public class DealowareDbContext : DbContext
     /// <summary>T21 (E5.2): the copies of strategies attached to listings and negotiations.</summary>
     public DbSet<AttachedStrategy> AttachedStrategies => Set<AttachedStrategy>();
 
+    /// <summary>T62 (E5.2): a person's default parameters, one row per participant who saved any.</summary>
+    public DbSet<ParticipantStrategyDefaults> ParticipantStrategyDefaults => Set<ParticipantStrategyDefaults>();
+
     /// <summary>
     /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
     /// </summary>
@@ -227,6 +230,8 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new StrategyEntityConfiguration());
         // T21: the copies attached to listings and negotiations
         modelBuilder.ApplyConfiguration(new AttachedStrategyEntityConfiguration());
+        // T62: a person's default parameters
+        modelBuilder.ApplyConfiguration(new ParticipantStrategyDefaultsEntityConfiguration());
         
         // Stage C #68: Per-Participant budgets
         modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());

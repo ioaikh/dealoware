@@ -487,7 +487,9 @@ public class NegotiationDealAcceptTests
         Assert.IsType<StrategyAfterDealRule>(scope.ServiceProvider.GetRequiredService<IAfterDealRule>());
     }
 
-    // The owner's listing copy says stricterAfterDeal; a fault forced at the accept's commit,
+    // The owner's copy on the negotiation says stricterAfterDeal (T62, task document 2.6, T62-24:
+    // the rule reads the negotiation's own copy; a listing copy attached after the start never
+    // applies there); a fault forced at the accept's commit,
     // after the rule's read and the reservation it led to (the interceptor sees the reservation
     // with reason AfterDealRule tracked when it throws, so the rule said yes), rolls the whole
     // back: no reservation,
@@ -500,7 +502,7 @@ public class NegotiationDealAcceptTests
         var other = await AnotherSideAsync(_factory, deal);
         var original = await StrategyTestSupport.CreateIdAsync(
             deal.Owner.Client, """{"name":"TEST stricter","guardrails":{"stricterAfterDeal":true}}""");
-        await StrategyTestSupport.AttachOkAsync(deal.Owner.Client, StrategyTestSupport.OnListing(deal.Listing), original);
+        await StrategyTestSupport.AttachOkAsync(deal.Owner.Client, StrategyTestSupport.OnNegotiation(deal.Negotiation), original);
         var copiesBefore = (await StrategyTestSupport.CopyRowsAsync(_factory, deal.Owner.Sub)).Select(StrategyTestSupport.RowOf).ToList();
         var before = await SnapshotAsync(_factory, deal.Listing);
         var fault = new FaultAtTheAcceptsCommit();

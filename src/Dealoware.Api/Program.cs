@@ -95,6 +95,9 @@ catch (InvalidOperationException ex)
 // T11 (spec §9.4): the search-text refill pass, once at start and then every 5 minutes.
 builder.Services.AddHostedService<Dealoware.Api.Search.SearchTextRefillService>();
 
+// T62 (task document 2.9): the strategy fill, once at start and then every 5 minutes.
+builder.Services.AddHostedService<Dealoware.Api.Strategies.StrategyFillService>();
+
 // T13 (spec §9.2): the pause-limit task, once at start and then every 60 seconds.
 builder.Services.AddHostedService<Dealoware.Api.Negotiations.NegotiationPauseLimitService>();
 

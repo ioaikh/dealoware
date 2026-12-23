@@ -48,6 +48,8 @@ internal static class SearchTextRefillOffForTests
         Environment.SetEnvironmentVariable(Dealoware.Api.Speed.SpeedCleanupService.DisabledSetting, "true");
         // T17 (task document 2.5): the delivery task, likewise; tests run its pass with the time they choose.
         Environment.SetEnvironmentVariable(Dealoware.Api.Events.EventDeliveryService.DisabledSetting, "true");
+        // T62 (task document 2.9): the strategy fill, likewise; tests call the fill directly.
+        Environment.SetEnvironmentVariable(Dealoware.Api.Strategies.StrategyFillService.DisabledSetting, "true");
     }
 }
 

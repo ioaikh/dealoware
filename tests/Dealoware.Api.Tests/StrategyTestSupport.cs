@@ -202,6 +202,26 @@ internal static class StrategyTestSupport
             return await db.SaveChangesAsync();
         });
 
+    // ---- T62: negotiations started before T62 --------------------------------------------------
+
+    /// <summary>
+    /// T62 (task document 2.3, T62-24): makes the negotiation read as one a release before T62
+    /// started: its marker false in the store, nothing else changed. There, and only there, the
+    /// seller's listing copy still applies when the seller has none on the negotiation (T21's rule
+    /// 3), so T21's tests of that rule run on such a negotiation.
+    /// </summary>
+    public static Task UnmarkAsync(WebApplicationFactory<Program> host, Guid negotiation)
+        => ReadAsync(host, async db =>
+        {
+            Assert.Equal(1, await db.Negotiations.Where(n => n.Id == negotiation)
+                .ExecuteUpdateAsync(s => s.SetProperty(n => n.StrategyCopiedAtStart, false)));
+            return 0;
+        });
+
+    /// <summary>Whether the negotiation's start ran T62's copy step (its marker), as stored.</summary>
+    public static Task<bool> MarkedAsync(WebApplicationFactory<Program> host, Guid negotiation)
+        => ReadAsync(host, db => db.Negotiations.AsNoTracking().Where(n => n.Id == negotiation).Select(n => n.StrategyCopiedAtStart).SingleAsync());
+
     // ---- T21d: what the stricter after-deal rule leaves after an accept -----------------------
 
     /// <summary>
