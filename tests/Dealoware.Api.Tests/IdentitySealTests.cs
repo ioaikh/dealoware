@@ -736,6 +736,75 @@ public class IdentitySealTests
         }
     }
 
+    /// <summary>
+    /// T62-11 (S7, task document 2.4, 4.3), T62b: the buyer names an original at the start, so the
+    /// buyer's side gets a copy of it. The start's answer, the offer, each party's read and the
+    /// accept hold no strategy member and none of the buyer's original or copy IDs, names or
+    /// bodies; the owner's own strategy read holds none of them either.
+    /// </summary>
+    [Fact]
+    public async Task T62_11_TheBuyersChosenCopy_NoAnswerHoldsIt_BeforeOrAfterAnAccept()
+    {
+        var (clientA, _, _) = await CreateAuthenticatedClientAsync($"seal-chosen-a-{Guid.NewGuid()}");
+        var (clientB, _, _) = await CreateAuthenticatedClientAsync($"seal-chosen-b-{Guid.NewGuid()}");
+        var artifactResponse = await clientA.PostAsJsonAsync("/artifacts", CreateArtifactRequest("sell"));
+        var artifact = await artifactResponse.Content.ReadFromJsonAsync<ArtifactResponse>();
+        var original = await StrategyTestSupport.CreateIdAsync(clientB, JsonSerializer.Serialize(new { name = "Sealed name buyer chosen", strategyBody = "Sealed body buyer chosen" }));
+
+        var answers = new List<(string Context, string Json, bool Sealed)>();
+        async Task<string> AddAsync(string context, Task<HttpResponseMessage> sending, bool isSealed)
+        {
+            using var response = await sending;
+            var json = await response.Content.ReadAsStringAsync();
+            Assert.True(response.IsSuccessStatusCode, $"{context}: {(int)response.StatusCode} {json}");
+            answers.Add((context, json, isSealed));
+            return json;
+        }
+
+        var startJson = await AddAsync("start", NegotiationStartHelper.StartWithStrategyAsync(clientB, artifact!.Id, original, StrategyTestSupport.NeutralParameters(original)), isSealed: true);
+        var negotiation = JsonDocument.Parse(startJson).RootElement.GetProperty("id").GetGuid();
+        var chosen = (await StrategyTestSupport.ReadTargetAsync(clientB, StrategyTestSupport.OnNegotiation(negotiation))).GetProperty("attached");
+        Assert.Equal(original, chosen.GetProperty("copiedFrom").GetProperty("strategyId").GetGuid());
+        var secrets = new[]
+        {
+            original.ToString(), chosen.GetProperty("copyId").GetGuid().ToString(), "Sealed name buyer chosen", "Sealed body buyer chosen"
+        };
+
+        var offerJson = await AddAsync("offer", clientA.PostAsJsonAsync($"/negotiations/{negotiation}/offers",
+            new CreateOfferRequest { Amount = 1000m, Currency = "USD" }), isSealed: true);
+        var offer = JsonDocument.Parse(offerJson).RootElement.GetProperty("id").GetGuid();
+        await AddAsync("owner's read", clientA.GetAsync($"/negotiations/{negotiation}"), isSealed: true);
+        await AddAsync("buyer's read", clientB.GetAsync($"/negotiations/{negotiation}"), isSealed: true);
+        await AddAsync("owner's strategy read", clientA.GetAsync(StrategyTestSupport.OnNegotiation(negotiation)), isSealed: false);
+        await AddAsync("accept", clientB.PostAsync($"/offers/{offer}/accept", null), isSealed: false);
+        await AddAsync("owner's read after", clientA.GetAsync($"/negotiations/{negotiation}"), isSealed: false);
+        await AddAsync("buyer's read after", clientB.GetAsync($"/negotiations/{negotiation}"), isSealed: false);
+        await AddAsync("owner's strategy read after", clientA.GetAsync(StrategyTestSupport.OnNegotiation(negotiation)), isSealed: false);
+
+        foreach (var (context, json, isSealed) in answers)
+        {
+            if (isSealed)
+            {
+                AssertNoContactPiiInJson(json, context);
+                AssertIdentitySealedFlag(json, context);
+            }
+
+            if (!context.Contains("strategy read", StringComparison.Ordinal))
+            {
+                Assert.DoesNotContain("strateg", json, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("guardrail", json, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("defaultsNotSaved", json, StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null}""", json);
+            }
+
+            foreach (var secret in secrets)
+                Assert.DoesNotContain(secret, json, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     #endregion
 
     #region Health Endpoint - No Auth Required
