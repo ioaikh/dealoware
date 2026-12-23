@@ -44,6 +44,71 @@ public static class StrategyMapper
         };
     }
 
+    /// <summary>
+    /// T21b (task document 3.2, 3.6): a copy as the target routes answer it, or null where the
+    /// caller may not read a copy as such (StrategyAttachment, which also covers its name). Its
+    /// body only with Read on StrategyBody, its guardrails only with Read on StrategyGuardrails.
+    /// </summary>
+    public static StrategyCopyResponse? ToCopyResponse(
+        StrategyCopyView? view,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy)
+    {
+        if (view is null)
+            return null;
+
+        var copy = view.Copy;
+        var resourceContext = FieldResourceContext.ForSelfProfile(copy.OwnerParticipantId);
+        if (!fieldPolicy.Evaluate(principal, FieldClass.StrategyAttachment, FieldAction.Read, resourceContext))
+            return null;
+
+        var canReadStrategyBody = fieldPolicy.Evaluate(
+            principal, FieldClass.StrategyBody, FieldAction.Read, resourceContext);
+        var canReadGuardrails = fieldPolicy.Evaluate(
+            principal, FieldClass.StrategyGuardrails, FieldAction.Read, resourceContext);
+
+        return new StrategyCopyResponse
+        {
+            CopyId = copy.Id,
+            Name = copy.Name,
+            StrategyBody = canReadStrategyBody ? copy.StrategyBody : null,
+            IncludesStrategyBody = canReadStrategyBody,
+            Version = copy.Version,
+            AttachedAt = copy.AttachedAt,
+            UpdatedAt = copy.UpdatedAt,
+            CopiedFrom = new StrategyCopiedFromResponse
+            {
+                StrategyId = copy.SourceStrategyId,
+                Version = copy.SourceVersion,
+                State = StateName(view.State)
+            },
+            Guardrails = canReadGuardrails ? ToDto(copy.Guardrails) : null
+        };
+    }
+
+    /// <summary>T21b (task document 3.2): <c>same</c>, <c>changed</c> or <c>deleted</c>.</summary>
+    public static string StateName(CopiedFromState state) => state switch
+    {
+        CopiedFromState.Same => "same",
+        CopiedFromState.Changed => "changed",
+        CopiedFromState.Deleted => "deleted",
+        _ => throw new ArgumentOutOfRangeException(nameof(state))
+    };
+
+    /// <summary>T21b (task document 3.2): one live copy as its original's <c>copies</c> lists it.</summary>
+    public static StrategyCopyLinkResponse ToCopyLink(AttachedStrategy copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        return new StrategyCopyLinkResponse
+        {
+            CopyId = copy.Id,
+            ListingId = copy.TargetKind == StrategyTargetKind.Listing ? copy.TargetId : null,
+            NegotiationId = copy.TargetKind == StrategyTargetKind.Negotiation ? copy.TargetId : null,
+            AttachedAt = copy.AttachedAt,
+            UpdatedAt = copy.UpdatedAt
+        };
+    }
+
     /// <summary>T21: the guardrails as an answer carries them, all eight members set.</summary>
     public static StrategyGuardrailsDto ToDto(StrategyGuardrails guardrails)
     {

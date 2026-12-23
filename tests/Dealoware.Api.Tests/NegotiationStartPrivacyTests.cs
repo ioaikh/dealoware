@@ -171,14 +171,19 @@ public class NegotiationStartPrivacyTests
         Assert.Equal(
             new[]
             {
+                // T21b: the four routes of the caller's copy of a strategy (.../strategy); none makes a negotiation.
+                "DELETE /negotiations/{id:guid}/strategy DetachNegotiationStrategy",
                 "GET /assistant/capabilities GetAssistantCapabilities",
                 "GET /negotiations/ ListNegotiations",
                 "GET /negotiations/{id:guid} GetNegotiation",
                 "GET /negotiations/{id:guid}/history GetNegotiationHistory",
+                "GET /negotiations/{id:guid}/strategy GetNegotiationStrategy",
+                "PATCH /negotiations/{id:guid}/strategy EditNegotiationStrategy",
                 "POST /assistant/invoke InvokeAssistant",
                 "POST /negotiations/ CreateNegotiation",
                 "POST /negotiations/{id:guid}/close CloseNegotiation",
                 "POST /negotiations/{id:guid}/offers PlaceOffer",
+                "PUT /negotiations/{id:guid}/strategy AttachNegotiationStrategy",
             },
             routes);
     }

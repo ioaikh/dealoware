@@ -527,6 +527,8 @@ app.MapNegotiationEndpoints();
 app.MapOfferEndpoints();
 app.MapProfileEndpoints();
 app.MapStrategyEndpoints();
+// T21b: the copies of strategies on listings and negotiations
+app.MapStrategyCopyEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

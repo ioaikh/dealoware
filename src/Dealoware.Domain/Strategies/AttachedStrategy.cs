@@ -18,7 +18,9 @@ public enum StrategyTargetKind
 /// a copy. Each side has at most one live copy (<see cref="DetachedAt"/> null) on each target; a
 /// detached copy keeps its row, with its time and reason.
 /// <para>
-/// T21a gives the table and its mapping only; attaching, editing and detaching are T21b's.
+/// T21b (task document 2.4, 2.8): a copy is made by <see cref="CopyOf"/> from an original as it
+/// is stored, and changed only by its owner's edit (<see cref="ApplyEdit"/>, written by the
+/// repository's conditional save) or by a detach (a conditional update of the repository).
 /// </para>
 /// </summary>
 public sealed class AttachedStrategy
@@ -99,4 +101,106 @@ public sealed class AttachedStrategy
         StricterAfterDeal);
 
     private AttachedStrategy() { }
+
+    /// <summary>
+    /// T21b (task document 2.4): a new live copy of <paramref name="original"/> on the target, for
+    /// the original's owner's side: its name, body and eight guardrails as they are stored, without
+    /// being checked again (an end time that has passed is copied as it is), the original's ID and
+    /// version for display, and <paramref name="version"/>, one more than the highest of that side's
+    /// copies on the target (0 for the first). Never edited yet (<see cref="UpdatedAt"/> null).
+    /// </summary>
+    public static AttachedStrategy CopyOf(
+        Strategy original,
+        StrategyTargetKind targetKind,
+        Guid targetId,
+        uint version,
+        DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        return new AttachedStrategy
+        {
+            Id = Guid.NewGuid(),
+            OwnerParticipantId = original.OwnerParticipantId,
+            TargetKind = targetKind,
+            TargetId = targetId,
+            SourceStrategyId = original.Id,
+            SourceVersion = original.Version,
+            Name = original.Name,
+            StrategyBody = original.StrategyBody,
+            LowestValue = original.LowestValue,
+            HighestValue = original.HighestValue,
+            Currency = original.Currency,
+            MaxRounds = original.MaxRounds,
+            LatestEndAt = original.LatestEndAt,
+            AcceptNeedsOwner = original.AcceptNeedsOwner,
+            AcceptedTermsJson = original.AcceptedTermsJson,
+            StricterAfterDeal = original.StricterAfterDeal,
+            Version = version,
+            AttachedAt = now,
+            UpdatedAt = null,
+            DetachedAt = null,
+            DetachReason = null
+        };
+    }
+
+    /// <summary>
+    /// T21b (task document 2.4): whether attaching <paramref name="original"/> again would change
+    /// nothing: this copy was made from that same original at its current version, and has not
+    /// been edited since.
+    /// </summary>
+    public bool IsUnchangedCopyOf(Strategy original)
+    {
+        ArgumentNullException.ThrowIfNull(original);
+        return SourceStrategyId == original.Id && SourceVersion == original.Version && UpdatedAt is null;
+    }
+
+    /// <summary>
+    /// T21b (task document 2.4, 2.8): this copy as its owner's edit leaves it, in memory only: the
+    /// name, the body and the guardrails given, the edit's time, and the version one past
+    /// <paramref name="expectedVersion"/>, the version the save checks. The repository's
+    /// conditional save writes exactly these values, or nothing.
+    /// </summary>
+    public void ApplyEdit(string? name, string? strategyBody, StrategyGuardrails guardrails, uint expectedVersion, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(guardrails);
+        Name = name;
+        StrategyBody = strategyBody;
+        LowestValue = guardrails.LowestValue;
+        HighestValue = guardrails.HighestValue;
+        Currency = guardrails.Currency;
+        MaxRounds = guardrails.MaxRounds;
+        LatestEndAt = guardrails.LatestEndAt;
+        AcceptNeedsOwner = guardrails.AcceptNeedsOwner;
+        AcceptedTermsJson = guardrails.AcceptedTerms.ToStored();
+        StricterAfterDeal = guardrails.StricterAfterDeal;
+        UpdatedAt = now;
+        Version = expectedVersion + 1;
+    }
+}
+
+/// <summary>
+/// T21b (task document 3.2): whether a copy's original is unchanged since the copy was made
+/// (<c>same</c>), edited since (<c>changed</c>) or deleted (<c>deleted</c>). For display only.
+/// </summary>
+public enum CopiedFromState
+{
+    Same,
+    Changed,
+    Deleted
+}
+
+/// <summary>
+/// T21b: a copy as one read gives it, with the state of its original read in the same statement
+/// (a join to the owner's own original, deleted or not).
+/// </summary>
+public sealed record StrategyCopyView(AttachedStrategy Copy, CopiedFromState State)
+{
+    /// <summary>The state from the original's row as read: none or deleted, another version, or the same.</summary>
+    public static CopiedFromState StateOf(AttachedStrategy copy, bool? originalKept, uint? originalVersion)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        if (originalKept is not true)
+            return CopiedFromState.Deleted;
+        return originalVersion == copy.SourceVersion ? CopiedFromState.Same : CopiedFromState.Changed;
+    }
 }

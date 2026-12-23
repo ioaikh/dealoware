@@ -115,6 +115,8 @@ public static class DependencyInjection
         // listing single. Registered by default; T21 replaces it with the strategy's.
         services.TryAddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.NoStricterRule>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
+        // T21b: the copies attached to listings and negotiations, and the holds of their paths
+        services.AddScoped<IStrategyCopyRepository, StrategyCopyRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.

@@ -87,11 +87,13 @@ public static class StrategyEndpoints
 
     /// <summary>
     /// Lists all strategies owned by the authenticated participant.
-    /// Owner-scoped at query plane; T21: sorted in the database, the newest change first.
+    /// Owner-scoped at query plane; T21: sorted in the database, the newest change first, each
+    /// with its live copies, read for all of them in one more query (task document 3.5).
     /// </summary>
     private static async Task<IResult> ListStrategies(
         HttpContext context,
         IStrategyRepository strategyRepository,
+        IStrategyCopyRepository copyRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -106,9 +108,11 @@ public static class StrategyEndpoints
 
         var strategies = await strategyRepository.GetByOwnerAsync(sub, cancellationToken);
         var principal = FieldPrincipal.User(sub);
+        var copies = (await copyRepository.GetLiveCopiesOfAsync(sub, strategies.Select(s => s.Id).ToList(), cancellationToken))
+            .ToLookup(c => c.SourceStrategyId);
 
         var response = strategies
-            .Select(s => StrategyMapper.ToResponse(s, principal, fieldPolicy))
+            .Select(s => StrategyMapper.ToResponse(s, principal, fieldPolicy, LinksOf(copies[s.Id])))
             .ToList();
 
         return Results.Ok(response);
@@ -194,6 +198,7 @@ public static class StrategyEndpoints
         HttpContext context,
         Guid id,
         IStrategyRepository strategyRepository,
+        IStrategyCopyRepository copyRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -211,7 +216,7 @@ public static class StrategyEndpoints
             return Results.NotFound();
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy);
+        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken));
 
         return Results.Ok(response);
     }
@@ -225,6 +230,7 @@ public static class StrategyEndpoints
         Guid id,
         UpdateStrategyRequest request,
         IStrategyRepository strategyRepository,
+        IStrategyCopyRepository copyRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -234,7 +240,7 @@ public static class StrategyEndpoints
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: true,
-            strategyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
+            strategyRepository, copyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// Patches a strategy (partial update).
@@ -247,6 +253,7 @@ public static class StrategyEndpoints
         Guid id,
         UpdateStrategyRequest request,
         IStrategyRepository strategyRepository,
+        IStrategyCopyRepository copyRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -256,7 +263,7 @@ public static class StrategyEndpoints
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: false,
-            strategyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
+            strategyRepository, copyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// T21 (question 7 (a), task document 2.8, 3.1, 3.3, 3.4): the edit of an original. The checks,
@@ -275,6 +282,7 @@ public static class StrategyEndpoints
         UpdateStrategyRequest request,
         bool replace,
         IStrategyRepository strategyRepository,
+        IStrategyCopyRepository copyRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -339,7 +347,7 @@ public static class StrategyEndpoints
                 : Results.Conflict(new { error = ChangedByAnother, version = again.Version });
         }
 
-        return Results.Ok(StrategyMapper.ToResponse(strategy, principal, fieldPolicy));
+        return Results.Ok(StrategyMapper.ToResponse(strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken)));
     }
 
     /// <summary>
@@ -378,6 +386,16 @@ public static class StrategyEndpoints
 
         return deleted ? Results.NoContent() : Results.NotFound();
     }
+
+    /// <summary>T21b (task document 3.2): the live copies made from one original, as its answer lists them.</summary>
+    private static async Task<IReadOnlyList<StrategyCopyLinkResponse>> CopiesOfAsync(
+        IStrategyCopyRepository copyRepository,
+        Strategy strategy,
+        CancellationToken cancellationToken)
+        => LinksOf(await copyRepository.GetLiveCopiesOfAsync(strategy.OwnerParticipantId, [strategy.Id], cancellationToken));
+
+    private static List<StrategyCopyLinkResponse> LinksOf(IEnumerable<AttachedStrategy> copies)
+        => copies.Select(StrategyMapper.ToCopyLink).ToList();
 
     /// <summary>
     /// T21 (task document 2.7): every write of an original asks the policy for Write on the

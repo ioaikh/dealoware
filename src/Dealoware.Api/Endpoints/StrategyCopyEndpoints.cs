@@ -1,0 +1,380 @@
+using Dealoware.Api.Auth;
+using Dealoware.Application.Strategies.Dtos;
+using Dealoware.Application.Strategies.Mapping;
+using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Participants;
+using Dealoware.Domain.Strategies;
+using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Dealoware.Api.Endpoints;
+
+/// <summary>
+/// T21b (E5.2, question 3, task document 2.4, 2.7, 2.8, 3.1 to 3.4): the copies of strategies,
+/// addressed by their target. On <c>/artifacts/{id}/strategy</c> and
+/// <c>/negotiations/{id}/strategy</c>: <c>GET</c> reads the caller's live copy there, <c>PUT</c>
+/// attaches (copies one of the caller's originals there, replacing the live copy), <c>PATCH</c>
+/// edits the caller's live copy there, <c>DELETE</c> detaches it.
+/// <para>
+/// Only the caller's own: a listing they own, their own side of a negotiation they are a party
+/// to, their own originals. Everyone else gets 404 with no body, as for a target that does not
+/// exist. None is marked for the assistant doorway, so T20's gate refuses an assistant key on each
+/// (403). Every write asks the policy for Write for the caller's principal before it writes:
+/// StrategyAttachment for attaching, editing and detaching, and StrategyGuardrails as well for
+/// editing (404 when denied).
+/// </para>
+/// <para>
+/// No event, no request key (T16): <c>PUT</c> and <c>DELETE</c> are safe to repeat by their
+/// nature (attaching the same unchanged original again changes nothing). Attaching or editing a
+/// copy writes only the caller's copy rows; the target's row is held, never changed.
+/// </para>
+/// </summary>
+public static class StrategyCopyEndpoints
+{
+    /// <summary>Task document 3.4: <c>strategyId</c> unknown, deleted or another participant's.</summary>
+    public const string StrategyNotFound = "Strategy not found.";
+
+    /// <summary>Task document 3.4: a <c>PATCH</c> where the caller has no live copy.</summary>
+    public const string NothingAttached = "No strategy is attached here.";
+
+    /// <summary>Task document 3.4: attaching to, or editing a copy on, a Completed listing.</summary>
+    public const string ListingCompleted = "A completed listing takes no strategy.";
+
+    /// <summary>Task document 3.4: attaching to, or editing a copy on, an ended negotiation.</summary>
+    public const string NegotiationEnded = "The negotiation has ended; it takes no strategy.";
+
+    /// <summary>Task document 3.3: <c>strategyId</c> missing or not a GUID.</summary>
+    public const string StrategyIdFault = "strategyId must be the ID of one of your strategies.";
+
+    public static void MapStrategyCopyEndpoints(this WebApplication app)
+    {
+        Map(app.MapGroup("/artifacts"), StrategyTargetKind.Listing, "Listing", typeof(ListingStrategyResponse));
+        Map(app.MapGroup("/negotiations"), StrategyTargetKind.Negotiation, "Negotiation", typeof(NegotiationStrategyResponse));
+    }
+
+    private static void Map(RouteGroupBuilder group, StrategyTargetKind kind, string name, Type answer)
+    {
+        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, CancellationToken ct)
+                => ReadAsync(context, kind, id, copies, fieldPolicy, ct))
+            .WithName($"Get{name}Strategy")
+            .Produces(StatusCodes.Status200OK, answer)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
+
+        group.MapPut("/{id:guid}/strategy", (HttpContext context, Guid id, AttachStrategyRequest request, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => AttachAsync(context, kind, id, request, copies, fieldPolicy, unitOfWork, clock, ct))
+            .WithName($"Attach{name}Strategy")
+            .Produces(StatusCodes.Status200OK, answer)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapPatch("/{id:guid}/strategy", (HttpContext context, Guid id, UpdateStrategyRequest request, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => EditAsync(context, kind, id, request, copies, fieldPolicy, unitOfWork, clock, ct))
+            .WithName($"Edit{name}Strategy")
+            .Produces(StatusCodes.Status200OK, answer)
+            .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => DetachAsync(context, kind, id, copies, fieldPolicy, unitOfWork, clock, ct))
+            .WithName($"Detach{name}Strategy")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>
+    /// <c>GET</c>: the caller's live copy on the target. 404, no body, when the listing is not the
+    /// caller's or is removed, or the caller is not a party to the negotiation or it is
+    /// soft-deleted. The other side's copy is never read (S7).
+    /// </summary>
+    private static async Task<IResult> ReadAsync(
+        HttpContext context,
+        StrategyTargetKind kind,
+        Guid id,
+        IStrategyCopyRepository copies,
+        IFieldPolicy fieldPolicy,
+        CancellationToken cancellationToken)
+    {
+        var sub = await SubAsync(context, cancellationToken);
+        if (sub is null)
+            return Results.Unauthorized();
+
+        if (!await copies.IsVisibleTargetAsync(kind, id, sub, cancellationToken))
+            return Results.NotFound();
+
+        var live = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
+        return Results.Ok(Answer(kind, id, live, FieldPrincipal.User(sub), fieldPolicy));
+    }
+
+    /// <summary>
+    /// <c>PUT</c> (task document 2.4, 2.8): attaching. The checks, in this order: sign-in (401);
+    /// the policy's Write on StrategyAttachment (404); the body (400, <c>strategyId</c> missing or
+    /// not a GUID). Then one transaction: the original's row held where the caller's and not
+    /// deleted (404 <c>Strategy not found.</c>), its content read after the hold; the target's row
+    /// held (404, no body; 409 when ended); the side's live copy read. When that copy was made from
+    /// the same original at its current version and was never edited, nothing changes and it is
+    /// answered as it is; otherwise it is detached (<c>replaced</c>) and the new copy is made,
+    /// at one more than the highest version of the side's copies there.
+    /// </summary>
+    private static async Task<IResult> AttachAsync(
+        HttpContext context,
+        StrategyTargetKind kind,
+        Guid id,
+        AttachStrategyRequest request,
+        IStrategyCopyRepository copies,
+        IFieldPolicy fieldPolicy,
+        IEngineUnitOfWork unitOfWork,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        var sub = await SubAsync(context, cancellationToken);
+        if (sub is null)
+            return Results.Unauthorized();
+
+        var principal = FieldPrincipal.User(sub);
+        if (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyAttachment))
+            return Results.NotFound();
+
+        if (request.StrategyId is not { } text || !Guid.TryParse(text, out var strategyId))
+            return Invalid([StrategyIdFault]);
+
+        var now = clock.GetUtcNow();
+        IResult? refused = null;
+        StrategyCopyView? answered = null;
+        AttachedStrategy? made = null;
+
+        await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                var original = await copies.HoldOriginalAsync(strategyId, sub, ct);
+                if (original is null)
+                {
+                    refused = Results.NotFound(new { error = StrategyNotFound });
+                    return false;
+                }
+
+                if (await HoldTargetAsync(copies, kind, id, sub, now, ct) is { } targetRefused)
+                {
+                    refused = targetRefused;
+                    return false;
+                }
+
+                var live = await copies.GetLiveAsync(sub, kind, id, ct);
+                if (live is not null && live.Copy.IsUnchangedCopyOf(original))
+                {
+                    // Attaching the same unchanged original again changes nothing (task document 2.4).
+                    answered = live;
+                    return false;
+                }
+
+                if (live is not null)
+                    await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonReplaced, now, ct);
+
+                var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
+                made = AttachedStrategy.CopyOf(original, kind, id, version, now);
+                await copies.AddAsync(made, ct);
+                return true;
+            },
+            cancellationToken);
+
+        if (refused is not null)
+            return refused;
+
+        var view = answered ?? new StrategyCopyView(made!, CopiedFromState.Same);
+        return Results.Ok(Answer(kind, id, view, principal, fieldPolicy));
+    }
+
+    /// <summary>
+    /// <c>PATCH</c> (task document 2.4, 2.8, 3.3): editing the caller's live copy on the target,
+    /// with the members of <c>PATCH /strategies/{id}</c>: only the members given change, and
+    /// <c>guardrails</c>, when given, replaces the whole set. The checks, in this order: sign-in
+    /// (401); the target the caller's and not removed or soft-deleted (404, no body); the policy's
+    /// Write on StrategyGuardrails and StrategyAttachment (404); the live copy (404
+    /// <c>No strategy is attached here.</c>); the body (400; the end time checked only when sent
+    /// as another instant than the copy's). Then one transaction: the target's row held (404, no
+    /// body; 409 when ended); a <c>version</c> sent that is not the one read is not saved; the
+    /// save, which changes the copy only while it is the one read, not detached and at the version
+    /// read, and moves that version. A save that matches nothing changes nothing, and the side's
+    /// live copy is read again: 404 <c>No strategy is attached here.</c> when there is none, else
+    /// 409 with its version.
+    /// </summary>
+    private static async Task<IResult> EditAsync(
+        HttpContext context,
+        StrategyTargetKind kind,
+        Guid id,
+        UpdateStrategyRequest request,
+        IStrategyCopyRepository copies,
+        IFieldPolicy fieldPolicy,
+        IEngineUnitOfWork unitOfWork,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        var sub = await SubAsync(context, cancellationToken);
+        if (sub is null)
+            return Results.Unauthorized();
+
+        if (!await copies.IsVisibleTargetAsync(kind, id, sub, cancellationToken))
+            return Results.NotFound();
+
+        var principal = FieldPrincipal.User(sub);
+        if (!MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyGuardrails)
+            || !MayWrite(fieldPolicy, principal, sub, FieldClass.StrategyAttachment))
+            return Results.NotFound();
+
+        var read = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
+        if (read is null)
+            return Results.NotFound(new { error = NothingAttached });
+
+        var copy = read.Copy;
+        var now = clock.GetUtcNow();
+        var errors = new List<string>();
+        if (StrategyRules.VersionFault(request.Version) is { } versionFault)
+            errors.Add(versionFault);
+
+        var name = request.Name ?? copy.Name;
+        var body = request.StrategyBody ?? copy.StrategyBody;
+        errors.AddRange(StrategyRules.NameAndBodyFaults(name, body));
+
+        var guardrails = copy.Guardrails;
+        if (request.Guardrails is not null)
+        {
+            var (checkedGuardrails, guardrailErrors) = StrategyRules.Validate(
+                StrategyMapper.ToInput(request.Guardrails), now, copy.LatestEndAt);
+            errors.AddRange(guardrailErrors);
+            guardrails = checkedGuardrails ?? guardrails;
+        }
+
+        if (errors.Count > 0)
+            return Invalid(errors);
+
+        // The save is always against the version read here, which the members kept were merged
+        // from; a version sent that is not that one is out of date, so nothing is saved.
+        var expected = copy.Version;
+        IResult? refused = null;
+        var saved = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                if (await HoldTargetAsync(copies, kind, id, sub, now, ct) is { } targetRefused)
+                {
+                    refused = targetRefused;
+                    return false;
+                }
+
+                if (request.Version is { } sent && (uint)sent != expected)
+                    return false;
+
+                copy.ApplyEdit(name, body, guardrails, expected, now);
+                return await copies.SaveEditAsync(copy, expected, ct) == 1;
+            },
+            cancellationToken);
+
+        if (refused is not null)
+            return refused;
+
+        if (!saved)
+        {
+            // Nothing changed. Read again: no live copy is 404; otherwise another version is live.
+            var again = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
+            return again is null
+                ? Results.NotFound(new { error = NothingAttached })
+                : Results.Conflict(new { error = StrategyEndpoints.ChangedByAnother, version = again.Copy.Version });
+        }
+
+        return Results.Ok(Answer(kind, id, read with { Copy = copy }, principal, fieldPolicy));
+    }
+
+    /// <summary>
+    /// <c>DELETE</c> (task document 2.4, 2.8): detaching the caller's live copy on the target,
+    /// whatever the target's status, a removed listing and a soft-deleted negotiation included.
+    /// The checks: sign-in (401); the policy's Write on StrategyAttachment (404). Then one
+    /// transaction: the target's row held where the listing is the caller's or the caller is a
+    /// party (404, no body, when not), then the copy detached (<c>detached</c>). 204, also when
+    /// nothing was attached.
+    /// </summary>
+    private static async Task<IResult> DetachAsync(
+        HttpContext context,
+        StrategyTargetKind kind,
+        Guid id,
+        IStrategyCopyRepository copies,
+        IFieldPolicy fieldPolicy,
+        IEngineUnitOfWork unitOfWork,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        var sub = await SubAsync(context, cancellationToken);
+        if (sub is null)
+            return Results.Unauthorized();
+
+        if (!MayWrite(fieldPolicy, FieldPrincipal.User(sub), sub, FieldClass.StrategyAttachment))
+            return Results.NotFound();
+
+        var now = clock.GetUtcNow();
+        var held = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                if (!await copies.HoldForDetachAsync(kind, id, sub, ct))
+                    return false;
+
+                await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonDetached, now, ct);
+                return true;
+            },
+            cancellationToken);
+
+        return held ? Results.NoContent() : Results.NotFound();
+    }
+
+    /// <summary>The target's hold for an attach or an edit: null when held, else the answer (404 with no body, or 409).</summary>
+    private static async Task<IResult?> HoldTargetAsync(
+        IStrategyCopyRepository copies,
+        StrategyTargetKind kind,
+        Guid id,
+        string sub,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var hold = kind == StrategyTargetKind.Listing
+            ? await copies.HoldListingAsync(id, sub, cancellationToken)
+            : await copies.HoldNegotiationAsync(id, sub, now, cancellationToken);
+        return hold switch
+        {
+            StrategyTargetHold.Held => null,
+            StrategyTargetHold.Ended => Results.Conflict(new { error = kind == StrategyTargetKind.Listing ? ListingCompleted : NegotiationEnded }),
+            _ => Results.NotFound()
+        };
+    }
+
+    private static object Answer(StrategyTargetKind kind, Guid id, StrategyCopyView? view, FieldPrincipal principal, IFieldPolicy fieldPolicy)
+    {
+        var copy = StrategyMapper.ToCopyResponse(view, principal, fieldPolicy);
+        return kind == StrategyTargetKind.Listing
+            ? new ListingStrategyResponse { ListingId = id, Copy = copy }
+            : new NegotiationStrategyResponse { NegotiationId = id, Attached = copy };
+    }
+
+    private static async Task<string?> SubAsync(HttpContext context, CancellationToken cancellationToken)
+    {
+        var sub = (await AuthHelper.GetCallerAsync(context, cancellationToken))?.Sub;
+        return string.IsNullOrWhiteSpace(sub) ? null : sub;
+    }
+
+    /// <summary>
+    /// Task document 2.7: every write of a copy asks the policy for Write on the class given, for
+    /// the caller's principal, with the caller as the resource's owner. On these routes the caller
+    /// is always <c>User</c>, so it is always allowed; an assistant (<c>OwnAgent</c>) never is.
+    /// </summary>
+    private static bool MayWrite(IFieldPolicy fieldPolicy, FieldPrincipal principal, string owner, FieldClass fieldClass)
+        => fieldPolicy.Evaluate(principal, fieldClass, FieldAction.Write, FieldResourceContext.ForSelfProfile(owner));
+
+    private static IResult Invalid(IEnumerable<string> errors)
+        => Results.ValidationProblem(
+            new Dictionary<string, string[]>
+            {
+                { "errors", errors.ToArray() }
+            });
+}
