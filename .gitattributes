@@ -1,0 +1,2 @@
+# T53: the assistant test sets are hashed in AssistantTestSetTests, so they are LF on every checkout.
+tests/assistant-sets/** text eol=lf
