@@ -36,7 +36,7 @@
 - Chief QA sends this path and hash to CPM for the Docs PR. Chief Docs then cites the amendment path and hash.
 - UXR-A08 still needs the one-word fix from Chief UI/UX before the auth UI PR is checked against the addendum.
 - The UI cases stay skipped until the auth screens land.
-- Deploy waits for Ivan's OK. There are no live admin.core calls.
+- Deploy waits for the owner's OK. There are no live admin.core calls.
 
 ## Stamp
 

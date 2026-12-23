@@ -67,5 +67,5 @@ Every remaining non-SKIP `TD-ADM-UI-auth-*`, `TD-ADM-UI-del-*`, `TD-ADM-UI-na-*`
 
 - Workflow file lands after this AGREE (DevOps owns).
 - Screens not built → those cases SKIP.
-- Deploy / live smoke waits Ivan OK.
+- Deploy / live smoke waits for the owner's OK.
 

@@ -26,7 +26,7 @@ Paper-only qa-confirm. This file does **not** unlock Stories, code, CDK, spend, 
 - The process-global auth flood limiter stays paused until Chief Security explicitly approves; this slice is per-IP plus per-account only.
 - No Stories, code, CDK, spend, provision, or deploy from this confirm alone.
 - UI lanes wait for Chief UI/UX approval of UX1 plus a UI/UX QA PASS file.
-- Deploy waits for Ivan's OK.
+- Deploy waits for the owner's OK.
 - H1 harden redeploy remains a separate track.
 - Handshake is qa-confirm only (this file); points-review is not the gate.
 - Binding Spec notes cited here are password-rules v2.3 `1a7b342c…`, lockout-window v5.5 `8a194eb9…`, and sign-in steps v1 `0a3db5f4…`. Any newer note hash voids the matching Spec QA / Security QA PASS and needs a fresh confirm before the plan may cite it.
@@ -72,7 +72,7 @@ Paper-only qa-confirm. This file does **not** unlock Stories, code, CDK, spend, 
 |---|-------|--------------|-------|
 | H1 | A6 Test design PASS closed | Closed gates: design tip `8df392554ed887322bd7dc3f6633933bca26209c3bcfbb29321bf055f89814c9` on-disk MATCH | **MET** |
 | H2 | A7-on-H4 closed with **live retest** as primary | Primary = path `331d2c63…` + report `521e3bcc…` + addendum `71bde564…`; `11c35ee7…` separate only | **MET** |
-| H3 | UI / deploy / secrets / H1 / flood limiter holds stay | Active holds: UI lanes, deploy Ivan OK, H1 separate, flood limiter paused, no invent secrets, no Withdrawn writer | **MET** |
+| H3 | UI / deploy / secrets / H1 / flood limiter holds stay | Active holds: UI lanes, deploy the owner's OK, H1 separate, flood limiter paused, no invent secrets, no Withdrawn writer | **MET** |
 
 **Holds refresh result:** **3/3 MET.**
 

@@ -31,13 +31,13 @@
 3. **Chief UI/UX approval plus a UI/UX QA PASS file** on the built UI, under `docs/verification/`.
 4. **Bot Manager merges.**
 
-Deploy waits for Ivan's OK via Bot Manager.
+Deploy waits for the owner's OK via Bot Manager.
 
 ## Active holds
 - Merge waits for the Dev Code QA PASS file.
 - Merge waits for the Security PASS file.
 - Bot Manager does the merge, and only after the PASS files above exist.
-- Deploy waits for Ivan's OK via Bot Manager.
+- Deploy waits for the owner's OK via Bot Manager.
 - Merge waits for the Chief Docs PR(s) that land KB-only cites on main: no Docs PR yet for `verification/2026-10-05__security__verification__core-admin-route-prefix-note-c5e9d232-qa-confirm.md` (`0cdc9eca…`); `ux/2026-10-05__ux__addendum__ux1-admin-ui-requirements.md` (`1a6295ac…`); `verification/2026-10-05__spec__verification__core-admin-path-prefix-note.md` (`3345b184…`); `ux/2026-10-05__ux__findings__ux1-admin-requirements.md` (`4b612834…`); `specs/2026-10-05__spec__spec__core-admin-path-prefix-note.md` (`60116f1d…`); `verification/2026-10-05__ux-qa__verification__ux1-story-release-steps-2-3-4-5-7-9-10.md` (`6e808ec2…`); `/workspace/security-out/2026-10-05-a11-admin-core-predeploy-review-v0.md` (`76e3170b…`); `qa/2026-10-05__qa__test-design__core-admin-dashboard.md (prior tip on main at 41677bb3)` (`8df39255…`); `verification/2026-10-05__sa__verification__core-admin-route-prefix-note.md` (`a09ea9cc…`); `architecture/2026-10-05__ca__architecture__core-admin-route-prefix-note.md` (`c5e9d232…`); `verification/2026-10-05__security__verification__core-admin-path-prefix-note-60116f1d-qa-confirm.md` (`f706e4bc…`); `ux/2026-10-05__ux__redlines__ux1-routing.md` (`fde55fba…`).
 
 ## Out of scope (Dev Plan Step 12 and §7)

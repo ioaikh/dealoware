@@ -16,7 +16,7 @@
 
 Active holds:
 - Build / Stories / code / CDK / spend / deploy stay held — this note is not a build unlock
-- No admin.core deploy or attach until A11, PR #11 conditions, and Ivan's OK via Bot Manager
+- No admin.core deploy or attach until A11, PR #11 conditions, and the owner's OK via Bot Manager
 - Do not invent password values, Turnstile keys, HMAC keys, or AWS account IDs
 - Process-global auth flood limiter stays withdrawn until Chief Security approves
 

@@ -75,7 +75,7 @@ The [architecture step, section 5](../architecture/2026-11-28__sa__architecture_
 - Request field `category`: one of these keys, read without regard to case. Left out or `null` means `other`.
 - Response field `category`: always lower case.
 - Adding a category is a code change, made through a task specification.
-- The invite beta's category is still Ivan's to choose (GA §14, open point O9). If his choice is not one of these keys, a specification change adds it.
+- The invite beta's category is still the owner's to choose (GA §14, open point O9). If his choice is not one of these keys, a specification change adds it.
 
 ### 3.4 Location
 
@@ -235,7 +235,7 @@ This is part of the edit work, because the edit call reuses the validator. Input
 
 ### 5.10 The operator's edit is not the owner's edit
 
-**An interpretation, which Ivan confirmed on 29 November 2026** (architecture step, section 8.2, question 2). T10b was built and merged on it, and it keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
+**An interpretation, which the project owner confirmed on 29 November 2026** (architecture step, section 8.2, question 2). T10b was built and merged on it, and it keeps what T05 built. The rule that a change cancels open offers covers the owner's edit, which is what E1.2 is about (Product requirements, version 10, LST-10). The admin console's edit of a listing's name, description or owner stays as T05 built it (`src/Dealoware.Api/Admin/AdminEditEndpoints.cs:247-410`):
 
 - it does not cancel offers;
 - it does not move the content version, because the admin path only moves the version and the time of last change (`src/Dealoware.Domain/Artifacts/Artifact.cs:108-115`, called at `src/Dealoware.Api/Admin/AdminEditEndpoints.cs:360-372`);
@@ -589,7 +589,7 @@ The previous release (the last `release-*` tag; release-7 on the date of this sp
 - Its reads do not select the new columns.
 - Its offers get a `null` `ArtifactVersion`, which section 5.8 allows.
 - While it runs, the T10 rules are not applied: search shows paused listings, they take new negotiations, and the limit is not checked. No data is lost, and rolling forward again restores the rules.
-- Releasing T10 to production needs Ivan's OK, as a separate step after the pieces merge (implementation plan, section 7).
+- Releasing T10 to production needs the owner's OK, as a separate step after the pieces merge (implementation plan, section 7).
 
 ## 14. Tests that prove T10 done
 
@@ -698,4 +698,4 @@ These follow the placements of the admin race tests (`tests/Dealoware.Api.Tests/
 
 ## 15. Left to later tasks
 
-The architecture step, [section 6](../architecture/2026-11-28__sa__architecture__t10-listing-lifecycle.md#6-points-recorded-for-later-tasks), records what T10 leaves for T11, T12, T13, T17, T20, T22, T23 and T39. Two of them bear on the move table: E1.4 has no move from Paused to Reserved (T13), and none from Paused to Held or into Held at creation (T23). This specification builds E1.4 exactly as written. Ivan is asked to accept that deferral before T10 closes (architecture step, section 8.2, question 1); the pieces follow the recommended answer until then.
+The architecture step, [section 6](../architecture/2026-11-28__sa__architecture__t10-listing-lifecycle.md#6-points-recorded-for-later-tasks), records what T10 leaves for T11, T12, T13, T17, T20, T22, T23 and T39. Two of them bear on the move table: E1.4 has no move from Paused to Reserved (T13), and none from Paused to Held or into Held at creation (T23). This specification builds E1.4 exactly as written. The owner is asked to accept that deferral before T10 closes (architecture step, section 8.2, question 1); the pieces follow the recommended answer until then.

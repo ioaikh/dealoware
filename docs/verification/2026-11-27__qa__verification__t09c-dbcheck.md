@@ -6,7 +6,7 @@
 | Branch | `claude/t09c-backups`, from `main` at `ac883aa` |
 | The other part | The backup settings, the `dealoware-dbcheck` task, `restore-test.ps1` and its tests, the restore-test log, the 35-day rule in `release.ps1` and the README's "Recovering the database" are in the private infrastructure repository, with their own record |
 | Date | 2026-11-27 |
-| Hosting | **None touched.** Nothing here calls a hosting provider. Shipping `dbcheck` in a release and the first restore test are separate steps that wait for Ivan's recorded OK. |
+| Hosting | **None touched.** Nothing here calls a hosting provider. Shipping `dbcheck` in a release and the first restore test are separate steps that wait for the owner's recorded OK. |
 | Result | **Built and tested.** Independent review: fix first, no blockers; the engine item (false failures once the admin console is live) is fixed in `8893b4a`, below. |
 
 ## What was built

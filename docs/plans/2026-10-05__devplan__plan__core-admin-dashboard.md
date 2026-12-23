@@ -4,17 +4,17 @@
 **Status history:** Wording-only scrub 2026-10-05 retiring the old hold phrase (CEO 2:17pm ET / ORG-OPS): every former hold label is now plain English; steps, scope, mappings, binds and tip cites unchanged; tip sha256 changes; not a build unlock. Earlier: amended 2026-10-05 for UX1-A11/A14 (15 steps), then Security QA bounce fix on tip `abfa672a…`: Step 14 binds UX1-A16 (two-step conditions 1–8), UX1-A03 generic lockout copy, and password answers tip `a87e293b…` (plus password-rules / lockout-window Spec notes); Step 15 wording aligned to **HMAC IP prefix**. **CPM Spec tip refresh:** lockout-window v5.5 `8a194eb9…` and password-rules v2.3 `1a7b342c…` are binding (v5.4 / v5.3 void; v2.2 superseded); sign-in steps Spec note v1 `0a3db5f4…` cited on Step 14. **Dev Plan QA pre-diff nits:** Step 5 A16 cross-cite; Step 8 `signin.second_factor_failed`; answers tip `a87e293b…` explicit (`f03a82c9…` void). Dev Plan QA / Security QA reconfirm was required at `verification/2026-10-05__security__verification__core-admin-dashboard-devplan-qa-confirm.md` on each tip.  
 **Date:** 2026-10-05  
 **Author:** Dealoware Senior Dev Planner  
-**Brief:** Chief Dev Planner → Senior — DRAFT A5 Core admin dashboard Dev Plan (CPM formal unlock confirms A5). Executable plan only. As briefed then: Stories/code waited for Dev Plan QA + Test design PASS, and A7 waited for H4 live PASS (both of those gates have since closed; see Active holds). Do not invent password / AWS account IDs. Deploy waits for Ivan's OK. H1 harden redeploy is a separate track. PoC **$0**. App target .NET 10 — plan assumes TFM `net10.0`; do **not** schedule .NET 10 retarget as this Story's work.  
+**Brief:** Chief Dev Planner → Senior — DRAFT A5 Core admin dashboard Dev Plan (CPM formal unlock confirms A5). Executable plan only. As briefed then: Stories/code waited for Dev Plan QA + Test design PASS, and A7 waited for H4 live PASS (both of those gates have since closed; see Active holds). Do not invent password / AWS account IDs. Deploy waits for the owner's OK. H1 harden redeploy is a separate track. PoC **$0**. App target .NET 10 — plan assumes TFM `net10.0`; do **not** schedule .NET 10 retarget as this Story's work.  
 **DOC-FLOW:** `plans/2026-10-05__devplan__plan__core-admin-dashboard.md`  
 **Host:** `admin.core.dealoware.com` only (Core admin — **not** `admin.platform.dealoware.com`)  
 **Principal:** **CoreOwner** = single system superadmin at the owner address (`CoreOwner:Email`)  
-**Constraints:** Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip (A6 Test design gate closed: design tip `8df39255…` PASS) · A7 gate on H4 live closed (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` cited separately) · Do not invent password / AWS account IDs · Deploy waits for Ivan's OK · Do not invent process-global auth flood limiter until Chief Security explicitly approves · H1 harden redeploy is a separate track · PoC **$0** · No Cognito invent · No MM/DC4 · No password values anywhere · No AWS account / CDK / bot-platform internals in this plan · Cost/critical (LLM if any) → COO → CEO (do not provision)
+**Constraints:** Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip (A6 Test design gate closed: design tip `8df39255…` PASS) · A7 gate on H4 live closed (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` cited separately) · Do not invent password / AWS account IDs · Deploy waits for the owner's OK · Do not invent process-global auth flood limiter until Chief Security explicitly approves · H1 harden redeploy is a separate track · PoC **$0** · No Cognito invent · No MM/DC4 · No password values anywhere · No AWS account / CDK / bot-platform internals in this plan · Cost/critical (LLM if any) → COO → CEO (do not provision)
 
 **Active holds** (refreshed per CPM 8:41pm ET; plain English):
 
 - No Stories or code from this plan alone until Dev Plan QA PASS on this tip.
 - UI lanes (UI parts of Steps 2–5, Steps 7–11 UI cases, Steps 14 and 15) wait for Chief UI/UX approval of UX1 plus a UI/UX QA PASS file, per the CPM decision gate order.
-- Deploy waits for Ivan's OK.
+- Deploy waits for the owner's OK.
 - H1 harden redeploy is a separate track.
 - The process-global auth flood limiter stays paused until Chief Security approves it.
 - Nothing writes `OfferStatus.Withdrawn` from this plan. Its only writer is the backlog maker-withdraw Story on `api.core.dealoware.com`, which is outside admin scope and does not block UX1.
@@ -76,7 +76,7 @@
 
 Executable plan for **SD only** (after holds lift): deliver Core owner admin dashboard at **`admin.core.dealoware.com`** inside the same Negotiation Core modular monolith (separate admin route surface; Option A). Single system superadmin **at the owner address (`CoreOwner:Email`)** → principal **`CoreOwner`**; auth = email + password + required TOTP; **Cloudflare Turnstile only**; bootstrap/reset mail via **SES behind mail interface** (no AWS SDK in Core app). Entities: **Participants / Artifacts / negotiations / offers** — list/view/edit/delete; all-status lists; sort/filter; server-side paging; name search; stats; confirm-before-delete; soft-delete + cascades; append-only audit (auth + edit/delete; hashed IP). FieldPolicy dual wall; **no** parallel admin ACL; **no** human users list. App assumes TFM **`net10.0`** — **do not** schedule .NET 10 retarget as this Story's work.
 
-**This artifact is design planning only.** Do not invent Stories/code from this plan until Dev Plan QA PASS on this tip (A6 Test design gate closed). The A7 gate on H4 live is closed. Deploy waits for Ivan's OK. Do not invent password values and AWS account IDs. Do not invent process-global auth flood limiter until Chief Security explicitly approves. H1 harden redeploy is a separate track. PoC **$0**. Not a build unlock.
+**This artifact is design planning only.** Do not invent Stories/code from this plan until Dev Plan QA PASS on this tip (A6 Test design gate closed). The A7 gate on H4 live is closed. Deploy waits for the owner's OK. Do not invent password values and AWS account IDs. Do not invent process-global auth flood limiter until Chief Security explicitly approves. H1 harden redeploy is a separate track. PoC **$0**. Not a build unlock.
 
 ---
 
@@ -95,7 +95,7 @@ Executable plan for **SD only** (after holds lift): deliver Core owner admin das
 | 9 | Confirm / soft-delete | Modal + API confirm token; soft-delete `DeletedAt`; hard delete deferred; cascades per Spec §11 / SA §3.6 | Steps 9–10; Sec pt 10 |
 | 10 | Audit | Append-only; auth + edit/delete; soft-deleted toggle not audited; same-txn pairing | Step 8; Sec pt 8 |
 | 11 | TFM | Assume `net10.0`; **do not** schedule .NET 10 retarget as this Story's work | Step 1; Explicit OUT |
-| 12 | Gates | Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip; A6 Test design gate closed (`8df39255…` PASS); A7 gate on H4 live closed (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` separate); deploy waits for Ivan's OK; H1 harden redeploy is a separate track | Steps 12–13; Explicit OUT; Sec pts 13–14 |
+| 12 | Gates | Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip; A6 Test design gate closed (`8df39255…` PASS); A7 gate on H4 live closed (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` separate); deploy waits for the owner's OK; H1 harden redeploy is a separate track | Steps 12–13; Explicit OUT; Sec pts 13–14 |
 | 13 | Cost | PoC **$0**; CFO cost cite only; do not invent spend; LLM if any → COO → CEO | Cost/critical; Sec pt 13 |
 | 14 | Secrets | Do not invent password values; do not invent AWS account IDs; do not invent HMAC/Turnstile/SES secrets in plan/docs/chat | All steps; Sec pts 2, 6, 7, 13 |
 | 15 | UI deliverables + auth UI ownership (UX1-A11/A14) | Steps 2–5 own auth machinery and cite addendum UXR / S-A IDs for their screens. Step 14 builds the auth screens UI; Step 15 builds the audit log viewer. Chief Developer accountable, Senior Developer implements (CPM decision). UI lanes wait for Chief UI/UX approval of UX1 | Steps 2–5, 13, 14, 15; Sec pts 1–6, 8, 9, 11, 13, 14 (existing; no new points) |
@@ -106,7 +106,7 @@ Executable plan for **SD only** (after holds lift): deliver Core owner admin das
 
 ## 4. Itemized SD execution steps (numbered, runnable)
 
-**Prerequisite holds (do not skip):** Dev Plan QA PASS on this tip + SoR qa-confirm CLEAR + Chief unlock · UI lanes wait for Chief UI/UX UX1 approval plus UI/UX QA PASS · Deploy waits for Ivan's OK · H1 harden redeploy is a separate track · Do not invent password / AWS account IDs · Do not invent process-global auth flood limiter until Chief Security explicitly approves. (Closed, no longer prerequisites: A6 Test design PASS `8df39255…`; A7 gate on H4 live, Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` cited separately.)
+**Prerequisite holds (do not skip):** Dev Plan QA PASS on this tip + SoR qa-confirm CLEAR + Chief unlock · UI lanes wait for Chief UI/UX UX1 approval plus UI/UX QA PASS · Deploy waits for the owner's OK · H1 harden redeploy is a separate track · Do not invent password / AWS account IDs · Do not invent process-global auth flood limiter until Chief Security explicitly approves. (Closed, no longer prerequisites: A6 Test design PASS `8df39255…`; A7 gate on H4 live, Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` cited separately.)
 
 **Step count:** 15 steps. Steps 1–13 are the original plan; Steps 14 and 15 were added by the CPM decision (UX1-A14). A7 Story files, Brief 4 and the PM checklist are owned by CPM / Senior PM; this plan does not create them.
 
@@ -419,7 +419,7 @@ SD must **not** deliver or unlock any of:
 |-----------------|------|
 | Do not invent Stories / build | From this plan until **Dev Plan QA PASS** on this tip (A6 Test design gate closed, `8df39255…` PASS) |
 | A7 gate on H4 live | **Closed** (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` separate); test-participant cleanup does not gate A7; do not invent H4 steps here |
-| Deploy held | Until **Ivan OK** |
+| Deploy held | Until **the owner's OK** |
 | H1 harden redeploy | **Separate** until H1–H6(+H6b) PASS + CEO OK — do not invent H1 steps here |
 | Do not invent password values | Forbidden in plan/docs/chat/code/commit history |
 | Do not invent AWS account IDs | No account IDs / region / SES identity / Turnstile keys / provision / spend invent |
@@ -446,7 +446,7 @@ SD must **not** deliver or unlock any of:
 
 - [ ] Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip stated (Sec pts 13, 14)
 - [ ] A6 Test design and the A7 gate on H4 live shown as closed with cites; no invented H4 steps (Sec pts 13, 14)
-- [ ] Deploy waits for Ivan's OK; H1 harden redeploy is a separate track (Sec pt 13)
+- [ ] Deploy waits for the owner's OK; H1 harden redeploy is a separate track (Sec pt 13)
 - [ ] Do not invent password / AWS / process-global flood limiter stated (Sec pts 5, 13)
 - [ ] Turnstile only; SES behind mail interface; platform admin OUT (Sec pts 5, 7, 13)
 - [ ] No Withdrawn writer scheduled in this plan (Sec pt 13)
@@ -498,7 +498,7 @@ Before marking delivery ready for CQ / handoff (only after holds lift + unlocks)
 - TOTP secret and recovery codes never appear in errors, audit, titles, URLs or logs (UXR-A29, UXR-A32; Sec pts 3, 8).
 - No password values, Turnstile keys, HMAC keys or AWS account IDs in UI code, copy, fixtures or examples (Sec pts 2, 5, 6, 7, 13).
 - **UXR-A40 recovery banner until Spec adopts S-A12:** show the dismissible banner text and server-supplied remaining count on the first signed-in page; **omit** the "Manage recovery codes" link (do not invent, stub, or route to S-A12). When Spec adopts S-A12, wire the link per UXR-A40.
-- Gate order: before code, Chief UI/UX approval plus UI/UX QA PASS on the Story's UI requirements (Phase A); at PR review, Dev Code QA → Security → Chief UI/UX + UI/UX QA PASS on the built UI → Bot Manager merges (Phase B). Deploy waits for Ivan's OK.
+- Gate order: before code, Chief UI/UX approval plus UI/UX QA PASS on the Story's UI requirements (Phase A); at PR review, Dev Code QA → Security → Chief UI/UX + UI/UX QA PASS on the built UI → Bot Manager merges (Phase B). Deploy waits for the owner's OK.
 
 **Verify checklist:**
 
@@ -603,7 +603,7 @@ Before marking delivery ready for CQ / handoff (only after holds lift + unlocks)
 |-----------------|------|
 | Do not invent Stories / build | From this plan until Dev Plan QA PASS on this tip (A6 Test design gate closed) |
 | A7 gate on H4 live | Closed (Chief QA H4 live retest PASS `4911b08…`; Debug-off redeploy `11c35ee7…` separate); do not invent H4 steps |
-| Deploy held | Until Ivan OK |
+| Deploy held | Until the owner's OK |
 | H1 harden redeploy | Separate track — do not invent H1 steps |
 | Do not invent password values | Forbidden |
 | Do not invent AWS account IDs / CDK / bot-platform internals | Forbidden in plan / public docs / issues / PRs / messages |
@@ -635,7 +635,7 @@ Before marking delivery ready for CQ / handoff (only after holds lift + unlocks)
 
 ## 8. Cost/critical
 
-PoC **$0**. This plan schedules **no** AWS account create, CDK apply, SES provision, Turnstile account invent, spend unlock, or LLM provider provision. Cite CFO estimate (`finance/2026-10-05__finance__estimate__core-admin-soft-hold-ses-turnstile.md`) + Finance QA PASS (`verification/2026-10-05__finance__qa__core-admin-soft-hold-ses-turnstile.md`): Turnstile **$0/mo**; SES **under $0.01/mo** assumed — **estimate only**, do not invent spend, **not** spend/provision approval. Do not invent AWS account IDs. Deploy waits for Ivan's OK. H1 harden redeploy is a separate track. Any named **LLM/API spend** → escalate **COO → CEO** (do **not** provision). Other paid provision → escalate **CPM → COO → CEO**. Do not invent password. Not a build unlock.
+PoC **$0**. This plan schedules **no** AWS account create, CDK apply, SES provision, Turnstile account invent, spend unlock, or LLM provider provision. Cite CFO estimate (`finance/2026-10-05__finance__estimate__core-admin-soft-hold-ses-turnstile.md`) + Finance QA PASS (`verification/2026-10-05__finance__qa__core-admin-soft-hold-ses-turnstile.md`): Turnstile **$0/mo**; SES **under $0.01/mo** assumed — **estimate only**, do not invent spend, **not** spend/provision approval. Do not invent AWS account IDs. Deploy waits for the owner's OK. H1 harden redeploy is a separate track. Any named **LLM/API spend** → escalate **COO → CEO** (do **not** provision). Other paid provision → escalate **CPM → COO → CEO**. Do not invent password. Not a build unlock.
 
 ---
 
@@ -647,7 +647,7 @@ PoC **$0**. This plan schedules **no** AWS account create, CDK apply, SES provis
 - [x] SA SoR + SA Security SoR PASS 14/14 cited
 - [x] Itemized steps executable by SD without inventing requirements (holds explicit)
 - [x] Host only `admin.core.dealoware.com`; CoreOwner = the owner address (`CoreOwner:Email`); Turnstile only; SES mail interface; FieldPolicy dual wall; entities + lists/search/paging/stats/confirm/audit/soft-delete
-- [x] Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip; A6 Test design gate and A7 gate on H4 live closed with cites (CPM 8:41pm ET); deploy waits for Ivan's OK; do not invent password / AWS IDs; do not invent process-global flood limiter; H1 harden redeploy is a separate track
+- [x] Do not invent Stories/build from this plan until Dev Plan QA PASS on this tip; A6 Test design gate and A7 gate on H4 live closed with cites (CPM 8:41pm ET); deploy waits for the owner's OK; do not invent password / AWS IDs; do not invent process-global flood limiter; H1 harden redeploy is a separate track
 - [x] Assume `net10.0`; no retarget steps; no password values; no AWS account IDs; no platform-admin host
 - [x] **Security Dev Plan-step points 1–14 all woven** with cites (table §6) — Dev Plan QA waits until SoR qa-confirm CLEAR
 - [ ] SoR qa-confirm CLEAR at `verification/2026-10-05__security__verification__core-admin-dashboard-devplan-qa-confirm.md` (handshake = qa-confirm only)
@@ -663,7 +663,7 @@ PoC **$0**. This plan schedules **no** AWS account create, CDK apply, SES provis
 - [x] Sources add Product decision `6ea05ddb…`, Product QA PASS `4926813f…`, SA redlines note `0286c68e…`, status-list note `0a5ff57b…`, coverage list `6026d046…`, maker-withdraw Story `8a11faa8…`, Test design PASS `8df39255…` + verify `1d086eb0…`, H4 live retest PASS `331d2c63…` / report `521e3bcc…` / register addendum `71bde564…` (primary), H4 Debug-off redeploy DevOps QA PASS `11c35ee7…` (separate)
 - [x] Active holds refreshed (CPM 8:41pm ET): Test design and A7/H4 holds removed with cites; UI lanes, deploy, secrets, H1, flood limiter kept; Withdrawn no-writer line added
 
-**Next:** Dev Plan QA waits until SoR qa-confirm CLEAR → Dev Plan QA verify with evidence → ask Senior Security → Security QA SoR qa-confirm → Chief Security PASS/HOLD to Chief Dev Planner + CPM. **Dev Plan QA must NOT PASS until SoR qa-confirm CLEAR.** A6 Test design PASS and the A7 gate on H4 live are closed. Deploy waits for Ivan's OK. H1 harden redeploy is a separate track. Do not invent password / AWS / process-global flood limiter. Not a build unlock. PoC **$0**.
+**Next:** Dev Plan QA waits until SoR qa-confirm CLEAR → Dev Plan QA verify with evidence → ask Senior Security → Security QA SoR qa-confirm → Chief Security PASS/HOLD to Chief Dev Planner + CPM. **Dev Plan QA must NOT PASS until SoR qa-confirm CLEAR.** A6 Test design PASS and the A7 gate on H4 live are closed. Deploy waits for the owner's OK. H1 harden redeploy is a separate track. Do not invent password / AWS / process-global flood limiter. Not a build unlock. PoC **$0**.
 
 **Next (UX1):** UI lanes, including Steps 14 and 15, start only after Chief UI/UX approves UX1 and a UI/UX QA PASS file exists. Stories with a UI part must include UI AC mapped to UX1-A01–A10 via the UXR IDs cited in Steps 2–5, with cases green.
 

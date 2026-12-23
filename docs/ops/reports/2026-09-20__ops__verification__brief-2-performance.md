@@ -46,6 +46,6 @@
 ## Disposition
 
 - **Ops Executive:** **PASS** — no bounce
-- **COO:** Confirmed — package ready for CEO presentation (no spend/critical execute without Ivan OK)
+- **COO:** Confirmed — package ready for CEO presentation (no spend/critical execute without the owner's OK)
 - **Next:** Stand by for Brief #3 / next cadence brief
 

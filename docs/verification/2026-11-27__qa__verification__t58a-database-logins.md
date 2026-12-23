@@ -7,7 +7,7 @@
 | Rules | T58 specification §3.2 to §3.4; T58 implementation plan, "Order of work in T58a", steps 1 to 3; H3 design §7 steps 1 to 7; H3 ops note (`docs/ops/2026-10-06__devops__ops__h3-runtime-least-privilege-db-login.md`) |
 | Date | 2026-11-27 |
 | AWS | None. No AWS call was made, and no secret's value was read. |
-| Result | **Built and tested. Blocked by one defect that predates T58a:** on a new PostgreSQL database, `migrate` builds the 13 original tables with SQLite column types. `dbroles --verify` finds it, so its CI checks fail until Ivan decides on the fix (below). |
+| Result | **Built and tested. Blocked by one defect that predates T58a:** on a new PostgreSQL database, `migrate` builds the 13 original tables with SQLite column types. `dbroles --verify` finds it, so its CI checks fail until the owner decides on the fix (below). |
 
 ## What was built
 
@@ -80,7 +80,7 @@ Choices worth a reviewer's look:
 - **Effect.** The API's own writes and typed reads on those tables fail. For example, the server log for the `--verify` insert says: `column "IsActive" is of type integer but expression is of type boolean`. A uuid lookup on a `text` column also fails (42883).
   - `/health` does not touch the database, so a deployment would look healthy.
   - Registration and every engine endpoint would fail.
-- **Why not fixed in T58a.** It changes a migration, which is outside the T58a steps and needs Ivan's OK. The check stays as the specification wrote it (one business table). Rewriting the probe to fit the wrong types would hide the defect.
+- **Why not fixed in T58a.** It changes a migration, which is outside the T58a steps and needs the owner's OK. The check stays as the specification wrote it (one business table). Rewriting the probe to fit the wrong types would hide the defect.
 - **A fix, ready and not merged.** Local branch `claude/t58a-baseline-pg-types`, one commit (`292a4d8`) on top of this branch, not pushed. It removes the 77 SQLite type annotations from the Baseline designer. Without them, each provider takes its own types for the same CLR types:
   - SQLite still gets `TEXT` / `INTEGER`, so its schema does not change;
   - PostgreSQL gets `uuid`, `timestamp with time zone`, `boolean`, `bigint`, `character varying(n)`;

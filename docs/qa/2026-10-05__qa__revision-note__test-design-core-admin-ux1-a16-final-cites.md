@@ -96,7 +96,7 @@ Two things to note: the header lines of the lockout and password-rules Spec QA f
 7. SA hasn't locked the TOTP period or recovery-code count (OQ2).
 8. X08 CI: DevOps owns the pipeline wiring and QA owns the case catalog. Brief 4 makes Playwright optional, but this design requires headless UI cases in CI (OQ10).
 9. UI/UX QA cross-checks of the three Spec notes follow their Spec PASS; they don't block these cites. The addendum drift in OQ13 goes to Chief UI/UX.
-10. Deploy stays held until Ivan OKs it. admin.core deploy and attach also wait on A11 and the PR #11 conditions. No live admin.core calls.
+10. Deploy stays held until the owner OKs it. admin.core deploy and attach also wait on A11 and the PR #11 conditions. No live admin.core calls.
 11. No password values, keys, AWS account IDs or SES identities anywhere.
 
 ## A8 harness (`/workspace/qa/harness/admin-dashboard/`)

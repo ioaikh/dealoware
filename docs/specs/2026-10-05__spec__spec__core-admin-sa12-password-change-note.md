@@ -123,7 +123,7 @@ Do **not** edit password-rules tip `1a7b342c…`, ux1-redlines tip `eb63276f…`
 ## Active holds
 
 - Build and deploy stay held; this note is not a build unlock
-- No admin.core deploy or attach until A11, the PR #11 conditions, and Ivan's OK via Bot Manager
+- No admin.core deploy or attach until A11, the PR #11 conditions, and the owner's OK via Bot Manager
 - Do not invent password values, secrets, Turnstile keys, HMAC keys, or AWS account IDs
 - Spec QA and Security QA review (v1.3 `6fc85dc6…` replaced by this v1.4); UI/UX QA cross-checks after Spec QA
 - Passed sibling tips stay untouched; queued nits wait for a later batch

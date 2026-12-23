@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Scope | A piece added to T11 after its speed proof and the third measurement round (`round3.md`), under Ivan's decision 87 of 2 December 2026 ("take the free fix, decide at growth"): spec §10.2 (the search's settings and the memory rule), §10.4 point 10 (the operator's note), T11-60, HLS E2.3's row |
+| Scope | A piece added to T11 after its speed proof and the third measurement round (`round3.md`), under the owner's decision 87 of 2 December 2026 ("take the free fix, decide at growth"): spec §10.2 (the search's settings and the memory rule), §10.4 point 10 (the operator's note), T11-60, HLS E2.3's row |
 | Branch | `claude/t11g-search-settings` from `main`, pull request #110: `59d8ca4`, `bb96e30`; review fixes `fbe9f27`, `c753e1a`; `main` merged at `d97f740` (with #111); re-review fixes `ce9a8a8`, `1f358ac`; second re-review fixes `bc52b0c`, `b38f91e`, `d12322c`; a cross-reference fixed with this record |
 | Date | 2026-12-02 |
 | Review | One independent, adversarial reviewer, who did not write the change, in four rounds. Each round ran the search classes on a throwaway PostgreSQL 16 and tried mutations; the second measured the plans of filtered statements; the fourth built three wiring breaks. |

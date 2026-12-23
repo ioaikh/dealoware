@@ -24,7 +24,7 @@ public sealed record WriteSummary
     public required double SlowestMs { get; init; }
 }
 
-/// <summary>What <c>writes</c> wrote (spec §13.8, item 7). No pass mark: the numbers go to Ivan.</summary>
+/// <summary>What <c>writes</c> wrote (spec §13.8, item 7). No pass mark: the numbers go to the owner.</summary>
 public sealed record WritesResult
 {
     public required List<WriteSummary> Writes { get; init; }

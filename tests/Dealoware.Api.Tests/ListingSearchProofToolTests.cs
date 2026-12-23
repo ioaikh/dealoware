@@ -456,14 +456,14 @@ public class ListingSearchProofToolTests
     }
 
     [Fact]
-    public void Spec10_2_TheTimeLimit_Stays2000AtTwiceTheSlowest_OrIsRaisedToTwiceRoundedUpTo500_AndAbove5000GoesToIvan()
+    public void Spec10_2_TheTimeLimit_Stays2000AtTwiceTheSlowest_OrIsRaisedToTwiceRoundedUpTo500_AndAbove5000GoesToOwner()
     {
         Assert.Equal(new TimeLimitCheck(1_000, "N17", 2_000, false, false), ProofStats.TimeLimit(1_000, "N17"));
         Assert.Equal(new TimeLimitCheck(1_000.5, "N17", 2_500, true, false), ProofStats.TimeLimit(1_000.5, "N17"));
         Assert.Equal(3_000, ProofStats.TimeLimit(1_500, "N18").LimitMs);
         Assert.Equal(3_500, ProofStats.TimeLimit(1_501, "N18").LimitMs);
         Assert.Equal(new TimeLimitCheck(2_500, "M1", 5_000, true, false), ProofStats.TimeLimit(2_500, "M1"));
-        Assert.True(ProofStats.TimeLimit(2_501, "M1").GoesToIvan);
+        Assert.True(ProofStats.TimeLimit(2_501, "M1").GoesToOwner);
     }
 
     [Fact]

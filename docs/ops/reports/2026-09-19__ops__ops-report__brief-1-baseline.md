@@ -64,7 +64,7 @@
 | **Severity** | **Medium** (COO / Security / Marketing cadence) |
 | **Evidence** | **COO ops-review** (`4a2f9652…/automations/dealoware-coo-ops-review/`): last **ok** 2026-09-17 06:20 ET; long **usage_limit** error streak Sep 12–14; **no** runs recorded after Sep 17 06:20 through this Brief (gap includes expected `10 */6` slots). **Security 02:00**: ok Sep 15–17; usage_limit Sep 11–14. **Security 12:00**: last **ok** 2026-09-15 12:14 ET; **no** Sep 16/17 noon rows (aligns with COO 2026-09-16 18:25 ET “midday schedule gap” note). **Marketing daily**: single run 2026-09-14 09:08 ET **error usage_limit**; no successful digest since arming. |
 | **Root cause** | Shared Grok Bot usage budget contention (Bot Manager also hosts MotorMarket evening/nightly/4am routines) + at least one unexplained midday scheduler gap (Sep 16) that was not usage_limit. Cadence exists on paper but fails closed into silence. |
-| **Fix proposal** | (1) Bot Manager owns cadence — keep **single** `dealoware-coo-ops-review` (do **not** add a second COO-agent clone). (2) CEO-facing: consider separating MotorMarket heavy night jobs from Dealoware daytime research budgets **or** raise/sequence on-demand limits so Security 12:00 + Marketing weekday slots are protected. (3) One-shot catch-up only if CEO wants backfill (Ivan previously skipped Sep 16 catch-up per COO note) — do not spam. |
+| **Fix proposal** | (1) Bot Manager owns cadence — keep **single** `dealoware-coo-ops-review` (do **not** add a second COO-agent clone). (2) CEO-facing: consider separating MotorMarket heavy night jobs from Dealoware daytime research budgets **or** raise/sequence on-demand limits so Security 12:00 + Marketing weekday slots are protected. (3) One-shot catch-up only if CEO wants backfill (the owner previously skipped Sep 16 catch-up per COO note) — do not spam. |
 | **Regression-safety** | No duplicate ops-review routine. Does not weaken stay-quiet-when-idle. Does not move Motormarket live credentials into Dealoware agents. |
 
 ### Issue 4 — COO automation charter path points at stub
@@ -84,7 +84,7 @@
 - **Security handshake on PoC critical steps:** Dense evidence for `#3` O10, `#4` Artifact, `#5` Auth — checklist / points-review / Security QA confirm triples under `verification/2026-09-10__security__*` and `verification/2026-09-11__security__*`. No skip pattern found in artifacts for advanced Stories.
 - **CQ post-SD gate:** `#3`/`#4`/`#5` carry `cq:no-refactor`; assessments `specs/2026-09-11__cq__assessment__poc-artifact-d1-d5-no-refactor.md` and `...poc-participant-d6-auth-no-refactor.md`. No silent Doc advance without CQ label in GitHub sample.
 - **Hosting / spend:** ECS Express Mode lock doc present (`ops/2026-09-10__devops__ops__ecs-express-host-shape-lock.md`). No evidence of AWS provision or Cognito adoption in KB/ops sample. PoC remains **$0** posture in COO notes + issue labels.
-- **Marketing public ship hold:** Brief #1 package `plans/marketing/BRIEF-1-SENIOR-MARKETING-PACKAGE.md` + verification `verification/2026-09-10__marketing__verification__brief-1-senior-package.md`; COO memory 2026-09-11: organic asks held pending **Ivan OK + Chief Product claims lock**. No paid promo executed.
+- **Marketing public ship hold:** Brief #1 package `plans/marketing/BRIEF-1-SENIOR-MARKETING-PACKAGE.md` + verification `verification/2026-09-10__marketing__verification__brief-1-senior-package.md`; COO memory 2026-09-11: organic asks held pending **the owner's OK + Chief Product claims lock**. No paid promo executed.
 - **Product goal divergence / Motormarket live bleed from Dealoware teams:** No Dealoware team automation touching Motormarket live systems. Dealoware COO agent `5762da5f-…` has **no** automations directory. Motormarket routines live on Bot Manager / MotorMarket QA (expected Bot Manager role) — contention noted in Issue 3, not a live-system bleed.
 - **Duplicate COO ops-review routines:** **Not found.** Only one automation: Bot Manager `dealoware-coo-ops-review` (`enabled: true`, cron `10 */6 * * *`).
 
@@ -98,7 +98,7 @@
 | **#4** Artifact D1–D5 | CLOSED `status:done` `cq:no-refactor` | assessment on disk | Product QA PASS `qa/2026-09-11__qa__qa-report__poc-artifact-d1-d5.md`; BA verify file exists (BAQA may still be pending per that file’s header) | Done path largely closed |
 | **#5** Participant auth D6 | OPEN `status:in-dev` `cq:no-refactor` | assessment on disk | Product QA PASS; Doc Security PASS; **BA verify missing**; PR #14 open | **Stall — Issue 1** |
 | **#6–#8** | OPEN `status:backlog` | — | No advance evidence since create 2026-09-10 | Correctly held |
-| Marketing Brief #1 | — | — | Organic package held for Ivan + claims lock | Holds |
+| Marketing Brief #1 | — | — | Organic package held for the owner + claims lock | Holds |
 | PoC constraints | — | — | $0 / no Cognito / no Motormarket live | Holds in sampled artifacts |
 
 ---

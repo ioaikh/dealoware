@@ -13,7 +13,7 @@
 **Product:** Product 13:31 / `verification/2026-10-05__product__verification__core-admin-dashboard-scope.md`  
 **Host:** `admin.core.dealoware.com` only · Principal **CoreOwner**  
 **DOC-FLOW:** `verification/2026-10-05__devplan__verification__core-admin-dashboard.md`  
-**Constraints:** Confirm to Chief Dev Planner only. Soft HOLD invent Stories/build until Dev Plan QA + Test design PASS. Soft HOLD A7 until H4. Soft HOLD invent password/AWS. Soft HOLD deploy until Ivan OK. Soft HOLD invent process-global auth flood limiter until Chief Security approves. Soft HOLD harden redeploy (H1) separate. Not a build unlock. PoC **$0**.
+**Constraints:** Confirm to Chief Dev Planner only. Soft HOLD invent Stories/build until Dev Plan QA + Test design PASS. Soft HOLD A7 until H4. Soft HOLD invent password/AWS. Soft HOLD deploy until the owner's OK. Soft HOLD invent process-global auth flood limiter until Chief Security approves. Soft HOLD harden redeploy (H1) separate. Not a build unlock. PoC **$0**.
 
 ## Unlock gates
 
@@ -33,7 +33,7 @@ DOC-FLOW ✓ · Spec v2.2 tip sha256 MATCH ✓ · Product 13:31 ✓ · SA Soft H
 ## Soft HOLDs (remain after PASS)
 
 - Soft HOLD invent Stories / code / CDK / spend / provision until Dev Plan QA + **Test design PASS** (A6 → Chief QA before Stories/code)
-- Soft HOLD **deploy** until Ivan OK
+- Soft HOLD **deploy** until the owner's OK
 - Soft HOLD **A7** until **H4 live PASS**
 - Soft HOLD harden redeploy (**H1**) separate
 - Soft HOLD invent password values
@@ -56,4 +56,4 @@ DOC-FLOW ✓ · Spec v2.2 tip sha256 MATCH ✓ · Product 13:31 ✓ · SA Soft H
 
 ## Handshake
 
-**PASS** to Chief Dev Planner only. Soft HOLD invent Stories/build until Dev Plan QA + Test design PASS. Soft HOLD A7 until H4. Soft HOLD invent password/AWS. Soft HOLD deploy until Ivan OK. Not a build unlock. PoC **$0**. CPM pinged with this evidence path.
+**PASS** to Chief Dev Planner only. Soft HOLD invent Stories/build until Dev Plan QA + Test design PASS. Soft HOLD A7 until H4. Soft HOLD invent password/AWS. Soft HOLD deploy until the owner's OK. Not a build unlock. PoC **$0**. CPM pinged with this evidence path.
