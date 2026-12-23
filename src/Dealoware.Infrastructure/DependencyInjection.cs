@@ -111,9 +111,11 @@ public static class DependencyInjection
         services.AddScoped<IListingReservationRepository, ListingReservationRepository>();
         services.AddScoped<IRequestReceiptRepository, RequestReceiptRepository>();
 
-        // T13 (spec §10): the engine's own after-deal rule, which never makes a repeatable
-        // listing single. Registered by default; T21 replaces it with the strategy's.
-        services.TryAddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.NoStricterRule>();
+        // T13 (spec §10) and T21d (task document 2.6): the strategy's after-deal rule, in place of
+        // T13's NoStricterRule, which stays in the code but is no longer registered. It reads the
+        // copy that applies to the listing owner's side through the resolver, on the accept's own
+        // context and transaction.
+        services.TryAddScoped<IAfterDealRule, Dealoware.Infrastructure.AfterDealRules.StrategyAfterDealRule>();
         services.AddScoped<IStrategyRepository, StrategyRepository>();
         // T21b: the copies attached to listings and negotiations, and the holds of their paths
         services.AddScoped<IStrategyCopyRepository, StrategyCopyRepository>();
