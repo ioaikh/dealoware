@@ -334,10 +334,12 @@ public class StrategyAttachTests
             using (var put = await AttachAsync(owner.Client, OnNegotiation(negotiation), ownersOriginal.GetProperty("id").GetGuid()))
             {
                 var answer = await JsonOfAsync(put, HttpStatusCode.OK);
-                // T21b answers the caller's attached copy only; "applies" comes with T21c.
-                Assert.Equal(["negotiationId", "attached"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+                // T21c: the caller's attached copy, and which copy applies to its side: that one.
+                Assert.Equal(["negotiationId", "attached", "applies"], answer.EnumerateObject().Select(p => p.Name).ToArray());
                 Assert.Equal(negotiation, answer.GetProperty("negotiationId").GetGuid());
                 ownersCopy = answer.GetProperty("attached");
+                Assert.Equal(ownersCopy.GetProperty("copyId").GetGuid(), answer.GetProperty("applies").GetProperty("copyId").GetGuid());
+                Assert.Equal("negotiation", answer.GetProperty("applies").GetProperty("from").GetString());
             }
 
             var buyersCopy = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), buyersOriginal.GetProperty("id").GetGuid());

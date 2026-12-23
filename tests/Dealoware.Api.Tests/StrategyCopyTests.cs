@@ -269,8 +269,11 @@ public class StrategyCopyTests
             using (var patch = await EditCopyAsync(owner.Client, path, """{"name":"Renamed here"}"""))
             {
                 var answer = await JsonOfAsync(patch, HttpStatusCode.OK);
-                Assert.Equal(target == listing ? ["listingId", "copy"] : ["negotiationId", "attached"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+                Assert.Equal(target == listing ? ["listingId", "copy"] : ["negotiationId", "attached", "applies"], answer.EnumerateObject().Select(p => p.Name).ToArray());
                 edited = CopyIn(answer);
+                // T21c: on the negotiation, the edited copy is the one that applies to the owner's side.
+                if (target == negotiation)
+                    Assert.Equal(edited.GetProperty("copyId").GetGuid(), answer.GetProperty("applies").GetProperty("copyId").GetGuid());
             }
 
             Assert.Equal(copy.GetProperty("copyId").GetGuid(), edited.GetProperty("copyId").GetGuid());

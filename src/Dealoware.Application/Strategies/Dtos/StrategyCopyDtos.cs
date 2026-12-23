@@ -63,7 +63,8 @@ public class ListingStrategyResponse
 
 /// <summary>
 /// T21b (task document 3.2): <c>GET</c>, <c>PUT</c> and <c>PATCH /negotiations/{id}/strategy</c>,
-/// the caller's side only. T21b answers <c>attached</c>; <c>applies</c> comes with T21c.
+/// the caller's side only: its own copy on the negotiation (<c>attached</c>) and, from T21c,
+/// which copy applies to its side (<c>applies</c>, task document 2.5).
 /// </summary>
 public class NegotiationStrategyResponse
 {
@@ -71,4 +72,19 @@ public class NegotiationStrategyResponse
 
     /// <summary>The caller's live copy on the negotiation; null when it has none.</summary>
     public StrategyCopyResponse? Attached { get; set; }
+
+    /// <summary>T21c: the copy that applies to the caller's side; null when none applies.</summary>
+    public StrategyAppliesResponse? Applies { get; set; }
+}
+
+/// <summary>
+/// T21c (task document 3.2): which copy applies to the caller's side of a negotiation (2.5): its
+/// ID, and <c>from</c>, <c>negotiation</c> (the side's own copy there) or <c>listing</c> (the
+/// side's copy on the listing it owns).
+/// </summary>
+public class StrategyAppliesResponse
+{
+    public Guid CopyId { get; set; }
+
+    public string From { get; set; } = string.Empty;
 }
