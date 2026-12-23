@@ -96,6 +96,103 @@ internal static class StrategyTestSupport
     public static Task<int> KeptCountAsync(WebApplicationFactory<Program> host, string sub)
         => ReadAsync(host, db => db.Strategies.CountAsync(s => s.OwnerParticipantId == sub && s.IsActive));
 
+    // ---- T21b: the copies on a target -----------------------------------------------------------
+
+    /// <summary>The address of the caller's copy on a listing.</summary>
+    public static string OnListing(Guid listing) => $"/artifacts/{listing}/strategy";
+
+    /// <summary>The address of the caller's copy on its side of a negotiation.</summary>
+    public static string OnNegotiation(Guid negotiation) => $"/negotiations/{negotiation}/strategy";
+
+    /// <summary>Attaches an original (<c>PUT .../strategy</c>), the answer whatever it is.</summary>
+    public static Task<HttpResponseMessage> AttachAsync(HttpClient client, string target, Guid strategyId)
+        => SendAsync(client, HttpMethod.Put, target, JsonSerializer.Serialize(new { strategyId }));
+
+    /// <summary>Edits the caller's copy (<c>PATCH .../strategy</c>), the answer whatever it is.</summary>
+    public static Task<HttpResponseMessage> EditCopyAsync(HttpClient client, string target, string json)
+        => SendAsync(client, HttpMethod.Patch, target, json);
+
+    public static Task<HttpResponseMessage> DetachAsync(HttpClient client, string target)
+        => SendAsync(client, HttpMethod.Delete, target);
+
+    /// <summary>The copy in a target's answer: <c>copy</c> on a listing, <c>attached</c> on a negotiation.</summary>
+    public static JsonElement CopyIn(JsonElement answer)
+        => answer.TryGetProperty("copy", out var copy) ? copy : answer.GetProperty("attached");
+
+    /// <summary>Attaches; 200 or the test fails. The copy answered.</summary>
+    public static async Task<JsonElement> AttachOkAsync(HttpClient client, string target, Guid strategyId)
+    {
+        using var response = await AttachAsync(client, target, strategyId);
+        return CopyIn(await JsonOfAsync(response, HttpStatusCode.OK));
+    }
+
+    /// <summary>Edits the copy; 200 or the test fails. The copy answered.</summary>
+    public static async Task<JsonElement> EditCopyOkAsync(HttpClient client, string target, string json)
+    {
+        using var response = await EditCopyAsync(client, target, json);
+        return CopyIn(await JsonOfAsync(response, HttpStatusCode.OK));
+    }
+
+    /// <summary>Reads the target's answer (<c>GET .../strategy</c>); 200 or the test fails.</summary>
+    public static async Task<JsonElement> ReadTargetAsync(HttpClient client, string target)
+    {
+        using var response = await client.GetAsync(target);
+        return await JsonOfAsync(response, HttpStatusCode.OK);
+    }
+
+    /// <summary>A 404 with no body, the answer for a target that is not the caller's.</summary>
+    public static async Task AssertBare404Async(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.NotFound, $"expected 404, got {(int)response.StatusCode}: {text}");
+        Assert.Equal(string.Empty, text);
+    }
+
+    /// <summary>An answer of <paramref name="status"/> whose body is exactly <c>{ "error": message }</c> (and the version, when given).</summary>
+    public static async Task AssertErrorAsync(HttpResponseMessage response, HttpStatusCode status, string message, uint? version = null)
+    {
+        var body = await JsonOfAsync(response, status);
+        Assert.Equal(message, body.GetProperty("error").GetString());
+        if (version is { } v)
+        {
+            Assert.Equal(["error", "version"], body.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(v, body.GetProperty("version").GetUInt32());
+        }
+        else
+        {
+            Assert.Equal(["error"], body.EnumerateObject().Select(p => p.Name).ToArray());
+        }
+    }
+
+    /// <summary>Every copy row of a participant, oldest first, as stored.</summary>
+    public static Task<List<AttachedStrategy>> CopyRowsAsync(WebApplicationFactory<Program> host, string sub)
+        => ReadAsync(host, db => db.AttachedStrategies.AsNoTracking()
+            .Where(a => a.OwnerParticipantId == sub)
+            .OrderBy(a => a.AttachedAt).ThenBy(a => a.Version).ThenBy(a => a.Id)
+            .ToListAsync());
+
+    /// <summary>The copy rows of one side on one target, by version.</summary>
+    public static Task<List<AttachedStrategy>> SideRowsAsync(WebApplicationFactory<Program> host, string sub, Guid target)
+        => ReadAsync(host, db => db.AttachedStrategies.AsNoTracking()
+            .Where(a => a.OwnerParticipantId == sub && a.TargetId == target)
+            .OrderBy(a => a.Version)
+            .ToListAsync());
+
+    /// <summary>Every member of a copy row, as one string: two equal strings mean the row was not written.</summary>
+    public static string RowOf(AttachedStrategy a)
+        => string.Join('|', a.Id, a.OwnerParticipantId, a.TargetKind, a.TargetId, a.SourceStrategyId, a.SourceVersion, a.Name, a.StrategyBody,
+            a.LowestValue, a.HighestValue, a.Currency, a.MaxRounds, a.LatestEndAt?.UtcTicks, a.AcceptNeedsOwner, a.AcceptedTermsJson,
+            a.StricterAfterDeal, a.Version, a.AttachedAt.UtcTicks, a.UpdatedAt?.UtcTicks, a.DetachedAt?.UtcTicks, a.DetachReason);
+
+    /// <summary>The name, body and guardrails of an answer (an original or a copy), as one JSON text.</summary>
+    public static string ContentOf(JsonElement strategyOrCopy)
+        => JsonSerializer.Serialize(new
+        {
+            name = strategyOrCopy.GetProperty("name").GetString(),
+            strategyBody = strategyOrCopy.GetProperty("strategyBody").GetString(),
+            guardrails = strategyOrCopy.GetProperty("guardrails")
+        });
+
     /// <summary>Writes <paramref name="count"/> originals for <paramref name="sub"/> straight to the store.</summary>
     public static Task SeedAsync(WebApplicationFactory<Program> host, string sub, int count)
         => ReadAsync(host, async db =>
