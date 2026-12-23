@@ -15,7 +15,8 @@ namespace Dealoware.Api.Tests;
 /// T21a (task document 2.8, 3.2): requests on one original at the same moment. Both live, so the
 /// second waits on the first's row; these need row locks, so they run on PostgreSQL only
 /// (<see cref="PostgresOnlyFactAttribute"/>); the PostgreSQL CI job runs this class by its name.
-/// T21-25 (originals) and T21-26; the copies' part of T21-25 comes with T21b. Each has two
+/// T21-25 (originals) and T21-26; T21b adds the copies: T21-23, T21-24, the copies' part of
+/// T21-25 and its edit of an original against an attach of it. Each has two
 /// forms: one with the order forced (the first request holds the row inside its transaction, the
 /// second is started then and seen to wait on it, as T10-35 does), and one with no order
 /// arranged, sent together several times over.
@@ -180,6 +181,471 @@ public class StrategyRacePostgresTests
             foreach (var answer in answers)
                 answer.Dispose();
         }
+    }
+
+    // ---- T21b: the copies ---------------------------------------------------------------------
+
+    /// <summary>An owner with a listing, the address of its copy there, and <paramref name="originals"/> originals of theirs.</summary>
+    private async Task<(ListingParty Owner, Guid Listing, string Path, List<Guid> Originals)> ListingWithOriginalsAsync(int originals)
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-copy-race");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var ids = new List<Guid>();
+        for (var i = 0; i < originals; i++)
+            ids.Add(await CreateIdAsync(owner.Client, JsonSerializer.Serialize(new { name = $"TEST original {i}", strategyBody = $"Body {i}", guardrails = new { maxRounds = i + 1 } })));
+        return (owner, listing, OnListing(listing), ids);
+    }
+
+    private static async Task<HttpResponseMessage[]> TogetherAsync(IEnumerable<Func<Task<HttpResponseMessage>>> requests)
+        => await Task.WhenAll(requests.Select(r => Task.Run(r)));
+
+    private static void DisposeAll(IEnumerable<HttpResponseMessage> responses)
+    {
+        foreach (var response in responses)
+            response.Dispose();
+    }
+
+    // ---- T21-23 -------------------------------------------------------------------------------
+
+    // The order forced: the first attach holds the listing's row inside its transaction when the
+    // second, of another original, starts; the second waits on the row, then replaces the first's
+    // copy. Never two live copies, no 409.
+    [PostgresOnlyFact]
+    public async Task T21_23_PostgresOrdered_TheFirstAttachHoldsTheListing_TheSecondWaits_ThenReplacesIt()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(2);
+        Task<HttpResponseMessage>? second = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            second = AttachAsync(owner.Client, path, ids[1]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(second.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var first = await AttachAsync(client, path, ids[0]))
+            Assert.Equal(0u, CopyIn(await JsonOfAsync(first, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(second);
+        using (var waited = await second)
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+
+        var rows = await SideRowsAsync(_factory, owner.Sub, listing);
+        Assert.Equal([(ids[0], AttachedStrategy.ReasonReplaced), (ids[1], (string?)null)], rows.Select(r => (r.SourceStrategyId, r.DetachReason)).ToArray());
+    }
+
+    // Ten attaches at once by one owner to one listing (and to their side of a negotiation), each
+    // of another original: one live copy, nine replaced, no 409, no deadlock, every version different.
+    [PostgresOnlyFact]
+    public async Task T21_23_TenAttachesAtOnce_TenOriginals_OnAListingAndOnASide_OneLive_NineReplaced_No409_VersionsAllDifferent()
+    {
+        var (owner, listing, onListing, ids) = await ListingWithOriginalsAsync(10);
+        var buyer = await ListingTestHarness.RegisterAsync(_factory, "strategy-copy-race-buyer");
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
+
+        foreach (var (path, target) in new[] { (onListing, listing), (OnNegotiation(negotiation), negotiation) })
+        {
+            var answers = await TogetherAsync(ids.Select(id => (Func<Task<HttpResponseMessage>>)(() => AttachAsync(owner.Client, path, id))));
+            try
+            {
+                Assert.All(answers, a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
+                var rows = await SideRowsAsync(_factory, owner.Sub, target);
+                Assert.Equal(10, rows.Count);
+                Assert.Single(rows, r => r.DetachedAt is null);
+                Assert.Equal(9, rows.Count(r => r.DetachReason == AttachedStrategy.ReasonReplaced));
+                Assert.Equal(Enumerable.Range(0, 10).Select(v => (uint)v), rows.Select(r => r.Version));
+                Assert.Equal(ids.Order(), rows.Select(r => r.SourceStrategyId).Order());
+                // The live copy is the one made last.
+                Assert.Equal(rows[^1].Id, CopyIn(await ReadTargetAsync(owner.Client, path)).GetProperty("copyId").GetGuid());
+            }
+            finally
+            {
+                DisposeAll(answers);
+            }
+        }
+    }
+
+    [PostgresOnlyFact]
+    public async Task T21_23_TenAttachesAtOnce_OfTheSameUnchangedOriginal_OneCopy()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+
+        var answers = await TogetherAsync(Enumerable.Range(0, 10).Select(_ => (Func<Task<HttpResponseMessage>>)(() => AttachAsync(owner.Client, path, ids[0]))));
+        try
+        {
+            var copies = new List<string>();
+            foreach (var answer in answers)
+                copies.Add(CopyIn(await JsonOfAsync(answer, HttpStatusCode.OK)).GetRawText());
+            Assert.Single(copies.Distinct());
+            var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+            Assert.Null(row.DetachedAt);
+        }
+        finally
+        {
+            DisposeAll(answers);
+        }
+    }
+
+    // ---- T21-24 -------------------------------------------------------------------------------
+
+    // The original's delete first: it holds the original's row when the attach starts; the attach
+    // waits on it, then finds it deleted: 404 and no copy.
+    [PostgresOnlyFact]
+    public async Task T21_24_PostgresOrdered_TheDeleteFirst_TheAttachWaits_Then404_NoCopy()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+        Task<HttpResponseMessage>? attach = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            attach = AttachAsync(owner.Client, path, ids[0]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(attach.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var delete = await client.DeleteAsync($"/strategies/{ids[0]}"))
+            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.NotNull(attach);
+        using (var waited = await attach)
+            await AssertErrorAsync(waited, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+
+        Assert.Empty(await SideRowsAsync(_factory, owner.Sub, listing));
+    }
+
+    // The attach first: it holds the original's row when the delete starts; the delete waits, then
+    // hides the original; the copy stays live, equal to the original as it was, its state deleted.
+    [PostgresOnlyFact]
+    public async Task T21_24_PostgresOrdered_TheAttachFirst_TheDeleteWaits_Then204_TheCopyStaysLive()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+        var original = await GetAsync(owner.Client, ids[0]);
+        Task<HttpResponseMessage>? delete = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            delete = owner.Client.DeleteAsync($"/strategies/{ids[0]}");
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(delete.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        JsonElement copy;
+        using (var attach = await AttachAsync(client, path, ids[0]))
+            copy = CopyIn(await JsonOfAsync(attach, HttpStatusCode.OK));
+        Assert.NotNull(delete);
+        using (var waited = await delete)
+            Assert.Equal(HttpStatusCode.NoContent, waited.StatusCode);
+
+        Assert.Equal(ContentOf(original), ContentOf(copy));
+        var live = CopyIn(await ReadTargetAsync(owner.Client, path));
+        Assert.Equal(ContentOf(original), ContentOf(live));
+        Assert.Equal("deleted", live.GetProperty("copiedFrom").GetProperty("state").GetString());
+        Assert.False((await StoredAsync(_factory, ids[0]))!.IsActive);
+    }
+
+    // Together, several times: either the attach is 404 and makes no copy, or it makes a live
+    // copy equal to the original before the delete; the delete is always 204.
+    [PostgresOnlyFact]
+    public async Task T21_24_AttachAndTheOriginalsDelete_Together_Either404AndNoCopy_OrALiveCopyOfTheOriginalBeforeIt()
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+            var original = await GetAsync(owner.Client, ids[0]);
+
+            var answers = await TogetherAsync([() => AttachAsync(owner.Client, path, ids[0]), () => owner.Client.DeleteAsync($"/strategies/{ids[0]}")]);
+            try
+            {
+                Assert.Equal(HttpStatusCode.NoContent, answers[1].StatusCode);
+                var rows = await SideRowsAsync(_factory, owner.Sub, listing);
+                if (answers[0].StatusCode == HttpStatusCode.NotFound)
+                {
+                    await AssertErrorAsync(answers[0], HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+                    Assert.Empty(rows);
+                }
+                else
+                {
+                    var copy = CopyIn(await JsonOfAsync(answers[0], HttpStatusCode.OK));
+                    Assert.Equal(ContentOf(original), ContentOf(copy));
+                    Assert.Null(Assert.Single(rows).DetachedAt);
+                }
+            }
+            finally
+            {
+                DisposeAll(answers);
+            }
+        }
+    }
+
+    private const string RaisedRounds = """{"name":"TEST edited","guardrails":{"maxRounds":50}}""";
+
+    // The original's edit first: it has saved inside its transaction when the attach starts; the
+    // attach waits on the original's row, then copies the edited original.
+    [PostgresOnlyFact]
+    public async Task T21_24_PostgresOrdered_TheOriginalsEditFirst_TheAttachWaits_ThenCopiesTheEditedOriginal()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+        Task<HttpResponseMessage>? attach = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            attach = AttachAsync(owner.Client, path, ids[0]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(attach.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        JsonElement edited;
+        using (var patch = await PatchAsync(client, ids[0], RaisedRounds))
+            edited = await JsonOfAsync(patch, HttpStatusCode.OK);
+        Assert.NotNull(attach);
+        using (var waited = await attach)
+        {
+            var copy = CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK));
+            Assert.Equal(ContentOf(edited), ContentOf(copy));
+            Assert.Equal(1u, copy.GetProperty("copiedFrom").GetProperty("version").GetUInt32());
+        }
+
+        Assert.Equal(50, Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)).MaxRounds);
+    }
+
+    // The attach first: it holds the original's row when the edit starts; the edit waits (the hold
+    // does not move the version, so it is not refused), then saves; the copy holds the original
+    // as it was before the edit.
+    [PostgresOnlyFact]
+    public async Task T21_24_PostgresOrdered_TheAttachFirst_TheOriginalsEditWaits_ThenSaves_TheCopyIsTheOriginalBefore()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+        var before = await GetAsync(owner.Client, ids[0]);
+        Task<HttpResponseMessage>? patch = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            patch = PatchAsync(owner.Client, ids[0], RaisedRounds);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(patch.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var attach = await AttachAsync(client, path, ids[0]))
+        {
+            var copy = CopyIn(await JsonOfAsync(attach, HttpStatusCode.OK));
+            Assert.Equal(ContentOf(before), ContentOf(copy));
+            Assert.Equal(0u, copy.GetProperty("copiedFrom").GetProperty("version").GetUInt32());
+        }
+
+        Assert.NotNull(patch);
+        using (var waited = await patch)
+            Assert.Equal(1u, (await JsonOfAsync(waited, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+
+        Assert.Equal(1, Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)).MaxRounds);
+        Assert.Equal("changed", CopyIn(await ReadTargetAsync(owner.Client, path)).GetProperty("copiedFrom").GetProperty("state").GetString());
+    }
+
+    // T21-24 and T21-25: an edit of an original and an attach of it together, several times: both
+    // succeed, and the copy is exactly one committed state of the original, before the edit or after.
+    [PostgresOnlyFact]
+    public async Task T21_25_AnEditOfAnOriginalAndAnAttachOfIt_Together_BothSucceed_TheCopyIsOneCommittedState()
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+            var before = ContentOf(await GetAsync(owner.Client, ids[0]));
+
+            var answers = await TogetherAsync([() => AttachAsync(owner.Client, path, ids[0]), () => PatchAsync(owner.Client, ids[0], RaisedRounds)]);
+            try
+            {
+                var copy = CopyIn(await JsonOfAsync(answers[0], HttpStatusCode.OK));
+                var after = ContentOf(await JsonOfAsync(answers[1], HttpStatusCode.OK));
+                var copied = ContentOf(copy);
+                Assert.Contains(copied, new[] { before, after });
+                Assert.Equal(copied == before ? 0u : 1u, copy.GetProperty("copiedFrom").GetProperty("version").GetUInt32());
+                Assert.Null(Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing)).DetachedAt);
+            }
+            finally
+            {
+                DisposeAll(answers);
+            }
+        }
+    }
+
+    // ---- T21-25, the copies -------------------------------------------------------------------
+
+    private static string CopyGuardrails(decimal lowest, decimal highest) =>
+        "{\"guardrails\":{\"lowestValue\":" + lowest + ",\"highestValue\":" + highest + ",\"currency\":\"USD\"},\"version\":0}";
+
+    /// <summary>An owner's copy on a listing, with the values 10 to 100 in USD.</summary>
+    private async Task<(ListingParty Owner, Guid Listing, string Path)> CopyWithValuesAsync()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "strategy-copy-race");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var id = await CreateIdAsync(owner.Client, """{"name":"TEST race","guardrails":{"lowestValue":10,"highestValue":100,"currency":"USD"}}""");
+        await AttachOkAsync(owner.Client, OnListing(listing), id);
+        return (owner, listing, OnListing(listing));
+    }
+
+    // The order forced: the first PATCH of the copy (version 0, the lowest raised to 90) has saved
+    // inside its transaction when the second (version 0, the highest lowered to 50) starts; the
+    // second waits on the listing's row, then its save matches nothing: 409 with version 1.
+    [PostgresOnlyFact]
+    public async Task T21_25_PostgresOrdered_TheFirstCopyPatchHoldsTheTarget_TheSecondWaits_Then409()
+    {
+        var (owner, listing, path) = await CopyWithValuesAsync();
+        Task<HttpResponseMessage>? second = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            second = EditCopyAsync(owner.Client, path, CopyGuardrails(10, 50));
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(second.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var first = await EditCopyAsync(client, path, CopyGuardrails(90, 100)))
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(first, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(second);
+        using (var waited = await second)
+            await AssertErrorAsync(waited, HttpStatusCode.Conflict, StrategyEndpoints.ChangedByAnother, 1u);
+
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        Assert.Equal((1u, 90m, 100m), (row.Version, row.LowestValue!.Value, row.HighestValue!.Value));
+    }
+
+    // Two PATCHes of one copy from the same version together: one 200, one 409, the stored set is
+    // exactly the winner's, never 90 to 50.
+    [PostgresOnlyFact]
+    public async Task T21_25_TwoCopyPatchesFromTheSameVersion_Together_One200_One409_TheStoredSetIsTheWinners()
+    {
+        for (var round = 0; round < Rounds; round++)
+        {
+            var (owner, listing, path) = await CopyWithValuesAsync();
+
+            var answers = await TogetherAsync([() => EditCopyAsync(owner.Client, path, CopyGuardrails(90, 100)), () => EditCopyAsync(owner.Client, path, CopyGuardrails(10, 50))]);
+            try
+            {
+                var codes = answers.Select(a => a.StatusCode).ToArray();
+                Assert.Single(codes, HttpStatusCode.OK);
+                Assert.Single(codes, HttpStatusCode.Conflict);
+                var won = CopyIn(await JsonOfAsync(answers.Single(a => a.StatusCode == HttpStatusCode.OK), HttpStatusCode.OK));
+                await AssertErrorAsync(answers.Single(a => a.StatusCode == HttpStatusCode.Conflict), HttpStatusCode.Conflict, StrategyEndpoints.ChangedByAnother, 1u);
+
+                var g = won.GetProperty("guardrails");
+                var expected = (g.GetProperty("lowestValue").GetDecimal(), g.GetProperty("highestValue").GetDecimal());
+                Assert.Contains(expected, new[] { (90m, 100m), (10m, 50m) });
+                var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+                Assert.Equal((1u, expected.Item1, expected.Item2), (row.Version, row.LowestValue!.Value, row.HighestValue!.Value));
+                Assert.True(row.LowestValue <= row.HighestValue);
+            }
+            finally
+            {
+                DisposeAll(answers);
+            }
+        }
+    }
+
+    /// <summary>An owner's copy (version 0) on a listing, and another original to replace it with.</summary>
+    private async Task<(ListingParty Owner, Guid Listing, string Path, Guid Original, Guid Other)> CopyAndAnotherAsync()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(2);
+        await AttachOkAsync(owner.Client, path, ids[0]);
+        return (owner, listing, path, ids[0], ids[1]);
+    }
+
+    // A replace first: the PATCH read the old copy, waits on the listing, and finds it replaced: 409
+    // with the new copy's version; the new copy is never edited.
+    [PostgresOnlyFact]
+    public async Task T21_25_PostgresOrdered_AReplaceFirst_TheCopyPatchWaits_Then409_TheNewCopyNotEdited()
+    {
+        var (owner, listing, path, _, other) = await CopyAndAnotherAsync();
+        Task<HttpResponseMessage>? patch = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            patch = EditCopyAsync(owner.Client, path, """{"name":"From the old copy","version":0}""");
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(patch.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var replace = await AttachAsync(client, path, other))
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(replace, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(patch);
+        using (var waited = await patch)
+            await AssertErrorAsync(waited, HttpStatusCode.Conflict, StrategyEndpoints.ChangedByAnother, 1u);
+
+        var rows = await SideRowsAsync(_factory, owner.Sub, listing);
+        Assert.Equal([("TEST original 0", AttachedStrategy.ReasonReplaced), ("TEST original 1", (string?)null)], rows.Select(r => (r.Name, r.DetachReason)).ToArray());
+        Assert.Null(rows[1].UpdatedAt);
+    }
+
+    // The PATCH first: the replace waits on the listing, then detaches the edited copy and makes the
+    // new one from its original, at a higher version.
+    [PostgresOnlyFact]
+    public async Task T21_25_PostgresOrdered_TheCopyPatchFirst_TheReplaceWaits_ThenReplacesTheEditedCopy()
+    {
+        var (owner, listing, path, _, other) = await CopyAndAnotherAsync();
+        Task<HttpResponseMessage>? replace = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            replace = AttachAsync(owner.Client, path, other);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(replace.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var patch = await EditCopyAsync(client, path, """{"name":"Edited first","version":0}"""))
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(replace);
+        using (var waited = await replace)
+        {
+            var copy = CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK));
+            Assert.Equal(("TEST original 1", 2u), (copy.GetProperty("name").GetString(), copy.GetProperty("version").GetUInt32()));
+        }
+
+        var rows = await SideRowsAsync(_factory, owner.Sub, listing);
+        Assert.Equal([("Edited first", AttachedStrategy.ReasonReplaced), ("TEST original 1", (string?)null)], rows.Select(r => (r.Name, r.DetachReason)).ToArray());
+    }
+
+    // A detach first: the PATCH waits on the listing, then finds no live copy: 404.
+    [PostgresOnlyFact]
+    public async Task T21_25_PostgresOrdered_ADetachFirst_TheCopyPatchWaits_Then404NothingAttached()
+    {
+        var (owner, listing, path, _, _) = await CopyAndAnotherAsync();
+        Task<HttpResponseMessage>? patch = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            patch = EditCopyAsync(owner.Client, path, """{"name":"Too late","version":0}""");
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(patch.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var detach = await DetachAsync(client, path))
+            Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+        Assert.NotNull(patch);
+        using (var waited = await patch)
+            await AssertErrorAsync(waited, HttpStatusCode.NotFound, StrategyCopyEndpoints.NothingAttached);
+
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        Assert.Equal(("TEST original 0", AttachedStrategy.ReasonDetached, (DateTimeOffset?)null), (row.Name, row.DetachReason, row.UpdatedAt));
+    }
+
+    // The PATCH first: the detach waits on the listing, then detaches the edited copy: 204.
+    [PostgresOnlyFact]
+    public async Task T21_25_PostgresOrdered_TheCopyPatchFirst_TheDetachWaits_Then204()
+    {
+        var (owner, listing, path, _, _) = await CopyAndAnotherAsync();
+        Task<HttpResponseMessage>? detach = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            detach = DetachAsync(owner.Client, path);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(detach.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var patch = await EditCopyAsync(client, path, """{"name":"Edited first","version":0}"""))
+            Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
+        Assert.NotNull(detach);
+        using (var waited = await detach)
+            Assert.Equal(HttpStatusCode.NoContent, waited.StatusCode);
+
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        Assert.Equal(("Edited first", AttachedStrategy.ReasonDetached, 1u), (row.Name, row.DetachReason, row.Version));
     }
 
     /// <summary>The same host and store, with the engine's unit of work wrapped: <paramref name="afterWrite"/> runs inside the transaction, once the write has succeeded and before it commits.</summary>
