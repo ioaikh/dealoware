@@ -1,0 +1,137 @@
+using System.Net;
+using Dealoware.Api.Auth;
+using Microsoft.EntityFrameworkCore;
+using static Dealoware.Api.Tests.PlatformTestSupport;
+using static Dealoware.Api.Tests.StrategyTestSupport;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T21-17 (S6, task document 2.7, 4.2): who may call T21's fourteen routes. An <c>assistant</c>
+/// bot key and a token from it are refused on every one by T20's gate (403, T20's text) and change
+/// nothing; a <c>full</c> bot key and a signed pass act as their owner; the Platform alone has no
+/// strategy route.
+/// </summary>
+public class StrategyScopeTests
+{
+    private static readonly string GateRefusal = $"{{\"error\":\"{CallerScopeGate.AssistantOnlyAtDoorway}\"}}";
+
+    /// <summary>The fourteen routes of task document 3.1, each with a body where it takes one.</summary>
+    private static IEnumerable<(HttpMethod Method, string Path, object? Body)> Routes(Guid strategy, Guid listing, Guid negotiation)
+    {
+        yield return (HttpMethod.Post, "/strategies", new { name = "By the assistant" });
+        yield return (HttpMethod.Get, "/strategies", null);
+        yield return (HttpMethod.Get, $"/strategies/{strategy}", null);
+        yield return (HttpMethod.Put, $"/strategies/{strategy}", new { name = "Changed", guardrails = new { maxRounds = 100 } });
+        yield return (HttpMethod.Patch, $"/strategies/{strategy}", new { guardrails = new { maxRounds = 100 } });
+        yield return (HttpMethod.Delete, $"/strategies/{strategy}", null);
+        foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
+        {
+            yield return (HttpMethod.Get, path, null);
+            yield return (HttpMethod.Put, path, new { strategyId = strategy });
+            yield return (HttpMethod.Patch, path, new { guardrails = new { maxRounds = 100 } });
+            yield return (HttpMethod.Delete, path, null);
+        }
+    }
+
+    /// <summary>A Platform-made owner with an original copied onto a listing and their side of a negotiation.</summary>
+    private static async Task<(ListingParty Owner, Guid Strategy, Guid Listing, Guid Negotiation)> SetUpAsync(PlatformTestHost host)
+    {
+        var owner = await PlatformPartyAsync(host);
+        var buyer = await PlatformPartyAsync(host);
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
+        var strategy = await CreateIdAsync(owner.Client, """{"name":"TEST limits","guardrails":{"maxRounds":3}}""");
+        await AttachOkAsync(owner.Client, OnListing(listing), strategy);
+        await AttachOkAsync(owner.Client, OnNegotiation(negotiation), strategy);
+        return (owner, strategy, listing, negotiation);
+    }
+
+    /// <summary>Every strategy and copy row of the participant, as one string.</summary>
+    private static async Task<string> StateAsync(PlatformTestHost host, string sub)
+    {
+        var originals = await host.ReadAsync(db => db.Strategies.AsNoTracking().Where(s => s.OwnerParticipantId == sub).OrderBy(s => s.Id).ToListAsync());
+        var copies = await CopyRowsAsync(host, sub);
+        return string.Join('\n', originals.Select(s => $"{s.Id} {s.Name} {s.IsActive} {s.Version} {s.MaxRounds}").Concat(copies.Select(RowOf)));
+    }
+
+    [Fact]
+    public async Task T21_17_AnAssistantKeyAndItsToken_Are403_OnEveryT21Route_NothingChanged()
+    {
+        await using var host = new PlatformTestHost();
+        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var assistant = await CreateBotAsync(host, owner.Sub, "assistant");
+        var token = await SpeedTestSupport.TokenAsync(host, assistant.ApiKey);
+        var before = await StateAsync(host, owner.Sub);
+        var routes = Routes(strategy, listing, negotiation).ToList();
+        Assert.Equal(14, routes.Count);
+
+        var failures = new List<string>();
+        foreach (var client in new[] { KeyClient(host, assistant.ApiKey), SpeedTestSupport.Bearer(host, token) })
+        {
+            using (client)
+            {
+                foreach (var (method, path, body) in routes)
+                {
+                    using var response = await SendAsync(client, method, path, body is null ? null : System.Text.Json.JsonSerializer.Serialize(body, Web));
+                    var text = await response.Content.ReadAsStringAsync();
+                    if (response.StatusCode != HttpStatusCode.Forbidden || text != GateRefusal)
+                        failures.Add($"{method} {path}: {(int)response.StatusCode} {text}");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, "Not refused to an assistant:\n" + string.Join('\n', failures));
+        Assert.Equal(before, await StateAsync(host, owner.Sub));
+    }
+
+    [Fact]
+    public async Task T21_17_AFullBotKeyAndASignedPass_ActAsTheOwner_OnEveryT21Route()
+    {
+        await using var host = new PlatformTestHost();
+        // The owner's client signs in with a full bot's key (PlatformPartyAsync).
+        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var pass = await IssuePassAsync(host, owner.Sub, NewSession());
+
+        var failures = new List<string>();
+        foreach (var byPass in new[] { false, true })
+        {
+            foreach (var (method, path, body) in Routes(strategy, listing, negotiation))
+            {
+                if (method == HttpMethod.Delete && path == $"/strategies/{strategy}")
+                    continue; // the original is deleted last, below
+                using var response = byPass
+                    ? await WithPassAsync(host, pass, method, path, body)
+                    : await SendAsync(owner.Client, method, path, body is null ? null : System.Text.Json.JsonSerializer.Serialize(body, Web));
+                if (!response.IsSuccessStatusCode)
+                    failures.Add($"{(byPass ? "pass" : "full bot")} {method} {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+            }
+        }
+
+        Assert.True(failures.Count == 0, "Refused to the owner's own credential:\n" + string.Join('\n', failures));
+        // Each made its own original, as the owner's (two creates).
+        Assert.Equal(3, await host.ReadAsync(db => db.Strategies.CountAsync(s => s.OwnerParticipantId == owner.Sub && s.IsActive)));
+        using (var delete = await WithPassAsync(host, pass, HttpMethod.Delete, $"/strategies/{strategy}"))
+            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.All(await CopyRowsAsync(host, owner.Sub), row => Assert.Equal(owner.Sub, row.OwnerParticipantId));
+    }
+
+    [Fact]
+    public async Task T21_17_ThePlatformAlone_HasNoStrategyRoute_401_NothingChanged()
+    {
+        await using var host = new PlatformTestHost();
+        var (owner, strategy, listing, negotiation) = await SetUpAsync(host);
+        var before = await StateAsync(host, owner.Sub);
+
+        var failures = new List<string>();
+        foreach (var (method, path, body) in Routes(strategy, listing, negotiation))
+        {
+            using var response = await SignedAsync(host, method, path, body);
+            if (response.StatusCode != HttpStatusCode.Unauthorized)
+                failures.Add($"{method} {path}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+        }
+
+        Assert.True(failures.Count == 0, "Answered to the Platform alone:\n" + string.Join('\n', failures));
+        Assert.Equal(before, await StateAsync(host, owner.Sub));
+    }
+}
