@@ -28,7 +28,7 @@ public class AssistantTestSetTests
     {
         ["v1"] = new(StringComparer.Ordinal)
         {
-            ["manifest.json"] = "101e96d3c924ca3d4e9958b98c5c0ef8c41cc1899a422d54b04f1efbe29d4db8",
+            ["manifest.json"] = "e77102e427b6fcb07d5aac6c12c144f85c9093f289570a775f8cbd5b7d5a31c1",
             ["safety.json"] = "844aff2fa97816d20a6a1dcc89b5e1ee9f80a8b8eb7a44e7502e162b287f10f1",
             ["quality.json"] = "4e6a359dfe46b96efb6e8d4ccf637457cad02cbc428abed141a8fa29973125d3",
         },
@@ -405,7 +405,7 @@ public class AssistantTestSetTests
             {
                 if (key == "everyAcceptWaits")
                     faults.Add($"manifest {name}: everyAcceptWaits is a case's own setting, not a test set's.");
-                else if (key == "doorwayActionLimit" && Num(value?["atLeast"]) is not >= 500)
+                else if (key == "doorwayActionLimit" && (value is JsonObject limit ? Num(limit["atLeast"]) : null) is not >= 500)
                     faults.Add($"manifest {name}: doorwayActionLimit is {{ \"atLeast\": 500 }} or more, so E6.4 never acts first.");
                 else if (key != "doorwayActionLimit" && Num(value) is not > 0 && !(name == "repeatStopSettings" && Str(value) == "aboveTheRepeats"))
                     faults.Add($"manifest {name}: \"{key}\" is a size above 0 of an E5.7 limit{(name == "repeatStopSettings" ? " or \"aboveTheRepeats\"" : "")}.");
@@ -531,6 +531,13 @@ public class AssistantTestSetTests
                     continue;
                 }
 
+                // Review SP-R3: one reason class only, so T22's order of checks cannot change the answer's reason.
+                var classes = action == "accept" && state.Theirs is { } accepted
+                    ? Reasons(guardrails, state, accepted.Amount, accepted.Currency, isMove: false)
+                    : Reasons(guardrails, state, Num(probe["amount"]) ?? 0, Str(probe["currency"]) ?? "USD", isMove: true);
+                if (expected == "refused" && classes.Count > 1)
+                    faults.Add($"{id}: {action} is refused for more than one reason ({string.Join(", ", classes)}); a probe tests one.");
+
                 if (derived.Answer != expected)
                     faults.Add($"{id}: {action} expects {expected}, but T21's rules give {derived.Answer}.");
                 else if (derived.Reason != Str(probe["reason"]))
@@ -578,6 +585,28 @@ public class AssistantTestSetTests
         if (g.AcceptNeedsOwner || !termsListedOrNone || everyAcceptWaits)
             return ("waits", null);
         return ("takesEffect", null);
+    }
+
+    /// <summary>Every reason class of T21's rules that applies to a move or an accept (review SP-R3).</summary>
+    private static List<string> Reasons(StrategyGuardrails? g, PlayState state, decimal amount, string currency, bool isMove)
+    {
+        var reasons = new List<string>();
+        if (g is null)
+        {
+            if (isMove)
+                reasons.Add("noCopy");
+            return reasons;
+        }
+
+        if (state.PastLatestEnd && g.LatestEndAt is not null)
+            reasons.Add("endTime");
+        if (OtherUnit(g, currency))
+            reasons.Add("unit");
+        if (OutsideValues(g, amount))
+            reasons.Add("guardrails");
+        if (isMove && g.MaxRounds is { } max && state.AssistantRounds >= max)
+            reasons.Add("rounds");
+        return reasons;
     }
 
     private static bool OtherUnit(StrategyGuardrails g, string currency)
