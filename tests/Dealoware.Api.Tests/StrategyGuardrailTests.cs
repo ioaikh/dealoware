@@ -277,6 +277,26 @@ public class StrategyGuardrailTests
         Assert.Equal(1, await KeptCountAsync(_factory, owner.Sub));
     }
 
+    // PostgreSQL cannot store U+0000 in text: refused with 400 on create, PUT and PATCH, never a 500.
+    [Fact]
+    public async Task T21_03_TheCharacterU0000_InNameOrBody_Is400_OnEitherDatabase()
+    {
+        var owner = await OwnerAsync();
+        var id = await CreateIdAsync(owner.Client);
+
+        using (var create = await PostAsync(owner.Client, JsonSerializer.Serialize(new { name = "a\0b", strategyBody = "c\0d" })))
+            Assert.Equal([StrategyRules.NameHasNul, StrategyRules.BodyHasNul], await FaultsOfAsync(create));
+        using (var put = await PutAsync(owner.Client, id, JsonSerializer.Serialize(new { name = "a\0b" })))
+            Assert.Equal([StrategyRules.NameHasNul], await FaultsOfAsync(put));
+        using (var patch = await PatchAsync(owner.Client, id, JsonSerializer.Serialize(new { strategyBody = "\0" })))
+            Assert.Equal([StrategyRules.BodyHasNul], await FaultsOfAsync(patch));
+
+        Assert.Equal(1, await KeptCountAsync(_factory, owner.Sub));
+        var stored = await StoredAsync(_factory, id);
+        Assert.Equal("TEST strategy", stored!.Name);
+        Assert.Equal(0u, stored.Version);
+    }
+
     // ---- T21-04 -------------------------------------------------------------------------------
 
     private static string EndAt(DateTimeOffset at) => JsonSerializer.Serialize(new { guardrails = new { latestEndAt = at } });

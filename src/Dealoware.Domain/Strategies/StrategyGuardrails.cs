@@ -67,6 +67,10 @@ public static class StrategyRules
 
     public const string BodyTooLong = "strategyBody must be at most 10000 characters.";
 
+    public const string NameHasNul = "name cannot contain the character U+0000.";
+
+    public const string BodyHasNul = "strategyBody cannot contain the character U+0000.";
+
     public const string CurrencyNotThreeLetters = "currency must be three letters A-Z.";
 
     public const string CurrencyNeeded = "currency is needed when lowestValue or highestValue is set.";
@@ -108,13 +112,20 @@ public static class StrategyRules
         return count;
     }
 
-    /// <summary>The faults of a name and a body, on the values as they would be stored.</summary>
+    /// <summary>
+    /// The faults of a name and a body, on the values as they would be stored. The character
+    /// U+0000 is refused: PostgreSQL cannot store it in text, so it would otherwise be a 500.
+    /// </summary>
     public static IEnumerable<string> NameAndBodyFaults(string? name, string? body)
     {
         if (name is not null && CharacterCount(name) > NameMax)
             yield return NameTooLong;
+        if (name is not null && name.Contains('\0'))
+            yield return NameHasNul;
         if (body is not null && CharacterCount(body) > BodyMax)
             yield return BodyTooLong;
+        if (body is not null && body.Contains('\0'))
+            yield return BodyHasNul;
     }
 
     /// <summary>The fault of a <c>version</c> member, or null.</summary>
