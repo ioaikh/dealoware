@@ -28,8 +28,10 @@ public class StrategyScopeTests
         foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
             yield return (HttpMethod.Get, path, null);
-            // T62 (T62-24): an attach gives the parameters the original has no default for.
-            yield return (HttpMethod.Put, path, new { strategyId = strategy, parameters = new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } } });
+            // T62 (T62-24): an attach gives the parameters the original has no default for, and
+            // asks to save them to the profile (the end time, which the original has no default
+            // for), so a profile row shows whether the attach got past the gate.
+            yield return (HttpMethod.Put, path, new { strategyId = strategy, parameters = new { endsAfterMinutes = 60, noLimit = new[] { "lowestValue", "highestValue" } }, saveAsMyDefaults = true });
             yield return (HttpMethod.Patch, path, new { guardrails = new { maxRounds = 100 } });
             yield return (HttpMethod.Delete, path, null);
         }
@@ -55,6 +57,15 @@ public class StrategyScopeTests
         var copies = await CopyRowsAsync(host, sub);
         return string.Join('\n', originals.Select(s => $"{s.Id} {s.Name} {s.IsActive} {s.Version} {s.MaxRounds}").Concat(copies.Select(RowOf)));
     }
+
+    /// <summary>T62: the participant's profile defaults row; null when none is stored.</summary>
+    private static Task<Domain.Strategies.ParticipantStrategyDefaults?> ProfileRowAsync(PlatformTestHost host, string sub)
+        => host.ReadAsync(db => (
+                from d in db.ParticipantStrategyDefaults.AsNoTracking()
+                join p in db.Participants on d.ParticipantId equals p.Id
+                where p.Sub == sub
+                select d)
+            .SingleOrDefaultAsync());
 
     [Fact]
     public async Task T21_17_AnAssistantKeyAndItsToken_Are403_OnEveryT21Route_NothingChanged()
@@ -84,6 +95,8 @@ public class StrategyScopeTests
 
         Assert.True(failures.Count == 0, "Not refused to an assistant:\n" + string.Join('\n', failures));
         Assert.Equal(before, await StateAsync(host, owner.Sub));
+        // The attach's saveAsMyDefaults saved nothing either: the owner has no profile defaults.
+        Assert.Null(await ProfileRowAsync(host, owner.Sub));
     }
 
     [Fact]
@@ -121,6 +134,8 @@ public class StrategyScopeTests
         Assert.All(rows, row => Assert.NotNull(row.DetachedAt));
         Assert.Equal([3, 3], rows.GroupBy(r => r.TargetId).Select(g => g.Count()).ToArray());
         Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
+        // The attaches' saveAsMyDefaults saved the end time to the owner's own profile.
+        Assert.Equal(60, (await ProfileRowAsync(host, owner.Sub))?.EndsAfterMinutes);
     }
 
     [Fact]
