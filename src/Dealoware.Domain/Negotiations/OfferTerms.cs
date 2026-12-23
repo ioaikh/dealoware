@@ -15,6 +15,9 @@ public static partial class OfferTerms
 
     public const string ContactDetails = "Terms cannot contain contact details.";
 
+    /// <summary>PostgreSQL cannot hold U+0000 in text (<see cref="StoredText"/>).</summary>
+    public static readonly string HasNul = StoredText.NulFault("Terms");
+
     /// <summary>Null when the terms may be stored. The refusal sentence otherwise.</summary>
     public static string? Refusal(string? terms)
     {
@@ -24,6 +27,9 @@ public static partial class OfferTerms
         var text = terms.Trim();
         if (text.Length > MaxLength)
             return TooLong;
+
+        if (StoredText.HasNul(text))
+            return HasNul;
 
         if (HasContactDetails(text))
             return ContactDetails;
