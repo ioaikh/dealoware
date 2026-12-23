@@ -472,7 +472,10 @@ public static partial class AdminEditEndpoints
                 // committed first is detached here, one that waited finds the listing no longer
                 // its caller's. The copy's time is read from the engine's clock every copy time
                 // comes from, once the listing is held, cut to the microsecond. Nothing else of
-                // the move changes: its answer and its audit row are as built.
+                // the move changes: its answer and its audit row are as built. The privacy policy
+                // is not asked, on purpose: the operator (CoreOwner) may not write
+                // StrategyAttachment, and 2.7's table gives this detach to the move itself, not to
+                // the operator (task document 2.7, 5.4).
                 if (newOwnerSub is not null && !string.Equals(newOwnerSub, hadOwner, StringComparison.Ordinal))
                 {
                     await strategyCopies.DetachLiveAsync(
