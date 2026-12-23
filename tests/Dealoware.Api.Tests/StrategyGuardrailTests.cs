@@ -53,7 +53,7 @@ public class StrategyGuardrailTests
     // ---- T21-01 -------------------------------------------------------------------------------
 
     [Fact]
-    public async Task T21_01_CreateWithAllEight_StoredAndAnsweredNested_CurrencyUpperCased_TermsAsSent_Version0_NoCopies()
+    public async Task T21_01_CreateWithAllEight_StoredAndAnsweredNested_CurrencyUpperCased_TermsAsSentTrimmed_Version0_NoCopies()
     {
         var owner = await OwnerAsync();
 
@@ -73,7 +73,7 @@ public class StrategyGuardrailTests
             Assert.Equal(Future, g.GetProperty("latestEndAt").GetDateTimeOffset());
             Assert.Equal(TimeSpan.Zero, g.GetProperty("latestEndAt").GetDateTimeOffset().Offset);
             Assert.False(g.GetProperty("acceptNeedsOwner").GetBoolean());
-            Assert.Equal(["Pick-up only", "  Cash on collection "], g.GetProperty("acceptedTerms").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(["Pick-up only", "Cash on collection"], g.GetProperty("acceptedTerms").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.True(g.GetProperty("stricterAfterDeal").GetBoolean());
         }
 
@@ -86,8 +86,25 @@ public class StrategyGuardrailTests
         Assert.Equal(Future, stored.LatestEndAt);
         Assert.False(stored.AcceptNeedsOwner);
         Assert.True(stored.StricterAfterDeal);
-        Assert.Equal(["Pick-up only", "  Cash on collection "], stored.Guardrails.AcceptedTerms.Entries);
+        Assert.Equal(["Pick-up only", "Cash on collection"], stored.Guardrails.AcceptedTerms.Entries);
         Assert.Equal(0u, stored.Version);
+    }
+
+    // A term padded with a great many spaces (within the 1 MiB body) is stored trimmed: the
+    // 2,000-character bound holds on what is stored.
+    [Fact]
+    public async Task T21_01_ATermPaddedWithSpaces_IsStoredAndAnsweredTrimmed()
+    {
+        var owner = await OwnerAsync();
+        var term = new string('x', 2000);
+        var padded = new string(' ', 400_000) + term + new string(' ', 400_000);
+
+        var created = await CreateAsync(owner.Client, JsonSerializer.Serialize(new { name = "TEST padded", guardrails = new { acceptedTerms = new[] { padded } } }));
+
+        Assert.Equal(term, created.GetProperty("guardrails").GetProperty("acceptedTerms")[0].GetString());
+        var stored = await StoredAsync(_factory, created.GetProperty("id").GetGuid());
+        Assert.Equal([term], stored!.Guardrails.AcceptedTerms.Entries);
+        Assert.True(stored.AcceptedTermsJson!.Length <= 2004);
     }
 
     // ---- T21-02 -------------------------------------------------------------------------------

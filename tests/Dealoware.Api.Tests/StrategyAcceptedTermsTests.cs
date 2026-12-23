@@ -95,6 +95,21 @@ public class StrategyAcceptedTermsTests
 
     // Over the cap no entry is checked: a long list of faulty entries (empty, repeated, with
     // contact details, over 2,000 characters) gets the one count fault, no per-entry message.
+    // The 2,000-character bound is on the trimmed text, and the trimmed text is what is stored:
+    // a term padded with a great many spaces is stored without them.
+    [Fact]
+    public void T21_07_ATermPaddedWithSpaces_IsStoredTrimmed_WithinTheBound()
+    {
+        var term = new string('x', OfferTerms.MaxLength);
+        var padded = new string(' ', 100_000) + term + new string('\t', 100_000);
+
+        var (guardrails, errors) = Validate(padded);
+
+        Assert.Empty(errors);
+        Assert.Equal([term], guardrails!.AcceptedTerms.Entries);
+        Assert.True(guardrails.AcceptedTerms.ToStored()!.Length <= OfferTerms.MaxLength + 4);
+    }
+
     [Fact]
     public void T21_07_ManyEntries_GetTheOneCountFault_NoEntryIsChecked()
     {
@@ -108,13 +123,13 @@ public class StrategyAcceptedTermsTests
     }
 
     [Fact]
-    public void T21_07_TheEntriesAreKeptAsSent_AndStoredAsAJsonArray_NullWhenNone()
+    public void T21_07_TheEntriesAreKeptAsSentTrimmed_AndStoredAsAJsonArray_NullWhenNone()
     {
-        var (guardrails, _) = Validate("  Pick-up only ", "Cash \"exact\"");
+        var (guardrails, _) = Validate("  Pick-up   only ", "Cash \"exact\"");
 
-        Assert.Equal(["  Pick-up only ", "Cash \"exact\""], guardrails!.AcceptedTerms.Entries);
+        Assert.Equal(["Pick-up   only", "Cash \"exact\""], guardrails!.AcceptedTerms.Entries);
         var stored = guardrails.AcceptedTerms.ToStored();
-        Assert.Equal("""["  Pick-up only ","Cash \u0022exact\u0022"]""", stored);
+        Assert.Equal("""["Pick-up   only","Cash \u0022exact\u0022"]""", stored);
         Assert.Equal(guardrails.AcceptedTerms, AcceptedTerms.FromStored(stored));
         Assert.Null(AcceptedTerms.None.ToStored());
         Assert.Same(AcceptedTerms.None, AcceptedTerms.FromStored(null));

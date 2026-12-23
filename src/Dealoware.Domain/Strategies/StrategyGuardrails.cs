@@ -128,7 +128,7 @@ public static class StrategyRules
     /// is another instant than the stored one, so a body that sends back what it read never
     /// fails on an end time that has since passed. On success the guardrails as they are
     /// stored: the unit upper-cased, the values at two decimal places, the end time in UTC to
-    /// the microsecond (what PostgreSQL keeps), the terms as sent.
+    /// the microsecond (what PostgreSQL keeps), each term as sent but trimmed at both ends.
     /// </summary>
     public static (StrategyGuardrails? Guardrails, IReadOnlyList<string> Errors) Validate(
         StrategyGuardrailsInput? input,
@@ -246,7 +246,8 @@ public static class StrategyRules
             else
                 seen[normalised] = i;
 
-            kept.Add(entry);
+            // Stored trimmed, so the 2,000-character bound checked on the trimmed text holds on what is stored.
+            kept.Add(entry.Trim());
         }
 
         return new AcceptedTerms(kept);

@@ -5,7 +5,7 @@ namespace Dealoware.Domain.Strategies;
 
 /// <summary>
 /// T21 (E5.1, E5.5, task document 2.2, question 5): the terms a strategy's owner accepts, a list
-/// of 0 to <see cref="MaxEntries"/> texts kept as sent. An offer's terms count as listed when,
+/// of 0 to <see cref="MaxEntries"/> texts kept as sent, trimmed at both ends. An offer's terms count as listed when,
 /// normalised (<see cref="Normalise"/>), they equal one entry normalised, case ignored. T21 gives
 /// <see cref="Lists"/>; T22 calls it.
 /// </summary>

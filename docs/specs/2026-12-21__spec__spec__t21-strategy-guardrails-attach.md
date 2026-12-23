@@ -554,7 +554,7 @@ Each class runs on SQLite unless its name ends `PostgresTests`; the classes mark
 
 | No. | Requirement | Proved by |
 |-----|-------------|-----------|
-| T21-01 | Create with all eight guardrails: stored and answered in the nested shape; `currency` upper-cased; terms kept as sent; `version` 0; `copies` empty | `StrategyGuardrailTests` (both) |
+| T21-01 | Create with all eight guardrails: stored and answered in the nested shape; `currency` upper-cased; terms kept as sent, trimmed at both ends; `version` 0; `copies` empty | `StrategyGuardrailTests` (both) |
 | T21-02 | Create with none, and a strategy made before T21 (a row written without the new columns): every member at its default, `acceptNeedsOwner` true, `stricterAfterDeal` false, `acceptedTerms` empty | `StrategyGuardrailTests` (both) |
 | T21-03 | Each refusal of 3.3, each with its message, and all faults of one body listed together; nothing stored; a name of 501 and a body of 10,001 characters are 400 on both databases (no 500 on PostgreSQL), and 500 and 10,000 pass, also when written in characters outside the Basic Multilingual Plane (two UTF-16 units each); the same refusals on a `PATCH` of a copy | `StrategyGuardrailTests` (both), `StrategyCopyTests` |
 | T21-04 | `latestEndAt` in the past refused only when `guardrails` is sent with a value other than the stored one; after the end time has passed, a `PATCH` of the name alone and a `PUT` that sends back the guardrails it read both succeed, and a `PUT` with another past time is 400; the same on a copy; attaching an original whose end time has passed makes a copy with it (no 400) | `StrategyGuardrailTests`, `StrategyCopyTests` |
