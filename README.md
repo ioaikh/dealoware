@@ -650,7 +650,7 @@ For comprehensive scenario coverage and interactive testing:
 
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
-2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
+2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
 3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
@@ -741,14 +741,14 @@ The same eight members on an original and on a copy, always as one object, `guar
 | Member | Refused at save when | Default |
 |--------|----------------------|---------|
 | `lowestValue`, `highestValue` | Below 0, more than two decimal places, 10^16 or more, or `lowestValue` above `highestValue`. Answered with two decimal places | none |
-| `currency` | Not three letters `A`-`Z` (upper-cased on save), or missing while a value is set. It may stand alone | none |
+| `currency` | Not three ASCII letters (sent in either case, upper-cased on save), or missing while a value is set. It may stand alone | none |
 | `maxRounds` | Not a whole number from 1 to 100 | none |
 | `latestEndAt` | Not after the time of the request; checked only when sent as another instant than the stored one, so a rename or a `PUT` that sends back what it read never fails on an end time that has since passed. Stored and answered in UTC | none |
 | `acceptNeedsOwner` | — | `true` |
 | `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
 | `stricterAfterDeal` | — | `false` |
 
-A member sent as `null` or left out takes its default, and the answer always carries all eight. A wrong body is 400 in the validation shape, every fault listed under `errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead.
+A member sent as `null` or left out takes its default, and the answer always carries all eight. A wrong body is 400 in the validation shape, every fault listed in `errors.errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead. A `version` below 0 or above 4,294,967,295 is the listed fault `version must be a whole number from 0 up.`
 
 #### Originals
 
@@ -814,7 +814,7 @@ curl -X PATCH http://localhost:5287/artifacts/<listingId>/strategy \
 ```
 
 - **Attaching** copies the original's name, body and guardrails as they are stored at that moment, without checking them again (an end time already past is copied as it is). The original must be the caller's and not deleted. A listing must be the caller's, not removed and not `Completed` (`Active`, `Paused`, `Held` and `Reserved` take one). A negotiation must be one the caller is a party to, `Open` or `Paused`, and not past its end time. Each side has at most one live copy on a target: attaching again replaces it, and the old copy is kept, detached, as history. Attaching the same original again, unchanged since and with its copy never edited, changes nothing and answers the same copy, so a `PUT` is safe to repeat. To bring a copy up to date with a changed original, attach the original again; the copy's own edits are then dropped.
-- **Editing a copy** takes the members, the checks and the version check of `PATCH /strategies/{id}`. A new copy's version is one more than the last copy's on that target, so an edit sent from a page that read a replaced copy is refused (409). There is no `PUT` that edits a copy: `PUT` attaches.
+- **Editing a copy** takes the members, the checks and the version check of `PATCH /strategies/{id}`. A new copy's version is one more than the highest version of the caller's copies on that target, so an edit sent from a page that read a replaced copy is refused (409). There is no `PUT` that edits a copy: `PUT` attaches.
 - **Detaching** works at any time, whatever the target's status: a removed listing and an ended or deleted negotiation included.
 - **The original and its copies are independent.** Deleting the original leaves its copies live: they keep applying and can still be edited and detached.
 - **Errors.** 404 with no body: a listing that is not the caller's or does not exist, or is removed; a negotiation the caller is not a party to, that does not exist, or that the operator deleted (`DELETE` still detaches on a removed listing or a deleted negotiation). 404 `{"error":"Strategy not found."}`: `strategyId` unknown, deleted or another participant's. 404 `{"error":"No strategy is attached here."}`: a `PATCH` where the caller has no live copy. 409 `{"error":"A completed listing takes no strategy."}`. 409 `{"error":"The negotiation has ended; it takes no strategy."}`: Agreed, Closed, Expired, or past its end time. 400: `strategyId` missing or not an ID (`strategyId must be the ID of one of your strategies.`), and the faults of an original's edit.
@@ -825,7 +825,7 @@ curl -X PATCH http://localhost:5287/artifacts/<listingId>/strategy \
 
 #### The Stricter After-Deal Rule
 
-When an offer is accepted on a `repeatable` listing and the copy that applies to the listing owner's side of that negotiation has `stricterAfterDeal` true, the accept treats the listing as a single item: the listing becomes `Reserved` and every other live negotiation on it `Paused`, with the same events, and the owner then completes or reopens it (see [Accept Offer](#accept-offer-d8)). A listing that cannot be reserved (`Held` or `Completed`) then refuses the accept, as for a single item. The rule applies to every accept, whoever accepts and with whatever credential. The other party's copy never decides it, and it only makes a listing stricter: nothing makes a single item repeatable.
+When an offer is accepted on a `repeatable` listing and the copy that applies to the listing owner's side of that negotiation has `stricterAfterDeal` true, the accept treats the listing as a single item: the listing becomes `Reserved` and every other live negotiation on it `Paused`, with the same events, and the owner then completes or reopens it (see [Accept Offer](#accept-offer-d8)). A listing that cannot be reserved (`Held` or `Completed`) then refuses the accept, as for a single item. No route sets `Held` before T23, which decides what such an accept does, since its refusal would show the owner's flag before a deal. The rule applies to every accept, whoever accepts and with whatever credential. The other party's copy never decides it, and it only makes a listing stricter: nothing makes a single item repeatable.
 
 #### What the Other Side Can Learn
 

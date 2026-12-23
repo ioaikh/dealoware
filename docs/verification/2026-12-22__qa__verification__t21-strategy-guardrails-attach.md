@@ -4,7 +4,7 @@
 |-------|-------|
 | Scope | General Plan step T21, HLS E5.1 and E5.2, and the strategy's part of E3.6 (the stricter after-deal rule), as the owner's answers of 22 Dec 2026 complete and change them; keeps S6 and S7. Nothing of T22 (the guardrail check on assistant moves, counting rounds, the platform limits) |
 | Task document | `docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md` (one document in place of the architecture step, the specification and the implementation plan, as for T15 to T20); what each piece settled while building is in its 5.4, the known limits in its 5.5 |
-| Pieces | Five pull requests, merged in order on `main` on 22 December 2026 (section 7): T21a #137 (merge `55f1e39`), T21b #138 (`8d40d47`), T21c #140 (`5e17599`), T21d #141 (`958dcaa`), and T21e (this record, the README and Postman), branch `claude/t21e-docs-close` from `main` at `958dcaa` |
+| Pieces | Five pull requests, in order (section 7). Merged on `main` on 22 December 2026: T21a #137 (merge `55f1e39`), T21b #138 (`8d40d47`), T21c #140 (`5e17599`), T21d #141 (`958dcaa`). Then T21e #142 (this record, the README and Postman), branch `claude/t21e-docs-close` from `main` at `958dcaa` |
 | Source | Rebuilt from the T21 part of the 13 Dec reference (`2e21a4f`, migration `20261213204731_T21StrategyGuardrails`), corrected where it falls short (task document 5.1, F1 to F19), and reworked for the owner's answers: attaching makes a copy (question 3), what a round is (question 4), the version check on copies too (question 7, point D) |
 | Reviews | The task document: one independent review and its re-check (21 Dec), and a review of the rework and its re-check (22 Dec), each **accept after fixes**, the fixes made (task document 5.2). The code: each of T21a to T21d had independent reviews (security; correctness and concurrency; the specification and its tests), their fixes in the piece's own commits before its merge (below) |
 | Released | **No.** T21's release is its own, under the owner's OK and with a passing restore test (section 7). Migration 24 only adds (2.10), so a rollback skips the migrate step, as for T13 to T20 |
@@ -39,7 +39,7 @@ Review fixes (security, correctness, the specification and its tests):
 - F4 (specification P2): ordered companions of the T21-25 and T21-26 races, the second request seen waiting on the row lock (`59f4ccd`).
 - F5 (specification P3, P4; correctness C2): the task document records what T21a settled (`986f03a`).
 - F6: U+0000 in a name or body is a listed 400 fault, where PostgreSQL gave 500 (security S5, `b6438cf`); tests for `guardrails` sent as null and a bad body on an unknown ID (specification P5, P6, `ca69076`).
-- Left as built: security S4 (the principal from the checked caller), since every write asks the policy as `User` (task document 2.7) and T20's gate refuses assistant keys.
+- Left as built: security S4 (the principal from the checked caller), since every write made for a participant asks the policy as `User` (task document 2.7; the owner move's detach is the move's own effect) and T20's gate refuses assistant keys.
 
 ### T21b (#138, merged `8d40d47`, head `68e5561`)
 
@@ -77,7 +77,7 @@ Review fixes:
 - Security S1, N2; specification S1, N1, N4: the task document's 4.4 states the one fact a reservation by the rule shows; known limits 19 and 20; T23's row in 2.9 (`f4c9378`).
 - Re-check R1, R2: 4.4 and known limit 20 name the owner's counterparty, whichever of the two accepted (`cdf3814`).
 
-### T21e (this branch)
+### T21e (#142, this branch)
 
 The README's section on strategies, guardrails, copies and attaching; the Postman folder `16-Strategies-and-Copies` (30 requests) and the collection's T21 section; this record; and four review notes carried from earlier pieces:
 
@@ -100,7 +100,7 @@ Each class runs on SQLite unless its name ends `PostgresTests`; "both" means it 
 | T21-04 | `latestEndAt` checked only when changed | `StrategyGuardrailTests`, `StrategyCopyTests` | Both |
 | T21-05 | `PUT` resets, `PATCH` keeps or replaces the set | `StrategyGuardrailTests`, `StrategyCopyTests` | Both |
 | T21-06 | The version check on originals; a delete never 409 | `StrategyGuardrailTests` | Both |
-| T21-07 | Accepted terms and `AcceptedTerms.Lists` | `StrategyAcceptedTermsTests` (unit) | SQLite job |
+| T21-07 | Accepted terms and `AcceptedTerms.Lists` | `StrategyAcceptedTermsTests` (unit) | SQLite |
 | T21-08 | T19's calls unchanged | `StrategyCrudTests` | SQLite |
 | T21-09 | The cap of 100 | `StrategyGuardrailTests` | Both |
 | T21-10 | Attach to a listing, replace, the same-original exception; copies do not count | `StrategyAttachTests` | Both |
@@ -111,7 +111,7 @@ Each class runs on SQLite unless its name ends `PostgresTests`; "both" means it 
 | T21-15 | Editing a copy, its version | `StrategyCopyTests` | Both |
 | T21-16 | The copy that applies; one statement; the owner move's detach | `StrategyResolverTests` | Both |
 | T21-17 | Assistant key and token 403 on all fourteen routes; full bot and pass as the owner; the Platform alone 401 | `StrategyScopeTests` | SQLite |
-| T21-18 | The privacy rules and the policy's Write before every write | `StrategyFieldPolicyTests` (unit, SQLite job); `StrategyGuardrailTests`, `StrategyAttachTests`, `StrategyCopyTests` | Both for the route classes |
+| T21-18 | The privacy rules, and the policy's Write before every write made for a participant (the operator's owner move excepted, task document 2.7) | `StrategyFieldPolicyTests` (unit, SQLite); `StrategyGuardrailTests`, `StrategyAttachTests`, `StrategyCopyTests` | Both for the route classes |
 | T21-19 | The stricter rule reserves, and when it does not | `StrategyAfterDealRuleTests` | Both |
 | T21-20 | Only the owner's side; never for a single listing; whoever accepts; precedence | `StrategyAfterDealRuleTests` | Both |
 | T21-21 | The registered rule, inside the accept's transaction | `NegotiationDealAcceptTests` | Both |
@@ -138,9 +138,9 @@ Counts are from each run's results files (`.trx`), not the log. Every job passed
 | T21b | `68e5561` | 51218890981 | 4690 run, 4690 passed, 0 failed | 2021 run, 2021 passed, 0 failed |
 | T21c | `68c9bdb` | 51229444369 | 4712 run, 4712 passed, 0 failed | 2047 run, 2047 passed, 0 failed |
 | T21d | `cdf3814` | 51244362713 | 4738 run, 4738 passed, 0 failed | 2085 run, 2085 passed, 0 failed |
-| T21e | (see the pull request) | | | |
+| T21e | `2de1303` | 51249834451 | 4738 run, 4738 passed, 0 failed | 2085 run, 2085 passed, 0 failed |
 
-The push runs on each merge to `main` (51207953667, 51221283467, 51231614152, 51246786303) are not counted here.
+T21e adds no test and renames one, so its counts equal T21d's; its admin UI CI run 51249834605 passed too. The commits after `2de1303` on the branch, the review fixes, change text only (documents and the Postman collection). The push runs on each merge to `main` (51207953667, 51221283467, 51231614152, 51246786303) are not counted here.
 
 The T21 classes at T21d's head, all passed:
 
@@ -150,7 +150,7 @@ The T21 classes at T21d's head, all passed:
 | `StrategyAcceptedTermsTests` | 28 | — |
 | `StrategyCrudTests` | 34 | — |
 | `StrategyFieldPolicyTests` | 17 | — |
-| `StrategyMigrationTests` | 3 (1 PostgreSQL only) | 4 |
+| `StrategyMigrationTests` | 3 (its PostgreSQL-only fact not run) | 4 |
 | `StrategyAttachTests` | 31 | 31 |
 | `StrategyCopyTests` | 40 | 40 |
 | `StrategyScopeTests` | 3 | — |
@@ -171,4 +171,4 @@ See the task document, 5.5, items 1 to 20. In short: guardrails bind nothing unt
 - **T22.** Find the copy that applies only with `IStrategyResolver.ForSideAsync`, never from a strategy ID the assistant sends and never from an original; with no copy applying, refuse every assistant change and let every assistant accept wait; use 2.2's meanings and `AcceptedTerms.Lists`; count rounds as 2.3 defines, adding the record of the assistant on each assistant-made history row, the count under the negotiation's lock, and the two platform limits as engine settings, each per side and changeable by the operator; decide whether an accept or decline can carry the round mark; consider making `StrategyBody` read-only for `OwnAgent` (known limit 9); move the policy's Write check into a service that takes the caller's principal before the doorway writes copies (known limit 16); consider letting a listing copy apply only to the listing owner's party (known limit 17) (task document 2.3, 2.9).
 - **T23.** Once a listing can be Held, an accept on a Held repeatable listing is refused when the owner's copy says `stricterAfterDeal` and passes when it does not, so the accepting party would learn the flag before any deal; T23 decides what such an accept does (2.9, 5.4).
 - **T52.** Retention of deleted originals and detached copies (known limit 7); account deletion deletes a participant's originals and copies; keep a negotiation's listing row while the negotiation is kept, or change the resolver's join (known limit 18).
-- Also named in 2.9: T34 (the website's strategy pages, sending the `version` they read), T38 (the Stage 2 exit run tests T21's channels for S7), T53 (the assistant test sets use T21's member names and the copy that applies).
+- Also named in 2.9: T34 (the website's strategy pages, sending the `version` they read), T38 (the Stage 2 exit run tests T21's channels for S7), T53 (the assistant test sets use T21's member names and the copy that applies); T24 (a suspended participant's originals and copies stay as they are).
