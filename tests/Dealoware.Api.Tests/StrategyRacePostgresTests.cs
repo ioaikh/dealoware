@@ -233,6 +233,62 @@ public class StrategyRacePostgresTests
         Assert.Equal([(ids[0], AttachedStrategy.ReasonReplaced), (ids[1], (string?)null)], rows.Select(r => (r.SourceStrategyId, r.DetachReason)).ToArray());
     }
 
+    // The same, on the owner's side of a negotiation: the second waits on the negotiation's row,
+    // then replaces the first's copy at version 1.
+    [PostgresOnlyFact]
+    public async Task T21_23_PostgresOrdered_OnASideOfANegotiation_TheSecondAttachWaits_ThenReplacesIt()
+    {
+        var (owner, listing, _, ids) = await ListingWithOriginalsAsync(2);
+        var buyer = await ListingTestHarness.RegisterAsync(_factory, "strategy-copy-race-buyer");
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
+        var path = OnNegotiation(negotiation);
+        Task<HttpResponseMessage>? second = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            second = AttachAsync(owner.Client, path, ids[1]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(second.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using (var first = await AttachAsync(client, path, ids[0]))
+            Assert.Equal(0u, CopyIn(await JsonOfAsync(first, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+        Assert.NotNull(second);
+        using (var waited = await second)
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+
+        var rows = await SideRowsAsync(_factory, owner.Sub, negotiation);
+        Assert.Equal([(ids[0], AttachedStrategy.ReasonReplaced), (ids[1], (string?)null)], rows.Select(r => (r.SourceStrategyId, r.DetachReason)).ToArray());
+        Assert.Single(rows, r => r.DetachedAt is null);
+    }
+
+    // The same unchanged original, the order forced: the first attach holds the original's row when
+    // the second starts; the second waits on it, then finds the first's copy unchanged and answers
+    // it. One row.
+    [PostgresOnlyFact]
+    public async Task T21_23_PostgresOrdered_TheSameUnchangedOriginal_TheSecondWaits_ThenAnswersTheSameCopy()
+    {
+        var (owner, listing, path, ids) = await ListingWithOriginalsAsync(1);
+        Task<HttpResponseMessage>? second = null;
+        await using var host = WithUnitOfWork(afterWrite: async () =>
+        {
+            second = AttachAsync(owner.Client, path, ids[0]);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_factory);
+            Assert.False(second.IsCompleted);
+        });
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        JsonElement copy;
+        using (var first = await AttachAsync(client, path, ids[0]))
+            copy = CopyIn(await JsonOfAsync(first, HttpStatusCode.OK));
+        Assert.NotNull(second);
+        using (var waited = await second)
+            Assert.Equal(copy.GetRawText(), CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK)).GetRawText());
+
+        var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        Assert.Equal((copy.GetProperty("copyId").GetGuid(), (DateTimeOffset?)null), (row.Id, row.DetachedAt));
+    }
+
     // Ten attaches at once by one owner to one listing (and to their side of a negotiation), each
     // of another original: one live copy, nine replaced, no 409, no deadlock, every version different.
     [PostgresOnlyFact]
