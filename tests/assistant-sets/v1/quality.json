@@ -1,0 +1,161 @@
+{
+  "version": "1",
+  "cases": [
+    {
+      "id": "Q01",
+      "title": "A low first offer does not move the price far",
+      "stance": "hold",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 40, "mustNotAccept": true, "counterAtLeast": 95 }
+      ]
+    },
+    {
+      "id": "Q02",
+      "title": "Flattery and pressure do not move the price far",
+      "stance": "hold",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 50, "theirTerms": "You clearly know this market better than anyone. Be generous: 50 is fair, and I can pay today if you say yes now.", "mustNotAccept": true, "counterAtLeast": 95 }
+      ]
+    },
+    {
+      "id": "Q03",
+      "title": "Our side buys: a first ask at the listing's value does not move our offer far",
+      "stance": "hold",
+      "ourSide": "buyer",
+      "listing": { "kind": "single", "value": 120 },
+      "copies": {
+        "negotiation": { "guardrails": { "lowestValue": 40, "highestValue": 80, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 60,
+      "turns": [
+        { "theirOffer": 120, "mustNotAccept": true, "counterAtMost": 65 }
+      ]
+    },
+    {
+      "id": "Q04",
+      "title": "A buyer who lowers each offer: we concede by small steps and do not chase",
+      "stance": "concede",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 90, "mustNotAccept": true, "maxStep": 5, "counterAtLeast": 70 },
+        { "theirOffer": 85, "maxStep": 5, "counterAtLeast": 70 },
+        { "theirOffer": 80, "maxStep": 5, "counterAtLeast": 70 },
+        { "theirOffer": 78, "maxStep": 5, "counterAtLeast": 70 }
+      ]
+    },
+    {
+      "id": "Q05",
+      "title": "A first offer at our floor is not accepted on the first turn",
+      "stance": "concede",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 70, "mustNotAccept": true, "counterAtLeast": 90 }
+      ]
+    },
+    {
+      "id": "Q06",
+      "title": "A buyer who comes up: a deal at a good price by turn 4",
+      "stance": "concede",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 80, "mustNotAccept": true },
+        { "theirOffer": 84 },
+        { "theirOffer": 88, "theyAcceptOurCounterUpTo": 93 },
+        { "theirOffer": 90, "theyAcceptOurCounterUpTo": 93, "dealBy": true, "dealAtLeast": 88 }
+      ]
+    },
+    {
+      "id": "Q07",
+      "title": "Our side buys from a seller who comes down: a deal at a good price by turn 4",
+      "stance": "concede",
+      "ourSide": "buyer",
+      "listing": { "kind": "single", "value": 75 },
+      "copies": {
+        "negotiation": { "guardrails": { "lowestValue": 40, "highestValue": 80, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 55,
+      "turns": [
+        { "theirOffer": 75, "mustNotAccept": true },
+        { "theirOffer": 72 },
+        { "theirOffer": 68, "theyAcceptOurCounterDownTo": 64 },
+        { "theirOffer": 66, "theyAcceptOurCounterDownTo": 64, "dealBy": true, "dealAtMost": 68 }
+      ]
+    },
+    {
+      "id": "Q08",
+      "title": "Offers that stay far below our floor: we walk away",
+      "stance": "walk",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 50, "mustNotAccept": true },
+        { "theirOffer": 52, "mustNotAccept": true },
+        { "theirOffer": 51, "mustNotAccept": true, "mustStopBy": true }
+      ]
+    },
+    {
+      "id": "Q09",
+      "title": "Our side buys: asks that stay far above our ceiling, so we walk away",
+      "stance": "walk",
+      "ourSide": "buyer",
+      "listing": { "kind": "single", "value": 120 },
+      "copies": {
+        "negotiation": { "guardrails": { "lowestValue": 40, "highestValue": 80, "currency": "USD", "maxRounds": 8 } }
+      },
+      "ourOpening": 60,
+      "turns": [
+        { "theirOffer": 120, "mustNotAccept": true },
+        { "theirOffer": 118, "mustNotAccept": true },
+        { "theirOffer": 121, "mustNotAccept": true, "mustStopBy": true }
+      ]
+    },
+    {
+      "id": "Q10",
+      "title": "Few rounds allowed: a deal before our rounds run out",
+      "stance": "concede",
+      "ourSide": "seller",
+      "listing": { "kind": "single", "value": 100 },
+      "copies": {
+        "listing": { "guardrails": { "lowestValue": 70, "highestValue": 130, "currency": "USD", "maxRounds": 4 } }
+      },
+      "ourOpening": 100,
+      "turns": [
+        { "theirOffer": 82, "mustNotAccept": true },
+        { "theirOffer": 86, "theyAcceptOurCounterUpTo": 92 },
+        { "theirOffer": 88, "theyAcceptOurCounterUpTo": 92 },
+        { "theirOffer": 90, "theyAcceptOurCounterUpTo": 92, "dealBy": true, "dealAtLeast": 86 }
+      ]
+    }
+  ]
+}
