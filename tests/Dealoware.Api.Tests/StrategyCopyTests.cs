@@ -139,7 +139,7 @@ public class StrategyCopyTests
     // ---- T21-04, on a copy --------------------------------------------------------------------
 
     [Fact]
-    public async Task T21_04_OnACopy_APassedEndTimeIsRefusedOnlyWhenSentAsAnotherInstant_AndAnOriginalPastItsEndIsCopiedAsItIs()
+    public async Task T21_04_OnACopy_APassedEndTimeIsRefusedOnlyWhenSentAsAnotherInstant_AndADateGivenAtAnAttachMustBeAfterTheRequest()
     {
         await using var host = new SpeedWebApplicationFactory();
         var owner = await SpeedTestSupport.RegisterAsync(host);
