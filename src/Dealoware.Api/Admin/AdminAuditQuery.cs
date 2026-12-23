@@ -167,7 +167,8 @@ public static class AdminAuditQuery
         var raw = query[name].ToString();
         if (string.IsNullOrEmpty(raw))
             return true;
-        if (raw.Length > maxLength)
+        // U+0000 cannot be a PostgreSQL query parameter in text (Dealoware.Domain.StoredText).
+        if (raw.Length > maxLength || Dealoware.Domain.StoredText.HasNul(raw))
         {
             error = AdminDeny.BadRequestResult();
             return false;

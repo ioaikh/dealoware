@@ -176,7 +176,8 @@ public sealed record AdminListQuery
             participant = null;
         else
             participant = participant.Trim();
-        if (participant is { Length: > MaxFilterLength })
+        // U+0000 cannot be a PostgreSQL query parameter in text (Dealoware.Domain.StoredText).
+        if (participant is { Length: > MaxFilterLength } || Dealoware.Domain.StoredText.HasNul(participant))
         {
             error = AdminDeny.BadRequestResult();
             return false;
@@ -187,7 +188,7 @@ public sealed record AdminListQuery
             q = null;
         else
             q = q.Trim();
-        if (q is { Length: > MaxQueryLength })
+        if (q is { Length: > MaxQueryLength } || Dealoware.Domain.StoredText.HasNul(q))
         {
             error = AdminDeny.BadRequestResult();
             return false;

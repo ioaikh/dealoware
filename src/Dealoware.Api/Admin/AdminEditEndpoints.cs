@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
@@ -175,6 +176,8 @@ public static partial class AdminEditEndpoints
                 return AdminDeny.BadRequestResult();
             if (displayName is { Length: > MaxDisplayNameLength })
                 errors["displayName"] = AdminEditCopy.DisplayNameTooLong;
+            else if (StoredText.HasNul(displayName))
+                errors["displayName"] = AdminEditCopy.DisplayNameHasNul;
             else if (string.IsNullOrWhiteSpace(displayName))
                 displayName = null;
         }
@@ -320,6 +323,8 @@ public static partial class AdminEditEndpoints
                 errors["name"] = AdminEditCopy.NameRequired;
             else if (name.Length > SubjectEntity.MaxTextLength)
                 errors["name"] = AdminEditCopy.NameTooLong;
+            else if (StoredText.HasNul(name))
+                errors["name"] = AdminEditCopy.NameHasNul;
         }
 
         string? description = null;
@@ -329,6 +334,8 @@ public static partial class AdminEditEndpoints
                 return AdminDeny.BadRequestResult();
             if (description is { Length: > SubjectEntity.MaxTextLength })
                 errors["description"] = AdminEditCopy.DescriptionTooLong;
+            else if (StoredText.HasNul(description))
+                errors["description"] = AdminEditCopy.DescriptionHasNul;
         }
 
         string? ownerText = null;
@@ -365,6 +372,10 @@ public static partial class AdminEditEndpoints
 
         // E5: an existing participant that is not soft-deleted, by Sub or by id.
         string? newOwnerSub = null;
+        // A text holding U+0000 names no participant (and PostgreSQL could not look it up): the
+        // answer is the one for any participant that does not exist.
+        if (StoredText.HasNul(ownerText))
+            return AdminDeny.BadRequestResult();
         if (ownerText is not null)
         {
             var owners = db.Participants.AsNoTracking().Where(p => p.DeletedAt == null);
