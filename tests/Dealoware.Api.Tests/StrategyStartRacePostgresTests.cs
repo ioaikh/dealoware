@@ -542,6 +542,10 @@ public class StrategyStartRacePostgresTests
             row.NoLimit.ToString(CultureInfo.InvariantCulture),
             row.Version.ToString(CultureInfo.InvariantCulture));
 
+    /// <summary>The 200 answer's <c>defaultsNotSaved</c>; null when it is left out.</summary>
+    private static async Task<string?> NotSavedAsync(HttpResponseMessage response)
+        => (await JsonOfAsync(response, HttpStatusCode.OK)).TryGetProperty("defaultsNotSaved", out var text) ? text.GetString() : null;
+
     private static async Task AssertStatusAsync(HttpResponseMessage response, HttpStatusCode expected, string what)
     {
         var text = await response.Content.ReadAsStringAsync();
@@ -591,10 +595,11 @@ public class StrategyStartRacePostgresTests
     }
 
     // The PUT first: it holds the row when the assignment begins; the assignment, which read the
-    // defaults as committed (none), waits at its save, then writes its own parameters only, over
-    // the PUT's set: the PUT's currency stays.
+    // defaults as committed (none), waits at its save; its save is conditional on the version it
+    // read (none), so once the PUT commits it writes nothing: the assignment is made, its answer
+    // says why, and the row is the PUT's.
     [PostgresOnlyFact]
-    public async Task T62_32_PostgresOrdered_APutFirst_ThenAnAssignmentsSave_TheSaveChangesOnlyItsParameters()
+    public async Task T62_32_PostgresOrdered_APutFirst_ThenAnAssignmentsSave_WhichFindsTheRowChanged_NothingSaved()
     {
         var (owner, listing, _, bare, _) = await DefaultsSetUpAsync();
         Task<HttpResponseMessage>? saving = null;
@@ -612,15 +617,15 @@ public class StrategyStartRacePostgresTests
 
         Assert.NotNull(saving);
         using (var saved = await saving)
-            await AssertStatusAsync(saved, HttpStatusCode.OK, "assignment");
-        // The lowest value's column and bit are the save's ("no limit"); the currency the PUT's.
-        Assert.Equal("30|||USD|6|2", Values((await DefaultsRowAsync(owner.Sub))!));
+            Assert.Equal(StrategyParameters.DefaultsChanged, await NotSavedAsync(saved));
+        Assert.Equal("|10.00||USD|0|1", Values((await DefaultsRowAsync(owner.Sub))!));
     }
 
-    // Two assignments that both save, on two listings: the second waits at its write of the row,
-    // then its write is the last: its parameters over the first's.
+    // Two assignments that both save, on two listings: the second, which read none, waits at its
+    // write of the row; once the first commits, its save, conditional on the version it read,
+    // writes nothing: it is made, its answer says why, and the row is the first's.
     [PostgresOnlyFact]
-    public async Task T62_32_PostgresOrdered_TwoAssignmentsThatBothSave_TheLastWriteWins()
+    public async Task T62_32_PostgresOrdered_TwoAssignmentsThatBothSave_TheSecondFindsTheRowChanged_NothingSaved()
     {
         var (owner, first, second, bare, otherBare) = await DefaultsSetUpAsync();
         Task<HttpResponseMessage>? later = null;
@@ -638,8 +643,8 @@ public class StrategyStartRacePostgresTests
 
         Assert.NotNull(later);
         using (var saved = await later)
-            await AssertStatusAsync(saved, HttpStatusCode.OK, "second assignment");
-        Assert.Equal("45||100.00|EUR|2|2", Values((await DefaultsRowAsync(owner.Sub))!));
+            Assert.Equal(StrategyParameters.DefaultsChanged, await NotSavedAsync(saved));
+        Assert.Equal("30||||6|1", Values((await DefaultsRowAsync(owner.Sub))!));
     }
 
     // Sent together, several times over: both answered, no deadlock, the row one of the two orders.
@@ -655,11 +660,16 @@ public class StrategyStartRacePostgresTests
                     Task.Run(() => DefaultsPutAsync(owner.Client, new { lowestValue = 10, currency = "USD" })));
                 try
                 {
-                    await AssertStatusAsync(answers[0], HttpStatusCode.OK, "assignment");
+                    var notSaved = await NotSavedAsync(answers[0]);
                     await AssertStatusAsync(answers[1], HttpStatusCode.OK, "put");
-                    // The PUT last: its set. The save last: its columns over the PUT's set, as it
-                    // found them (none read, or the PUT's lowest value read as a default).
-                    Assert.Contains(Values((await DefaultsRowAsync(owner.Sub))!), new[] { "|10.00||USD|0|2", "30|||USD|6|2", "30|10.00||USD|4|2" });
+                    // The PUT last: its set. The save after the PUT, having read it: its columns
+                    // over the PUT's set (the PUT's lowest value read as a default). The save
+                    // having read none, after the PUT's row was made: nothing saved, and said so.
+                    var row = Values((await DefaultsRowAsync(owner.Sub))!);
+                    Assert.Contains((row, notSaved), new (string, string?)[]
+                    {
+                        ("|10.00||USD|0|2", null), ("30|10.00||USD|4|2", null), ("|10.00||USD|0|1", StrategyParameters.DefaultsChanged)
+                    });
                 }
                 finally
                 {
@@ -675,11 +685,19 @@ public class StrategyStartRacePostgresTests
                     Task.Run(() => SavingAsync(owner.Client, second, otherBare, new { endsAfterMinutes = 45, highestValue = 100, currency = "EUR", noLimit = new[] { "lowestValue" } })));
                 try
                 {
-                    await AssertStatusAsync(answers[0], HttpStatusCode.OK, "first assignment");
-                    await AssertStatusAsync(answers[1], HttpStatusCode.OK, "second assignment");
-                    // Both read none: the later one's columns win. One read the other's: it saves
-                    // only what still had no default (the currency, or nothing).
-                    Assert.Contains(Values((await DefaultsRowAsync(owner.Sub))!), new[] { "45||100.00|EUR|2|2", "30|||EUR|6|2", "45||100.00|EUR|2|1" });
+                    var firstNotSaved = await NotSavedAsync(answers[0]);
+                    var secondNotSaved = await NotSavedAsync(answers[1]);
+                    // Both read none: the first to write is saved, the other finds the row
+                    // changed and says so. One read the other's: it saves only what still had no
+                    // default (the currency, or nothing).
+                    var row = Values((await DefaultsRowAsync(owner.Sub))!);
+                    Assert.Contains((row, firstNotSaved, secondNotSaved), new (string, string?, string?)[]
+                    {
+                        ("30||||6|1", null, StrategyParameters.DefaultsChanged),
+                        ("45||100.00|EUR|2|1", StrategyParameters.DefaultsChanged, null),
+                        ("30|||EUR|6|2", null, null),
+                        ("45||100.00|EUR|2|1", null, null),
+                    });
                 }
                 finally
                 {

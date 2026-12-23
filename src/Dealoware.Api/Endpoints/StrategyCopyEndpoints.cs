@@ -139,9 +139,9 @@ public static class StrategyCopyEndpoints
     /// same transaction; that save is made also when the copy is unchanged. A save that would
     /// leave the profile with a price in another currency, or as a set its own <c>PUT</c> refuses,
     /// is skipped as a whole, and the answer's <c>defaultsNotSaved</c> says why (the assignment is
-    /// still made). A save that writes
-    /// nothing because the participant is no longer active answers 401, and the whole transaction
-    /// is rolled back (no copy stored).
+    /// still made); so is a save that finds the profile changed since it was read (the write is
+    /// conditional on the version read). A save that writes nothing because the participant is
+    /// no longer active answers 401, and the whole transaction is rolled back (no copy stored).
     /// </para>
     /// </summary>
     private static async Task<IResult> AttachAsync(
@@ -197,7 +197,9 @@ public static class StrategyCopyEndpoints
                     return false;
                 }
 
-                var profile = readsProfile ? (await defaults.GetAsync(sub, ct))?.Defaults : null;
+                var profileRow = readsProfile ? await defaults.GetAsync(sub, ct) : null;
+                var profile = profileRow?.Defaults;
+                var readVersion = profileRow?.Version ?? 0u;
 
                 if (await HoldTargetAsync(copies, kind, id, sub, now, ct) is { } targetRefused)
                 {
@@ -222,7 +224,7 @@ public static class StrategyCopyEndpoints
                     // Attaching the same unchanged original again, with the same parameters,
                     // changes nothing (task document 2.4, 2.14); a save asked for is still made.
                     answered = live;
-                    var (saved, clash) = await SaveToProfileAsync(defaults, sub, save, profile, parameters, at, ct);
+                    var (saved, clash) = await SaveToProfileAsync(defaults, sub, save, profile, readVersion, parameters, at, ct);
                     defaultsNotSaved = clash;
                     if (saved == ProfileSave.ParticipantInactive)
                     {
@@ -239,7 +241,7 @@ public static class StrategyCopyEndpoints
                 var version = await copies.HighestVersionAsync(sub, kind, id, ct) is { } highest ? highest + 1 : 0u;
                 made = AttachedStrategy.CopyOf(original, kind, id, version, at, parameters);
                 await copies.AddAsync(made, ct);
-                var (outcome, notSaved) = await SaveToProfileAsync(defaults, sub, save, profile, parameters, at, ct);
+                var (outcome, notSaved) = await SaveToProfileAsync(defaults, sub, save, profile, readVersion, parameters, at, ct);
                 defaultsNotSaved = notSaved;
                 if (outcome == ProfileSave.ParticipantInactive)
                 {
@@ -438,13 +440,17 @@ public static class StrategyCopyEndpoints
     /// Task document 2.14 ("Saving to the profile"): the save asked with <c>saveAsMyDefaults</c>,
     /// checked first against <paramref name="profile"/>, the caller's defaults as read in this
     /// transaction (<see cref="StrategyParameters.SaveClash"/>). On a clash nothing is written,
-    /// and the fixed text says why; the assignment goes on.
+    /// and the fixed text says why; the assignment goes on. The write is made only while the row
+    /// is still at <paramref name="readVersion"/>; when it writes nothing, the participant no
+    /// longer active is told (401) from a profile changed since it was read (not saved,
+    /// <see cref="StrategyParameters.DefaultsChanged"/>).
     /// </summary>
     private static async Task<(ProfileSave Outcome, string? Clash)> SaveToProfileAsync(
         IStrategyDefaultsRepository defaults,
         string sub,
         bool save,
         ParameterDefaults? profile,
+        uint readVersion,
         ResolvedParameters parameters,
         DateTimeOffset at,
         CancellationToken cancellationToken)
@@ -453,15 +459,17 @@ public static class StrategyCopyEndpoints
             return (ProfileSave.Nothing, null);
         if (StrategyParameters.SaveClash(profile ?? ParameterDefaults.None, parameters) is { } clash)
             return (ProfileSave.Nothing, clash);
-        return await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, at, cancellationToken) > 0
-            ? (ProfileSave.Saved, null)
+        if (await defaults.SaveAsync(sub, parameters.Given, parameters.Unknown, readVersion, at, cancellationToken) > 0)
+            return (ProfileSave.Saved, null);
+        return await defaults.IsActiveAsync(sub, cancellationToken)
+            ? (ProfileSave.Nothing, StrategyParameters.DefaultsChanged)
             : (ProfileSave.ParticipantInactive, null);
     }
 
     /// <summary>What an assignment's save to the profile did.</summary>
     private enum ProfileSave
     {
-        /// <summary>Not asked, nothing to save, or skipped on a clash.</summary>
+        /// <summary>Not asked, nothing to save, skipped on a clash, or the profile changed since it was read.</summary>
         Nothing,
 
         /// <summary>The row written.</summary>

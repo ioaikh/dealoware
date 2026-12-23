@@ -16,10 +16,12 @@ public interface IStrategyDefaultsRepository
     /// An assignment's save (task document 2.14, "Saving to the profile"): writes only the
     /// <paramref name="columns"/> named, each from <paramref name="values"/>, with their "no limit"
     /// bits; the other defaults stay. On the row's insert the other columns are null and their
-    /// bits 0. No version: the last write wins, and the version moves. How many rows were
-    /// written: 0 when the participant is not active.
+    /// bits 0. Only while the row is still at <paramref name="readVersion"/>, the version the
+    /// assignment read (0 when it read none), so the save's clash check (task document 2.14) holds
+    /// for the row it writes; the version moves. How many rows were written: 0 when the
+    /// participant is not active or the row changed since it was read.
     /// </summary>
-    Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, uint readVersion, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// <c>PUT /profile/strategy-defaults</c> (task document 2.15): replaces the whole set. With

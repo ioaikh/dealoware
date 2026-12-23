@@ -51,6 +51,9 @@ public static class StrategyParameters
     /// <summary>Task document 3.2, 3.3: a save skipped because the profile would fail another check of <c>PUT /profile/strategy-defaults</c>.</summary>
     public const string DefaultsNotValid = "Your defaults were not saved: your profile would not be a valid set of defaults.";
 
+    /// <summary>Task document 3.2: a save skipped because the profile changed after the assignment read it.</summary>
+    public const string DefaultsChanged = "Your defaults were not saved: your profile was changed by another request. Read it again.";
+
     /// <summary>The bit of a name of <c>noLimit</c>; 0 for any other text.</summary>
     public static int BitOf(string? name) => name switch
     {

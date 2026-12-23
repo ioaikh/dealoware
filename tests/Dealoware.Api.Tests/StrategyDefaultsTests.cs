@@ -151,7 +151,7 @@ public class StrategyDefaultsTests
     }
 
     [Fact]
-    public async Task T62_28_TwoFirstWritesAtOnce_APutAndAnAssignmentsSave_BothSucceed_OneAfterTheOther()
+    public async Task T62_28_TwoFirstWritesAtOnce_APutAndAnAssignmentsSave_BothAnswer200_TheSaveOnlyOnTheRowItRead()
     {
         for (var round = 0; round < 3; round++)
         {
@@ -167,9 +167,14 @@ public class StrategyDefaultsTests
             Assert.Equal(HttpStatusCode.OK, assignAnswer.StatusCode);
 
             // Both committed, one after the other: the version moved twice (the save always has
-            // the end time to write, which the PUT never sets).
+            // the end time to write, which the PUT never sets). Or the assignment read the
+            // profile before the PUT's row was there: its save, conditional on the version read,
+            // writes nothing, and its answer says so; the assignment is made either way.
             var row = (await RowAsync(_factory, owner.Sub))!;
-            Assert.Equal(2u, row.Version);
+            var notSaved = (await JsonOfAsync(assignAnswer, HttpStatusCode.OK)).TryGetProperty("defaultsNotSaved", out var text) ? text.GetString() : null;
+            Assert.True(
+                (row.Version, notSaved) == (2u, null) || (row.Version, notSaved) == (1u, StrategyParameters.DefaultsChanged),
+                $"version {row.Version}, defaultsNotSaved {notSaved}");
         }
     }
 
@@ -346,6 +351,39 @@ public class StrategyDefaultsTests
         Assert.Null(await RowAsync(_factory, owner.Sub));
     }
 
+    // The save is conditional on the profile as the assignment read it: a row made after the read
+    // (none read), or changed after it (an older version read), is not written. The assignment is
+    // made, the answer says why, the profile stays as the other request left it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T62_27_TheProfileChangedAfterTheAssignmentReadIt_NothingSaved_TheAssignmentMade(bool madeAfterTheRead)
+    {
+        var owner = await PartyAsync();
+        await PutOkAsync(owner.Client, new { lowestValue = 10, currency = "USD" });
+        ParticipantStrategyDefaults? read = null;
+        if (!madeAfterTheRead)
+        {
+            read = await RowAsync(_factory, owner.Sub);
+            await PutOkAsync(owner.Client, new { lowestValue = 20, currency = "USD" });
+        }
+
+        var stored = (await RowAsync(_factory, owner.Sub))!;
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var bare = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+        await using var host = WithDefaultsRead(read);
+        using var client = ListingTestHarness.ClientOf(host, owner);
+
+        using var response = await SendAsync(client, HttpMethod.Put, OnListing(listing),
+            AttachBody(bare, new { endsAfterMinutes = 30, noLimit = new[] { "lowestValue", "highestValue" } }, saveAsMyDefaults: true));
+        var answer = await JsonOfAsync(response, HttpStatusCode.OK);
+        Assert.Equal(StrategyParameters.DefaultsChanged, answer.GetProperty("defaultsNotSaved").GetString());
+        Assert.Single(await SideRowsAsync(_factory, owner.Sub, listing));
+        var row = (await RowAsync(_factory, owner.Sub))!;
+        Assert.Equal((stored.EndsAfterMinutes, stored.LowestValue, stored.Currency, stored.NoLimit, stored.Version, stored.UpdatedAt),
+            (row.EndsAfterMinutes, row.LowestValue, row.Currency, row.NoLimit, row.Version, row.UpdatedAt));
+    }
+
     [Fact]
     public async Task T62_28_T18CountsThePut_NotTheGet()
     {
@@ -437,6 +475,34 @@ public class StrategyDefaultsTests
             await beforeTransaction();
             return await inner.ExecuteAsync(writeAsync, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The same host and store, with the profile read in an assignment answering
+    /// <paramref name="read"/> (what a read made before another request's change saw); the
+    /// writes go to the store.
+    /// </summary>
+    private WebApplicationFactory<Program> WithDefaultsRead(ParticipantStrategyDefaults? read)
+        => _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IStrategyDefaultsRepository>();
+            services.AddScoped<IStrategyDefaultsRepository>(sp => new EarlierRead(
+                new StrategyDefaultsRepository(sp.GetRequiredService<DealowareDbContext>()), read));
+        }));
+
+    private sealed class EarlierRead(IStrategyDefaultsRepository inner, ParticipantStrategyDefaults? read) : IStrategyDefaultsRepository
+    {
+        public Task<ParticipantStrategyDefaults?> GetAsync(string sub, CancellationToken cancellationToken = default)
+            => Task.FromResult(read);
+
+        public Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, uint readVersion, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => inner.SaveAsync(sub, values, columns, readVersion, now, cancellationToken);
+
+        public Task<int> ReplaceAsync(string sub, ParameterDefaults values, uint? expectedVersion, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => inner.ReplaceAsync(sub, values, expectedVersion, now, cancellationToken);
+
+        public Task<bool> IsActiveAsync(string sub, CancellationToken cancellationToken = default)
+            => inner.IsActiveAsync(sub, cancellationToken);
     }
 
     private WebApplicationFactory<Program> WithPolicy(IFieldPolicy policy)

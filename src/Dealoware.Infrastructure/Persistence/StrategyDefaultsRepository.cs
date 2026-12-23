@@ -44,7 +44,7 @@ public sealed class StrategyDefaultsRepository : IStrategyDefaultsRepository
             where p.Sub == sub
             select d).FirstOrDefaultAsync(cancellationToken);
 
-    public Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, uint readVersion, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(values);
         if (columns == ParameterColumns.None)
@@ -78,7 +78,13 @@ public sealed class StrategyDefaultsRepository : IStrategyDefaultsRepository
         sets.Add($"\"Version\" = {Table}.\"Version\" + 1");
         sets.Add("\"UpdatedAt\" = excluded.\"UpdatedAt\"");
 
-        var sql = $"INSERT INTO {Table} {Columns} {FromCaller} ON CONFLICT (\"ParticipantId\") DO UPDATE SET {string.Join(", ", sets)}";
+        // Only while the row is the one read: version 0 (none read) inserts only while there is
+        // none, and a row inserted since conflicts and fails the version check (no row is ever at
+        // version 0); a version read updates only that version.
+        var sql = $"INSERT INTO {Table} {Columns} {FromCaller} "
+                  + $"AND (@read = 0 OR EXISTS (SELECT 1 FROM {Table} AS d WHERE d.\"ParticipantId\" = p.\"Id\")) "
+                  + $"ON CONFLICT (\"ParticipantId\") DO UPDATE SET {string.Join(", ", sets)} "
+                  + $"WHERE {Table}.\"Version\" = @read";
         var saved = new ParameterDefaults(
             columns.HasFlag(ParameterColumns.EndTime) ? values.EndsAfterMinutes : null,
             columns.HasFlag(ParameterColumns.LowestValue) ? values.LowestValue : null,
@@ -87,6 +93,7 @@ public sealed class StrategyDefaultsRepository : IStrategyDefaultsRepository
             values.NoLimit & bits);
         var parameters = ValueParameters(sub, saved, now);
         parameters.Add(Integer("keep", ~bits));
+        parameters.Add(BigInt("read", readVersion));
         return SaveLastAsync(sql, parameters, cancellationToken);
     }
 
