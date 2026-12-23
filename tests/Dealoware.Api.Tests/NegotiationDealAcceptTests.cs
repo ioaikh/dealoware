@@ -1,12 +1,15 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.AfterDealRules;
+using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -18,7 +21,8 @@ namespace Dealoware.Api.Tests;
 /// T13 spec §3.3, §4 and §10: the accept ends the negotiation in Agreed; on a single item it
 /// reserves the listing, pauses the other live negotiations and expires the lapsed ones; on a
 /// repeatable one it changes nothing else; the refusals of rows 3 to 6; the strategy hook.
-/// T13-03 to T13-08, T13-29. Run on both databases (the PostgreSQL job's filter names the class).
+/// T13-03 to T13-08, T13-29; T21-21 (the registered rule is the strategy's, inside the accept's
+/// transaction). Run on both databases (the PostgreSQL job's filter names the class).
 /// </summary>
 [Collection("WebAppTests")]
 public class NegotiationDealAcceptTests
@@ -459,17 +463,65 @@ public class NegotiationDealAcceptTests
 
     // ---- T13-29: the strategy hook ------------------------------------------------------------
 
+    // T21-21 (T21 task document 2.6, 2.9): T13's own rule stays in the code and still answers no
+    // with no statement, but is no longer registered: the strategy's rule is.
     [Fact]
-    public async Task T13_29_TheEnginesOwnHook_AnswersNo_WithNoStatement_AndIsRegisteredByDefault()
+    public async Task T13_29_T13sOwnHook_AnswersNo_WithNoStatement_ButIsNoLongerRegistered()
     {
         using var scope = _factory.Services.CreateScope();
-        var rule = scope.ServiceProvider.GetRequiredService<IAfterDealRule>();
-        Assert.IsType<NoStricterRule>(rule);
+        Assert.IsNotType<NoStricterRule>(scope.ServiceProvider.GetRequiredService<IAfterDealRule>());
+        var rule = new NoStricterRule();
 
         _factory.CommandCounter.Reset();
         Assert.False(await rule.TreatAsSingleAsync(
             new AfterDealQuestion(Guid.NewGuid(), "participant:owner", Guid.NewGuid(), Guid.NewGuid()), CancellationToken.None));
         Assert.Equal(0, _factory.CommandCounter.Count);
+    }
+
+    // ---- T21-21: the strategy's rule is the registered one, inside the accept's transaction -----
+
+    [Fact]
+    public void T21_21_TheRegisteredAfterDealRule_IsTheStrategys()
+    {
+        using var scope = _factory.Services.CreateScope();
+        Assert.IsType<StrategyAfterDealRule>(scope.ServiceProvider.GetRequiredService<IAfterDealRule>());
+    }
+
+    // The owner's listing copy says stricterAfterDeal; a fault forced at the accept's commit,
+    // after the rule's read and the reservation it led to (the interceptor sees the reservation
+    // with reason AfterDealRule tracked when it throws, so the rule said yes), rolls the whole
+    // back: no reservation,
+    // the listing and the other negotiation as they were, and no copy row changed. The same
+    // accept sent again, with no fault, reserves the listing for the rule.
+    [Fact]
+    public async Task T21_21_TheRuleRunsInsideTheAcceptsTransaction_AFaultAtTheCommit_LeavesNoReservationAndNoCopyChange()
+    {
+        var deal = await DealAsync(_factory, repeatable: true);
+        var other = await AnotherSideAsync(_factory, deal);
+        var original = await StrategyTestSupport.CreateIdAsync(
+            deal.Owner.Client, """{"name":"TEST stricter","guardrails":{"stricterAfterDeal":true}}""");
+        await StrategyTestSupport.AttachOkAsync(deal.Owner.Client, StrategyTestSupport.OnListing(deal.Listing), original);
+        var copiesBefore = (await StrategyTestSupport.CopyRowsAsync(_factory, deal.Owner.Sub)).Select(StrategyTestSupport.RowOf).ToList();
+        var before = await SnapshotAsync(_factory, deal.Listing);
+        var fault = new FaultAtTheAcceptsCommit();
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(fault))));
+
+        using (var buyer = ClientOf(host, deal.Buyer))
+        using (var accept = await AcceptAsync(buyer, deal.Offer))
+            Assert.Equal(HttpStatusCode.InternalServerError, accept.StatusCode);
+
+        Assert.Equal(1, fault.Ran);
+        Assert.Equal([ReservationReason.AfterDealRule], fault.ReservationsAtTheFault);
+        Assert.Equal(before, await SnapshotAsync(_factory, deal.Listing));
+        Assert.Empty(await ReservationsAsync(_factory, deal.Listing));
+        Assert.Equal(copiesBefore, (await StrategyTestSupport.CopyRowsAsync(_factory, deal.Owner.Sub)).Select(StrategyTestSupport.RowOf).ToList());
+
+        await OkAsync(AcceptAsync(deal.Buyer.Client, deal.Offer));
+        var reservation = Assert.Single(await ReservationsAsync(_factory, deal.Listing));
+        Assert.Equal(ReservationReason.AfterDealRule, reservation.Reason);
+        Assert.Equal(NegotiationStatus.Paused, (await NegotiationAsync(_factory, other.Negotiation)).Status);
+        Assert.Equal(copiesBefore, (await StrategyTestSupport.CopyRowsAsync(_factory, deal.Owner.Sub)).Select(StrategyTestSupport.RowOf).ToList());
     }
 
     [Fact]
@@ -518,6 +570,33 @@ public class NegotiationDealAcceptTests
             services.RemoveAll<IAfterDealRule>();
             services.AddSingleton(rule);
         }));
+
+    /// <summary>
+    /// Throws at the commit of the accept's transaction (the one that inserted contact grants),
+    /// after the unit of work's final save: every statement has run, the rule's read among them.
+    /// It keeps the reasons of the reservations the context was tracking when it threw.
+    /// </summary>
+    private sealed class FaultAtTheAcceptsCommit : DbTransactionInterceptor
+    {
+        private int _ran;
+
+        public int Ran => Volatile.Read(ref _ran);
+
+        public IReadOnlyList<ReservationReason> ReservationsAtTheFault { get; private set; } = [];
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is { } db && db.ChangeTracker.Entries<AcceptGrant>().Any())
+            {
+                ReservationsAtTheFault = db.ChangeTracker.Entries<ListingReservation>().Select(e => e.Entity.Reason).ToList();
+                Interlocked.Increment(ref _ran);
+                throw new InvalidOperationException("A fault forced at the accept's commit.");
+            }
+
+            return ValueTask.FromResult(result);
+        }
+    }
 
     private sealed class RecordingRule(List<AfterDealQuestion> asked, bool answer) : IAfterDealRule
     {

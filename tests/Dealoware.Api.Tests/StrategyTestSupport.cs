@@ -201,4 +201,41 @@ internal static class StrategyTestSupport
                 db.Strategies.Add(Strategy.Create(sub, $"Seeded {i}").Strategy!);
             return await db.SaveChangesAsync();
         });
+
+    // ---- T21d: what the stricter after-deal rule leaves after an accept -----------------------
+
+    /// <summary>
+    /// The rule said yes: one reservation, for the agreed negotiation and its offer, reason
+    /// <c>AfterDealRule</c>; the listing Reserved; the other negotiation Paused; and since
+    /// <paramref name="mark"/> the events of T17's single path: <c>listing-reserved</c> and the
+    /// other's <c>negotiation-paused</c>.
+    /// </summary>
+    public static async Task AssertReservedByTheRuleAsync(WebApplicationFactory<Program> host, NegotiationDealHelper.Deal deal, NegotiationDealHelper.Side other, long mark, Guid? offer = null)
+    {
+        var reservation = Assert.Single(await NegotiationDealHelper.ReservationsAsync(host, deal.Listing));
+        Assert.Equal((deal.Negotiation, offer ?? deal.Offer, Dealoware.Domain.Negotiations.ReservationReason.AfterDealRule), (reservation.NegotiationId, reservation.OfferId, reservation.Reason));
+        Assert.Null(reservation.ReleasedAt);
+        Assert.Equal(Dealoware.Domain.Artifacts.ListingStatus.Reserved, (await ListingTestHarness.ListingAsync(host, deal.Listing)).StoredStatus);
+        Assert.Equal(Dealoware.Domain.Negotiations.NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(host, deal.Negotiation)).Status);
+        Assert.Equal(Dealoware.Domain.Negotiations.NegotiationStatus.Paused, (await ListingTestHarness.NegotiationAsync(host, other.Negotiation)).Status);
+        var moves = await MovesAsync(host, deal.Listing, mark);
+        Assert.Equal([(Dealoware.Domain.Events.EngineEvent.ListingReserved, (Guid?)null), (Dealoware.Domain.Events.EngineEvent.NegotiationPaused, other.Negotiation)], moves);
+    }
+
+    /// <summary>The rule said no: no reservation, the listing Active, the other negotiation Open, no reserve or pause event since <paramref name="mark"/>.</summary>
+    public static async Task AssertNotReservedAsync(WebApplicationFactory<Program> host, NegotiationDealHelper.Deal deal, NegotiationDealHelper.Side other, long mark)
+    {
+        Assert.Empty(await NegotiationDealHelper.ReservationsAsync(host, deal.Listing));
+        Assert.Equal(Dealoware.Domain.Artifacts.ListingStatus.Active, (await ListingTestHarness.ListingAsync(host, deal.Listing)).StoredStatus);
+        Assert.Equal(Dealoware.Domain.Negotiations.NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(host, deal.Negotiation)).Status);
+        Assert.Equal(Dealoware.Domain.Negotiations.NegotiationStatus.Open, (await ListingTestHarness.NegotiationAsync(host, other.Negotiation)).Status);
+        Assert.Empty(await MovesAsync(host, deal.Listing, mark));
+    }
+
+    /// <summary>The <c>listing-reserved</c> and <c>negotiation-paused</c> events of the listing since <paramref name="mark"/>, with the negotiation each names.</summary>
+    public static async Task<List<(string Type, Guid? Negotiation)>> MovesAsync(WebApplicationFactory<Program> host, Guid listing, long mark)
+        => (await EventTestSupport.EventsOfListingAsync(host, listing, mark))
+            .Where(e => e.Type is Dealoware.Domain.Events.EngineEvent.ListingReserved or Dealoware.Domain.Events.EngineEvent.NegotiationPaused)
+            .Select(e => (e.Type, e.NegotiationId))
+            .ToList();
 }
