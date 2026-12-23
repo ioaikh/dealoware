@@ -387,6 +387,41 @@ public class StrategyGuardrailTests
         Assert.Equal(3u, stored.Version);
     }
 
+    // `guardrails` sent as null counts as left out: PATCH keeps the stored set, PUT sets the defaults.
+    [Fact]
+    public async Task T21_05_GuardrailsSentAsNull_PatchKeepsThem_PutResetsThem()
+    {
+        var owner = await OwnerAsync();
+        var id = (await CreateAsync(owner.Client, AllEight())).GetProperty("id").GetGuid();
+
+        using (var patch = await PatchAsync(owner.Client, id, """{"guardrails":null}"""))
+        {
+            var g = (await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("guardrails");
+            Assert.Equal(6, g.GetProperty("maxRounds").GetInt32());
+            Assert.Equal("USD", g.GetProperty("currency").GetString());
+        }
+
+        Assert.Equal(6, (await StoredAsync(_factory, id))!.MaxRounds);
+
+        using (var put = await PutAsync(owner.Client, id, """{"name":"x","guardrails":null}"""))
+            AssertDefaults((await JsonOfAsync(put, HttpStatusCode.OK)).GetProperty("guardrails"));
+
+        Assert.Equal(StrategyGuardrails.Default, (await StoredAsync(_factory, id))!.Guardrails);
+    }
+
+    // The strategy is looked for before the body is checked: a bad body on an unknown ID is 404.
+    [Fact]
+    public async Task T21_05_ABadBodyOnAnUnknownId_Is404()
+    {
+        var owner = await OwnerAsync();
+        var bad = """{"name":"x","guardrails":{"maxRounds":0,"currency":"dollars"},"version":-1}""";
+
+        using (var patch = await PatchAsync(owner.Client, Guid.NewGuid(), bad))
+            Assert.Equal(HttpStatusCode.NotFound, patch.StatusCode);
+        using (var put = await PutAsync(owner.Client, Guid.NewGuid(), bad))
+            Assert.Equal(HttpStatusCode.NotFound, put.StatusCode);
+    }
+
     // ---- T21-06 -------------------------------------------------------------------------------
 
     [Fact]
