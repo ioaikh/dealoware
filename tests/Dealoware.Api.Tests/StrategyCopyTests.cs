@@ -211,6 +211,7 @@ public class StrategyCopyTests
         var originalBefore = await StoredAsync(_factory, id);
         var edited = await EditCopyOkAsync(owner.Client, paths[0], """{"strategyBody":"Only here.","guardrails":{"maxRounds":2}}""");
         Assert.Equal("Only here.", edited.GetProperty("strategyBody").GetString());
+        Assert.Equal("changed", edited.GetProperty("copiedFrom").GetProperty("state").GetString());
         var originalAfter = await StoredAsync(_factory, id);
         Assert.Equal((originalBefore!.Name, originalBefore.StrategyBody, originalBefore.Guardrails, originalBefore.Version, originalBefore.UpdatedAt),
             (originalAfter!.Name, originalAfter.StrategyBody, originalAfter.Guardrails, originalAfter.Version, originalAfter.UpdatedAt));

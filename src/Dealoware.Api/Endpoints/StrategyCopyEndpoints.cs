@@ -257,7 +257,7 @@ public static class StrategyCopyEndpoints
         // from; a version sent that is not that one is out of date, so nothing is saved.
         var expected = copy.Version;
         IResult? refused = null;
-        var saved = await unitOfWork.ExecuteAsync(
+        var edited = await unitOfWork.ExecuteAsync(
             async ct =>
             {
                 if (await HoldTargetAsync(copies, kind, id, sub, now, ct) is { } targetRefused)
@@ -277,7 +277,7 @@ public static class StrategyCopyEndpoints
         if (refused is not null)
             return refused;
 
-        if (!saved)
+        if (!edited)
         {
             // Nothing changed. Read again: no live copy is 404; otherwise another version is live.
             var again = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
@@ -286,7 +286,14 @@ public static class StrategyCopyEndpoints
                 : Results.Conflict(new { error = StrategyEndpoints.ChangedByAnother, version = again.Copy.Version });
         }
 
-        return Results.Ok(Answer(kind, id, read with { Copy = copy }, principal, fieldPolicy));
+        // Read again after the commit, so copiedFrom.state is the original's state now (read in
+        // one statement with the copy, task document 3.2). Should another request have changed
+        // or detached the copy since, the copy as this edit saved it is answered.
+        var saved = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
+        var answered = saved is not null && saved.Copy.Id == copy.Id && saved.Copy.Version == copy.Version
+            ? saved
+            : read with { Copy = copy };
+        return Results.Ok(Answer(kind, id, answered, principal, fieldPolicy));
     }
 
     /// <summary>
