@@ -8,14 +8,14 @@
 | Follows | The specification, which follows the [T12 architecture step](../architecture/2026-11-30__sa__architecture__t12-start-from-listing.md) |
 | Pieces | **T12a**, the start and every engine test; then **T12b**, the callers outside the engine's code (section 2) |
 | Then | The closing pull request (section 6) |
-| Release | A separate step after T12 closes, with Ivan's recorded OK (section 7) |
+| Release | A separate step after T12 closes, with the owner's recorded OK (section 7) |
 | Where it is kept | In the public engine repository, by General Plan rule 6. The private plan documents are cited by name, version and item or section number only. |
 
 "Spec §n" below means section n of the T12 specification. Test numbers (T12-nn) are the spec's, section 14.
 
 ## 1. How every piece runs
 
-0. **Before any piece.** PRD version 12, GA version 11, HLS version 11 and GP version 10 are accepted (21:47 ET, 29 November 2026). T11 is closed (GP rule 4). The three T12 documents merge together first, as T10's and T11's did. **Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by Ivan on 2 December 2026 at 15:06 ET: any text in T12, with no character rule. The typed intent is **not checked**, for contact details or for meaning, in T12 (spec §4.3). The check comes with the new field-check step that Ivan placed beside T23, to be added to the General Plan (now T61, from version 11): every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) is checked when it is created and at every update. Contact details are the first rule, and meaning is the second (for example, an intent should be a feasible verb). Ivan also asked, on 2 December 2026, that the check be a chain of adapters (dynamic accept and deny term lists, a decision engine, an LLM, always-allow and always-deny), designed in a later step beside T23, to be added to the General Plan. No T12 piece builds any part of it.
+0. **Before any piece.** PRD version 12, GA version 11, HLS version 11 and GP version 10 are accepted (21:47 ET, 29 November 2026). T11 is closed (GP rule 4). The three T12 documents merge together first, as T10's and T11's did. **Question 1 of the architecture step** (what the buyer's own intent may contain) was answered by the owner on 2 December 2026 at 15:06 ET: any text in T12, with no character rule. The typed intent is **not checked**, for contact details or for meaning, in T12 (spec §4.3). The check comes with the new field-check step that the owner placed beside T23, to be added to the General Plan (now T61, from version 11): every field of a listing and of a negotiation (subject, intent, location, value, time period and the others) is checked when it is created and at every update. Contact details are the first rule, and meaning is the second (for example, an intent should be a feasible verb). The owner also asked, on 2 December 2026, that the check be a chain of adapters (dynamic accept and deny term lists, a decision engine, an LLM, always-allow and always-deny), designed in a later step beside T23, to be added to the General Plan. No T12 piece builds any part of it.
 1. **A fresh branch from `main`** for each piece. T12b starts after T12a has merged.
 2. **Tests first.** The new tests listed for the piece are written before the code, and seen to fail on `main`.
 3. **One pull request per piece.** A builder writes the change. A second agent, which took no part in writing it, checks it against the spec sections the piece names and tries to break it. Findings are fixed with a test each, and reviewed again.
@@ -165,13 +165,13 @@ From this project's measured cycles: a build takes 35 to 110 minutes; review, fi
 
 ## 6. Closing T12
 
-The **closing pull request** (`claude/t12-close`) holds any wording fix found on the way, and confirms that the new field-check step beside T23 has been added to the General Plan (Ivan's answer to question 1). T12 is closed when every item of the General Plan's "When a task is closed" list holds:
+The **closing pull request** (`claude/t12-close`) holds any wording fix found on the way, and confirms that the new field-check step beside T23 has been added to the General Plan (the owner's answer to question 1). T12 is closed when every item of the General Plan's "When a task is closed" list holds:
 
 | Item | How T12 meets it |
 |------|------------------|
 | 1. Merged, automated tests pass | T12a, T12b and the closing pull request are merged, and CI is green on `main` |
 | 2. The spec's tests pass; each HLS item has one | T12-01 to T12-22. Spec §14 maps every rule of E3.1 and E3.2 to its tests. |
-| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Question 1 answered by Ivan on 2 December 2026: the typed intent is not checked in T12, and the field-check step beside T23 covers it. Two known limits go to Ivan **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) the start's answer gives the caller the owner's opaque ID, so starting and closing on many listings shows which listings share an owner (architecture step, section 7), recommended: accept as PRD CON-1 allows, bounded by T18's limits; (2) an operator's deactivation of an owner that lands in the instant after the start reads the owner lets one start through (spec §6.2), recommended: accept until T24's suspension. |
+| 3. Security review passed | Each piece's adversarial review and its re-review, in its record. Question 1 answered by the project owner on 2 December 2026: the typed intent is not checked in T12, and the field-check step beside T23 covers it. Two known limits go to the project owner **before** the closing pull request, each as a plain question with a recommended answer, because nothing a review finds may stay open without his acceptance: (1) the start's answer gives the caller the owner's opaque ID, so starting and closing on many listings shows which listings share an owner (architecture step, section 7), recommended: accept as PRD CON-1 allows, bounded by T18's limits; (2) an operator's deactivation of an owner that lands in the instant after the start reads the owner lets one start through (spec §6.2), recommended: accept until T24's suspension. |
 | 4. Existing data survives; the previous release still runs | T12-18, T12-19, T12-20; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched: the Platform is not built. The start's body is part of the API the Platform will call (T25 onward), and its new shape is what T25's contract tests will hold. |
 | 6. Alerts and an operator's note | No alert is added: the new refusals are 400 and 409, never a server error, and write no line at Error. The operator's note is in section 7. |
@@ -179,9 +179,9 @@ The **closing pull request** (`claude/t12-close`) holds any wording fix found on
 
 Releasing to production is not part of closing. It is the next step.
 
-## 7. Release note for Ivan's OK: T12's part
+## 7. Release note for the owner's OK: T12's part
 
-Nothing is released until Ivan has recorded his OK for this release. If T12 goes out in the same release as another task, this is its part of the note.
+Nothing is released until the owner has recorded his OK for this release. If T12 goes out in the same release as another task, this is its part of the note.
 
 **What is released.** `main` at the commit where T12's closing pull request merged.
 
@@ -193,7 +193,7 @@ Nothing is released until Ivan has recorded his OK for this release. If T12 goes
 - One open negotiation per person per listing: a second start by the same person on the same listing, while the first is open, is refused and names the open one.
 - Rent in and lease in now pair with rent out and lease out, and exchange and swap each pair with themselves. Every pair that worked still works. A listing whose intent is not in the engine's table can be negotiated: the buyer types their own intent.
 - Refusal messages for a start have changed.
-- The buyer's own intent, typed when the listing's intent is not in the table, is not checked yet. A later step checks every field of listings and negotiations at creation and at every update: for contact details first, then for meaning (Ivan's answer of 2 December 2026).
+- The buyer's own intent, typed when the listing's intent is not in the table, is not checked yet. A later step checks every field of listings and negotiations at creation and at every update: for contact details first, then for meaning (the owner's answer of 2 December 2026).
 
 **The database change.** One migration: the column that holds the owner's intent in a negotiation grows from 50 to 256 characters, on PostgreSQL. It writes no data, adds no index, and takes a brief lock on the negotiations table. The upgrade rehearsal has checked that the previous release keeps working on it.
 
@@ -204,7 +204,7 @@ Nothing is released until Ivan has recorded his OK for this release. If T12 goes
 1. The health check answers with the new version.
 2. The migrate step's log shows the new migration applied.
 3. A start sent the old way gets 400 with the message that says what to send. It needs no data: it is refused before any listing is read.
-4. A start the new way needs two participants and a listing. If records marked as test records must be written for it, that waits for Ivan's separate OK, as in T59. Otherwise it is first proved by the Stage 1 exit run (T19).
+4. A start the new way needs two participants and a listing. If records marked as test records must be written for it, that waits for the owner's separate OK, as in T59. Otherwise it is first proved by the Stage 1 exit run (T19).
 
 **If it has to be rolled back.** Redeploy the previous release, named when this note is sent. The longer column stays, and the previous release runs on it. While it runs, the old way of starting comes back, with its hole: anyone can name any participant on any listing. No data is lost. Rolling forward closes it again.
 
@@ -217,4 +217,4 @@ Nothing is released until Ivan has recorded his OK for this release. If T12 goes
 3. A negotiation's owner is fixed when it starts. If the operator moves a listing to another owner in the console, its open negotiations keep the old owner. T13 decides what should happen then, before a deal can reserve a listing (GA O14). Until then, avoid moving a listing that has open negotiations.
 4. After T12's release, the next pull request removes the rehearsal script's fallback to the old way.
 
-**What Ivan is asked.** One recorded OK for this release.
+**What the owner is asked.** One recorded OK for this release.

@@ -7,14 +7,14 @@
 | Implements | The [T10 specification](../specs/2026-11-28__spec__spec__t10-listing-lifecycle.md), sections 3 to 14 |
 | Follows | The specification, which follows the [T10 architecture step](../architecture/2026-11-28__sa__architecture__t10-listing-lifecycle.md) |
 | Pieces | **T10a, T10b, T10c, T10d**, built and merged in this order |
-| Release | A separate step after the last piece merges, with Ivan's recorded OK (section 7) |
+| Release | A separate step after the last piece merges, with the owner's recorded OK (section 7) |
 | Where it is kept | In the public engine repository, by General Plan rule 6. The private plan documents are cited by name, version and item or section number only. |
 
 "Spec §n" below means section n of the T10 specification. Test numbers (T10-nn) are the spec's, section 14.
 
 ## 1. How every piece runs
 
-0. **Ivan's two answers** (architecture step, section 8.2). Both were given on 29 November 2026: yes to each recommended answer. The plan below follows them, and they change nothing that is built. Question 1 was needed before T10 closes, and question 2 before the T10 release.
+0. **The owner's two answers** (architecture step, section 8.2). Both were given on 29 November 2026: yes to each recommended answer. The plan below follows them, and they change nothing that is built. Question 1 was needed before T10 closes, and question 2 before the T10 release.
 1. **A fresh branch from `main`**, after the previous piece has merged. No piece starts before the one before it has passed (General Plan rule 4).
 2. **Tests first.** The tests listed for the piece are written before the code, and seen to fail on `main`.
 3. **One pull request per piece.** A builder writes the change. A second agent checks it against the spec sections the piece names and tries to break it. That agent took no part in writing it. Findings are fixed with a test each, and reviewed again.
@@ -199,7 +199,7 @@ The reviewer checks, at least:
 
 E1.7 is a *Should* item. T10a to T10c do not depend on T10d, but they do not close T10 without it:
 
-- Holding T10d back needs Ivan's recorded agreement (HLS version 9, "How to read the items").
+- Holding T10d back needs the owner's recorded agreement (HLS version 9, "How to read the items").
 - A6 is not a *Should* item. Its listing-limit part goes with E1.7 only inside that agreement.
 - While T10d is held back, T10 is not closed. Either T10d merges later, or E1.7 and the A6 listing-limit part move to a new General Plan task (General Plan rule 3) before T10 closes.
 - With that agreement, the release (section 7) may go out without T10d.
@@ -270,7 +270,7 @@ T10 is closed when every item of the General Plan's "When a task is closed" list
 |------|------------------|
 | 1. Merged, automated tests pass | The four pull requests are merged and CI is green on `main` |
 | 2. The spec's tests pass; each HLS item has one | T10-01 to T10-44. The spec's section 14 maps each rule of E1.1, E1.2, E1.3, E1.4, E1.7 and the A6 listing-limit part to its tests, and names the two rules built later (T23, T17) |
-| 3. Security review passed (GP closing list, item 3) | Each piece's adversarial review and its re-review, in its verification record. Ivan's two answers (architecture step, section 8.2) are recorded. |
+| 3. Security review passed (GP closing list, item 3) | Each piece's adversarial review and its re-review, in its verification record. The owner's two answers (architecture step, section 8.2) are recorded. |
 | 4. Existing data survives; the previous release still runs | T10-38, T10-40 and T10-41; the upgrade rehearsal from the last release |
 | 5. Contract tests, where the task touches the Platform contract | Not touched by T10 |
 | 6. Alerts and an operator's note, where needed | No new alert is needed. The operator's note is the owner's guide subsection (T10d). |
@@ -278,11 +278,11 @@ T10 is closed when every item of the General Plan's "When a task is closed" list
 
 T10 is not closed while T10d is held back (section 5). Releasing to production is not part of closing. It is the next step.
 
-## 7. Release note for Ivan's OK
+## 7. Release note for the owner's OK
 
-This is a separate step after the pieces merge. Nothing is released until Ivan has recorded his OK for this release.
+This is a separate step after the pieces merge. Nothing is released until the owner has recorded his OK for this release.
 
-**What is released.** `main` at the commit where T10d merged (or T10c, if Ivan has agreed to hold T10d back; section 5). One release for all of T10, so production gets the whole listing lifecycle at once.
+**What is released.** `main` at the commit where T10d merged (or T10c, if the owner has agreed to hold T10d back; section 5). One release for all of T10, so production gets the whole listing lifecycle at once.
 
 **What changes for people and bots using the engine.**
 
@@ -298,11 +298,11 @@ This is a separate step after the pieces merge. Nothing is released until Ivan h
 **Checks after the release.**
 
 1. The health check answers with the new version.
-2. Reading an existing listing as its owner shows status Active. This needs a listing on the live system. If records marked as test records must be written for it, that waits for Ivan's separate OK, as in T59.
+2. Reading an existing listing as its owner shows status Active. This needs a listing on the live system. If records marked as test records must be written for it, that waits for the project owner's separate OK, as in T59.
 3. The admin console's Engine settings page shows the listing limit as 100.
 
 **If it has to be rolled back.** Redeploy release-7. The schema stays, and release-7 runs on it. While release-7 runs: paused listings show in search again and can take new negotiations, the listing limit is not checked, and edit, pause, resume and remove are not available. No data is lost. Releasing T10 again restores the rules.
 
 **Cost and access.** No purchase and no change to cloud access. The release follows the procedure built in T09.
 
-**What Ivan is asked.** One recorded OK for this release.
+**What the owner is asked.** One recorded OK for this release.

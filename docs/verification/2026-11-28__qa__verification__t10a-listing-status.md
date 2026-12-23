@@ -120,4 +120,4 @@ CI on `dd5d207`:
 
 - The content version (T10b); pause, resume and removal through their calls (T10c); the listing limit (T10d).
 - T10-41's last clause (the owner pauses, edits and removes an old row), which needs T10b and T10c.
-- The release: it waits for the last T10 piece and Ivan's recorded OK.
+- The release: it waits for the last T10 piece and the owner's recorded OK.

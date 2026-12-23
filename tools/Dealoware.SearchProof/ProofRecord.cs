@@ -175,7 +175,7 @@ public static class ProofRecord
             var t = run.TimeLimit;
             Line($"The slowest single newest-first call, cold calls included: {Ms(t.SlowestNewestMs)} ms ({t.SlowestNewestSearch}). "
                  + (t.Raised
-                     ? $"2,000 ms is less than twice that call: the limit would be raised to {N(t.LimitMs)} ms" + (t.GoesToIvan ? ", above the ceiling of 5,000 ms, so the value goes to Ivan." : ", by a change to the spec and the named number.")
+                     ? $"2,000 ms is less than twice that call: the limit would be raised to {N(t.LimitMs)} ms" + (t.GoesToOwner ? ", above the ceiling of 5,000 ms, so the value goes to the owner." : ", by a change to the spec and the named number.")
                      : "2,000 ms is at least twice that call: the time limit stays 2,000 ms."));
         }
 

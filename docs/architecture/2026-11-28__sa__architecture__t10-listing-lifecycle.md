@@ -25,7 +25,7 @@ HLS version 9 splits E1's finish line in two (E1, "Done when"). T10's half is me
 
 | GA section | What it says, in short | What it means for T10 |
 |------------|------------------------|-----------------------|
-| The labelling rule | Each item is Kept, Added or Changed. A Changed item needs Ivan's approval. | Everything in T10 is Added. There is no Changed item, so no approval round is needed. |
+| The labelling rule | Each item is Kept, Added or Changed. A Changed item needs the owner's approval. | Everything in T10 is Added. There is no Changed item, so no approval round is needed. |
 | §2, the listing model | The listing's subject, intent, value, location and time stay as built. | The new fields sit beside these. The free-text locations stay. The value's unit is its currency field in the code. |
 | §2, PostgreSQL and schema changes | Production runs on PostgreSQL alone; migrations are a separate step with a login of their own. | T10's migrations run in that step. The one new table is added to the table grants list, as the migrate step requires. |
 | §2, one privacy rulebook | One field policy rules on every read and write of a field. | The two new operator fields are two new field classes in the same policy. |
@@ -41,8 +41,8 @@ HLS version 9 splits E1's finish line in two (E1, "Done when"). T10's half is me
 | §6, the settings named under Keys, Knowledge and Ratings | Open sign-up, private suggestions and rating consequences are each behind a setting. | The listing limit is one more engine setting, kept in one small settings table. It is separate from the limits by rating level (GA §6, Ratings). |
 | §6, Events | Changes that people need to learn of become events, written together with the change. | T10 writes no events. T17 adds them inside T10's transactions. |
 | §9, Data | Listings live in the engine database. | The new columns are part of the listing. They go wherever the listing goes in a data request or a deletion. |
-| §11, Security | Open offers do not outlive an edit of the listing they answer, and the deal keeps its own copy of the listing. A cached public page goes when its listing is no longer Active. | T10 cancels the offers. The row is read as the owner's change, as the Product requirements, version 10, LST-10, put it. The operator's correction in the admin console is Kept as T05 built it, because HLS A1 keeps the console's pieces as their own specification set them. Ivan is asked to confirm this reading (section 8.2). The copy is T17's. Removing cached pages is T39's; T10's pause and removal are two of the moves that trigger it. |
-| §12, Running it | Schema changes must leave the previous release able to run. Production releases wait for Ivan's OK. Each change has a builder and a different reviewer. | T10's migrations only add. T10 is released in one step after its pieces merge, with Ivan's OK. Each piece has its own reviewer. |
+| §11, Security | Open offers do not outlive an edit of the listing they answer, and the deal keeps its own copy of the listing. A cached public page goes when its listing is no longer Active. | T10 cancels the offers. The row is read as the owner's change, as the Product requirements, version 10, LST-10, put it. The operator's correction in the admin console is Kept as T05 built it, because HLS A1 keeps the console's pieces as their own specification set them. The project owner is asked to confirm this reading (section 8.2). The copy is T17's. Removing cached pages is T39's; T10's pause and removal are two of the moves that trigger it. |
+| §12, Running it | Schema changes must leave the previous release able to run. Production releases wait for the owner's OK. Each change has a builder and a different reviewer. | T10's migrations only add. T10 is released in one step after its pieces merge, with the owner's OK. Each piece has its own reviewer. |
 | §13, who handles what | The engine handles all of Listings. | Nothing in T10 is built outside the engine. |
 
 ## 3. Existing engine parts T10 reuses
@@ -117,7 +117,7 @@ T10 builds only HLS items E1.1 to E1.4, E1.7 and the listing-limit part of A6 (G
 - **T11.** The new category and location columns are plain columns, so they can be indexed and filtered. The Active filter is already in search.
 - **T12.** Keep the Active check in the start call, and its claim on the listing row.
 - **T13.**
-  1. E1.4 has no move from Paused to Reserved. E1.3 lets negotiations on a paused listing go on, so an accept on a paused single item could not reserve it. T13's architecture step settles this, with an HLS change under the HLS's rule 2. Ivan is asked to accept this deferral (section 8.2, question 1).
+  1. E1.4 has no move from Paused to Reserved. E1.3 lets negotiations on a paused listing go on, so an accept on a paused single item could not reserve it. T13's architecture step settles this, with an HLS change under the HLS's rule 2. The owner is asked to accept this deferral (section 8.2, question 1).
   2. The reservation must take the listing row first, as T10's writes do, and move the listing's version.
   3. In T10 an accept does not take the listing row. T13's single-step accept will.
   4. A removal closes only Open negotiations. T13 decides what removing a Reserved listing does to its Agreed negotiation.
@@ -131,7 +131,7 @@ T10 builds only HLS items E1.1 to E1.4, E1.7 and the listing-limit part of A6 (G
   4. The operator's removal (A2) should reuse the owner's removal, which closes negotiations. The admin delete refuses a listing that any negotiation still refers to (`src/Dealoware.Api/Admin/AdminDeleteEndpoints.cs:44-45`).
   5. A2's reason that the owner sees needs the owner to be able to read a removed listing. Today that read is 404.
   6. T23 decides whether offers go on while a listing is Held.
-  None of these changes the HLS now. Items 1 and 2 are part of the deferral Ivan is asked to accept (section 8.2, question 1).
+  None of these changes the HLS now. Items 1 and 2 are part of the deferral the owner is asked to accept (section 8.2, question 1).
 - **T39.** Public reads show only Active listings. Pausing and removing are moves away from Active, so each must remove the cached page (S5; GA §11).
 
 ## 7. Risks
@@ -146,11 +146,11 @@ T10 builds only HLS items E1.1 to E1.4, E1.7 and the listing-limit part of A6 (G
 | The restore test counts a listing's content rows | An owner's edit after a backup deletes and rewrites those rows, so the live count no longer matches the restored copy. The restore test would report a mismatch that is not real. | T10b changes the database check so that such an edit can only lower the live count, which the restore test already allows for tables that lose rows (spec §10.1). |
 | Race tests are skipped on SQLite | The SQLite test store runs write transactions one at a time, so an overlap test proves nothing there and is skipped. | The PostgreSQL CI job must name the new test classes. Each piece's verification record lists them as run there. |
 | Two ways to remove a listing | The owner's removal closes negotiations; the admin delete refuses while any exist. | Kept as built. Recorded for T23 and T24. |
-| E1.7 is a *Should* | It could slip. | T10d is the last piece. T10a to T10c do not depend on it. Holding T10d back needs Ivan's recorded agreement (HLS, "How to read the items"). A6 is not a *Should* item, so its listing-limit part goes with E1.7 only inside that agreement. While T10d is held back, T10 is not closed: either T10d merges later, or E1.7 and the A6 listing-limit part move to a new General Plan task (GP rule 3) before T10 closes. |
+| E1.7 is a *Should* | It could slip. | T10d is the last piece. T10a to T10c do not depend on it. Holding T10d back needs the owner's recorded agreement (HLS, "How to read the items"). A6 is not a *Should* item, so its listing-limit part goes with E1.7 only inside that agreement. While T10d is held back, T10 is not closed: either T10d merges later, or E1.7 and the A6 listing-limit part move to a new General Plan task (GP rule 3) before T10 closes. |
 
-## 8. Ivan's answer on scope, HLS version 9, and two confirmations
+## 8. The owner's answer on scope, HLS version 9, and two confirmations
 
-This step found that, as the HLS stood, T10 could not reach E1's finish line. Photos depend on the file store, which comes with T25, and the listing checks come with T23. On 28 November 2026 Ivan agreed that the 10-photo cap, and the photo and prohibited-term part of E1's finish line, move from T10 to T23. HLS version 9, which Ivan accepted the same day, records this:
+This step found that, as the HLS stood, T10 could not reach E1's finish line. Photos depend on the file store, which comes with T25, and the listing checks come with T23. On 28 November 2026 the owner agreed that the 10-photo cap, and the photo and prohibited-term part of E1's finish line, move from T10 to T23. HLS version 9, which the owner accepted the same day, records this:
 
 - E1.1 no longer includes photos; the cap of 10 photos is in E1.5.
 - E1's finish line has two parts. T10's part is the owner's lifecycle calls: create, edit, pause, resume and remove. T23's part is photos, and the blocking or holding of a listing with a prohibited term.
@@ -162,7 +162,7 @@ The General Plan's rows did not change: T23 already had E1.5, and T17 already ha
 
 The check again on edit (E1.2) is T23's, because E1.6 already says the text is checked on create and on edit. T10 leaves one shared create and edit path for it. No question is needed: the HLS already places it.
 
-### 8.2 Two confirmations asked of Ivan
+### 8.2 Two confirmations asked of the owner
 
 Both answers were given on 29 November 2026: yes to each recommended answer, so nothing that is built changes. Each answer was needed at the point named below, and until it came the documents, and the pieces built, followed the recommended answer. Each answer is recorded here, with its date, and in the T10 row of the General Plan's private tracker.
 
@@ -173,7 +173,7 @@ Both answers were given on 29 November 2026: yes to each recommended answer, so 
 - **Recommended answer.** Leave E1.4 as it is. T13 and T23 each change it under the HLS's rule 2 when they reach it, with your approval then. T10 builds the moves exactly as E1.4 lists them.
 - **If you answer no.** E1.4 is changed now, and T10's move table gets the extra moves, not yet reachable.
 - **Needed before:** T10 closes. T10a builds the move table on the recommended answer, because it changes nothing built and nothing in the HLS. If the answer is no, a small change adds the extra moves to the table before T10 closes.
-- **Answer:** **yes, as recommended.** Given by Ivan on 29 November 2026 at 05:44 ET. E1.4 stays as it is, and T10's move table stays as built. T13 and T23 each bring their moves to him when they reach them.
+- **Answer:** **yes, as recommended.** Given by the owner on 29 November 2026 at 05:44 ET. E1.4 stays as it is, and T10's move table stays as built. T13 and T23 each bring their moves to him when they reach them.
 
 **Question 2. The operator's corrections in the admin console.**
 
@@ -181,8 +181,8 @@ Both answers were given on 29 November 2026: yes to each recommended answer, so 
 - **Recommended answer.** Keep the console as built. The operator's correction does not cancel offers and does not move the content counter. It stays in the audit log, with the value before and after.
 - **If you answer no.** The operator's correction also cancels the open offers and moves the counter. That changes what T05 built, so it is a Changed item that needs your approval. A small change after T10b builds it, before the T10 release.
 - **Needed before:** the T10 release. T10b is built and merged on the recommended answer, which keeps what T05 built. If the answer is no, a small change to the console edit goes in before the release.
-- **Answer:** **yes, as recommended.** Given by Ivan on 29 November 2026 at 05:44 ET. The console's correction stays as T05 built it: it does not cancel offers and does not move the content counter.
+- **Answer:** **yes, as recommended.** Given by the owner on 29 November 2026 at 05:44 ET. The console's correction stays as T05 built it: it does not cancel offers and does not move the content counter.
 
 ### 8.3 The new console wording
 
-T10d adds wording to the admin console that the specification does not fix: the menu entry "Engine settings", that page's opening line, the "Listing limit" label and its hint, the line and the edit hint on a participant's page, and the line shown when no setting is stored (`src/Dealoware.Api/Admin/AdminConsoleCopy.cs`). The review of T10d asked for Ivan's approval of it before the T10 release (its verification record, finding 9). **Approved by Ivan on 29 November 2026 at 05:44 ET, as built.**
+T10d adds wording to the admin console that the specification does not fix: the menu entry "Engine settings", that page's opening line, the "Listing limit" label and its hint, the line and the edit hint on a participant's page, and the line shown when no setting is stored (`src/Dealoware.Api/Admin/AdminConsoleCopy.cs`). The review of T10d asked for the owner's approval of it before the T10 release (its verification record, finding 9). **Approved by the owner on 29 November 2026 at 05:44 ET, as built.**

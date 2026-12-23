@@ -579,7 +579,7 @@ Open → Expired (endsAt reached on any operation)
 Import the [Postman collection](../../postman/Dealoware-PoC-Negotiations.postman_collection.json) to run these scenarios interactively:
 
 1. **Import:** File → Import → select `postman/Dealoware-PoC-Negotiations.postman_collection.json`
-2. **`baseUrl`:** leave the collection default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs Ivan's go through BM (T-G-08) every time.
+2. **`baseUrl`:** leave the collection default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
 3. **Run folders in order:**
    - `00-Health`
    - `01-Auth` (captures credentials)

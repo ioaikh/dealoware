@@ -42,7 +42,7 @@ Only L48â€“49 (Sources), L160 (Step 2 password rules note) and Step 9 (new L366â
 ## Active holds
 
 - UI lanes wait for Chief UI/UX approval of UX1 plus a UI/UX QA PASS.
-- No deploy until Ivan approves.
+- No deploy until the owner approves.
 - H1 harden redeploy is a separate track.
 - No invented passwords, AWS account IDs or keys.
 - No process-wide sign-in flood limiter until Chief Security approves.

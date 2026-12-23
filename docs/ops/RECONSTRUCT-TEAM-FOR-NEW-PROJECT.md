@@ -22,7 +22,7 @@ Replace `{{CEO}}` / `{{CEO_EMAIL}}` / `{{GITHUB_OWNER}}` / `{{GITHUB_REPO}}` as 
 |----------|---------------------|------------|
 | `{{PROJECT}}` | Dealoware | |
 | `{{project}}` | dealoware | |
-| `{{CEO}}` | Ivan Onuchin | |
+| `{{CEO}}` | The owner | |
 | `{{CEO_EMAIL}}` | (the owner address; kept outside the repository) | |
 | `{{GITHUB_OWNER}}` | ioaikh | |
 | `{{GITHUB_REPO}}` | dealoware | |

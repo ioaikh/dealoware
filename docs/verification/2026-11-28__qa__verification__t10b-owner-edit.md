@@ -6,7 +6,7 @@
 | Branch | `claude/t10b-owner-edit` at `180f74a`, with `main` at `fc5718c` (T10a, #92) merged in (pull request #93); review fixes in `2d90389` and `7b8080c` |
 | Date | 2026-11-29 |
 | Review | Three independent, adversarial lenses: race safety and transactions; data integrity and the database; spec conformance, the API and the tests. A verifier then checked each finding again against the code. None of them wrote the change. |
-| Result | **Merge.** No blocker. The should-fix (finding 1) and nits 2, 3, 5, 6 and 7 are fixed in this pull request, each with a test where one applies; nits 4, 8 and 9 are recorded. Ivan's answer to architecture §8.2, question 2 is now needed before the T10 release, not before this merge (the architecture step, spec §5.10 and plan §1 item 0 say so); the code follows the recommended answer. |
+| Result | **Merge.** No blocker. The should-fix (finding 1) and nits 2, 3, 5, 6 and 7 are fixed in this pull request, each with a test where one applies; nits 4, 8 and 9 are recorded. The owner's answer to architecture §8.2, question 2 is now needed before the T10 release, not before this merge (the architecture step, spec §5.10 and plan §1 item 0 say so); the code follows the recommended answer. |
 
 ## What was built
 
@@ -84,7 +84,7 @@ The operator's admin edit is unchanged, as T05 built it (the recommended answer 
 
 **Gates outside the code.**
 - The plan's verification record was missing from the branch. This record is it. It is to be committed to the branch.
-- Architecture §8.2, question 2 still reads "Answer: not yet given". It was needed before T10b merges; the architecture step, spec §5.10 and plan §1 item 0 now say it is needed before the T10 release, which waits for Ivan's recorded OK in any case. T10b is built and merged on the recommended answer, which keeps what T05 built.
+- Architecture §8.2, question 2 still reads "Answer: not yet given". It was needed before T10b merges; the architecture step, spec §5.10 and plan §1 item 0 now say it is needed before the T10 release, which waits for the owner's recorded OK in any case. T10b is built and merged on the recommended answer, which keeps what T05 built.
 
 ## A separate note: accept against counter (was already there, not T10b's)
 
@@ -123,12 +123,12 @@ CI on `180f74a`:
 
 ## Verdict
 
-**Merge.** Finding 1 and nits 2, 3, 5, 6 and 7 are fixed; nits 4, 8 and 9 are recorded. Ivan's answer to architecture §8.2, question 2 is needed before the T10 release. T10b meets plan section 3 and the spec sections it names. An Accepted offer is never cancelled, and no Open offer on old content survives a material edit, on either database and in either order. The migration only adds, and the previous release runs on the new schema.
+**Merge.** Finding 1 and nits 2, 3, 5, 6 and 7 are fixed; nits 4, 8 and 9 are recorded. The owner's answer to architecture §8.2, question 2 is needed before the T10 release. T10b meets plan section 3 and the spec sections it names. An Accepted offer is never cancelled, and no Open offer on old content survives a material edit, on either database and in either order. The migration only adds, and the previous release runs on the new schema.
 
 ## What is not done here
 
 - Pause, resume and removal through their calls (T10c), and T10-14's pause-and-resume clause.
 - The listing limit (T10d), and T10-41's last clause, which needs T10c.
 - The accept-against-counter race (T13, above).
-- Ivan's answers to architecture §8.2: question 2 before the T10 release, question 1 before T10 closes.
-- The release: it waits for the last T10 piece and Ivan's recorded OK.
+- The owner's answers to architecture §8.2: question 2 before the T10 release, question 1 before T10 closes.
+- The release: it waits for the last T10 piece and the owner's recorded OK.

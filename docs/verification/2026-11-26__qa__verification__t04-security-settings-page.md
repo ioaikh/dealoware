@@ -56,4 +56,4 @@ The reviewer found no secret in a URL, in storage, in a log or in the page after
 1. A recovery-code sign-in through the older path, used only when no owner account row exists, sets no banner.
 2. The lock notice and the session-ended cases are tested in the browser with stood-in replies. The server side is covered by the tests of the server actions.
 3. No screen-reader pass was done. The WebKit used is Playwright's build, not Safari itself.
-4. The new copy on this page is listed in the builder's report. Ivan approved it on 26 Nov 2026.
+4. The new copy on this page is listed in the builder's report. The owner approved it on 26 Nov 2026.

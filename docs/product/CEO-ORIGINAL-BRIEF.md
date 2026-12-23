@@ -1,7 +1,7 @@
 # Dealoware — CEO original specification (verbatim)
 
 **Status:** Canonical **original** CEO brief (source of truth for intent).  
-**Provenance:** Ivan Onuchin message `[t160u]` in Bot Manager chat, ~2026-09-09 (Dealoware project kickoff).  
+**Provenance:** The owner's message `[t160u]` in Bot Manager chat, ~2026-09-09 (Dealoware project kickoff).  
 **Processed summary:** `product/PRODUCT-BRIEF.md` (and GitHub `docs/product/PRODUCT-BRIEF.md`) — Product Team maintains; must not contradict this original.  
 **Doc flow:** Original → `product/CEO-ORIGINAL-BRIEF.md`; summary → `product/PRODUCT-BRIEF.md`. Conflicts escalate PM → Product → CEO.
 
@@ -119,9 +119,9 @@ The distribution is through integration with agentic system, from chats to bots 
 
 ## Later CEO decisions (not in the original paragraph; recorded for Product)
 
-These were confirmed by Ivan after the original brief. They belong in the **summary** (`PRODUCT-BRIEF.md`) and must not overwrite the verbatim section above.
+These were confirmed by the owner after the original brief. They belong in the **summary** (`PRODUCT-BRIEF.md`) and must not overwrite the verbatim section above.
 
-1. **License:** Apache License 2.0 (Ivan, license choice).
+1. **License:** Apache License 2.0 (the owner, license choice).
 2. **Code:** public GitHub https://github.com/ioaikh/dealoware ; hosted platform remains AIKnowHow / Dealoware (not “free hosted fork as the platform”).
 3. **Separation:** Keep MotorMarket / DC4 live systems, inventory, SFTP, and test logins out of Dealoware work.
 4. Early platform additions agreed in Product summary (matching, audit trail, concurrency, HITL, sandbox, vertical templates, webhooks/OpenAPI/MCP, LLM metering, PII vault, prohibited categories, OpenTelemetry, intermediary settlement policy, MVP 1:1 only, idempotent APIs) — Product must re-check these against this original when refreshing the summary.

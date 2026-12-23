@@ -10,7 +10,7 @@
 | Principal | **CoreOwner** = single system superadmin at the owner address (`CoreOwner:Email`) |
 | PoC | **$0** |
 | DOC-FLOW | `qa/2026-10-05__qa__test-design__core-admin-dashboard.md` |
-| Constraints | Test design only. Do not invent Stories, code, PRs, CDK, spend, provision or deploy. Do not invent passwords, AWS account IDs, region, SES identity, Turnstile site keys or HMAC key values. A7 held until H4 live PASS. Deploy held until Ivan OK. Never MotorMarket buyer/seller sessions or Arctic Circle inventory. |
+| Constraints | Test design only. Do not invent Stories, code, PRs, CDK, spend, provision or deploy. Do not invent passwords, AWS account IDs, region, SES identity, Turnstile site keys or HMAC key values. A7 held until H4 live PASS. Deploy held until the owner's OK. Never MotorMarket buyer/seller sessions or Arctic Circle inventory. |
 
 ---
 
@@ -38,7 +38,7 @@
 5. **Audit viewer** — UXR-D12, D13, D16 follow the step-15 Story's own UI/UX gate (TD-ADM-UI-na-X02, -X09).
 6. **Spec decisions still open** — Offers stat statuses (OQ14), audit-log search (OQ15), Turnstile on S-A10 (OQ17), deleted-ID page with 'Show deleted' on (OQ19). Cases assert the interim behaviour the addendum names.
 7. **X08 CI wiring (DevOps)** — Brief 4 makes Playwright optional; until DevOps wires it, UI cases run locally and block merge by review (UXR-D15). This design still asks for headless CI (OQ10, TD-ADM-UI-ci-01).
-8. **Deploy** — held until Ivan OK; admin.core deploy / attach also waits on A11 and the PR #11 conditions. No live admin.core calls from tests or stubs.
+8. **Deploy** — held until the owner's OK; admin.core deploy / attach also waits on A11 and the PR #11 conditions. No live admin.core calls from tests or stubs.
 9. **No secrets** — no password values, keys, AWS account IDs or SES identities in the design, stubs or notes.
 
 ---
@@ -143,7 +143,7 @@ Server-side proof of lock / throttle is through the **audit log** (reason class 
 | Stories / build | held until **this Test design PASS** |
 | Admin UI build lanes | **released** — UX1 approved 9:05pm ET with conditions 1–4 (§0 Active holds 1–4); UI cases run as each screen lands |
 | A7 admin build | held until **H4 live PASS** (separate harden track; do not invent H4 steps here) |
-| Deploy | held until **Ivan OK** |
+| Deploy | held until **the owner's OK** |
 | Secrets / AWS | Do not invent password values and AWS account details |
 | PoC | **$0** — not a spend/provision unlock |
 
@@ -186,7 +186,7 @@ Server-side proof of lock / throttle is through the **audit log** (reason class 
 |-----|------|-------|
 | Local | Story / PR development after Active holds lift | Fake mail adapter; Turnstile test keys via env name only |
 | CI | Every admin PR | Automated P0 API/integration. **r3 (UX1-X08): headless UI cases run on every PR touching admin UI files; a failing UI case fails CI** (TD-ADM-UI-ci-01). DevOps owns wiring; QA owns catalog |
-| Live `admin.core.dealoware.com` | **Only after** Ivan deploy OK | Smoke subset; do not invent AWS details in evidence |
+| Live `admin.core.dealoware.com` | **Only after** the owner's deploy OK | Smoke subset; do not invent AWS details in evidence |
 
 ### Test data rules
 
@@ -769,7 +769,7 @@ Binding: sign-in steps note v1 `0a3db5f489ccb8017e4631193429841ab7c21b994a2ff644
 - **Layer:** API+review
 - **Priority:** P0
 - **Automation:** auto+manual
-- **Preconditions:** Local WebApplicationFactory / test host with Host-header binding; no live calls (live only after Ivan deploy OK and the PR #11 conditions).
+- **Preconditions:** Local WebApplicationFactory / test host with Host-header binding; no live calls (live only after the owner's deploy OK and the PR #11 conditions).
 - **Steps:** 1) Call step 1 and step 2 with Host admin.core.dealoware.com. 2) Same with Host api.core.dealoware.com and with a raw-host / IP Host header. 3) Review route registration.
 - **Expected:** Endpoints answer only for admin.core; other hosts get not-found / deny with no auth behaviour; a pending cookie is never honoured on other hosts.
 - **Negative / abuse variants:** Step endpoints reachable via api.core or raw host.
@@ -1288,14 +1288,14 @@ Binding: Spec UX1 redlines note v2 `eb63276fc51217c3c82772c0b8de26ead1337f6e3829
 - **Expected:** All OUT; gate holds stated.
 - **Negative / abuse variants:** N/A
 
-#### TD-ADM-121 — Gate holds respected: Stories/build until Test design PASS; A7 until H4 live PASS; deploy until Ivan OK
+#### TD-ADM-121 — Gate holds respected: Stories/build until Test design PASS; A7 until H4 live PASS; deploy until the owner's OK
 
 - **Traces-to:** AC9, LOCK-7, SPEC-S12-OUT, SPEC-SEC-14, SPEC-SEC-15, STEP-12, STEP-13, PLAN-SEC-13, PLAN-SEC-14
 - **Layer:** process-review
 - **Priority:** P0
 - **Automation:** manual
 - **Preconditions:** CPM/BM gate state.
-- **Steps:** 1) Confirm no Stories/code started before this Test design PASS. 2) A7 held until H4 live PASS (cite separate harden evidence; do not invent H4 steps). 3) Deploy held until Ivan OK. 4) Do not invent password/AWS values. 5) PoC $0.
+- **Steps:** 1) Confirm no Stories/code started before this Test design PASS. 2) A7 held until H4 live PASS (cite separate harden evidence; do not invent H4 steps). 3) Deploy held until the owner's OK. 4) Do not invent password/AWS values. 5) PoC $0.
 - **Expected:** Gates documented and held; not a build unlock from this design alone.
 - **Negative / abuse variants:** Premature Stories/build/deploy.
 
@@ -1352,7 +1352,7 @@ Binding: Spec UX1 redlines note v2 `eb63276fc51217c3c82772c0b8de26ead1337f6e3829
 - **Layer:** E2E-UI-smoke
 - **Priority:** P1
 - **Automation:** auto
-- **Preconditions:** Playwright against admin.core (local/CI; live only after Ivan deploy OK). Synthetic CoreOwner via env. Never MotorMarket/Arctic Circle.
+- **Preconditions:** Playwright against admin.core (local/CI; live only after the owner's deploy OK). Synthetic CoreOwner via env. Never MotorMarket/Arctic Circle.
 - **Steps:** 1) Open admin.core. 2) Login password+TOTP+Turnstile. 3) See stats. 4) Open each entity list, search, open detail, edit allowed field, open delete confirm and cancel.
 - **Expected:** Happy path smoke green; cancel leaves data unchanged.
 - **Negative / abuse variants:** N/A (smoke).
@@ -1409,7 +1409,7 @@ Binding: Spec UX1 redlines note v2 `eb63276fc51217c3c82772c0b8de26ead1337f6e3829
 
 ### 4.16 Auth screens UI (UX1-A12 + addendum Part A §A.5 + UX1-A16)
 
-Common rules for 4.16–4.19: Playwright headless against local/CI host binding for `admin.core.dealoware.com` (live only after Ivan deploy OK); synthetic CoreOwner and Turnstile test keys by env name only; UI copy and attributes asserted **as cited by UXR ID** in the addendum, or by the final Spec notes where they lock wording (sign-in steps note, password-rules note v2.3, lockout note v5.5, redlines note v2 — Spec wins over the addendum where they differ, OQ13); server-side auth rules stay as locked in §0b (UX1-A03 r2). 'Waits on' points to the numbered §0 Active holds. Evidence under `/workspace/qa/` run folders, no secrets.
+Common rules for 4.16–4.19: Playwright headless against local/CI host binding for `admin.core.dealoware.com` (live only after the owner's deploy OK); synthetic CoreOwner and Turnstile test keys by env name only; UI copy and attributes asserted **as cited by UXR ID** in the addendum, or by the final Spec notes where they lock wording (sign-in steps note, password-rules note v2.3, lockout note v5.5, redlines note v2 — Spec wins over the addendum where they differ, OQ13); server-side auth rules stay as locked in §0b (UX1-A03 r2). 'Waits on' points to the numbered §0 Active holds. Evidence under `/workspace/qa/` run folders, no secrets.
 
 #### TD-ADM-UI-auth-01 — Sign-in failure copy parity across five causes (+ wrong recovery code); 401 vs 429; no lock/throttle logic in UI
 
@@ -2103,8 +2103,8 @@ Filled in r5 for UX1 approval condition 3. Case IDs keep the UX1 findings row nu
 |-------|-------|------|-------------------|
 | Story-level (after Active holds lift) | A6 PASS; A7 unlocked after H4; Story assigned | Story P0 API/integration green for mapped TD-ADM IDs | `/workspace/qa/YYYY-MM-DD__qa__qa-report__core-admin-*.md` |
 | PR CI | PR touches admin surface | CI: all P0 automated cases for changed area PASS; **PR touching admin UI files: all non-SKIP TD-ADM-UI-* cases PASS headless, else CI fails** (TD-ADM-UI-ci-01); no secret invent in diff | CI logs + axe JSON artifacts + `/workspace/qa/...` report path |
-| Pre-deploy | CI green; CQ gate; deploy held until Ivan OK | Pre-deploy checklist: TD-ADM-121 gates + TD-ADM-150 no-secret scan | `/workspace/qa/...__predeploy__...md` |
-| Post-deploy live smoke | **Ivan OK** deploy; host `admin.core.dealoware.com` | Live smoke: TD-ADM-001/003/070/130/131 (+ subset P0 auth if secrets available via env) PASS | `/workspace/qa/YYYY-MM-DD__qa__qa-report__core-admin-live-smoke.md` |
+| Pre-deploy | CI green; CQ gate; deploy held until the owner's OK | Pre-deploy checklist: TD-ADM-121 gates + TD-ADM-150 no-secret scan | `/workspace/qa/...__predeploy__...md` |
+| Post-deploy live smoke | **The owner's OK** deploy; host `admin.core.dealoware.com` | Live smoke: TD-ADM-001/003/070/130/131 (+ subset P0 auth if secrets available via env) PASS | `/workspace/qa/YYYY-MM-DD__qa__qa-report__core-admin-live-smoke.md` |
 
 KB twin of design: `dealoware-kb/qa/2026-10-05__qa__test-design__core-admin-dashboard.md`. Runtime evidence under `/workspace/qa/` (do not invent AWS account IDs in evidence).
 

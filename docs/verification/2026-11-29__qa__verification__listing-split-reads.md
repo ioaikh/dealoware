@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Scope | A fault already on `main`, found while building T11a and confirmed by its review: a listing was read with one joined statement, which returns one row for each combination of a property, a value and a time period. Approved by Ivan on 29 November 2026 at 15:25 ET, as its own pull request. |
+| Scope | A fault already on `main`, found while building T11a and confirmed by its review: a listing was read with one joined statement, which returns one row for each combination of a property, a value and a time period. Approved by the owner on 29 November 2026 at 15:25 ET, as its own pull request. |
 | Branch | `claude/listing-split-reads` from `main` at `2d726e4` (pull request #101): `276e572`, `d9b993a`, `d8c4dbb`; review fixes `242e98d`; `main` at `ab43db1` (T11b, #102) merged in |
 | Date | 2026-11-29 |
 | Review | One independent, adversarial reviewer, who did not write the change. It ran the tests on SQLite and on a throwaway PostgreSQL 16, put the old reads back in a scratch copy to prove the new tests fail, measured the refill's read, and re-reviewed the fixes. |
@@ -58,4 +58,4 @@ T11b (#102) changed the same file and test. In the merge: `ArtifactRepository.cs
 
 ## Reaching production
 
-This change reaches the live engine only through a release, with Ivan's OK.
+This change reaches the live engine only through a release, with the owner's OK.

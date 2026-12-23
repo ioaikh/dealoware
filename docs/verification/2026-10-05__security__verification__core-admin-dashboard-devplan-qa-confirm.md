@@ -25,7 +25,7 @@ Paper-only qa-confirm. This file does **not** unlock Stories, code, CDK, spend, 
 - The process-global auth flood limiter stays paused until Chief Security explicitly approves; this slice is per-IP plus per-account only.
 - No Stories, code, CDK, spend, provision, or deploy from this confirm alone.
 - A7 stays paused until H4 live PASS.
-- Deploy waits for Ivan's OK.
+- Deploy waits for the owner's OK.
 - H1 harden redeploy remains a separate track.
 - Handshake is qa-confirm only (this file); points-review is not the gate.
 - Binding Spec notes cited here are password-rules v2.3 `1a7b342c…`, lockout-window v5.5 `8a194eb9…`, and sign-in steps v1 `0a3db5f4…`. Any newer note hash voids the matching Spec QA / Security QA PASS and needs a fresh confirm before the plan may cite it.
@@ -118,7 +118,7 @@ Same security substance as prior PASS on `3385872a…` (now VOID). Soft HOLD scr
 | No invented password values | Held |
 | Spec cites match on-disk tips (v2.3 / v5.5 / sign-in `0a3db5f4…`) | Held |
 | Soft HOLD status phrase absent; Active holds plain English | Held |
-| A7 until H4; deploy until Ivan OK; no Stories/code from this confirm | Held |
+| A7 until H4; deploy until the owner's OK; no Stories/code from this confirm | Held |
 | Handshake = qa-confirm only; PoC $0; not a build unlock | Held |
 
 ## Gaps / OBS
@@ -136,4 +136,4 @@ Same security substance as prior PASS on `3385872a…` (now VOID). Soft HOLD scr
 
 ## Handshake status
 
-**PASS** on tip `21535e6684ec347361a3f4fd0521a7928392428b7e9c2ce7c8355c2553808cd8` (**MATCH**). Soft HOLD status phrase **absent**. Checklist **14/14 MET**. Step 14 binds **6/6 MET**; Step 15 binds **3/3 MET**. Prior PASS on `3385872a…` (and earlier `1c173e98…` / `970b453a…`) **VOID**. This clears the Security qa-confirm handshake for the Soft HOLD wording-only scrub tip. Next gate after Dev Plan QA PASS: A6 Test design via Chief QA before any Stories or code. Not a build unlock. PoC **$0**. Flood limiter paused, A7 waits for H4, deploy waits for Ivan, H1 separate.
+**PASS** on tip `21535e6684ec347361a3f4fd0521a7928392428b7e9c2ce7c8355c2553808cd8` (**MATCH**). Soft HOLD status phrase **absent**. Checklist **14/14 MET**. Step 14 binds **6/6 MET**; Step 15 binds **3/3 MET**. Prior PASS on `3385872a…` (and earlier `1c173e98…` / `970b453a…`) **VOID**. This clears the Security qa-confirm handshake for the Soft HOLD wording-only scrub tip. Next gate after Dev Plan QA PASS: A6 Test design via Chief QA before any Stories or code. Not a build unlock. PoC **$0**. Flood limiter paused, A7 waits for H4, deploy waits for the owner, H1 separate.

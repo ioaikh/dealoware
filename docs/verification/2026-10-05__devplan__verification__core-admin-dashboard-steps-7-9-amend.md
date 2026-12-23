@@ -23,7 +23,7 @@
 |---|---|---|---|
 | 1 | Step 7 W1–W5; no endpoint or admin writer until the maker-withdraw Story; domain `Withdraw` OK; UpdatedAt migration only related schema | W1–W5 present; no writer, endpoint left to backlog Story `product/2026-10-05__product__story__maker-withdraw-open-offer.md` (sha256 `8a11faa8…` MATCH; Product QA PASS); no migration for Withdrawn; `UpdatedAt` is the only related schema change; Locked #16 and Explicit OUT rows agree. W1–W5 trace to the Chief Developer coverage list | **MET** |
 | 2 | Step 9 E1–E12 follow SA §4 edit paths; no migrations for E items; 409 + audit kept | E1–E12 match coverage list and SA redlines note §4 (no narrowing, nothing added); "Migrations: none"; 409 conflict and before/after audit kept; Locked #17 agrees | **MET** |
-| 3 | Active holds refresh | One Active holds list in plain English. Closed gates: A6 Test design `8df39255…` PASS (Product QA verify `1d086eb0…`); A7 on H4 live closed on Chief QA live retest PASS path `331d2c63…`, report `521e3bcc…`, register addendum `71bde564…` (all MATCH on disk; overall H4 live gate PASS, 429 with Retry-After on `/auth/token` and `/auth/register`). UI-lane and deploy-until-Ivan holds stay. Retired hold phrase count 0 | **MET** |
+| 3 | Active holds refresh | One Active holds list in plain English. Closed gates: A6 Test design `8df39255…` PASS (Product QA verify `1d086eb0…`); A7 on H4 live closed on Chief QA live retest PASS path `331d2c63…`, report `521e3bcc…`, register addendum `71bde564…` (all MATCH on disk; overall H4 live gate PASS, 429 with Retry-After on `/auth/token` and `/auth/register`). UI-lane and deploy-until-the-owner holds stay. Retired hold phrase count 0 | **MET** |
 | 4 | Sources | Product decision `6ea05ddb…`, Product QA PASS `4926813f…`, SA redlines note `0286c68e…`, status-list note `0a5ff57b…`, coverage list `6026d046…` — all MATCH on disk | **MET** |
 | 5 | Status | "PoC $0. Not a build unlock." | **MET** |
 
@@ -46,7 +46,7 @@
 ## Active holds
 
 - UI lanes wait for Chief UI/UX approval of UX1 plus a UI/UX QA PASS.
-- No deploy until Ivan approves.
+- No deploy until the owner approves.
 - H1 harden redeploy is a separate track.
 - No invented passwords, AWS account IDs or keys.
 - No process-wide sign-in flood limiter until Chief Security approves.

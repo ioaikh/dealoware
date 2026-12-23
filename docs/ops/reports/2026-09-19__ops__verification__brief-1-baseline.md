@@ -46,6 +46,6 @@
 ## Disposition
 
 - **Ops Executive:** **PASS** — no bounce
-- **COO:** Confirmed — package ready for CEO presentation of draft proposals (no spend/critical execute without Ivan OK)
+- **COO:** Confirmed — package ready for CEO presentation of draft proposals (no spend/critical execute without the owner's OK)
 - **Next:** COO owns presentation; Ops QA stands by for Brief #2 / next 6h cycle
 

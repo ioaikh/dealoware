@@ -25,5 +25,5 @@
 
 ## Active holds
 
-See design §0 single Active holds list (Test design QA; UI PR gates; S-A12 current-password OQ16; Condition 4 Dev Code QA; X08 CI; deploy Ivan OK).
+See design §0 single Active holds list (Test design QA; UI PR gates; S-A12 current-password OQ16; Condition 4 Dev Code QA; X08 CI; deploy the owner's OK).
 

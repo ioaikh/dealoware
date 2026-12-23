@@ -4,7 +4,7 @@
 |-------|--------|
 | Written by | Dealoware Chief Product |
 | Date | 2026-10-05 |
-| Status | Goals + acceptance criteria. Ivan OK 1:06pm ET with edit/delete expansion. Updated 1:27pm ET via BM/CPM: all-status lists + filters, search by name, single superadmin sign-in. CEO final 1:30pm ET: CAPTCHA = Cloudflare Turnstile only (AWS WAF CAPTCHA OUT). SES for reset emails. Soft HOLD invent password. Soft HOLD build and Soft HOLD Stories until Spec/SA CLEAR + docs push. Soft HOLD build and deploy until harden live QA PASS after app image bake. |
+| Status | Goals + acceptance criteria. The owner's OK 1:06pm ET with edit/delete expansion. Updated 1:27pm ET via BM/CPM: all-status lists + filters, search by name, single superadmin sign-in. CEO final 1:30pm ET: CAPTCHA = Cloudflare Turnstile only (AWS WAF CAPTCHA OUT). SES for reset emails. Soft HOLD invent password. Soft HOLD build and Soft HOLD Stories until Spec/SA CLEAR + docs push. Soft HOLD build and deploy until harden live QA PASS after app image bake. |
 | Audience | CPM → Bot Manager → Spec → SA (re-QA with Security QA after this patch) |
 | Host | `admin.core.dealoware.com` (Core admin). Not `admin.platform.dealoware.com`. |
 | Sequence | Inbound bot connector comes **after** this. |
@@ -14,7 +14,7 @@
 
 ## Goal
 
-Give Ivan a Core admin dashboard at `admin.core.dealoware.com` so he can see, **edit**, and **delete** Core data: Participants, Artifacts, negotiations, and offers, plus overall stats — with **all-status lists**, **sort/filter/paging**, **search by name**, and a **single system superadmin** sign-in.
+Give the owner a Core admin dashboard at `admin.core.dealoware.com` so he can see, **edit**, and **delete** Core data: Participants, Artifacts, negotiations, and offers, plus overall stats — with **all-status lists**, **sort/filter/paging**, **search by name**, and a **single system superadmin** sign-in.
 
 This is the Core owner surface. It is not the platform admin. Human users are not listed here. View-only is not enough.
 
@@ -101,7 +101,7 @@ Product locks these as in-scope for Spec and SA. Exact design is theirs except w
 | Multiple admin humans / ACL of operators | OUT — single system superadmin only in this slice |
 | O9 SSO / IdP as delivered | Soft HOLD / OUT (email + password + TOTP is the required path above) |
 | A8 mature metering UI / AI-token meters on the Core | OUT (Core does not consume AI tokens) |
-| CloudWatch cost view, day/month period stats, closed-deal counts | Later versions in the architecture base; not this first Core admin slice unless Ivan expands this doc |
+| CloudWatch cost view, day/month period stats, closed-deal counts | Later versions in the architecture base; not this first Core admin slice unless the owner expands this doc |
 | Settlement / escrow / checkout | OUT |
 | MotorMarket / DC4 | OUT |
 | Marketing publish | Soft HOLD |
@@ -112,7 +112,7 @@ Product locks these as in-scope for Spec and SA. Exact design is theirs except w
 
 ## Acceptance criteria
 
-AC1. Ivan can open the Core admin at `admin.core.dealoware.com` (not `admin.platform`).
+AC1. The owner can open the Core admin at `admin.core.dealoware.com` (not `admin.platform`).
 
 AC2. He can list, open, **edit**, and **delete** **Participants**. The list is Participants, not human users. He can **search by Participant name**.
 
@@ -136,7 +136,7 @@ Product path updated for lists, search, and superadmin. Spec → SA proceeds on 
 
 ## Repo mirror
 
-Push path for Ivan review in Cursor: `docs/product/2026-10-05__product__note__core-admin-dashboard-scope.md` on `ioaikh/dealoware` `main` (same layout as commit `2d93e94`).
+Push path for the owner's review in Cursor: `docs/product/2026-10-05__product__note__core-admin-dashboard-scope.md` on `ioaikh/dealoware` `main` (same layout as commit `2d93e94`).
 
 ## Not in this note
 

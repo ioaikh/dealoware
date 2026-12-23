@@ -26,7 +26,7 @@ Paper-only qa-confirm. This file does **not** unlock Stories, code, CDK, spend, 
 - The process-global auth flood limiter stays paused until Chief Security explicitly approves; this slice is per-IP plus per-account only.
 - No Stories, code, CDK, spend, provision, or deploy from this confirm alone.
 - UI lanes wait for Chief UI/UX approval of UX1 plus a UI/UX QA PASS file.
-- Deploy waits for Ivan's OK.
+- Deploy waits for the owner's OK.
 - H1 harden redeploy remains a separate track.
 - Handshake is qa-confirm only (this file); points-review is not the gate.
 - Binding Spec notes cited here are password-rules v2.3 `1a7b342c…`, lockout-window v5.5 `8a194eb9…`, and sign-in steps v1 `0a3db5f4…`. Any newer note hash voids the matching Spec QA / Security QA PASS and needs a fresh confirm before the plan may cite it.

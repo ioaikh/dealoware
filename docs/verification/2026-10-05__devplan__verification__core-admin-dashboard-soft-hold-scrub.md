@@ -32,7 +32,7 @@ I diffed a frozen copy of tip `3385872a` against tip `21535e66`.
 ## Active holds
 
 - No Stories, code, CDK, spend or provisioning until A6 Test design passes. UI lanes also wait for Chief UI/UX to approve UX1.
-- No deploy until Ivan approves.
+- No deploy until the owner approves.
 - A7 stays closed until H4 passes live.
 - The H1 hardening redeploy is a separate track.
 - No password values, AWS account IDs, keys or SES identities may be invented.
