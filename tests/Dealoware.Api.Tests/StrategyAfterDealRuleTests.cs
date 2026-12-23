@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Net;
+using System.Text.RegularExpressions;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -424,6 +425,136 @@ public class StrategyAfterDealRuleTests
                 + $"VALUES ('{G(id)}', '{G(listing)}', '{partyA}', '{partyB}', 'sell', 'buy', 0, NULL, NULL, {At}, NULL, NULL, 0)");
 #pragma warning restore EF1003
         });
+
+    // ---- T21-22 on the stricter path (security review S3) --------------------------------------
+
+    /// <summary>A marker unique to the run, in letters only (a run of digits would read as a phone number).</summary>
+    private static string Marker(string prefix)
+        => prefix + new string(Guid.NewGuid().ToString("N").Select(c => char.IsDigit(c) ? (char)('g' + (c - '0')) : c).ToArray());
+
+    private static readonly Regex AnyId = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
+
+    private static readonly Regex AnyTime = new("\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(Z|[+-]\\d{2}:\\d{2})?", RegexOptions.Compiled);
+
+    /// <summary>A text with every ID and time put in a fixed form, to compare two deals.</summary>
+    private static string Normalised(string text) => AnyTime.Replace(AnyId.Replace(text, "(id)"), "(time)");
+
+    /// <summary>One of two twin deals: a repeatable listing of one owner's, the buyer's negotiation and the owner's offer in it, another party's negotiation with the owner's offer, and the IDs of the owner's original and copy.</summary>
+    private sealed record Twin(Guid Listing, Guid Negotiation, Guid Offer, Guid OtherNegotiation, Guid OtherOffer, List<string> Secrets);
+
+    /// <summary>A twin deal whose owner's listing copy, named and written with <paramref name="marker"/>, says <paramref name="stricter"/>.</summary>
+    private static async Task<Twin> TwinAsync(ListingParty owner, ListingParty buyer, ListingParty other, bool stricter, string marker)
+    {
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+        var side = await SideAsync(owner, buyer, listing);
+        var otherSide = await SideAsync(owner, other, listing, 480m);
+        var original = await CreateIdAsync(owner.Client, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            name = $"{marker} name",
+            strategyBody = $"{marker} body",
+            guardrails = new { stricterAfterDeal = stricter, acceptedTerms = new[] { $"{marker} term" } }
+        }));
+        var copy = await AttachOkAsync(owner.Client, OnListing(listing), original);
+        return new Twin(listing, side.Negotiation, side.Offer, otherSide.Negotiation, otherSide.Offer,
+            [original.ToString(), copy.GetProperty("copyId").GetGuid().ToString()]);
+    }
+
+    /// <summary>
+    /// What a party receives about one negotiation, by row: its read, its history, the offer, each
+    /// of its events (what T17 delivers, as stored, without its number) and its deal record.
+    /// </summary>
+    private async Task<SortedDictionary<string, string>> ReceivedAsync(ListingParty party, Guid negotiation, Guid offer)
+    {
+        var rows = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (row, path) in new[] { ("negotiation", $"/negotiations/{negotiation}"), ("history", $"/negotiations/{negotiation}/history"), ("offer", $"/offers/{offer}") })
+        {
+            using var response = await party.Client.GetAsync(path);
+            rows[row] = $"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}";
+        }
+
+        var events = await EventTestSupport.EventsOfNegotiationAsync(_factory, negotiation);
+        for (var i = 0; i < events.Count; i++)
+            rows[$"event {i:D2}"] = EventText(events[i]);
+        var deals = await ReadAsync(_factory, db => db.DealRecords.AsNoTracking().Where(d => d.NegotiationId == negotiation).ToListAsync());
+        for (var i = 0; i < deals.Count; i++)
+            rows[$"deal {i}"] = deals[i].Body;
+        return rows;
+    }
+
+    /// <summary>An event as stored, every member but its number in the log.</summary>
+    private static string EventText(Dealoware.Domain.Events.EngineEvent e)
+        => string.Join('|', e.Id, e.Type, e.FormatVersion, e.CreatedAt.ToString("O"), e.NegotiationId, e.OfferId, e.ReplacesOfferId, e.ArtifactId,
+            e.Reason, e.EndsAt?.ToString("O"), e.Amount, e.Currency, e.ActorKind, e.ActorSub, e.DedupeKey, e.OrderGroup);
+
+    /// <summary>No text holds a strategy word, the marker, or the original's or the copy's ID.</summary>
+    private static void AssertHoldsNoStrategy(string what, string text, Twin twin, string marker)
+    {
+        foreach (var word in new[] { "stricter", "afterdeal", "strateg", "guardrail", "copyid", marker })
+            Assert.False(text.Contains(word, StringComparison.OrdinalIgnoreCase), $"{what} holds \"{word}\": {text}");
+        foreach (var secret in twin.Secrets)
+            Assert.False(text.Contains(secret, StringComparison.OrdinalIgnoreCase), $"{what} holds the ID {secret}: {text}");
+    }
+
+    // Security review S3 (HLS S7, task document 4.4): the one path where a copy changes what the
+    // engine sends. Two twin deals of one owner, with the same buyer and the same other party, on
+    // repeatable listings; the owner's listing copy says stricterAfterDeal in one and not in the
+    // other. After each accept, the buyer's accept answer and everything the buyer receives about
+    // its negotiation (its read, history, offer, events and deal record) are the same in both but
+    // for IDs and times; the other party's are the same but for the pause itself (the status read
+    // Paused, and one negotiation-paused event). Nothing either receives holds the original's or
+    // the copy's ID, the copy's name, body or terms, stricterAfterDeal or AfterDealRule.
+    [Fact]
+    public async Task T21_22_OnTheStricterPath_TheBuyerAndThePausedParty_ReceiveWhatTheirTwinsDo_ButThePause()
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "owner");
+        var buyer = await ListingTestHarness.RegisterAsync(_factory, "buyer");
+        var other = await ListingTestHarness.RegisterAsync(_factory, "another");
+        var marker = Marker("StricterMark");
+        var strict = await TwinAsync(owner, buyer, other, stricter: true, marker);
+        var plain = await TwinAsync(owner, buyer, other, stricter: false, marker);
+
+        var answers = new List<string>();
+        foreach (var twin in new[] { strict, plain })
+        {
+            using var accept = await ListingTestHarness.AcceptAsync(buyer.Client, twin.Offer);
+            answers.Add((await JsonOfAsync(accept, HttpStatusCode.OK)).GetRawText());
+        }
+
+        Assert.Single(await ReservationsAsync(_factory, strict.Listing));
+        Assert.Empty(await ReservationsAsync(_factory, plain.Listing));
+        AssertHoldsNoStrategy("the accept's answer", answers[0], strict, marker);
+        Assert.Equal(Normalised(answers[1]), Normalised(answers[0]));
+
+        // The buyer: everything the same.
+        var buyerStrict = await ReceivedAsync(buyer, strict.Negotiation, strict.Offer);
+        var buyerPlain = await ReceivedAsync(buyer, plain.Negotiation, plain.Offer);
+        foreach (var (row, text) in buyerStrict)
+            AssertHoldsNoStrategy($"the buyer's {row}", text, strict, marker);
+        Assert.Contains("deal 0", buyerStrict.Keys);
+        Assert.Contains("event 00", buyerStrict.Keys);
+        Assert.Equal(buyerPlain.Keys, buyerStrict.Keys);
+        foreach (var (row, text) in buyerStrict)
+            Assert.True(Normalised(text) == Normalised(buyerPlain[row]), $"the buyer's {row} differs from its twin's:\n{text}\n{buyerPlain[row]}");
+
+        // The other party: the same but for the pause itself.
+        var otherStrict = await ReceivedAsync(other, strict.OtherNegotiation, strict.OtherOffer);
+        var otherPlain = await ReceivedAsync(other, plain.OtherNegotiation, plain.OtherOffer);
+        foreach (var (row, text) in otherStrict)
+            AssertHoldsNoStrategy($"the paused party's {row}", text, strict, marker);
+        Assert.Contains("\"Paused\"", otherStrict["negotiation"], StringComparison.Ordinal);
+        var paused = otherStrict.Where(r => r.Key.StartsWith("event ", StringComparison.Ordinal) && r.Value.Contains($"|{Dealoware.Domain.Events.EngineEvent.NegotiationPaused}|", StringComparison.Ordinal)).ToList();
+        Assert.Single(paused);
+        Assert.DoesNotContain(otherPlain.Values, v => v.Contains($"|{Dealoware.Domain.Events.EngineEvent.NegotiationPaused}|", StringComparison.Ordinal));
+        static IEnumerable<string> Events(SortedDictionary<string, string> rows, string? leaveOut)
+            => rows.Where(r => r.Key.StartsWith("event ", StringComparison.Ordinal) && r.Key != leaveOut).Select(r => Normalised(r.Value));
+        Assert.Equal(Events(otherPlain, null), Events(otherStrict, paused[0].Key));
+        foreach (var row in otherStrict.Keys.Where(k => !k.StartsWith("event ", StringComparison.Ordinal)))
+        {
+            var withThePause = Normalised(otherStrict[row]);
+            var asOpen = row == "negotiation" ? withThePause.Replace("\"Paused\"", "\"Open\"", StringComparison.Ordinal) : withThePause;
+            Assert.True(asOpen == Normalised(otherPlain[row]), $"the paused party's {row} differs from its twin's but for the pause:\n{otherStrict[row]}\n{otherPlain[row]}");
+        }
+    }
 
     /// <summary>
     /// Gives the listing to <paramref name="owner"/> in the store, leaving every copy live, as no
