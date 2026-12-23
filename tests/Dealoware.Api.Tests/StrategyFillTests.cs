@@ -206,6 +206,22 @@ public class StrategyFillTests
         Assert.Equal(StrategyRules.ToStoredInstant((await StoredAsync(made.Negotiation)).CreatedAt).AddMinutes(120), row.LatestEndAt);
     }
 
+    // A due negotiation whose listing row is gone: marked, no copy (2.9).
+    [Fact]
+    public async Task T62_16_AListingRowMissing_TheNegotiationIsMarked_WithNoCopy()
+    {
+        await DrainAsync();
+        var made = await PreviousReleaseAsync();
+#pragma warning disable EF1002
+        await ReadAsync(_factory, db => db.Database.ExecuteSqlRawAsync("DELETE FROM \"Artifacts\" WHERE \"Id\" = {0}", made.Listing));
+#pragma warning restore EF1002
+
+        Assert.Equal(new StrategyFillResult(1, 0), await FillAsync());
+
+        Assert.True(await MarkedAsync(_factory, made.Negotiation));
+        Assert.Empty(await SideRowsAsync(_factory, made.Seller.Sub, made.Negotiation));
+    }
+
     // A fault in one negotiation, with a handler (the engine's run): that one rolled back and
     // skipped, the run goes on; the next run fills it.
     [Fact]
@@ -273,6 +289,9 @@ public class StrategyFillTests
     }
 
     // With the setting, a host does not fill; with it absent, as in production, a host fills at start.
+    // The second host runs on the collection's shared store, so it would fill any test's unmarked
+    // negotiations: it is safe only because the collection runs one test at a time, this test
+    // drains first, and the host is disposed at the test's end. Keep it short-lived.
     [Fact]
     public async Task T62_16_WithTheSettingAHostDoesNotFill_WithoutItAHostFillsAtStart()
     {

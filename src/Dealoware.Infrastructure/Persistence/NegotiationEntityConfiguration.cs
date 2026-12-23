@@ -15,7 +15,12 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
     /// </summary>
     public const string StrategyNotCopiedIndex = "IX_Negotiations_StrategyNotCopied";
 
-    /// <summary>The filter of <see cref="StrategyNotCopiedIndex"/>, the same text on SQLite (3.23 and later) and PostgreSQL.</summary>
+    /// <summary>
+    /// The filter of <see cref="StrategyNotCopiedIndex"/>, the same text on SQLite (3.23 and later)
+    /// and PostgreSQL. The fill's query reads <c>NOT "StrategyCopiedAtStart"</c>: PostgreSQL holds
+    /// the index's predicate in that same form, so it uses the index; SQLite matches a partial
+    /// index's terms by their text and scans instead, which matters only on a development store.
+    /// </summary>
     public const string StrategyNotCopiedFilter = "\"StrategyCopiedAtStart\" = FALSE";
 
     public void Configure(EntityTypeBuilder<Negotiation> builder)

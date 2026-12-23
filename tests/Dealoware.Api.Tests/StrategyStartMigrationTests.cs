@@ -45,7 +45,7 @@ public class StrategyStartMigrationTests
         Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^1]);
         Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^2]);
         Assert.EndsWith("_T62StrategyCopyAtStart", T62StrategyCopyAtStart.MigrationId, StringComparison.Ordinal);
-        // It sorts after T21's and before the IDs of the 13 Dec build's later steps would have.
+        // It sorts after T21's and after the 13 Dec build's T22 ID, so a later step taking a new ID sorts after it.
         Assert.True(string.CompareOrdinal(T62StrategyCopyAtStart.MigrationId, "20261213225913") > 0);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
@@ -79,6 +79,10 @@ public class StrategyStartMigrationTests
             var key = Assert.Single(table.ForeignKeys);
             Assert.Equal(("Participants", ReferentialAction.Cascade), (key.PrincipalTable, key.OnDelete));
             Assert.Equal(["ParticipantId"], table.PrimaryKey!.Columns);
+            // The default end time's range, checked by the database (security review NIT 1): in the
+            // new table's own CREATE, so it narrows nothing the previous release writes.
+            var check = Assert.Single(table.CheckConstraints);
+            Assert.Equal((ParticipantStrategyDefaults.EndsAfterMinutesCheck, ParticipantStrategyDefaults.EndsAfterMinutesCheckSql), (check.Name, check.Sql));
         }
     }
 
@@ -92,6 +96,11 @@ public class StrategyStartMigrationTests
         // The restore test counts the rows made by a cutoff by their CreatedAt (UpdatedAt would miscount).
         Assert.Equal("CreatedAt", DatabaseCheck.CreatedColumns[ParticipantStrategyDefaults.TableName]);
         Assert.Equal(["UpdatedAt"], DatabaseCheck.ChangedColumns[ParticipantStrategyDefaults.TableName]);
+
+        // The fill sets the marker without moving UpdatedAt: the restore test's hash leaves it out
+        // (task document 2.9, 3.7), and nothing else of the negotiation.
+        Assert.Equal(["StrategyCopiedAtStart"], DatabaseCheck.UnhashedColumns["Negotiations"]);
+        Assert.Equal(["Artifacts", "Negotiations"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
 
         Assert.Contains((ParticipantStrategyDefaults.TableName, "CreatedAt"), SqliteDateTimeOffsetRewrite.Columns);
         Assert.Contains((ParticipantStrategyDefaults.TableName, "UpdatedAt"), SqliteDateTimeOffsetRewrite.Columns);
@@ -216,6 +225,18 @@ public class StrategyStartMigrationTests
                 participant);
             var stored = await db.ParticipantStrategyDefaults.AsNoTracking().SingleAsync(d => d.ParticipantId == participant);
             Assert.Equal((10080, "EUR", 0, 0u), (stored.EndsAfterMinutes!.Value, stored.Currency, stored.NoLimit, stored.Version));
+            // The default end time: 1 to 525,600 minutes, or none; 0 and 525,601 refused.
+            foreach (var (minutes, kept) in new[] { (1, true), (525_600, true), (0, false), (525_601, false), (-1, false) })
+            {
+                var update = db.Database.ExecuteSqlRawAsync(
+                    "UPDATE \"ParticipantStrategyDefaults\" SET \"EndsAfterMinutes\" = {0} WHERE \"ParticipantId\" = {1}", minutes, participant);
+                if (kept)
+                    Assert.Equal(1, await update);
+                else
+                    await Assert.ThrowsAnyAsync<DbException>(() => update);
+            }
+
+            Assert.Equal(525_600, (await db.ParticipantStrategyDefaults.AsNoTracking().SingleAsync(d => d.ParticipantId == participant)).EndsAfterMinutes);
             // One row per participant.
             await Assert.ThrowsAnyAsync<DbException>(() => db.Database.ExecuteSqlRawAsync(
                 "INSERT INTO \"ParticipantStrategyDefaults\" (\"ParticipantId\", \"CreatedAt\", \"UpdatedAt\") VALUES ({0}, '2027-01-05T14:00:00.0000000Z', '2027-01-05T14:00:00.0000000Z')",

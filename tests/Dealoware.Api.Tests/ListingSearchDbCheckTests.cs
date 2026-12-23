@@ -93,11 +93,10 @@ public class ListingSearchDbCheckTests
     public void T11_57_TheCheck_LeavesOutOfAListingsHashExactlyTheFiveSearchColumnsAndTheThreeSizeColumns()
     {
         // T18 adds the three size columns the refill pass writes without moving UpdatedAt.
-        var left = Assert.Single(DatabaseCheck.UnhashedColumns);
-        Assert.Equal("Artifacts", left.Key);
+        // T62 adds the Negotiations entry (StrategyStartMigrationTests); the listings' is looked up by its key.
         Assert.Equal(
             ["SearchDescriptions", "SearchNames", "SearchProperties", "SearchTextVersion", "SearchWords", "StoredBytes", "StoredParts", "StoredSizeVersion"],
-            left.Value.Order(StringComparer.Ordinal));
+            DatabaseCheck.UnhashedColumns["Artifacts"].Order(StringComparer.Ordinal));
     }
 
     // ---- Helpers -------------------------------------------------------------------------------

@@ -11,6 +11,12 @@ public sealed class ParticipantStrategyDefaults
 {
     public const string TableName = "ParticipantStrategyDefaults";
 
+    /// <summary>T62 (task document 3.6): the database's check that a default end time is 1 to 525,600 minutes, or none.</summary>
+    public const string EndsAfterMinutesCheck = "CK_ParticipantStrategyDefaults_EndsAfterMinutes";
+
+    /// <summary>The check's text, valid on both databases.</summary>
+    public const string EndsAfterMinutesCheckSql = "\"EndsAfterMinutes\" IS NULL OR (\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600)";
+
     /// <summary>The participant's row (<c>Participants.Id</c>); the key, and a foreign key that cascades.</summary>
     public Guid ParticipantId { get; private set; }
 

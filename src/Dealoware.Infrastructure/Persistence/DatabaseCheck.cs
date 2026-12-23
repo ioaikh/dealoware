@@ -117,6 +117,10 @@ public static class DatabaseCheck
         {
             // T18 (task document §2.13): and the three stored-size columns, written by the same pass.
             [ListingSearchRules.Table] = ListingSearchRules.RefilledColumns,
+            // T62 (task document 2.9, 3.7): the strategy fill sets the marker without moving
+            // UpdatedAt, so a negotiation filled after the cutoff would otherwise differ from a
+            // copy restored to it.
+            ["Negotiations"] = ["StrategyCopiedAtStart"],
         };
 
     /// <summary>

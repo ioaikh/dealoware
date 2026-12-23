@@ -60,6 +60,12 @@ public static class StrategyRules
 
     public const int CurrencyLength = 3;
 
+    /// <summary>T62 (task document 2.14): the shortest end time held as a duration, in minutes.</summary>
+    public const int EndsAfterMinutesLowest = 1;
+
+    /// <summary>T62 (task document 2.14): the longest end time held as a duration, in minutes (365 days).</summary>
+    public const int EndsAfterMinutesHighest = 525_600;
+
     /// <summary>A value must be below this (10^16), the most a <c>decimal(18,2)</c> column holds.</summary>
     public const decimal ValueLimit = 10_000_000_000_000_000m;
 

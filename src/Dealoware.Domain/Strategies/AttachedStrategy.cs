@@ -196,8 +196,11 @@ public sealed class AttachedStrategy
             HighestValue = listingCopy.HighestValue,
             Currency = listingCopy.Currency,
             MaxRounds = listingCopy.MaxRounds,
+            // A stored duration outside the range T62e admits (1 to 525,600 minutes) is held to it,
+            // so no stored value can make a start or the fill fail (task document 4.3).
             LatestEndAt = listingCopy.EndsAfterMinutes is { } minutes
-                ? StrategyRules.ToStoredInstant(negotiationStartedAt).AddMinutes(minutes)
+                ? StrategyRules.ToStoredInstant(negotiationStartedAt).AddMinutes(
+                    Math.Clamp(minutes, StrategyRules.EndsAfterMinutesLowest, StrategyRules.EndsAfterMinutesHighest))
                 : listingCopy.LatestEndAt,
             EndsAfterMinutes = null,
             AcceptNeedsOwner = listingCopy.AcceptNeedsOwner,

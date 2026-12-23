@@ -399,6 +399,28 @@ public class StrategyResolverTests
         Assert.Null(await ResolveAsync(old, "participant:not-a-party"));
     }
 
+    // T21's known limit 17 closed for marked negotiations (task document 2.7, security review
+    // NIT 2): a buyer who later owns the listing (the listing written to them in the store) and
+    // keeps a copy on it gets none on a marked negotiation; on the same negotiation unmarked, as
+    // T21's rule 3, they get their listing copy.
+    [Fact]
+    public async Task T62_09_ABuyerWhoLaterOwnsTheListing_GetsNoListingCopyOnAMarkedNegotiation_ButDoesOnAnUnmarkedOne()
+    {
+        var (owner, buyer, listing, negotiation) = await NegotiationAsync();
+        Assert.True(await MarkedAsync(_factory, negotiation));
+        await ReadAsync(_factory, db => db.Artifacts.Where(a => a.Id == listing)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerParticipantId, buyer.Sub)));
+        var buyersListingCopy = await AttachOkAsync(buyer.Client, OnListing(listing), await CreateIdAsync(buyer.Client, ListingOriginal));
+
+        Assert.Null(await ResolveAsync(negotiation, buyer.Sub));
+        Assert.Equal(JsonValueKind.Null, (await AppliesAsync(buyer.Client, negotiation)).ValueKind);
+        Assert.Null(await ResolveAsync(negotiation, owner.Sub));
+
+        await UnmarkAsync(_factory, negotiation);
+        Assert.Equal((IdOf(buyersListingCopy), StrategyTargetKind.Listing), Of(await ResolveAsync(negotiation, buyer.Sub)));
+        Assert.Null(await ResolveAsync(negotiation, owner.Sub));
+    }
+
     // Point A: a seller who detaches the negotiation's copy leaves none applying there; the
     // listing's copy does not come back. A copy attached there afterwards applies.
     [Fact]

@@ -129,7 +129,8 @@ public class ParticipantStrategyDefaultsEntityConfiguration : IEntityTypeConfigu
 {
     public void Configure(EntityTypeBuilder<ParticipantStrategyDefaults> builder)
     {
-        builder.ToTable(ParticipantStrategyDefaults.TableName);
+        builder.ToTable(ParticipantStrategyDefaults.TableName, t => t.HasCheckConstraint(
+            ParticipantStrategyDefaults.EndsAfterMinutesCheck, ParticipantStrategyDefaults.EndsAfterMinutesCheckSql));
         builder.HasKey(d => d.ParticipantId);
         builder.Property(d => d.ParticipantId).ValueGeneratedNever();
         builder.HasOne<Dealoware.Domain.Participants.Participant>()

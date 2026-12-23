@@ -86,6 +86,9 @@ public partial class T62StrategyCopyAtStart : Migration
                     principalTable: "Participants",
                     principalColumn: "Id",
                     onDelete: ReferentialAction.Cascade);
+                table.CheckConstraint(
+                    "CK_ParticipantStrategyDefaults_EndsAfterMinutes",
+                    "\"EndsAfterMinutes\" IS NULL OR (\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600)");
             });
 
         migrationBuilder.CreateIndex(

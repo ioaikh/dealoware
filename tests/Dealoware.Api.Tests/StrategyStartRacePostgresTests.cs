@@ -17,7 +17,8 @@ namespace Dealoware.Api.Tests;
 /// start against the operator's owner move, both orders: the new owner's copy (or none), never the
 /// old owner's; or the move refused. The fill against an attach and a detach on the same
 /// negotiation, both orders: at most one live seller copy, a copy after a detach first. The fill
-/// against an edit and a detach of the listing's copy, both orders: one committed state, or none.
+/// against an attach (a replace), an edit and a detach of the listing's copy, both orders: one
+/// committed state, or none.
 /// No deadlock and no lost answer. These need row locks, so they run on PostgreSQL only
 /// (<see cref="PostgresOnlyFactAttribute"/>); the PostgreSQL CI job runs this class by its name.
 /// "First" means it holds its rows inside its transaction when the other starts, and the other is
@@ -50,6 +51,9 @@ public class StrategyStartRacePostgresTests
         /// <summary>Edit the seller's listing copy.</summary>
         Edit,
 
+        /// <summary>Attach another original where the seller has a listing copy: the old one replaced, a new one made, in one write.</summary>
+        Replace,
+
         /// <summary>Detach the seller's listing copy.</summary>
         Detach
     }
@@ -70,7 +74,7 @@ public class StrategyStartRacePostgresTests
 
     private static Task<HttpResponseMessage> SendChangeAsync(HttpClient seller, Setup setup, Change change) => change switch
     {
-        Change.Attach => AttachAsync(seller, OnListing(setup.Listing), setup.After),
+        Change.Attach or Change.Replace => AttachAsync(seller, OnListing(setup.Listing), setup.After),
         Change.Edit => EditCopyAsync(seller, OnListing(setup.Listing), EditToAfter),
         _ => DetachAsync(seller, OnListing(setup.Listing))
     };
@@ -91,7 +95,8 @@ public class StrategyStartRacePostgresTests
     /// <summary>
     /// The start copy, given whether the change committed before the start read the listing copy:
     /// the "before" content from the listing copy of that time, the "after" content from the copy
-    /// the change left, or none (no copy before an attach, none after a detach).
+    /// the change left, or none (no copy before an attach, none after a detach). After a replace
+    /// first, the new listing copy; before it, the old one.
     /// </summary>
     private async Task AssertStartCopyAsync(Setup setup, Guid negotiation, Change change, bool changeFirst)
     {
@@ -294,7 +299,7 @@ public class StrategyStartRacePostgresTests
         // The start's claim sets the listing's version to itself, so the move's edit token still
         // matches: it is refused for the Open negotiation (decision 91).
         using (var refused = await move)
-            await NegotiationDealHelper.AssertOwnerMoveRefusedAsync(refused, NegotiationDealHelper.OwnerMoveLive(1));
+            await NegotiationDealHelper.AssertOwnerMoveRefusedAsync(refused, NegotiationDealHelper.OwnerMoveOneLive);
 
         Assert.Equal(setup.Seller.Sub, (await ListingTestHarness.ListingAsync(_factory, setup.Listing)).OwnerParticipantId);
         var listingCopy = Assert.Single(await ListingRowsAsync(setup));
@@ -446,13 +451,13 @@ public class StrategyStartRacePostgresTests
         }
     }
 
-    // An edit or a detach of the listing's copy first: the fill waits at its hold of the listing
-    // row, then copies the edited state, or makes none. The fill first: it copies the state before;
-    // the change waits, then changes the listing copy only.
+    // A replace, an edit or a detach of the listing's copy first: the fill waits at its hold of the
+    // listing row, then copies the new or edited state, or makes none. The fill first: it copies
+    // the state before; the change waits, then changes the listing copy only.
     [PostgresOnlyFact]
-    public async Task T62_17_PostgresOrdered_TheFillAgainstAnEditAndADetachOfTheListingCopy_BothOrders_OneCommittedStateOrNone()
+    public async Task T62_17_PostgresOrdered_TheFillAgainstAReplaceAnEditAndADetachOfTheListingCopy_BothOrders_OneCommittedStateOrNone()
     {
-        foreach (var change in new[] { Change.Edit, Change.Detach })
+        foreach (var change in new[] { Change.Replace, Change.Edit, Change.Detach })
         {
             // The change first.
             {
@@ -466,7 +471,7 @@ public class StrategyStartRacePostgresTests
                 }
 
                 Assert.NotNull(fill);
-                Assert.Equal(new StrategyFillResult(1, change == Change.Edit ? 1 : 0), await fill);
+                Assert.Equal(new StrategyFillResult(1, change == Change.Detach ? 0 : 1), await fill);
                 await AssertStartCopyAsync(setup, negotiation, change, changeFirst: true);
             }
 

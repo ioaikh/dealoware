@@ -138,6 +138,28 @@ public class StrategyStartCopyTests
         Assert.Null(row.EndsAfterMinutes);
     }
 
+    // A stored duration at either end of the range is used as it is; one outside it (which no call
+    // writes: T62e refuses it) is held to the range, so the start never fails for it (security
+    // review NIT 1, task document 4.3).
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(525_600, 525_600)]
+    [InlineData(0, 1)]
+    [InlineData(-2_000_000_000, 1)]
+    [InlineData(int.MaxValue, 525_600)]
+    public async Task T62_01_AListingCopysDuration_AtEitherEndOfTheRange_AndOutsideIt_TheStartNeverFails(int stored, int used)
+    {
+        var (seller, listing, _, listingCopy) = await ListingWithCopyAsync();
+        await ReadAsync(_factory, db => db.AttachedStrategies.Where(a => a.Id == IdOf(listingCopy))
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.EndsAfterMinutes, stored).SetProperty(a => a.LatestEndAt, (DateTimeOffset?)null)));
+
+        var negotiation = await StartAsync(listing);
+
+        var row = Assert.Single(await SideRowsAsync(_factory, seller.Sub, negotiation));
+        var started = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == negotiation));
+        Assert.Equal(StrategyRules.ToStoredInstant(started.CreatedAt).AddMinutes(used), row.LatestEndAt);
+    }
+
     // The operator's owner move: the old owner's listing copy is detached (owner-moved) and never
     // copied; a start copies the new owner's listing copy, or none when the new owner has none.
     [Fact]
@@ -391,6 +413,14 @@ public class StrategyStartCopyTests
         Assert.Equal(IdOf(listingCopy), links[1].GetProperty("listingCopyId").GetGuid());
 
         await NegotiationDealHelper.SetNegotiationStatusAsync(_factory, negotiation, NegotiationStatus.Paused, DateTimeOffset.UtcNow);
+        Assert.Equal(2, (await CopiesOfAsync(seller.Client, original)).Count);
+
+        // Soft-deleted while Paused: no longer listed; listed again once the mark is taken away.
+        await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == negotiation)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, DateTimeOffset.UtcNow)));
+        Assert.Equal([IdOf(listingCopy)], (await CopiesOfAsync(seller.Client, original)).Select(l => l.GetProperty("copyId").GetGuid()).ToArray());
+        await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == negotiation)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, (DateTimeOffset?)null)));
         Assert.Equal(2, (await CopiesOfAsync(seller.Client, original)).Count);
 
         // Ended: the start copy is live still, but no longer listed; the listing copy is.

@@ -2064,7 +2064,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
 
                     b.HasKey("ParticipantId");
 
-                    b.ToTable("ParticipantStrategyDefaults", (string)null);
+                    b.ToTable("ParticipantStrategyDefaults", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ParticipantStrategyDefaults_EndsAfterMinutes", "\"EndsAfterMinutes\" IS NULL OR (\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600)");
+                        });
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Strategies.Strategy", b =>
