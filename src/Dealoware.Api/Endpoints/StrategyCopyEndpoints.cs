@@ -438,9 +438,10 @@ public static class StrategyCopyEndpoints
     /// and the fixed text says why; the assignment goes on. The write is made only while the row
     /// is still at <paramref name="readVersion"/>; when it writes nothing, the participant no
     /// longer active is told (401) from a profile changed since it was read (not saved,
-    /// <see cref="StrategyParameters.DefaultsChanged"/>).
+    /// <see cref="StrategyParameters.DefaultsChanged"/>). T62b: the start's <c>strategyId</c> saves
+    /// through it too (task document 2.4, 2.14).
     /// </summary>
-    private static async Task<(ProfileSave Outcome, string? Clash)> SaveToProfileAsync(
+    internal static async Task<(ProfileSave Outcome, string? Clash)> SaveToProfileAsync(
         IStrategyDefaultsRepository defaults,
         string sub,
         bool save,
@@ -462,7 +463,7 @@ public static class StrategyCopyEndpoints
     }
 
     /// <summary>What an assignment's save to the profile did.</summary>
-    private enum ProfileSave
+    internal enum ProfileSave
     {
         /// <summary>Not asked, nothing to save, skipped on a clash, or the profile changed since it was read.</summary>
         Nothing,

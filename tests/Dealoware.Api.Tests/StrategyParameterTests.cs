@@ -4,7 +4,10 @@ using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static Dealoware.Api.Tests.StrategyTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -14,8 +17,9 @@ namespace Dealoware.Api.Tests;
 /// every assignment by <c>PUT .../strategy</c>: found from the request, else the strategy's
 /// default, else the caller's profile default; refused with one fault per parameter not found;
 /// the end time on the copy; the save to the profile. On both databases (the PostgreSQL CI job
-/// runs this class by name). T62-25, T62-26 and T62-27, but for the start's
-/// <c>strategyParameters</c>, which T62b adds.
+/// runs this class by name). T62-25, T62-26 and T62-27. T62b: the same for the start's
+/// <c>strategyId</c> with <c>strategyParameters</c> and <c>saveAsMyDefaults</c> (task document
+/// 2.4), whose 201 carries <c>defaultsNotSaved</c> when a save asked for was skipped.
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyParameterTests
@@ -494,5 +498,301 @@ public class StrategyParameterTests
         await AssignOkAsync(other.Owner.Client, OnListing(other.Listing), await CreateIdAsync(other.Owner.Client, """{"name":"TEST none"}"""), new { noLimit = new[] { "endTime" } }, true);
         row = (await ProfileRowAsync(other.Owner.Sub))!;
         Assert.Equal(((int?)null, (decimal?)10m, "USD", StrategyParameters.HighestValueBit | StrategyParameters.EndTimeBit), (row.EndsAfterMinutes, row.LowestValue, row.Currency, row.NoLimit));
+    }
+
+    // ---- T62b: the start's strategyId, an assignment too ----------------------------------------
+
+    /// <summary>A fresh seller's listing, with no copy on it.</summary>
+    private async Task<Guid> ListingAsync() => await ListingTestHarness.CreateIdAsync((await PartyAsync("strategy-seller")).Client);
+
+    /// <summary>A start naming <paramref name="strategyId"/> with exactly the members given (none added for the caller).</summary>
+    private static Task<HttpResponseMessage> StartWithAsync(HttpClient buyer, Guid listing, Guid strategyId, object? parameters = null, bool? save = null)
+        => NegotiationStartHelper.StartWithStrategyAsync(buyer, listing, strategyId, parameters, save);
+
+    /// <summary>The faults a 400 of the start lists under <c>strategyParameters</c>, the only key.</summary>
+    private static async Task<string[]> StartFaultsOfAsync(HttpResponseMessage response)
+    {
+        var body = await JsonOfAsync(response, HttpStatusCode.BadRequest);
+        var errors = body.GetProperty("errors");
+        Assert.Equal([NegotiationEndpoints.StrategyParametersField], errors.EnumerateObject().Select(p => p.Name).ToArray());
+        return errors.GetProperty(NegotiationEndpoints.StrategyParametersField).EnumerateArray().Select(e => e.GetString()!).ToArray();
+    }
+
+    /// <summary>
+    /// A start on a fresh listing naming <paramref name="strategyId"/>; 201 or the test fails. The
+    /// start's answer, the buyer's copy as answered and the negotiation's start time as stored.
+    /// </summary>
+    private async Task<(JsonElement Answer, JsonElement Copy, DateTimeOffset StartedAt)> StartOkAsync(HttpClient buyer, Guid strategyId, object? parameters = null, bool? save = null)
+    {
+        using var response = await StartWithAsync(buyer, await ListingAsync(), strategyId, parameters, save);
+        var answer = await JsonOfAsync(response, HttpStatusCode.Created);
+        var negotiation = answer.GetProperty("id").GetGuid();
+        var copy = (await ReadTargetAsync(buyer, OnNegotiation(negotiation))).GetProperty("attached");
+        var startedAt = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().Where(n => n.Id == negotiation).Select(n => n.CreatedAt).SingleAsync());
+        return (answer, copy, StrategyRules.ToStoredInstant(startedAt));
+    }
+
+    [Fact]
+    public async Task T62_25_AtTheStart_TheValueGiven_WinsOverTheStrategysDefault_WhichWinsOverTheProfiles()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var profile = await SetProfileAsync(buyer.Client, new { endsAfterMinutes = 300, lowestValue = 10, highestValue = 1000, currency = "EUR" });
+        var withDefaults = await CreateIdAsync(buyer.Client, """{"name":"TEST defaults","guardrails":{"endsAfterMinutes":600,"lowestValue":20,"currency":"USD"}}""");
+        var without = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+
+        var (_, copy, startedAt) = await StartOkAsync(buyer.Client, withDefaults, new { highestValue = 500 });
+        Assert.Equal(P(startedAt.AddMinutes(600), null, 20m, 500m, "USD"), Parameters(copy));
+        Assert.False(copy.GetProperty("guardrails").TryGetProperty("endsAfterMinutes", out _));
+
+        (_, copy, startedAt) = await StartOkAsync(buyer.Client, without);
+        Assert.Equal(P(startedAt.AddMinutes(300), null, 10m, 1000m, "EUR"), Parameters(copy));
+
+        (_, copy, startedAt) = await StartOkAsync(buyer.Client, withDefaults, new { endsAfterMinutes = 60, lowestValue = 30, highestValue = 40, currency = "gbp" });
+        Assert.Equal(P(startedAt.AddMinutes(60), null, 30m, 40m, "GBP"), Parameters(copy));
+
+        // "No limit" given for the three: the currency is not asked.
+        (_, copy, _) = await StartOkAsync(buyer.Client, without, new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } });
+        Assert.Equal(P(null, null, null, null, "EUR"), Parameters(copy));
+
+        // Without saveAsMyDefaults the profile is unchanged.
+        Assert.Equal(profile.GetRawText(), (await ProfileAsync(buyer.Client)).GetRawText());
+    }
+
+    // None found: 400 under strategyParameters, one fault per missing parameter, before the
+    // listing's claim (so also on a listing not taking negotiations); nothing stored, nothing
+    // saved, no negotiation. "No limit" for both prices: the currency is not asked.
+    [Fact]
+    public async Task T62_25_AtTheStart_NoneFound_400_OneFaultPerMissingParameter_BeforeTheListingsOwnRefusal_NothingStored()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var listing = await ListingAsync();
+        var paused = await ListingAsync();
+        await ListingTestHarness.SetStatusAsync(_factory, paused, Dealoware.Domain.Artifacts.ListingStatus.Paused);
+
+        foreach (var target in new[] { listing, paused })
+        {
+            foreach (var save in new bool?[] { null, true })
+            {
+                using (var none = await StartWithAsync(buyer.Client, target, bare, save: save))
+                    Assert.Equal([StrategyParameters.EndTimeMissing, StrategyParameters.LowestValueMissing, StrategyParameters.HighestValueMissing], await StartFaultsOfAsync(none));
+                using (var priced = await StartWithAsync(buyer.Client, target, bare, new { lowestValue = 5 }, save))
+                    Assert.Equal([StrategyParameters.EndTimeMissing, StrategyParameters.HighestValueMissing, StrategyParameters.CurrencyMissing], await StartFaultsOfAsync(priced));
+                using (var noPrices = await StartWithAsync(buyer.Client, target, bare, new { noLimit = NoPrices }, save))
+                    Assert.Equal([StrategyParameters.EndTimeMissing], await StartFaultsOfAsync(noPrices));
+            }
+        }
+
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Null(await ProfileRowAsync(buyer.Sub));
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing) + await ListingTestHarness.NegotiationCountAsync(_factory, paused));
+
+        // With the end time too, the paused listing answers for itself.
+        using (var refused = await StartWithAsync(buyer.Client, paused, bare, new { endsAfterMinutes = 60, noLimit = NoPrices }))
+            await AssertErrorAsync(refused, HttpStatusCode.Conflict, NegotiationEndpoints.ListingNotTakingNegotiations);
+    }
+
+    /// <summary>Faults of form at the start: under strategyParameters, before anything is read (the strategy here is unknown).</summary>
+    [Theory]
+    [InlineData("""{"endsAfterMinutes":60,"noLimit":["endTime"]}""", StrategyRules.NoLimitFault)]
+    [InlineData("""{"endsAfterMinutes":60,"latestEndAt":"2031-01-31T10:00:00Z"}""", StrategyRules.EndTimeBothForms)]
+    [InlineData("""{"endsAfterMinutes":0}""", StrategyRules.EndsAfterMinutesOutOfRange)]
+    [InlineData("""{"endsAfterMinutes":525601}""", StrategyRules.EndsAfterMinutesOutOfRange)]
+    [InlineData("""{"latestEndAt":"2001-01-01T00:00:00Z"}""", StrategyRules.LatestEndAtNotAfterNow)]
+    [InlineData("""{"lowestValue":50,"highestValue":40,"currency":"USD"}""", StrategyRules.LowestAboveHighest)]
+    public async Task T62_25_AtTheStart_AFaultOfForm_400_BeforeAnythingIsRead(string parameters, string fault)
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var listing = await ListingAsync();
+        using var response = await ListingTestHarness.PostJsonAsync(buyer.Client, "/negotiations",
+            $$"""{"artifactId":"{{listing}}","callerIntent":"buy","strategyId":"{{Guid.NewGuid()}}","strategyParameters":{{parameters}}}""");
+        Assert.Equal([fault], await StartFaultsOfAsync(response));
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+    }
+
+    [Fact]
+    public async Task T62_25_AtTheStart_T21sFaults_OnValuesTakenFromDefaults_400_NothingStored()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        await SetProfileAsync(buyer.Client, new { endsAfterMinutes = 60, lowestValue = 500, currency = "USD" });
+        var capped = await CreateIdAsync(buyer.Client, """{"name":"TEST capped","guardrails":{"highestValue":100,"currency":"USD"}}""");
+        var listing = await ListingAsync();
+
+        using (var response = await StartWithAsync(buyer.Client, listing, capped, save: true))
+            Assert.Equal([StrategyRules.LowestAboveHighest], await StartFaultsOfAsync(response));
+
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal(1u, (await ProfileRowAsync(buyer.Sub))!.Version);
+    }
+
+    // A start refused for a parameter is not stored for T16's replay: the same key, sent again
+    // with the parameter, is 201.
+    [Fact]
+    public async Task T62_25_AtTheStart_RefusedForAParameter_SentAgainWithTheSameKeyAndTheParameter_201()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var listing = await ListingAsync();
+        var key = "key-" + TestIds.Letters();
+
+        async Task<HttpResponseMessage> KeyedAsync(object parameters)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "/negotiations")
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { artifactId = listing, callerIntent = "buy", strategyId = bare, strategyParameters = parameters }),
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            };
+            request.Headers.TryAddWithoutValidation(DealIdempotency.HeaderName, key);
+            return await buyer.Client.SendAsync(request);
+        }
+
+        using (var refused = await KeyedAsync(new { noLimit = NoPrices }))
+            Assert.Equal([StrategyParameters.EndTimeMissing], await StartFaultsOfAsync(refused));
+        using (var started = await KeyedAsync(new { endsAfterMinutes = 60, noLimit = NoPrices }))
+            await JsonOfAsync(started, HttpStatusCode.Created);
+        Assert.Equal(1, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Single(await CopyRowsAsync(_factory, buyer.Sub));
+    }
+
+    // The end time on the buyer's copy: the negotiation's start time plus a duration; a date as it is.
+    [Fact]
+    public async Task T62_26_AtTheStart_ADurationIsTheStartsTimePlusIt_ADateIsKept()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+
+        var (answer, _, startedAt) = await StartOkAsync(buyer.Client, bare, new { endsAfterMinutes = 1440, noLimit = NoPrices });
+        var row = Assert.Single(await SideRowsAsync(_factory, buyer.Sub, answer.GetProperty("id").GetGuid()));
+        Assert.Equal((startedAt.AddMinutes(1440), (int?)null, startedAt), (row.LatestEndAt, row.EndsAfterMinutes, row.AttachedAt));
+
+        var (_, copy, _) = await StartOkAsync(buyer.Client, bare, new { latestEndAt = "2031-01-31T12:00:00+02:00", noLimit = NoPrices });
+        Assert.Equal(DateTimeOffset.Parse(FarDate, CultureInfo.InvariantCulture), Parameters(copy).LatestEndAt);
+    }
+
+    [Fact]
+    public async Task T62_27_AtTheStart_OnlyWithTheFlag_OnlyWhatHadNoDefault_AClashSavesNothing_The201SaysWhy()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var original = await CreateIdAsync(buyer.Client, """{"name":"TEST some","guardrails":{"noLimit":["lowestValue"]}}""");
+        var given = new { endsAfterMinutes = 90, lowestValue = 25, highestValue = 300, currency = "eur" };
+
+        foreach (var save in new bool?[] { null, false })
+        {
+            var (plain, _, _) = await StartOkAsync(buyer.Client, original, given, save);
+            Assert.Null(NotSavedOf(plain));
+        }
+
+        Assert.Null(await ProfileRowAsync(buyer.Sub));
+
+        // With it: the end time, the highest value and the currency; not the lowest, which
+        // overrode the strategy's "no limit" default. The 201 has no defaultsNotSaved.
+        var (answer, copy, startedAt) = await StartOkAsync(buyer.Client, original, given, true);
+        Assert.Null(NotSavedOf(answer));
+        Assert.Equal(P(startedAt.AddMinutes(90), null, 25m, 300m, "EUR"), Parameters(copy));
+        var row = (await ProfileRowAsync(buyer.Sub))!;
+        Assert.Equal((90, (decimal?)null, (decimal?)300m, "EUR", 0, 1u), (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version));
+
+        // A price in another currency than the profile's: the start is made, nothing is saved,
+        // the 201 says why.
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        (answer, copy, _) = await StartOkAsync(buyer.Client, bare, new { lowestValue = 1, highestValue = 2, currency = "GBP" }, true);
+        Assert.Equal(StrategyParameters.DefaultsCurrencyDiffers, NotSavedOf(answer));
+        Assert.Equal("GBP", Parameters(copy).Currency);
+        row = (await ProfileRowAsync(buyer.Sub))!;
+        Assert.Equal((90, (decimal?)null, (decimal?)300m, "EUR", 0, 1u), (row.EndsAfterMinutes, row.LowestValue, row.HighestValue, row.Currency, row.NoLimit, row.Version));
+
+        // In the profile's currency: the lowest, which had no default, is saved.
+        (answer, _, _) = await StartOkAsync(buyer.Client, bare, new { lowestValue = 1, highestValue = 2, currency = "EUR" }, true);
+        Assert.Null(NotSavedOf(answer));
+        Assert.Equal((decimal?)1m, (await ProfileRowAsync(buyer.Sub))!.LowestValue);
+
+        // A refused start saves nothing.
+        var other = await PartyAsync("strategy-buyer");
+        var theirs = await CreateIdAsync(other.Client, """{"name":"TEST none"}""");
+        using (var refused = await StartWithAsync(other.Client, await ListingAsync(), theirs, new { endsAfterMinutes = 60 }, true))
+            Assert.Equal([StrategyParameters.LowestValueMissing, StrategyParameters.HighestValueMissing], await StartFaultsOfAsync(refused));
+        Assert.Null(await ProfileRowAsync(other.Sub));
+    }
+
+    // T16 stores the start's answer with its defaultsNotSaved, and a repeat gets it again.
+    [Fact]
+    public async Task T62_27_AtTheStart_AKeyedStartWhoseSaveWasSkipped_ItsRepeatGetsTheSameAnswer()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        await SetProfileAsync(buyer.Client, new { lowestValue = 200, currency = "USD" });
+        var lowestNoLimit = await CreateIdAsync(buyer.Client, """{"name":"TEST no lowest","guardrails":{"noLimit":["lowestValue"]}}""");
+        var listing = await ListingAsync();
+        var key = "key-" + TestIds.Letters();
+        var body = JsonSerializer.Serialize(new { artifactId = listing, callerIntent = "buy", strategyId = lowestNoLimit, strategyParameters = new { highestValue = 50, noLimit = new[] { "endTime" } }, saveAsMyDefaults = true });
+
+        var answers = new List<string>();
+        for (var i = 0; i < 2; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/negotiations") { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+            request.Headers.TryAddWithoutValidation(DealIdempotency.HeaderName, key);
+            using var response = await buyer.Client.SendAsync(request);
+            var answer = await JsonOfAsync(response, HttpStatusCode.Created);
+            Assert.Equal(StrategyParameters.DefaultsLowestAboveHighest, NotSavedOf(answer));
+            answers.Add(answer.GetRawText());
+        }
+
+        Assert.Equal(answers[0], answers[1]);
+        Assert.Equal(1, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Equal(1u, (await ProfileRowAsync(buyer.Sub))!.Version);
+    }
+
+    // D8: the save is conditional on the profile as the start read it: one made after the read
+    // (none read) or changed after it is not written; the start is made, the 201 says why.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T62_27_AtTheStart_TheProfileChangedAfterTheStartReadIt_NothingSaved_TheStartMade(bool madeAfterTheRead)
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        await SetProfileAsync(buyer.Client, new { lowestValue = 10, currency = "USD" });
+        ParticipantStrategyDefaults? read = null;
+        if (!madeAfterTheRead)
+        {
+            read = await ProfileRowAsync(buyer.Sub);
+            await SetProfileAsync(buyer.Client, new { lowestValue = 20, currency = "USD" });
+        }
+
+        var stored = (await ProfileRowAsync(buyer.Sub))!;
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var listing = await ListingAsync();
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IStrategyDefaultsRepository>();
+            services.AddScoped<IStrategyDefaultsRepository>(sp => new EarlierRead(
+                new Dealoware.Infrastructure.Persistence.StrategyDefaultsRepository(sp.GetRequiredService<Dealoware.Infrastructure.Persistence.DealowareDbContext>()), read));
+        }));
+        using var client = ListingTestHarness.ClientOf(host, buyer);
+
+        using var response = await StartWithAsync(client, listing, bare, new { endsAfterMinutes = 30, noLimit = NoPrices }, true);
+        var answer = await JsonOfAsync(response, HttpStatusCode.Created);
+        Assert.Equal(StrategyParameters.DefaultsChanged, NotSavedOf(answer));
+        Assert.Single(await SideRowsAsync(_factory, buyer.Sub, answer.GetProperty("id").GetGuid()));
+        var row = (await ProfileRowAsync(buyer.Sub))!;
+        Assert.Equal((stored.EndsAfterMinutes, stored.LowestValue, stored.Currency, stored.NoLimit, stored.Version, stored.UpdatedAt),
+            (row.EndsAfterMinutes, row.LowestValue, row.Currency, row.NoLimit, row.Version, row.UpdatedAt));
+    }
+
+    /// <summary>The caller's profile as an earlier read saw it (<paramref name="read"/>); the writes go to the store.</summary>
+    private sealed class EarlierRead(IStrategyDefaultsRepository inner, ParticipantStrategyDefaults? read) : IStrategyDefaultsRepository
+    {
+        public Task<ParticipantStrategyDefaults?> GetAsync(string sub, CancellationToken cancellationToken = default)
+            => Task.FromResult(read);
+
+        public Task<int> SaveAsync(string sub, ParameterDefaults values, ParameterColumns columns, uint readVersion, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => inner.SaveAsync(sub, values, columns, readVersion, now, cancellationToken);
+
+        public Task<int> ReplaceAsync(string sub, ParameterDefaults values, uint? expectedVersion, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => inner.ReplaceAsync(sub, values, expectedVersion, now, cancellationToken);
+
+        public Task<bool> IsActiveAsync(string sub, CancellationToken cancellationToken = default)
+            => inner.IsActiveAsync(sub, cancellationToken);
     }
 }
