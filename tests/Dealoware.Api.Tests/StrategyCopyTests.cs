@@ -29,11 +29,17 @@ public class StrategyCopyTests
           "strategyBody": "Open at the asking price.",
           "guardrails": {
             "lowestValue": 80, "highestValue": 120.5, "currency": "USD", "maxRounds": 6,
-            "latestEndAt": "2031-01-31T10:00:00+02:00", "acceptNeedsOwner": false,
+            "acceptNeedsOwner": false,
             "acceptedTerms": ["Pick-up only", "Cash on collection"], "stricterAfterDeal": true
           }
         }
         """;
+
+    /// <summary>
+    /// T62 (T62-24): <see cref="Full"/>'s end time, a date, given at the attach as its parameter
+    /// (an original keeps no date), so each copy holds all eight guardrails as under T21.
+    /// </summary>
+    private static readonly object FullEnd = new { latestEndAt = "2031-01-31T10:00:00+02:00" };
 
     private readonly IsolatedWebApplicationFactory _factory;
 
@@ -50,14 +56,34 @@ public class StrategyCopyTests
         var owner = await PartyAsync();
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
         var original = await CreateIdAsync(owner.Client, Full);
-        var copy = await AttachOkAsync(owner.Client, OnListing(listing), original);
+        var copy = await AttachOkAsync(owner.Client, OnListing(listing), original, FullEnd);
         return (owner, listing, original, copy);
     }
 
     // ---- T21-03, on a copy --------------------------------------------------------------------
 
+    /// <summary>
+    /// An original's refusals (T21-03, with T62's), as a copy's edit gives them: a copy keeps its
+    /// end time as a date (refused when not after the request, T21-04) or, on a listing, as a
+    /// duration, not both (T62, task document 2.14).
+    /// </summary>
+    public static TheoryData<string, string> CopyRefusals()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var row in StrategyGuardrailTests.Refusals())
+        {
+            var (guardrails, message) = ((string)row[0], (string)row[1]);
+            if (message != StrategyRules.LatestEndAtNotOnStrategy)
+                data.Add(guardrails, message);
+        }
+
+        data.Add("""{"latestEndAt":"2020-01-01T00:00:00Z"}""", StrategyRules.LatestEndAtNotAfterNow);
+        data.Add("""{"latestEndAt":"2031-01-01T00:00:00Z","endsAfterMinutes":60}""", StrategyRules.EndTimeBothForms);
+        return data;
+    }
+
     [Theory]
-    [MemberData(nameof(StrategyGuardrailTests.Refusals), MemberType = typeof(StrategyGuardrailTests))]
+    [MemberData(nameof(CopyRefusals))]
     public async Task T21_03_EachRefusal_OnAPatchOfACopy_Is400_WithItsMessage_NothingChanged(string guardrails, string message)
     {
         var (owner, listing, _, _) = await CopiedAsync();
@@ -120,14 +146,17 @@ public class StrategyCopyTests
         var first = await ListingTestHarness.CreateIdAsync(owner.Client);
         var second = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.Body("Second item"));
         var end = StrategyRules.ToStoredInstant(host.Clock.GetUtcNow().AddHours(1));
-        var id = await CreateIdAsync(owner.Client, JsonSerializer.Serialize(new { name = "Ends soon", guardrails = new { latestEndAt = end, maxRounds = 4 } }));
-        await AttachOkAsync(owner.Client, OnListing(first), id);
+        // T62 (task document 2.14): the end time is a parameter of the attach, not of the original.
+        var id = await CreateIdAsync(owner.Client, JsonSerializer.Serialize(new { name = "Ends soon", guardrails = new { maxRounds = 4 } }));
+        await AttachOkAsync(owner.Client, OnListing(first), id, new { latestEndAt = end, noLimit = new[] { "lowestValue", "highestValue" } });
 
         host.Clock.Move(TimeSpan.FromHours(2));
 
-        // Attaching an original whose end time has passed: copied as it is, no 400.
-        var late = await AttachOkAsync(owner.Client, OnListing(second), id);
-        Assert.Equal(end, late.GetProperty("guardrails").GetProperty("latestEndAt").GetDateTimeOffset());
+        // T62 (T62-26): a date given at an attach must be after the request, as on an edit; an
+        // original holds no date, so none can have passed.
+        using (var late = await AttachAsync(owner.Client, OnListing(second), id, new { latestEndAt = end, noLimit = new[] { "lowestValue", "highestValue" } }))
+            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await FaultsOfAsync(late));
+        Assert.Empty(await SideRowsAsync(host, owner.Sub, second));
 
         var path = OnListing(first);
         // A PATCH of the name alone: the guardrails are not sent, so the end time is not checked.
@@ -191,7 +220,7 @@ public class StrategyCopyTests
         var id = await CreateIdAsync(owner.Client, Full);
         var paths = new[] { OnListing(first), OnListing(second), OnNegotiation(side.Negotiation) };
         foreach (var path in paths)
-            await AttachOkAsync(owner.Client, path, id);
+            await AttachOkAsync(owner.Client, path, id, FullEnd);
         var rows = (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList();
         Assert.Equal(3, rows.Count);
 
@@ -263,7 +292,7 @@ public class StrategyCopyTests
 
         foreach (var (path, target) in new[] { (OnListing(listing), listing), (OnNegotiation(negotiation), negotiation) })
         {
-            var copy = await AttachOkAsync(owner.Client, path, id);
+            var copy = await AttachOkAsync(owner.Client, path, id, FullEnd);
 
             JsonElement edited;
             using (var patch = await EditCopyAsync(owner.Client, path, """{"name":"Renamed here"}"""))

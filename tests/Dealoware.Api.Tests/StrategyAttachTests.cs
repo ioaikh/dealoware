@@ -33,14 +33,18 @@ public class StrategyAttachTests
 
     private Task<ListingParty> PartyAsync(string role = "strategy-owner") => ListingTestHarness.RegisterAsync(_factory, role);
 
-    /// <summary>An original with every guardrail set, made through the real call.</summary>
+    /// <summary>
+    /// An original with every guardrail set, made through the real call. T62 (T62-24): but the end
+    /// time, a parameter asked at the attach; the helpers give it "no limit" (its dates are
+    /// T62-26's, in StrategyParameterTests).
+    /// </summary>
     private const string Full = """
         {
           "name": "TEST bikes",
           "strategyBody": "Open at the asking price.",
           "guardrails": {
             "lowestValue": 80, "highestValue": 120.5, "currency": "usd", "maxRounds": 6,
-            "latestEndAt": "2031-01-31T10:00:00+02:00", "acceptNeedsOwner": false,
+            "acceptNeedsOwner": false,
             "acceptedTerms": ["Pick-up only", "Cash on collection"], "stricterAfterDeal": true
           }
         }
@@ -648,11 +652,16 @@ public class StrategyAttachTests
 
         Guid id;
         using (var created = await Send(HttpMethod.Post, "/strategies", new { name = "By pass", guardrails = new { maxRounds = 3 } }))
-            id = (await JsonOfAsync(created, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        {
+            var answer = await JsonOfAsync(created, HttpStatusCode.Created);
+            Remember(answer);
+            id = answer.GetProperty("id").GetGuid();
+        }
 
         foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
-            using (var put = await Send(HttpMethod.Put, path, new { strategyId = id }))
+            // T62 (T62-24): the parameters the original has no default for.
+            using (var put = await Send(HttpMethod.Put, path, new { strategyId = id, parameters = NeutralParameters(id) }))
                 Assert.Equal(3, CopyIn(await JsonOfAsync(put, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
             using (var patch = await Send(HttpMethod.Patch, path, new { guardrails = new { maxRounds = 7 }, version = 0 }))
                 Assert.Equal(7, CopyIn(await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());

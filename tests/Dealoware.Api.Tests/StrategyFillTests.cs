@@ -34,7 +34,10 @@ public class StrategyFillTests
         _factory = factory;
     }
 
-    private const string ListingOriginal = """{"name":"TEST on the listing","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":90,"currency":"USD","maxRounds":4,"latestEndAt":"2031-01-31T10:00:00Z","stricterAfterDeal":true}}""";
+    private const string ListingOriginal = """{"name":"TEST on the listing","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":90,"currency":"USD","maxRounds":4,"stricterAfterDeal":true}}""";
+
+    /// <summary>T62 (T62-24): the listing copy's end time, a date, and no highest value, given at the attach.</summary>
+    private static readonly object ListingParameters = new { latestEndAt = "2031-01-31T10:00:00Z", noLimit = new[] { "highestValue" } };
 
     /// <summary>A clock that always reads one time.</summary>
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
@@ -68,7 +71,7 @@ public class StrategyFillTests
         Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
         if (beforeTheListingCopy is not null)
             await beforeTheListingCopy(seller, negotiation);
-        var listingCopy = await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal));
+        var listingCopy = await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal), ListingParameters);
         await UnmarkAsync(_factory, negotiation);
         return (seller, buyer, listing, negotiation, listingCopy.GetProperty("copyId").GetGuid());
     }
@@ -340,7 +343,11 @@ public class StrategyFillTests
         using (var scope = _factory.Services.CreateScope())
             Assert.Equal(0, await DatabaseMigrateCommand.FillStrategyCopiesAsync(scope.ServiceProvider.GetRequiredService<DealowareDbContext>(), output));
 
-        Assert.Equal("Strategy copies filled: Negotiations=2, Copies=1" + Environment.NewLine, output.ToString());
+        // T62e: and the line of the originals' end times (task document 2.9).
+        Assert.Equal(
+            "Strategy copies filled: Negotiations=2, Copies=1" + Environment.NewLine
+            + "Strategy end times converted: Originals=0, Clamped=0" + Environment.NewLine,
+            output.ToString());
         Assert.DoesNotMatch(AnyId, output.ToString());
     }
 

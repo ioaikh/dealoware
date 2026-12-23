@@ -36,6 +36,8 @@ public class FieldPolicyPlatformTests
         FieldClass.ContactEmailVerified, FieldClass.BotName, FieldClass.BotScope,
         // T21: the Platform reads and writes neither.
         FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment,
+        // T62: nor the profile defaults.
+        FieldClass.StrategyDefaults,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

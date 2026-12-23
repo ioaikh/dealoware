@@ -28,7 +28,8 @@ public class StrategyScopeTests
         foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
             yield return (HttpMethod.Get, path, null);
-            yield return (HttpMethod.Put, path, new { strategyId = strategy });
+            // T62 (T62-24): an attach gives the parameters the original has no default for.
+            yield return (HttpMethod.Put, path, new { strategyId = strategy, parameters = new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } } });
             yield return (HttpMethod.Patch, path, new { guardrails = new { maxRounds = 100 } });
             yield return (HttpMethod.Delete, path, null);
         }

@@ -33,7 +33,8 @@ public class StrategyGuardrailTests
 
     private Task<ListingParty> OwnerAsync() => ListingTestHarness.RegisterAsync(_factory, "strategy-owner");
 
-    private static string AllEight(string latestEndAt = "2031-01-31T10:00:00+02:00") => $$"""
+    // T62 (task document 2.14): an original keeps its end time as a duration, never a date.
+    private static string AllEight(long endsAfterMinutes = 10_080) => $$"""
         {
           "name": "TEST bikes",
           "strategyBody": "Open at the asking price.",
@@ -42,7 +43,7 @@ public class StrategyGuardrailTests
             "highestValue": 120.5,
             "currency": "usd",
             "maxRounds": 6,
-            "latestEndAt": "{{latestEndAt}}",
+            "endsAfterMinutes": {{endsAfterMinutes}},
             "acceptNeedsOwner": false,
             "acceptedTerms": ["Pick-up only", "  Cash on collection "],
             "stricterAfterDeal": true
@@ -65,13 +66,13 @@ public class StrategyGuardrailTests
             Assert.Equal(0u, answer.GetProperty("version").GetUInt32());
             Assert.Equal(0, answer.GetProperty("copies").GetArrayLength());
             var g = answer.GetProperty("guardrails");
-            Assert.Equal(GuardrailMembers, g.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(OriginalGuardrailMembers, g.EnumerateObject().Select(p => p.Name).ToArray());
             Assert.Equal(80m, g.GetProperty("lowestValue").GetDecimal());
             Assert.Equal(120.5m, g.GetProperty("highestValue").GetDecimal());
             Assert.Equal("USD", g.GetProperty("currency").GetString());
             Assert.Equal(6, g.GetProperty("maxRounds").GetInt32());
-            Assert.Equal(Future, g.GetProperty("latestEndAt").GetDateTimeOffset());
-            Assert.Equal(TimeSpan.Zero, g.GetProperty("latestEndAt").GetDateTimeOffset().Offset);
+            Assert.Equal(10_080, g.GetProperty("endsAfterMinutes").GetInt32());
+            Assert.Equal(0, g.GetProperty("noLimit").GetArrayLength());
             Assert.False(g.GetProperty("acceptNeedsOwner").GetBoolean());
             Assert.Equal(["Pick-up only", "Cash on collection"], g.GetProperty("acceptedTerms").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.True(g.GetProperty("stricterAfterDeal").GetBoolean());
@@ -83,7 +84,9 @@ public class StrategyGuardrailTests
         Assert.Equal(120.5m, stored.HighestValue);
         Assert.Equal("USD", stored.Currency);
         Assert.Equal(6, stored.MaxRounds);
-        Assert.Equal(Future, stored.LatestEndAt);
+        Assert.Null(stored.LatestEndAt);
+        Assert.Equal(10_080, stored.EndsAfterMinutes);
+        Assert.Equal(0, stored.NoLimitDefaults);
         Assert.False(stored.AcceptNeedsOwner);
         Assert.True(stored.StricterAfterDeal);
         Assert.Equal(["Pick-up only", "Cash on collection"], stored.Guardrails.AcceptedTerms.Entries);
@@ -198,7 +201,18 @@ public class StrategyGuardrailTests
         { """{"maxRounds":0}""", StrategyRules.MaxRoundsOutOfRange },
         { """{"maxRounds":101}""", StrategyRules.MaxRoundsOutOfRange },
         { """{"maxRounds":-5}""", StrategyRules.MaxRoundsOutOfRange },
-        { """{"latestEndAt":"2020-01-01T00:00:00Z"}""", StrategyRules.LatestEndAtNotAfterNow },
+        // T62 (T62-29): an original takes no date for its end time, past or future; a duration 1 to
+        // 525,600 minutes; "no limit" naming only the three, none also given.
+        { """{"latestEndAt":"2020-01-01T00:00:00Z"}""", StrategyRules.LatestEndAtNotOnStrategy },
+        { """{"latestEndAt":"2031-01-01T00:00:00Z"}""", StrategyRules.LatestEndAtNotOnStrategy },
+        { """{"endsAfterMinutes":0}""", StrategyRules.EndsAfterMinutesOutOfRange },
+        { """{"endsAfterMinutes":525601}""", StrategyRules.EndsAfterMinutesOutOfRange },
+        { """{"endsAfterMinutes":-1}""", StrategyRules.EndsAfterMinutesOutOfRange },
+        { """{"noLimit":["currency"]}""", StrategyRules.NoLimitFault },
+        { """{"noLimit":["endTime"],"endsAfterMinutes":60}""", StrategyRules.NoLimitFault },
+        { """{"noLimit":["lowestValue"],"lowestValue":5,"currency":"USD"}""", StrategyRules.NoLimitFault },
+        { """{"noLimit":["highestValue"],"highestValue":5,"currency":"USD"}""", StrategyRules.NoLimitFault },
+        { """{"noLimit":[null]}""", StrategyRules.NoLimitFault },
         { """{"acceptedTerms":[""]}""", StrategyRules.TermEmpty(0) },
         { """{"acceptedTerms":["Fine","   "]}""", StrategyRules.TermEmpty(1) },
         { """{"acceptedTerms":[null]}""", StrategyRules.TermEmpty(0) },
@@ -245,7 +259,7 @@ public class StrategyGuardrailTests
             {
                 StrategyRules.NameTooLong, StrategyRules.BodyTooLong,
                 StrategyRules.ValueNegative("lowestValue"), StrategyRules.ValueTooPrecise("highestValue"),
-                StrategyRules.CurrencyNotThreeLetters, StrategyRules.MaxRoundsOutOfRange, StrategyRules.LatestEndAtNotAfterNow,
+                StrategyRules.CurrencyNotThreeLetters, StrategyRules.MaxRoundsOutOfRange, StrategyRules.LatestEndAtNotOnStrategy,
                 StrategyRules.TermEmpty(0), StrategyRules.TermRefused(1, OfferTerms.ContactDetails), StrategyRules.TermRepeated(3, 2),
             }.Order(StringComparer.Ordinal),
             (await FaultsOfAsync(response)).Order(StringComparer.Ordinal));
@@ -324,53 +338,38 @@ public class StrategyGuardrailTests
         Assert.Equal(0u, stored.Version);
     }
 
-    // ---- T21-04 -------------------------------------------------------------------------------
+    // ---- T21-04, under T62 ----------------------------------------------------------------------
 
-    private static string EndAt(DateTimeOffset at) => JsonSerializer.Serialize(new { guardrails = new { latestEndAt = at } });
-
+    // T21-04's rule (a passed end time refused only when sent as another instant) now holds on
+    // copies only (StrategyCopyTests): an original keeps no date (T62-29, task document 2.14). A
+    // T21 client that sends `latestEndAt: null` back is not refused; any date is, past or future,
+    // on POST, PUT and PATCH, and nothing changes.
     [Fact]
-    public async Task T21_04_APassedEndTime_IsRefusedOnlyWhenSentAsAnotherInstant()
+    public async Task T62_29_LatestEndAt_OnAnOriginal_Is400_OnPostPutAndPatch_NullIsNotSent()
     {
-        await using var host = new SpeedWebApplicationFactory();
-        var owner = await SpeedTestSupport.RegisterAsync(host);
-        var now = host.Clock.GetUtcNow();
-        // Kept to the microsecond, as PostgreSQL keeps it, on both databases.
-        var end = StrategyRules.ToStoredInstant(now.AddHours(1));
+        var owner = await OwnerAsync();
+        var future = DateTimeOffset.UtcNow.AddDays(3);
 
-        using (var past = await PostAsync(owner.Client, EndAt(now.AddMinutes(-1))))
-            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await FaultsOfAsync(past));
-        using (var atNow = await PostAsync(owner.Client, EndAt(now.AddSeconds(-1))))
-            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await FaultsOfAsync(atNow));
+        using (var past = await PostAsync(owner.Client, JsonSerializer.Serialize(new { guardrails = new { latestEndAt = Future.AddYears(-20) } })))
+            Assert.Equal([StrategyRules.LatestEndAtNotOnStrategy], await FaultsOfAsync(past));
+        using (var later = await PostAsync(owner.Client, JsonSerializer.Serialize(new { guardrails = new { latestEndAt = future } })))
+            Assert.Equal([StrategyRules.LatestEndAtNotOnStrategy], await FaultsOfAsync(later));
+        Assert.Equal(0, await KeptCountAsync(_factory, owner.Sub));
 
-        var created = await CreateAsync(owner.Client, JsonSerializer.Serialize(new { name = "Ends soon", guardrails = new { latestEndAt = end, maxRounds = 4 } }));
+        var created = await CreateAsync(owner.Client, """{"name":"Ends in a day","guardrails":{"latestEndAt":null,"endsAfterMinutes":1440,"maxRounds":4}}""");
         var id = created.GetProperty("id").GetGuid();
+        Assert.Equal(1440, created.GetProperty("guardrails").GetProperty("endsAfterMinutes").GetInt32());
 
-        host.Clock.Move(TimeSpan.FromHours(2));
+        using (var put = await PutAsync(owner.Client, id, JsonSerializer.Serialize(new { name = "x", guardrails = new { latestEndAt = future } })))
+            Assert.Equal([StrategyRules.LatestEndAtNotOnStrategy], await FaultsOfAsync(put));
+        using (var patch = await PatchAsync(owner.Client, id, JsonSerializer.Serialize(new { guardrails = new { latestEndAt = future, endsAfterMinutes = 60 } })))
+            Assert.Equal([StrategyRules.LatestEndAtNotOnStrategy], await FaultsOfAsync(patch));
 
-        // A PATCH of the name alone: the guardrails are not sent, so the end time is not checked.
-        using (var rename = await PatchAsync(owner.Client, id, """{"name":"Renamed"}"""))
-            Assert.Equal(end, (await JsonOfAsync(rename, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("latestEndAt").GetDateTimeOffset());
-
-        // A PUT that sends back the guardrails it read, the same instant written with another offset.
-        var read = await GetAsync(owner.Client, id);
-        var sentBack = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(read.GetProperty("guardrails").GetRawText())!;
-        sentBack["latestEndAt"] = JsonSerializer.SerializeToElement(end.ToOffset(TimeSpan.FromHours(-5)));
-        using (var put = await PutAsync(owner.Client, id, JsonSerializer.Serialize(new { name = "Renamed again", guardrails = sentBack })))
-        {
-            var answer = await JsonOfAsync(put, HttpStatusCode.OK);
-            Assert.Equal(end, answer.GetProperty("guardrails").GetProperty("latestEndAt").GetDateTimeOffset());
-            Assert.Equal(4, answer.GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
-        }
-
-        // Another passed time is refused, on PUT and on PATCH; nothing changes.
-        using (var other = await PutAsync(owner.Client, id, JsonSerializer.Serialize(new { name = "x", guardrails = new { latestEndAt = end.AddMinutes(1) } })))
-            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await FaultsOfAsync(other));
-        using (var other = await PatchAsync(owner.Client, id, EndAt(end.AddMinutes(-1))))
-            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await FaultsOfAsync(other));
-
-        var stored = await StoredAsync(host, id);
-        Assert.Equal("Renamed again", stored!.Name);
-        Assert.Equal(end, stored.LatestEndAt);
+        var stored = await StoredAsync(_factory, id);
+        Assert.Equal("Ends in a day", stored!.Name);
+        Assert.Equal(1440, stored.EndsAfterMinutes);
+        Assert.Null(stored.LatestEndAt);
+        Assert.Equal(0u, stored.Version);
     }
 
     // ---- T21-05 -------------------------------------------------------------------------------
