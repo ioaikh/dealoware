@@ -606,16 +606,22 @@ public class IdentitySealTests
 
         // Each side's secrets: its originals' and copies' IDs, names and bodies.
         var secrets = new Dictionary<HttpClient, List<string>> { [clientA] = [], [clientB] = [] };
-        async Task KeepAsync(HttpClient client, string target, string text)
+        async Task<Guid> KeepAsync(HttpClient client, string target, string text)
         {
             var id = await StrategyTestSupport.CreateIdAsync(client, JsonSerializer.Serialize(new { name = $"Sealed name {text}", strategyBody = $"Sealed body {text}" }));
             var copy = await StrategyTestSupport.AttachOkAsync(client, target, id);
-            secrets[client].AddRange([id.ToString(), copy.GetProperty("copyId").GetGuid().ToString(), $"Sealed name {text}", $"Sealed body {text}"]);
+            var copyId = copy.GetProperty("copyId").GetGuid();
+            secrets[client].AddRange([id.ToString(), copyId.ToString(), $"Sealed name {text}", $"Sealed body {text}"]);
+            return copyId;
         }
 
         await KeepAsync(clientA, StrategyTestSupport.OnListing(artifact.Id), "owner listing");
-        await KeepAsync(clientA, StrategyTestSupport.OnNegotiation(negotiation), "owner side");
-        await KeepAsync(clientB, StrategyTestSupport.OnNegotiation(negotiation), "buyer side");
+        // Each side's copy on the negotiation, which its own strategy read names.
+        var negotiationCopies = new Dictionary<HttpClient, Guid>
+        {
+            [clientA] = await KeepAsync(clientA, StrategyTestSupport.OnNegotiation(negotiation), "owner side"),
+            [clientB] = await KeepAsync(clientB, StrategyTestSupport.OnNegotiation(negotiation), "buyer side")
+        };
 
         var answers = new List<(string Context, string Json, bool Sealed)>();
         async Task<string> AddAsync(string context, Task<HttpResponseMessage> sending, bool isSealed)
@@ -654,7 +660,7 @@ public class IdentitySealTests
         foreach (var (client, other) in new[] { (clientA, clientB), (clientB, clientA) })
         {
             var own = (await StrategyTestSupport.ReadTargetAsync(client, StrategyTestSupport.OnNegotiation(negotiation))).GetRawText();
-            Assert.Contains(secrets[client][^3], own, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains(negotiationCopies[client].ToString(), own, StringComparison.OrdinalIgnoreCase);
             foreach (var secret in secrets[other])
                 Assert.DoesNotContain(secret, own, StringComparison.OrdinalIgnoreCase);
         }
