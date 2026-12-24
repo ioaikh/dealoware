@@ -121,6 +121,10 @@ builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
 
+// T22b (task document 2.2): the six deal moves, which the public routes call and, from T22e1, the
+// assistant doorway too.
+builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
+
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here
 // aborts the runtime (exit 134/SIGABRT locally; some containers report 139/SIGSEGV) instead of a

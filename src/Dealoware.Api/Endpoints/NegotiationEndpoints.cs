@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dealoware.Api.Auth;
+using Dealoware.Api.Moves;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Application.Strategies.Mapping;
@@ -645,20 +646,19 @@ public static class NegotiationEndpoints
         return Results.Ok(response);
     }
 
+    /// <summary>
+    /// T10 (spec §5.8, §11.3), T13 (spec §6.1), T15 (E3.8), T16, T17: a party places an offer.
+    /// Since T22b the place's checks and statements are <see cref="DealMoves.PlaceAsync"/>, unchanged.
+    /// </summary>
     private static async Task<IResult> PlaceOffer(
         HttpContext context,
         Guid id,
         CreateOfferRequest request,
-        INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
-        IArtifactRepository artifactRepository,
+        DealMoves moves,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
-        IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
-        DealowareDbContext db,
-        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -671,106 +671,12 @@ public static class NegotiationEndpoints
         if (DealIdempotency.Begin(context, sub, request, receipts, out var key) is { } badKey)
             return badKey;
 
-        return await DealIdempotency.RunAsync(key, async () =>
-        {
-            var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
-            if (negotiation is null)
-                return Results.NotFound();
-
-            // T16 (E3.4): a stored answer, once the caller is known to see the negotiation.
-            if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
-                return replay;
-
-            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
-            {
-                return Results.Conflict(new { error = "Negotiation has expired" });
-            }
-
-            if (OfferEndpoints.StatusRefusal(negotiation.Status) is { } statusRefusal)
-                return Results.Conflict(new { error = statusRefusal });
-
-            if (negotiation.Status != NegotiationStatus.Open)
-                return Results.Conflict(new { error = $"Negotiation is {negotiation.Status}, cannot place offer" });
-
-            if (negotiation.HasOpenOfferFrom(sub))
-                return Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        { "errors", new[] { "You already have an open offer in this negotiation" } }
-                    });
-
-            var toParticipantId = negotiation.GetOtherParty(sub)!;
-
-            // T10 (spec §5.8, §11.3): the offer records the listing's content version it is made
-            // against, and that version is what its transaction claims on the listing row.
-            var contentVersion = await artifactRepository.GetContentVersionAsync(negotiation.ArtifactId, cancellationToken);
-
-            var (offer, errors) = Offer.Create(
-                negotiation.Id,
-                sub,
-                toParticipantId,
-                request.Amount,
-                request.Currency,
-                request.Terms,
-                contentVersion);
-
-            if (errors.Count > 0)
-                return Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        { "errors", errors.ToArray() }
-                    });
-
-            // One transaction whose first statement claims the listing at that content version. A
-            // material edit that got in first makes the claim match nothing: the transaction rolls
-            // back and the engine answers 409 (ListingClaims). One that comes after waits for this
-            // commit, and its cancel then sees this offer. T13 (spec §6.1): then the negotiation is
-            // claimed while Open and not lapsed, so no offer gets into a negotiation that has just
-            // become Agreed or Paused; matching nothing, it rolls back and the answer is read again
-            // from the negotiation (§6.2). T15 (E3.8): the offer holds the party's open-offer slot in
-            // the same transaction, after freeing a slot the previous release left held for an offer
-            // no longer Open; a second offer that passed the check above at the same time breaks the
-            // slot's unique index and gets the check's answer. T16: a key's claim comes before the
-            // listing's; the offer's placed entry and the key's answer are saved with the offer.
-            var response = NegotiationMapper.ToOfferResponse(offer!);
-            var location = $"/offers/{offer!.Id}";
-            bool placed;
-            try
-            {
-                placed = await unitOfWork.ExecuteAsync(
-                    async ct =>
-                    {
-                        await DealIdempotency.ClaimAsync(key, ct);
-                        await ListingClaims.ForOfferAsync(artifactRepository, negotiation.ArtifactId, contentVersion, ct);
-                        var now = DateTimeOffset.UtcNow;
-                        if (await negotiationRepository.ClaimOpenAsync(negotiation.Id, now, ct) != 1)
-                            return false;
-                        await offerRepository.AddAsync(offer!, ct);
-                        await offerRepository.ReleaseStaleOpenSlotAsync(offer!.NegotiationId, offer.FromParticipantId, now, ct);
-                        offerRepository.HoldOpenSlot(OfferOpenSlot.Hold(offer.NegotiationId, offer.FromParticipantId, offer.Id, now));
-                        offerRepository.RecordHistory(offer, OfferHistoryEntry.Placed, sub, now);
-                        eventLog.Stage(EngineEvent.Record(
-                            EngineEvent.OfferPlaced, now, sub, negotiationId: offer.NegotiationId, offerId: offer.Id,
-                            amount: offer.Amount, currency: offer.Currency));
-                        DealIdempotency.Fill(key, StatusCodes.Status201Created, response, location, offer.NegotiationId, offer.Id);
-                        return true;
-                    },
-                    cancellationToken);
-            }
-            catch (Exception ex) when (OfferEndpoints.IsOpenSlotTaken(ex))
-            {
-                return Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        { "errors", new[] { "You already have an open offer in this negotiation" } }
-                    });
-            }
-
-            if (!placed)
-                return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, negotiation.Id, OfferEndpoints.PausedRefusal, cancellationToken) });
-
-            return Results.Created(location, response);
-        }, cancellationToken);
+        // T22b (task document 2.2): the place's checks and statements, moved unchanged into DealMoves.
+        return await DealIdempotency.RunAsync(
+            key,
+            async () => (await moves.PlaceAsync(
+                MoveOrigin.ByHand(key), sub, id, request.Amount, request.Currency, request.Terms, cancellationToken)).ToHttpResult(),
+            cancellationToken);
     }
 
     /// <summary>
@@ -781,19 +687,16 @@ public static class NegotiationEndpoints
     /// included. A write that matches nothing rolls back and is answered by reading the
     /// negotiation again (§6.2): Agreed → row 4, anything else → the engine's 409.
     /// T16: a <c>cancelled</c> entry by the closer for each offer cancelled; a key's claim first.
+    /// Since T22b the close's checks and statements are <see cref="DealMoves.CloseAsync"/>, unchanged.
     /// </summary>
     private static async Task<IResult> CloseNegotiation(
         HttpContext context,
         Guid id,
-        INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
+        DealMoves moves,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
-        IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
-        DealowareDbContext db,
-        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -805,67 +708,12 @@ public static class NegotiationEndpoints
         if (DealIdempotency.Begin(context, sub, null, receipts, out var key) is { } badKey)
             return badKey;
 
-        return await DealIdempotency.RunAsync(key, async () =>
-        {
-            var negotiation = await negotiationRepository.GetByIdForPartyAsync(id, sub, cancellationToken);
-            if (negotiation is null)
-                return Results.NotFound();
-
-            if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
-                return replay;
-
-            if (await ExpiryOnRead.ApplyAsync(negotiation, db, cancellationToken))
-            {
-                return Results.Conflict(new { error = "Negotiation has expired" });
-            }
-
-            if (negotiation.Status == NegotiationStatus.Agreed)
-                return Results.Conflict(new { error = OfferEndpoints.AgreedRefusal });
-
-            if (!NegotiationMoves.IsAllowed(negotiation.Status, NegotiationStatus.Closed))
-                return Results.Conflict(new { error = $"Cannot close negotiation in status {negotiation.Status}" });
-
-            var statusRead = negotiation.Status;
-            var version = negotiation.Version;
-            NegotiationResponse? response = null;
-            var closed = await unitOfWork.ExecuteAsync(
-                async ct =>
-                {
-                    await DealIdempotency.ClaimAsync(key, ct);
-                    var now = DateTimeOffset.UtcNow;
-                    if (await negotiationRepository.CloseAsync(id, statusRead, version, now, ct) != 1)
-                        return false;
-                    eventLog.Stage(EngineEvent.Record(
-                        EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty));
-                    await offerRepository.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, EngineEvent.ReasonNegotiationEnded, ct);
-
-                    // The answer, as built: the read copy, shown closed with its open offers
-                    // cancelled, at the write's time, which the write found not lapsed. Built on the
-                    // answer, not on the tracked copy, which nothing saves again.
-                    response = ClosedAnswer(negotiation);
-                    DealIdempotency.Fill(key, StatusCodes.Status200OK, response, null, id, null);
-                    return true;
-                },
-                cancellationToken);
-            if (!closed)
-                return Results.Conflict(new { error = await OfferEndpoints.LostRaceAnswerAsync(negotiationRepository, id, null, cancellationToken) });
-
-            return Results.Ok(response);
-        }, cancellationToken);
-    }
-
-    /// <summary>The close's answer: the negotiation as read, Closed, its open offers Cancelled.</summary>
-    private static NegotiationResponse ClosedAnswer(Negotiation negotiation)
-    {
-        var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
-        response.Status = nameof(NegotiationStatus.Closed);
-        foreach (var offer in response.Offers ?? [])
-        {
-            if (offer.Status == nameof(OfferStatus.Open))
-                offer.Status = nameof(OfferStatus.Cancelled);
-        }
-
-        return response;
+        // T22b (task document 2.2): the close's checks and statements, moved unchanged into
+        // DealMoves. By hand, it takes no hold before CloseAsync, as built.
+        return await DealIdempotency.RunAsync(
+            key,
+            async () => (await moves.CloseAsync(MoveOrigin.ByHand(key), sub, id, cancellationToken)).ToHttpResult(),
+            cancellationToken);
     }
 
     /// <summary>

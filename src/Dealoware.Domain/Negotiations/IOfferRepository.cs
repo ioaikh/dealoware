@@ -57,8 +57,10 @@ public interface IOfferRepository
     /// T15 (E3.8): when it changed the row, the offer's open-offer slot is released in the same call.
     /// T16 (E3.7): and a history entry of the move by <paramref name="actor"/> is added, saved by
     /// the caller's save before its commit.
+    /// T22b (task document 2.5): the entry's <c>DoorwayBotId</c> is <paramref name="doorwayBotId"/>,
+    /// the assistant bot of a doorway move; null for every move not made at the doorway.
     /// </summary>
-    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, CancellationToken cancellationToken = default);
+    Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, Guid? doorwayBotId, CancellationToken cancellationToken = default);
 
     /// <summary>T15 (E3.8): records the party's open-offer slot for a new offer. Saved with the offer.</summary>
     void HoldOpenSlot(OfferOpenSlot slot);
@@ -96,6 +98,8 @@ public interface IOfferRepository
     /// by the caller's save before its commit. The offers are held first and then read by ID, so
     /// the entries name exactly the offers this call cancelled.
     /// T17 (E7.1): and an <c>offer-cancelled</c> event for each, with <paramref name="reason"/>.
+    /// T22b (task document 2.5): each entry's <c>DoorwayBotId</c> is <paramref name="doorwayBotId"/>,
+    /// the assistant bot of a doorway close; null for every other caller.
     /// </summary>
     Task<int> CancelOpenOffersOfNegotiationsAsync(
         IReadOnlyCollection<Guid> negotiationIds,
@@ -103,14 +107,16 @@ public interface IOfferRepository
         DateTimeOffset now,
         string actor,
         string reason,
+        Guid? doorwayBotId,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T16 (E3.7): adds a history entry with the offer's own values, saved by the caller's next
     /// save: for a new offer (<c>placed</c>, <c>countered</c>) and for an offer the domain moved
-    /// on a loaded copy (the expiry on read).
+    /// on a loaded copy (the expiry on read). T22b (task document 2.5): with the assistant bot of a
+    /// doorway move as <paramref name="doorwayBotId"/>; null for every move not made at the doorway.
     /// </summary>
-    void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now);
+    void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now, Guid? doorwayBotId);
 
     /// <summary>
     /// T16 (E3.7): every history entry of the negotiation, with whether its offer is now
