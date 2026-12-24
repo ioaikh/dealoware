@@ -446,7 +446,7 @@ public static class ArtifactEndpoints
                 var ended = await negotiationRepository.EndPausedOfListingAsync(artifact.Id, now, ct);
                 eventLog.StageMoved(ended, now, owner, EngineEvent.ReasonListingCompleted);
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync(
-                    ended.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, ct);
+                    ended.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, doorwayBotId: null, ct);
                 if (!artifact.Complete(now))
                     return false;
                 eventLog.StageListing(EngineEvent.ListingCompleted, artifact.Id, now, owner);
@@ -488,7 +488,7 @@ public static class ArtifactEndpoints
                 // engine (the limit closed them, as the pause-limit task does); the resumed by the owner.
                 eventLog.StageMoved(moved, now, owner, EngineEvent.ReasonPauseLimit, closedActor: EngineEvent.ActorEngine);
                 await offerRepository.CancelOpenOffersOfNegotiationsAsync(
-                    moved.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, ct);
+                    moved.Ended, null, now, owner, EngineEvent.ReasonNegotiationEnded, doorwayBotId: null, ct);
                 if (!artifact.Reopen(now))
                     return false;
                 eventLog.StageListing(EngineEvent.ListingReopened, artifact.Id, now, owner);

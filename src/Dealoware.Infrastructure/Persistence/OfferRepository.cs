@@ -100,11 +100,11 @@ public class OfferRepository : IOfferRepository
                         && _context.Negotiations.Any(n => n.Id == s.NegotiationId && n.ArtifactId == artifactId)
                         && _context.Offers.Any(o => o.Id == s.OfferId && o.Status != OfferStatus.Open))
             .ExecuteUpdateAsync(s => s.SetProperty(slot => slot.ReleasedAt, at), cancellationToken);
-        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, doorwayBotId: null, cancellationToken);
         return changed;
     }
 
-    public async Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, CancellationToken cancellationToken = default)
+    public async Task<int> MoveOpenOfferAsync(Guid id, uint version, OfferStatus to, DateTimeOffset now, string actor, Guid? doorwayBotId, CancellationToken cancellationToken = default)
     {
         if (to is not (OfferStatus.Accepted or OfferStatus.Declined or OfferStatus.Superseded or OfferStatus.Cancelled or OfferStatus.Withdrawn))
             throw new ArgumentOutOfRangeException(nameof(to), to, "An open offer moves only to Accepted, Declined, Superseded, Cancelled or Withdrawn.");
@@ -125,7 +125,7 @@ public class OfferRepository : IOfferRepository
         if (changed == 1)
         {
             await ReleaseOpenSlotsOfOffersAsync([id], at, cancellationToken);
-            await StageHistoryAsync([id], OfferHistoryEntry.ActionFor(to), actor, at, eventReason: null, cancellationToken);
+            await StageHistoryAsync([id], OfferHistoryEntry.ActionFor(to), actor, at, eventReason: null, doorwayBotId, cancellationToken);
         }
 
         return changed;
@@ -137,6 +137,7 @@ public class OfferRepository : IOfferRepository
         DateTimeOffset now,
         string actor,
         string reason,
+        Guid? doorwayBotId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -154,7 +155,7 @@ public class OfferRepository : IOfferRepository
             cancellationToken);
         var changed = await CancelHeldAsync(held, at, cancellationToken);
         await ReleaseOpenSlotsAsync(ids, at, cancellationToken);
-        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, cancellationToken);
+        await StageHistoryAsync(held, OfferHistoryEntry.Cancelled, actor, at, reason, doorwayBotId, cancellationToken);
         return changed;
     }
 
@@ -190,7 +191,8 @@ public class OfferRepository : IOfferRepository
     /// T16 (E3.7): one history entry for each of these offers, with its values as stored, added to
     /// the context; the caller's save before its commit writes them. T17 (E7.1): with an
     /// <paramref name="eventReason"/>, an <c>offer-cancelled</c> event for each too, in the same
-    /// order (a single move's own event is its caller's to stage).
+    /// order (a single move's own event is its caller's to stage). T22b: each entry with
+    /// <paramref name="doorwayBotId"/>, the assistant bot of a doorway move, or null.
     /// </summary>
     private async Task StageHistoryAsync(
         List<Guid> offerIds,
@@ -198,6 +200,7 @@ public class OfferRepository : IOfferRepository
         string actor,
         DateTimeOffset at,
         string? eventReason,
+        Guid? doorwayBotId,
         CancellationToken cancellationToken)
     {
         if (offerIds.Count == 0)
@@ -210,7 +213,7 @@ public class OfferRepository : IOfferRepository
         foreach (var row in rows.OrderBy(r => r.Id))
         {
             _context.OfferHistory.Add(OfferHistoryEntry.Record(
-                row.NegotiationId, row.Id, action, actor, row.Amount, row.Currency, row.Terms, at));
+                row.NegotiationId, row.Id, action, actor, row.Amount, row.Currency, row.Terms, at, doorwayBotId));
             if (eventReason is not null)
             {
                 _context.EngineEvents.Add(EngineEvent.Record(
@@ -220,8 +223,8 @@ public class OfferRepository : IOfferRepository
         }
     }
 
-    public void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now)
-        => _context.OfferHistory.Add(OfferHistoryEntry.Of(offer, action, actor, now));
+    public void RecordHistory(Offer offer, string action, string actor, DateTimeOffset now, Guid? doorwayBotId)
+        => _context.OfferHistory.Add(OfferHistoryEntry.Of(offer, action, actor, now, doorwayBotId));
 
     public async Task<IReadOnlyList<OfferHistoryRead>> ListHistoryAsync(Guid negotiationId, CancellationToken cancellationToken = default)
     {

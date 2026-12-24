@@ -138,7 +138,7 @@ public static class NegotiationPauseLimitPass
                     EngineEvent.NegotiationClosed, at, EngineEvent.ActorEngine, negotiationId: id, reason: EngineEvent.ReasonPauseLimit));
 
             await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync(
-                [id], null, at, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, cancellationToken).ConfigureAwait(false);
+                [id], null, at, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, doorwayBotId: null, cancellationToken).ConfigureAwait(false);
 
             // T16 (E3.7): the cancelled entries, saved before the commit.
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
