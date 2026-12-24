@@ -27,7 +27,7 @@ namespace Dealoware.Api.Tests;
 /// seen to wait on them. T62-17.
 /// </summary>
 [Collection("WebAppTests")]
-public class StrategyStartRacePostgresTests
+public partial class StrategyStartRacePostgresTests
 {
     private const int Rounds = 3;
 
