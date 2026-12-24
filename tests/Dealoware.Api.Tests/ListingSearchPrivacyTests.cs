@@ -340,6 +340,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "StrategyGuardrails", "StrategyAttachment",
                 // T62 (task document 2.15, 3.6): a person's profile defaults.
                 "StrategyDefaults",
+                // T22 (task document 3.6, question 11 (a)): the doorway's facts.
+                "DoorwayFacts",
             },
             classes);
     }
