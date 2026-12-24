@@ -2,6 +2,7 @@ using Dealoware.Api.Speed;
 using Dealoware.Api.Auth;
 using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Auth.Dtos;
+using Dealoware.Domain;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -93,6 +94,16 @@ public static class AuthEndpoints
             xff is not null,
             AuthRateLimiting.MaskIp(httpContext.Connection.RemoteIpAddress?.ToString()));
         
+        // PostgreSQL cannot store U+0000 in text: refused, so it is never a 500.
+        if (StoredText.HasNul(request?.DisplayName))
+        {
+            return Results.BadRequest(new ProblemDetails
+            {
+                Title = StoredText.NulFault("displayName"),
+                Status = StatusCodes.Status400BadRequest
+            });
+        }
+
         var participant = Participant.Create(request?.DisplayName);
         var (credential, rawApiKey) = ApiKeyCredential.Create(participant.Id);
 
@@ -268,8 +279,12 @@ public static class AuthEndpoints
         {
             // Only the caller's own token: the one it presents, or one recorded as issued to it.
             var presented = string.Equals(request.TokenJti, caller.Jti, StringComparison.Ordinal);
+            // A token ID holding U+0000 was never issued (and PostgreSQL could not look it up):
+            // not the caller's, so 204 as for any other token that is not.
             var own = presented
-                      || (!tokenWithoutKey && await issuedTokenRepository.IsIssuedToAsync(request.TokenJti, caller.ParticipantId, cancellationToken));
+                      || (!tokenWithoutKey
+                          && !StoredText.HasNul(request.TokenJti)
+                          && await issuedTokenRepository.IsIssuedToAsync(request.TokenJti, caller.ParticipantId, cancellationToken));
             if (!own)
             {
                 return Results.NoContent();
@@ -390,6 +405,11 @@ public static class AuthEndpoints
         return (participant, credential);
     }
 
+    /// <summary>
+    /// The prefix a key is looked up by; null for a key not of the form. A prefix holding U+0000
+    /// is not of the form: no key has it, and PostgreSQL could not look it up. (U+0000 elsewhere
+    /// in the key never reaches the database: the key is only checked against its hash.)
+    /// </summary>
     private static string? ExtractKeyPrefix(string apiKey)
     {
         if (string.IsNullOrWhiteSpace(apiKey)) return null;
@@ -397,7 +417,7 @@ public static class AuthEndpoints
         var parts = apiKey.Split('_');
         if (parts.Length >= 2 && parts[0] == "dlw")
         {
-            return parts[1];
+            return StoredText.HasNul(parts[1]) ? null : parts[1];
         }
         return null;
     }

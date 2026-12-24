@@ -1,6 +1,7 @@
 using Dealoware.Api.Auth;
 using Dealoware.Application.Profile.Dtos;
 using Dealoware.Application.Profile.Mapping;
+using Dealoware.Domain;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -159,6 +160,25 @@ public static class ProfileEndpoints
                     statusCode: StatusCodes.Status403Forbidden);
             }
             participant.UpdateContactEmail(request.ContactEmail);
+        }
+
+        // PostgreSQL cannot store U+0000 in text: refused here, after the field checks above, so
+        // nothing is saved and it is never a 500.
+        foreach (var (field, value) in new[]
+                 {
+                     ("displayName", request.DisplayName),
+                     ("loginEmail", request.LoginEmail),
+                     ("contactEmail", request.ContactEmail),
+                 })
+        {
+            if (StoredText.HasNul(value))
+            {
+                return Results.BadRequest(new ProblemDetails
+                {
+                    Title = StoredText.NulFault(field),
+                    Status = StatusCodes.Status400BadRequest
+                });
+            }
         }
 
         await participantRepository.SaveChangesAsync(cancellationToken);

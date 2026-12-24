@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Auth;
+using Dealoware.Domain;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
@@ -154,6 +155,8 @@ public static partial class PlatformEndpoints
             CheckContactEmail(body.ContactEmail, errors);
             if (body.DisplayName is { Length: > DisplayNameMax })
                 errors["displayName"] = [$"At most {DisplayNameMax} characters."];
+            else if (StoredText.HasNul(body.DisplayName))
+                errors["displayName"] = [StoredText.NulFault("displayName")];
             return errors;
         }
     }
@@ -375,6 +378,8 @@ public static partial class PlatformEndpoints
             var errors = new Dictionary<string, string[]>();
             if (string.IsNullOrWhiteSpace(body.Participant) || body.Participant.Length > 256)
                 errors["participant"] = ["A participant's sub."];
+            else if (StoredText.HasNul(body.Participant))
+                errors["participant"] = [StoredText.NulFault("participant")];
             CheckSession(body.Session, errors);
             return errors;
         }
