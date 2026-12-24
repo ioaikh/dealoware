@@ -74,7 +74,8 @@ public sealed class OfferHistoryEntry
         decimal? amount,
         string? currency,
         string? terms,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        Guid? doorwayBotId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(action);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -88,15 +89,19 @@ public sealed class OfferHistoryEntry
             Amount = amount,
             Currency = currency,
             Terms = terms,
-            CreatedAt = now.ToUniversalTime()
+            CreatedAt = now.ToUniversalTime(),
+            DoorwayBotId = doorwayBotId
         };
     }
 
-    /// <summary>An entry with the offer's own values.</summary>
-    public static OfferHistoryEntry Of(Offer offer, string action, string actor, DateTimeOffset now)
+    /// <summary>
+    /// An entry with the offer's own values. T22b: <paramref name="doorwayBotId"/> is the assistant
+    /// bot of a doorway move (task document 2.5), null for every other move.
+    /// </summary>
+    public static OfferHistoryEntry Of(Offer offer, string action, string actor, DateTimeOffset now, Guid? doorwayBotId = null)
     {
         ArgumentNullException.ThrowIfNull(offer);
-        return Record(offer.NegotiationId, offer.Id, action, actor, offer.Amount, offer.Currency, offer.Terms, now);
+        return Record(offer.NegotiationId, offer.Id, action, actor, offer.Amount, offer.Currency, offer.Terms, now, doorwayBotId);
     }
 
     /// <summary>The action of a move of an open offer to <paramref name="status"/>.</summary>
