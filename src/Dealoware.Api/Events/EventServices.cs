@@ -12,6 +12,7 @@ public static class EventServices
         services.AddSingleton<IOutboundSender, PinnedHttpsSender>();
         services.AddSingleton<CallbackChallengeGate>();
         services.AddSingleton<CallbackAddGate>();
+        // T25f: the lease reads the Platform's address (EventDeliverySettings, registered by Program).
         services.AddSingleton<DeliveryLease>();
         services.AddScoped<EventDeliveryPass>();
         services.AddHostedService<EventDeliveryService>();
