@@ -12,8 +12,16 @@ namespace Dealoware.Application.Negotiations.Mapping;
 public static class NegotiationMapper
 {
     public static NegotiationResponse ToResponse(Negotiation negotiation, bool includeOffers = true)
+        => ToResponse<NegotiationResponse>(negotiation, includeOffers);
+
+    /// <summary>
+    /// The negotiation in the answer shape <typeparamref name="TResponse"/>: T62 (task document 3.2)
+    /// the start's own answer, which may carry <c>defaultsNotSaved</c>.
+    /// </summary>
+    public static TResponse ToResponse<TResponse>(Negotiation negotiation, bool includeOffers = true)
+        where TResponse : NegotiationResponse, new()
     {
-        var response = new NegotiationResponse
+        var response = new TResponse
         {
             Id = negotiation.Id,
             ArtifactId = negotiation.ArtifactId,

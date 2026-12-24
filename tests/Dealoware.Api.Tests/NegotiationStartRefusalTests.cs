@@ -1,6 +1,9 @@
 using System.Net;
+using System.Text;
+using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingTestHarness;
 using static Dealoware.Api.Tests.NegotiationStartHelper;
@@ -11,6 +14,12 @@ namespace Dealoware.Api.Tests;
 /// T12 spec §3.5 rows 8, 9 and 10, and §6 (T12-05 to T12-07): a listing that is not Active; the
 /// caller's own listing; and an owner who is not active or is removed, which answers exactly
 /// as a listing that is not Active does.
+/// <para>
+/// T62b (task document 2.4, 3.3, 3.4, T62-06): the start's <c>strategyId</c> refused: not a GUID
+/// (400, listed with the start's other body faults); unknown, deleted or another participant's
+/// (404 <c>Strategy not found.</c>); each storing nothing; and the order of the checks around it.
+/// On both databases (the PostgreSQL CI job runs the <c>NegotiationStart</c> classes by name).
+/// </para>
 /// </summary>
 [Collection("WebAppTests")]
 public class NegotiationStartRefusalTests
@@ -152,6 +161,120 @@ public class NegotiationStartRefusalTests
         using var response = await StartAsync(buyer.Client, listing, "lend");
 
         await AssertErrorAsync(response, HttpStatusCode.Conflict, NegotiationEndpoints.ListingNotTakingNegotiations);
+    }
+
+    // ---- T62-06: the start's strategyId refused (T62b) ----
+
+    /// <summary>"No limit" for each parameter: an original with no defaults needs nothing more.</summary>
+    private static readonly object NoLimits = new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } };
+
+    // A strategyId that is not a GUID is a body fault, listed with the start's other body faults
+    // under its own key; the parameters' faults of form under strategyParameters; the two members
+    // sent without strategyId are a fault of their own. Nothing is read, nothing stored.
+    [Fact]
+    public async Task T62_06_AStrategyIdThatIsNotAGuid_400_ListedWithTheStartsOtherBodyFaults_NothingStored()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+
+        using (var response = await PostJsonAsync(buyer.Client, "/negotiations",
+                   $$$"""{"artifactId":"{{{listing}}}","callerIntent":"","strategyId":"not-an-id","strategyParameters":{"endsAfterMinutes":0}}"""))
+            await AssertValidationAsync(response,
+                (NegotiationEndpoints.CallerIntentField, [NegotiationEndpoints.CallerIntentRequired]),
+                (NegotiationEndpoints.StrategyIdField, [StrategyCopyEndpoints.StrategyIdFault]),
+                (NegotiationEndpoints.StrategyParametersField, [StrategyRules.EndsAfterMinutesOutOfRange]));
+
+        foreach (var text in new[] { "", "  ", "12345" })
+        {
+            using var response = await StartWithStrategyAsync(buyer.Client, listing, text);
+            await AssertValidationAsync(response, (NegotiationEndpoints.StrategyIdField, [StrategyCopyEndpoints.StrategyIdFault]));
+        }
+
+        // strategyParameters or saveAsMyDefaults (even false) without strategyId; JSON null counts as not sent.
+        foreach (var body in new[]
+                 {
+                     $$$"""{"artifactId":"{{{listing}}}","callerIntent":"buy","strategyParameters":{"endsAfterMinutes":60}}""",
+                     $$"""{"artifactId":"{{listing}}","callerIntent":"buy","saveAsMyDefaults":false}""",
+                     $$"""{"artifactId":"{{listing}}","callerIntent":"buy","strategyId":null,"saveAsMyDefaults":true}"""
+                 })
+        {
+            using var response = await PostJsonAsync(buyer.Client, "/negotiations", body);
+            await AssertValidationAsync(response, (NegotiationEndpoints.StrategyIdField, [NegotiationEndpoints.StrategyMembersNeedId]));
+        }
+
+        Assert.Equal(0, await NegotiationCountAsync(_factory, listing));
+    }
+
+    // Unknown, deleted, another participant's (the seller's, attached to this very listing): the
+    // same 404, and nothing stored: no negotiation, no copy (the seller's start copy included), no
+    // event, no receipt; the buyer's starts of the last 24 hours (T18's count) none.
+    [Fact]
+    public async Task T62_06_AStrategyIdUnknownDeletedOrAnothers_404StrategyNotFound_NothingStored()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var sellers = await StrategyTestSupport.CreateIdAsync(owner.Client, """{"name":"TEST seller's"}""");
+        await StrategyTestSupport.AttachOkAsync(owner.Client, StrategyTestSupport.OnListing(listing), sellers);
+        var deleted = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST deleted"}""");
+        using (var delete = await buyer.Client.DeleteAsync($"/strategies/{deleted}"))
+            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        var mark = await EventTestSupport.MarkAsync(_factory);
+
+        foreach (var strategyId in new[] { Guid.NewGuid(), deleted, sellers })
+        {
+            var key = "key-" + TestIds.Letters();
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/negotiations")
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(new { artifactId = listing, callerIntent = "buy", strategyId, strategyParameters = NoLimits }),
+                    Encoding.UTF8,
+                    "application/json")
+            };
+            request.Headers.TryAddWithoutValidation(DealIdempotency.HeaderName, key);
+            using var response = await buyer.Client.SendAsync(request);
+            await AssertErrorAsync(response, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+            Assert.Equal(0, await ReadAsync(_factory, db => db.RequestReceipts.CountAsync(r => r.CallerSub == buyer.Sub && r.Key == key)));
+        }
+
+        Assert.Equal(0, await NegotiationCountAsync(_factory, listing));
+        Assert.Equal(0, await ReadAsync(_factory, db => db.Negotiations.CountAsync(n => n.PartyAParticipantId == buyer.Sub)));
+        Assert.Equal(1, await ReadAsync(_factory, db => db.AttachedStrategies.CountAsync(a => a.OwnerParticipantId == owner.Sub || a.OwnerParticipantId == buyer.Sub)));
+        Assert.Empty(await EventTestSupport.EventsOfListingAsync(_factory, listing, mark));
+    }
+
+    // The order of 3.4: a removed listing is 404 "Artifact not found" first (checked before the
+    // transaction); the original comes before the listing's claim, so a listing not taking
+    // negotiations, or the caller's own, answers after it.
+    [Fact]
+    public async Task T62_06_TheOrder_ARemovedListingFirst_ThenTheOriginal_ThenTheListingsOwnRefusals()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var mine = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST mine"}""");
+        var unknown = Guid.NewGuid();
+
+        var removed = await CreateIdAsync(owner.Client);
+        await SetRemovedAsync(_factory, removed);
+        using (var response = await StartWithStrategyAsync(buyer.Client, removed, unknown, NoLimits))
+            await AssertErrorAsync(response, HttpStatusCode.NotFound, NegotiationEndpoints.ArtifactNotFound);
+
+        var paused = await CreateIdAsync(owner.Client);
+        await PauseOkAsync(owner.Client, paused);
+        using (var response = await StartWithStrategyAsync(buyer.Client, paused, unknown, NoLimits))
+            await AssertErrorAsync(response, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+        using (var response = await StartWithStrategyAsync(buyer.Client, paused, mine, NoLimits))
+            await AssertErrorAsync(response, HttpStatusCode.Conflict, NegotiationEndpoints.ListingNotTakingNegotiations);
+
+        var own = await CreateIdAsync(buyer.Client);
+        using (var response = await StartWithStrategyAsync(buyer.Client, own, unknown, NoLimits, callerIntent: "sell"))
+            await AssertErrorAsync(response, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
+        using (var response = await StartWithStrategyAsync(buyer.Client, own, mine, NoLimits, callerIntent: "sell"))
+            await AssertErrorAsync(response, HttpStatusCode.Conflict, NegotiationEndpoints.OwnListing);
+
+        Assert.Empty(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal(0, await NegotiationCountAsync(_factory, paused) + await NegotiationCountAsync(_factory, own));
     }
 
     // ---- Support ----

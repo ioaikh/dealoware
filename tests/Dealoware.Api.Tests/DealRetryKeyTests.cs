@@ -1,11 +1,15 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
+using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Profile.Dtos;
 using Dealoware.Domain.Negotiations;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using static Dealoware.Api.Tests.ListingTestHarness;
 using static Dealoware.Api.Tests.NegotiationDealHelper;
 
@@ -69,6 +73,134 @@ public class DealRetryKeyTests
         // Access first (review S4): the stored answer names a negotiation the caller no longer sees.
         var again = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StartBody(listing), key);
         Assert.Equal(HttpStatusCode.NotFound, again.Status);
+    }
+
+    // ---- start with a strategy (T62b; T62-08, T62-31) --------------------------------------------
+
+    /// <summary>"No limit" for each parameter, in one order and in another.</summary>
+    private static readonly object NoLimits = new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } };
+
+    private static readonly object NoLimitsReordered = new { noLimit = new[] { "highestValue", "endTime", "lowestValue", "endTime" } };
+
+    private static string StrategyStartBody(Guid listing, object? strategyId, object? strategyParameters = null, bool? saveAsMyDefaults = null)
+        => JsonSerializer.Serialize(new { artifactId = listing, callerIntent = "buy", strategyId, strategyParameters, saveAsMyDefaults });
+
+    // A keyed start naming an original, sent again, answers the first and makes nothing more; the
+    // same key with another strategyId is another request.
+    [Fact]
+    public async Task T62_08_AKeyedStartWithStrategyId_SentAgain_AnswersTheFirst_NothingMore_AnotherStrategyIdIsKeyReused()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var original = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST first"}""");
+        var other = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST other"}""");
+        var key = NewKey();
+
+        var first = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original, NoLimits), key);
+        var again = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original, NoLimits), key);
+
+        AssertSameAnswer(HttpStatusCode.Created, first, again);
+        Assert.Equal(1, await NegotiationCountAsync(_factory, listing));
+        var copy = Assert.Single(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal((original, IdOf(first)), (copy.SourceStrategyId, copy.TargetId));
+
+        var reused = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, other, NoLimits), key);
+        AssertKeyReused(reused);
+        Assert.Single(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
+    }
+
+    /// <summary>
+    /// A fixed start as the release before T62 bound it and wrote it again (T16's body hash: the
+    /// API's JSON options, which write members whose value is null), and the SHA-256 of that text.
+    /// </summary>
+    private const string PreT62Body = """{"artifactId":"3f2504e0-4f89-11d3-9a0c-0305e82c3301","counterpartyParticipantId":null,"callerIntent":"buy","counterpartyIntent":null,"startsAt":null,"endsAt":null}""";
+
+    private const string PreT62Hash = "3a5633116e80ad3832f3da4085d1030e93e0edb3bf7ad72415a42c262fad9a01";
+
+    private static string HashOf(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    // T16 hashes the request as bound: a start without strategyId, or with it and the two other
+    // members as JSON null, hashes as the same start before T62, so a retry that spans the release
+    // is the same request.
+    [Fact]
+    public async Task T62_08_AStartWithoutStrategyId_HashesAsBeforeT62_TheNewMembersAsNull_HashAsLeftOut()
+    {
+        Assert.Equal(PreT62Hash, HashOf(PreT62Body));
+        var json = _factory.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+        var bound = new CreateNegotiationRequest { ArtifactId = Guid.Parse("3f2504e0-4f89-11d3-9a0c-0305e82c3301"), CallerIntent = "buy" };
+        Assert.Equal(PreT62Body, JsonSerializer.Serialize(bound, typeof(CreateNegotiationRequest), json));
+        Assert.Equal(PreT62Hash, HashOf(JsonSerializer.Serialize(bound, typeof(CreateNegotiationRequest), json)));
+
+        // A real start: its receipt holds the hash of the body before T62.
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var key = NewKey();
+        var first = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StartBody(listing), key);
+        Assert.Equal(HttpStatusCode.Created, first.Status);
+        var stored = await ReadAsync(_factory, db => db.RequestReceipts.AsNoTracking().SingleAsync(r => r.CallerSub == buyer.Sub && r.Key == key));
+        Assert.Equal(HashOf(PreT62Body.Replace("3f2504e0-4f89-11d3-9a0c-0305e82c3301", listing.ToString("D"), StringComparison.Ordinal)), stored.BodyHash);
+
+        // The same start with the three members as JSON null: the same request, the first answer.
+        var nulls = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations",
+            $$"""{"artifactId":"{{listing}}","callerIntent":"buy","strategyId":null,"strategyParameters":null,"saveAsMyDefaults":null}""", key);
+        AssertSameAnswer(HttpStatusCode.Created, first, nulls);
+        Assert.Equal(1, await NegotiationCountAsync(_factory, listing));
+    }
+
+    // A strategyId that is not a JSON string is refused by the framework, before sign-in, with a
+    // bare 400 (not the listed fault); nothing stored.
+    [Fact]
+    public async Task T62_08_AStrategyIdThatIsNotAString_TheFrameworks400_BeforeSignIn()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var body = $$"""{"artifactId":"{{listing}}","callerIntent":"buy","strategyId":5}""";
+
+        foreach (var client in new[] { buyer.Client, _factory.CreateClient() })
+        {
+            using var response = await PostJsonAsync(client, "/negotiations", body);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.DoesNotContain(StrategyCopyEndpoints.StrategyIdFault, await response.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal(0, await NegotiationCountAsync(_factory, listing));
+    }
+
+    // strategyParameters and saveAsMyDefaults are part of the hash: other parameters under the
+    // same key are another request; the same noLimit set in another order, or with a repeat, is
+    // the same request (bound sorted, each once); JSON null hashes as left out. Without strategyId
+    // they are a 400, which is not stored.
+    [Fact]
+    public async Task T62_31_TheStartsParameters_InTheHash_TheSameNoLimitSetInAnotherOrderReplays_OthersAreKeyReused()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var original = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var key = NewKey();
+
+        var first = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original, NoLimits), key);
+        var reordered = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original, NoLimitsReordered), key);
+        var withNull = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations",
+            $$"""{"artifactId":"{{listing}}","callerIntent":"buy","strategyId":"{{original}}","strategyParameters":{"noLimit":["endTime","lowestValue","highestValue"]},"saveAsMyDefaults":null}""", key);
+        AssertSameAnswer(HttpStatusCode.Created, first, reordered);
+        AssertSameAnswer(HttpStatusCode.Created, first, withNull);
+
+        AssertKeyReused(await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations",
+            StrategyStartBody(listing, original, new { endsAfterMinutes = 60, noLimit = new[] { "lowestValue", "highestValue" } }), key));
+        AssertKeyReused(await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original, NoLimits, saveAsMyDefaults: false), key));
+        Assert.Single(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
+
+        // Without strategyId: 400, not stored.
+        var second = await CreateIdAsync(owner.Client);
+        var otherKey = NewKey();
+        var refused = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(second, null, NoLimits), otherKey);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.Status);
+        Assert.Contains(NegotiationEndpoints.StrategyMembersNeedId, refused.Body, StringComparison.Ordinal);
+        Assert.Equal(0, await ReceiptCountAsync(buyer.Sub, otherKey));
     }
 
     // ---- place ----------------------------------------------------------------------------------
