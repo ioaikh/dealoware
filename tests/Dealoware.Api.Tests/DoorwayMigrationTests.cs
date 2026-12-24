@@ -93,7 +93,15 @@ public class DoorwayMigrationTests
                 waiting.Columns.Where(c => c.IsNullable).Select(c => c.Name).Order(StringComparer.Ordinal).ToArray());
             Assert.Equal(WaitingAccept.StatusMax, waiting.Columns.Single(c => c.Name == "Status").MaxLength);
             Assert.Equal(WaitingAccept.DecidedViaMax, waiting.Columns.Single(c => c.Name == "DecidedVia").MaxLength);
-            Assert.Equal(typeof(int), waiting.Columns.Single(c => c.Name == "Reasons").ClrType);
+            // Every column's type, pinned here because nothing else compares a hand-written
+            // migration with the model (the pending-changes test reads only the snapshot).
+            AssertColumnTypes(waiting, new()
+            {
+                ["Id"] = typeof(Guid), ["OfferId"] = typeof(Guid), ["NegotiationId"] = typeof(Guid),
+                ["ParticipantId"] = typeof(Guid), ["BotId"] = typeof(Guid), ["Reasons"] = typeof(int),
+                ["Status"] = typeof(string), ["CreatedAt"] = typeof(DateTimeOffset), ["DecidedAt"] = typeof(DateTimeOffset),
+                ["DecidedVia"] = typeof(string), ["DecidedByBotId"] = typeof(Guid), ["Version"] = typeof(uint),
+            });
             Assert.Equal(0u, waiting.Columns.Single(c => c.Name == "Version").DefaultValue);
             // The status check, in the table's own create, so it narrows nothing.
             var check = Assert.Single(waiting.CheckConstraints);
@@ -105,6 +113,11 @@ public class DoorwayMigrationTests
             Assert.Equal(["CreatedAt", "NegotiationId", "Reason", "Side"], stops.Columns.Select(c => c.Name).Order(StringComparer.Ordinal).ToArray());
             Assert.All(stops.Columns, c => Assert.False(c.IsNullable, c.Name));
             Assert.Equal((4, 20), (stops.Columns.Single(c => c.Name == "Side").MaxLength!.Value, stops.Columns.Single(c => c.Name == "Reason").MaxLength!.Value));
+            AssertColumnTypes(stops, new()
+            {
+                ["NegotiationId"] = typeof(Guid), ["Side"] = typeof(string), ["Reason"] = typeof(string),
+                ["CreatedAt"] = typeof(DateTimeOffset),
+            });
             Assert.Empty(stops.CheckConstraints);
 
             var moves = tables[DoorwayFinalMove.TableName];
@@ -112,6 +125,11 @@ public class DoorwayMigrationTests
             Assert.Equal(["BotId", "CreatedAt", "Move", "NegotiationId", "OfferId", "Side"], moves.Columns.Select(c => c.Name).Order(StringComparer.Ordinal).ToArray());
             Assert.Equal(["OfferId"], moves.Columns.Where(c => c.IsNullable).Select(c => c.Name).ToArray());
             Assert.Equal((1, 8), (moves.Columns.Single(c => c.Name == "Side").MaxLength!.Value, moves.Columns.Single(c => c.Name == "Move").MaxLength!.Value));
+            AssertColumnTypes(moves, new()
+            {
+                ["NegotiationId"] = typeof(Guid), ["Side"] = typeof(string), ["Move"] = typeof(string),
+                ["OfferId"] = typeof(Guid), ["BotId"] = typeof(Guid), ["CreatedAt"] = typeof(DateTimeOffset),
+            });
             Assert.Empty(moves.CheckConstraints);
 
             var indexes = operations.OfType<CreateIndexOperation>().ToDictionary(i => i.Name, StringComparer.Ordinal);
@@ -129,6 +147,12 @@ public class DoorwayMigrationTests
             Assert.Equal(("IX_WaitingAccepts_Offer", false, (string?)null), (offer.Name, offer.IsUnique, offer.Filter));
             Assert.Equal(["OfferId", "Status"], offer.Columns);
         }
+    }
+
+    private static void AssertColumnTypes(CreateTableOperation table, Dictionary<string, Type> types)
+    {
+        Assert.Equal(types.Keys.Order(StringComparer.Ordinal), table.Columns.Select(c => c.Name).Order(StringComparer.Ordinal));
+        Assert.All(table.Columns, c => Assert.True(types[c.Name] == c.ClrType, $"{table.Name}.{c.Name} is {c.ClrType.Name}, not {types[c.Name].Name}."));
     }
 
     [Fact]
