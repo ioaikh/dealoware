@@ -4,9 +4,9 @@
 |-------|-------|
 | Scope | General Plan step T62, HLS E5.2, the duration and the count of E5.1, and the start's strategy in E3.1, from the owner's request and answers of 23 December 2026 (PRD decisions 112 to 120). Nothing of T22 (what an assistant does with the copy that applies) |
 | Task document | `docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md` (one document in place of the architecture step, the specification and the implementation plan, as for T15 to T21 and T53); the owner's answers in its 5.2, the known limits in its 5.4 |
-| Pieces | Five pull requests, merged on `main` in the plan's order (section 7), all on 23 December 2026 (ET): T62a #146 (merge `5796e72`, 12:04), T62e #147 (`e320574`, 15:12), T62b #149 (`73a8d34`, 19:40), T62c #150 (`a435e99`, 20:33). Then T62d #151 (this record, the README and Postman, and the review points carried from T62b and T62c), branch `claude/t62d-close` from `main` at `73a8d34`, with `a435e99` merged in |
+| Pieces | Five pull requests in the plan's order (section 7). Merged on `main` on 23 December 2026 (ET): T62a #146 (merge `5796e72`, 12:04), T62e #147 (`e320574`, 15:12), T62b #149 (`73a8d34`, 19:40), T62c #150 (`a435e99`, 20:33). Then T62d #151 (this record, the README and Postman, and the review points carried from T62b and T62c), branch `claude/t62d-close` from `main` at `73a8d34`, with `a435e99` merged in |
 | Source | Built new: there is no 13 Dec draft of this step |
-| Reviews | The task document: an independent review and its re-check, and a review of the parameters' design (2.14 to 2.16) written after the owner's answers, each with its fixes (task document 5.1); accepted by the owner at about 10:05 ET ("Docs accepted"). The code: each piece had independent reviews (security; correctness and concurrency; the specification and its tests), their fixes in the piece's own commits before its merge (below) |
+| Reviews | The task document: an independent review and its re-check, and a review of the parameters' design (2.14 to 2.16) written after the owner's answers and its re-check at `3217df2` (R1 to R3), each with its fixes (task document 5.1); accepted by the owner at about 10:05 ET ("Docs accepted"). The code: each piece had independent reviews (security; correctness and concurrency; the specification and its tests). T62a, T62e and T62c made their fixes in their own commits before their merge; T62b made none, its points carried to T62d (below) |
 | Released | **No.** T62's release goes out with T20 and T21's release or after it, under the owner's OK and with a passing restore test (task document 2.12). Migration 25 only adds; a rollback past T62 has the effects in known limit 4 |
 
 ## The owner's answers and decisions (23 December 2026)
@@ -96,13 +96,13 @@ Each class runs on SQLite unless its name ends `PostgresTests`; "both" means it 
 | T62-20 | Template routes count as changes (429) | `StrategyTemplateTests` | Both |
 | T62-21 | Migration 25, the lists, the previous release's insert | `StrategyStartMigrationTests` (both), `DatabasePendingModelChangesTests`, `ReleaseMigrationRulesTests` | As named |
 | T62-22 | T53's sets unchanged | `AssistantTestSetTests` | SQLite |
-| T62-23 | T19's tool unchanged | `ExitRunOfflineTests` | SQLite |
+| T62-23 | T19's tool unchanged | `ExitRunOfflineTests` | Both |
 | T62-24 | Existing tests changed by each piece, none loosened | The migration pins and the T21 classes named in the task document | As built |
 | T62-25 | Parameters found: given, then the original's, then the profile's | `StrategyParameterTests` | Both |
-| T62-26 | The end time on the copy; a date re-checked after the holds | `StrategyParameterTests` | Both |
+| T62-26 | The end time on the copy; a date re-checked after the holds | `StrategyParameterTests`, `StrategyFillTests` | Both |
 | T62-27 | Saving to the profile, with D7 | `StrategyParameterTests`, `StrategyDefaultsTests` | Both |
 | T62-28 | The profile defaults routes, with D8 | `StrategyDefaultsTests` | Both |
-| T62-29 | Originals' end times; the conversion | `StrategyCrudTests`, `StrategyFillTests` | As named |
+| T62-29 | Originals' end times; the conversion | `StrategyCrudTests` (SQLite); `StrategyGuardrailTests` (`latestEndAt` on an original is 400), `StrategyFillTests` (both) | As named |
 | T62-30 | The same-original exception with parameters | `StrategyAttachTests` | Both |
 | T62-31 | T16 and the start's parameters | `DealRetryKeyTests` | Both |
 | T62-32 | Races of the profile save (D8) | `StrategyStartRacePostgresTests` | PostgreSQL |
@@ -134,4 +134,5 @@ See the task document, 5.4, items 1 to 18 (14 withdrawn). In short: no call brin
 - **T22.** Depends on T62 (decision 115): find the copy that applies only with `IStrategyResolver.ForSideAsync`, with no listing fallback for a marked negotiation; the doorway's strategy read gives the negotiation's copy; its tests send the assistant-key probe to T62's routes too and make each case's copies with the parameters (task document 2.10, 2.11); its migration sorts after T62's.
 - **T34.** The pages: "save as template", the choice at the start with its parameters and `saveAsMyDefaults`, the assignment dialog showing where each value came from, `defaultsNotSaved`, and the profile defaults page (2.16).
 - **T52.** Retention of copies and originals, deleted originals among them (known limits 7 and 17); account deletion deletes originals, copies (start copies and saved templates included) and the profile defaults (2.11).
+- **A follow-up for the API description.** The template routes declare 403 and 429 since T62d; the sibling routes answer both through the same gate and limiter without declaring them: the copy routes, the two profile defaults routes, and every `/strategies` route (`POST /strategies` declares 403 but not 429). A later step adds `.Produces(403)` and `.Produces(429)` there if the description is to be uniform (T62d's review). No code changed for it in T62d.
 - **The release.** The restore check's end-time exclusion is removed in the first release after every environment's migrate step has printed `Strategy end times converted` and 35 days have passed (known limit 15).
