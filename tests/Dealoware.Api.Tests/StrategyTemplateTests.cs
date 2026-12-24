@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Dealoware.Api.Auth;
 using Dealoware.Api.Endpoints;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Speed;
@@ -153,6 +154,23 @@ public class StrategyTemplateTests
         // The new original is no copy's source: the copy still reads as copied from the old one.
         var read = CopyIn(await ReadTargetAsync(owner.Client, OnListing(listing)));
         Assert.Equal(original, read.GetProperty("copiedFrom").GetProperty("strategyId").GetGuid());
+    }
+
+    // A listing in any status but removed (2.5): its copy is saved as on an Active one.
+    [Theory]
+    [InlineData(ListingStatus.Paused)]
+    [InlineData(ListingStatus.Held)]
+    [InlineData(ListingStatus.Reserved)]
+    [InlineData(ListingStatus.Completed)]
+    public async Task T62_12_FromAListingCopy_InEachStatusButRemoved_201(ListingStatus status)
+    {
+        var (owner, listing, _, copy) = await ListingCopyAsync();
+        await ListingTestHarness.SetStatusAsync(_factory, listing, status);
+
+        var saved = await SaveOkAsync(owner.Client, OnListingTemplate(listing));
+
+        AssertSavedFrom(saved, copy, 10080, []);
+        Assert.Equal(status, (await ListingTestHarness.ListingAsync(_factory, listing)).StoredStatus);
     }
 
     [Fact]
@@ -548,8 +566,12 @@ public class StrategyTemplateTests
         foreach (var (party, path) in new[] { (seller, OnListingTemplate(listing)), (seller, OnNegotiationTemplate(negotiation)), (buyer, OnNegotiationTemplate(negotiation)) })
         {
             using var client = ListingTestHarness.ClientOf(host, party);
-            using var response = await SaveAsync(client, path);
-            await AssertBare404Async(response);
+            // The policy before the body: a wrong name is not looked at.
+            foreach (var body in new object?[] { null, new { name = new string('n', 501) } })
+            {
+                using var response = await SaveAsync(client, path, body);
+                await AssertBare404Async(response);
+            }
         }
 
         Assert.Equal((1, 1), (await KeptCountAsync(_factory, seller.Sub), await KeptCountAsync(_factory, buyer.Sub)));

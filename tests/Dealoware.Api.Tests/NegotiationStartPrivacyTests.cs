@@ -183,6 +183,8 @@ public class NegotiationStartPrivacyTests
                 "POST /negotiations/ CreateNegotiation",
                 "POST /negotiations/{id:guid}/close CloseNegotiation",
                 "POST /negotiations/{id:guid}/offers PlaceOffer",
+                // T62c: saving the caller's copy as a new template; it makes an original, not a negotiation.
+                "POST /negotiations/{id:guid}/strategy/template SaveNegotiationStrategyAsTemplate",
                 "PUT /negotiations/{id:guid}/strategy AttachNegotiationStrategy",
             },
             routes);
