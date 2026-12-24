@@ -26,6 +26,9 @@ public class OfferHistoryEntityConfiguration : IEntityTypeConfiguration<OfferHis
         builder.Property(e => e.Currency).HasMaxLength(3);
         builder.Property(e => e.Terms).HasMaxLength(2000);
         builder.Property(e => e.CreatedAt).IsRequired();
+        // T22 (task document 3.6): the assistant bot of a doorway move; nullable, no foreign key,
+        // no index (a side's rounds are read through the index on NegotiationId).
+        builder.Property(e => e.DoorwayBotId);
 
         builder.HasIndex(e => e.NegotiationId);
         builder.HasIndex(e => e.OfferId);

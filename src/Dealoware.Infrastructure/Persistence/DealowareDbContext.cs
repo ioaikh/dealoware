@@ -167,6 +167,15 @@ public class DealowareDbContext : DbContext
     /// <summary>T20 (E6.1): every use of a power, read and add only.</summary>
     public DbSet<Dealoware.Domain.Platform.PlatformUse> PlatformUses => Set<Dealoware.Domain.Platform.PlatformUse>();
 
+    /// <summary>T22 (E5.5): an assistant's doorway accepts that wait for their owner.</summary>
+    public DbSet<Dealoware.Domain.Doorway.WaitingAccept> WaitingAccepts => Set<Dealoware.Domain.Doorway.WaitingAccept>();
+
+    /// <summary>T22 (E5.7): the stop rows, one per negotiation and side, read and add only.</summary>
+    public DbSet<Dealoware.Domain.Doorway.DoorwayStop> DoorwayStops => Set<Dealoware.Domain.Doorway.DoorwayStop>();
+
+    /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
+    public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -282,6 +291,10 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new BotEntityConfiguration());
         modelBuilder.ApplyConfiguration(new PlatformPassEntityConfiguration());
         modelBuilder.ApplyConfiguration(new PlatformUseEntityConfiguration());
+        // T22: the waiting accepts, the stop rows and the final moves of the doorway
+        modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

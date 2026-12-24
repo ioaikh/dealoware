@@ -35,6 +35,12 @@ public static class DatabaseTableGrants
     /// <summary>T20 (E6.1): every use of a power: the API may only read it and add to it.</summary>
     public const string PlatformUsesTable = "PlatformUses";
 
+    /// <summary>T22 (E5.7): the doorway's stop rows: the API may only read them and add to them.</summary>
+    public const string DoorwayStopsTable = "DoorwayStops";
+
+    /// <summary>T22 (E5.7, question 6): the final moves: the API may only read them and add to them.</summary>
+    public const string DoorwayFinalMovesTable = "DoorwayFinalMoves";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -93,6 +99,9 @@ public static class DatabaseTableGrants
         // (written at issue, removed by the clean-up).
         "Bots",
         "PlatformPasses",
+
+        // T22: a waiting accept's status changes at its approval or rejection.
+        "WaitingAccepts",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>
@@ -103,5 +112,8 @@ public static class DatabaseTableGrants
         DeliveryAttemptsTable,
         DealRecordsTable,
         PlatformUsesTable,
+        // T22: a stop row and a final move are written once and never changed or removed.
+        DoorwayStopsTable,
+        DoorwayFinalMovesTable,
     ];
 }

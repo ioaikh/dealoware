@@ -804,6 +804,120 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("ParticipantBudgets", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Doorway.DoorwayFinalMove", b =>
+                {
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(1)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("BotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Move")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("OfferId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("NegotiationId", "Side");
+
+                    b.ToTable("DoorwayFinalMoves", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Doorway.DoorwayStop", b =>
+                {
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(4)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("NegotiationId", "Side");
+
+                    b.ToTable("DoorwayStops", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Doorway.WaitingAccept", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("BotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("DecidedByBotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DecidedVia")
+                        .HasMaxLength(12)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Reasons")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OfferId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_WaitingAccepts_Offer_Waiting")
+                        .HasFilter("\"Status\" = 'waiting'");
+
+                    b.HasIndex("OfferId", "Status")
+                        .HasDatabaseName("IX_WaitingAccepts_Offer");
+
+                    b.HasIndex("ParticipantId", "CreatedAt")
+                        .HasDatabaseName("IX_WaitingAccepts_Participant");
+
+                    b.ToTable("WaitingAccepts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WaitingAccepts_Status", "\"Status\" IN ('waiting', 'approved', 'rejected')");
+                        });
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Events.CallbackAddress", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1433,6 +1547,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Currency")
                         .HasMaxLength(3)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("DoorwayBotId")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("NegotiationId")

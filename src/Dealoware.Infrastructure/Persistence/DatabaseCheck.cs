@@ -63,6 +63,9 @@ public static class DatabaseCheck
             ["DealRecords"] = "CreatedAt",
             ["DeliveryAttempts"] = "At",
             ["DeliveryDestinations"] = null,
+            // T22: a stop row and a final move, each written once.
+            ["DoorwayFinalMoves"] = "CreatedAt",
+            ["DoorwayStops"] = "CreatedAt",
             ["EngineEvents"] = "CreatedAt",
             ["EngineSettings"] = null,
             ["EntityProperties"] = null,
@@ -88,6 +91,8 @@ public static class DatabaseCheck
             ["Strategies"] = "CreatedAt",
             ["SubjectEntities"] = null,
             ["TimePeriods"] = null,
+            // T22: a waiting accept is made once, when the accept waits.
+            ["WaitingAccepts"] = "CreatedAt",
 
             // Admin console
             ["AdminAuditLog"] = "Timestamp",
@@ -163,6 +168,8 @@ public static class DatabaseCheck
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],
             ["Strategies"] = ["UpdatedAt"],
+            // T22: the approval and the rejection set DecidedAt with the status.
+            ["WaitingAccepts"] = ["DecidedAt"],
 
             ["AdminAuthLockouts"] = ["StartedAt"],
             ["AdminAuthTokens"] = ["ConsumedAt"],
