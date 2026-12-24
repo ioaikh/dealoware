@@ -20,7 +20,8 @@ namespace Dealoware.Api.Tests;
 /// the policy is not asked, and the start's answer does not change; an original lists a start copy
 /// only while its negotiation is Open or Paused. On both databases (the PostgreSQL CI job runs this
 /// class by name). T62-01 to T62-04, T62-15. T62b: a start naming the buyer's original
-/// (<c>strategyId</c>) makes the buyer's copy too (T62-05), and asks the policy for it (T62-07).
+/// (<c>strategyId</c>) makes the buyer's copy too (T62-05), and asks the policy for it (T62-07);
+/// T62d: and for StrategyDefaults when it saves to the profile.
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyStartCopyTests
@@ -499,6 +500,47 @@ public class StrategyStartCopyTests
         Assert.NotNull(await LiveOnAsync(seller.Sub, negotiation));
         Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
     }
+
+    // T62-07 (T62b's review): with saveAsMyDefaults true, the start also asks Read and Write on
+    // StrategyDefaults, as an attach does: either denied, 404 "Strategy not found." and nothing
+    // stored, no profile row; without the save the same start is made.
+    [Theory]
+    [InlineData(FieldAction.Read)]
+    [InlineData(FieldAction.Write)]
+    public async Task T62_07_APolicyDenyingStrategyDefaults_MakesTheStartThatSaves404_NothingStored_NoProfileRow(FieldAction denied)
+    {
+        var seller = await PartyAsync("strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var buyer = await PartyAsync("strategy-buyer");
+        var original = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var parameters = new { endsAfterMinutes = 60, lowestValue = 10, highestValue = 20, currency = "EUR" };
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IFieldPolicy>();
+            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(new FieldPolicy(), denied, FieldClass.StrategyDefaults));
+        }));
+        using var client = ListingTestHarness.ClientOf(host, buyer);
+
+        using (var refused = await NegotiationStartHelper.StartWithStrategyAsync(client, listing, original, parameters, saveAsMyDefaults: true))
+            await AssertErrorAsync(refused, HttpStatusCode.NotFound, Dealoware.Api.Endpoints.StrategyCopyEndpoints.StrategyNotFound);
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal(0, await ProfileRowCountAsync(buyer.Sub));
+
+        // Without the save, the same start is made, and still writes no profile row.
+        await NegotiationStartHelper.StartWithStrategyOkAsync(client, listing, original, parameters);
+        Assert.Single(await CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal(0, await ProfileRowCountAsync(buyer.Sub));
+    }
+
+    /// <summary>How many profile defaults rows the participant has: 0 or 1.</summary>
+    private Task<int> ProfileRowCountAsync(string sub)
+        => ReadAsync(_factory, db => (
+                from d in db.ParticipantStrategyDefaults.AsNoTracking()
+                join p in db.Participants on d.ParticipantId equals p.Id
+                where p.Sub == sub
+                select d)
+            .CountAsync());
 
     // ---- T62-15 -------------------------------------------------------------------------------
 
