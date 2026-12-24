@@ -43,12 +43,15 @@ public static class StrategyTemplateEndpoints
     {
         group.MapPost("/{id:guid}/strategy/template", (HttpContext context, Guid id, SaveStrategyTemplateRequest? request, IStrategyCopyRepository copies, IStrategyRepository strategies, IParticipantRepository participants, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
                 => SaveAsync(context, kind, id, request, copies, strategies, participants, fieldPolicy, unitOfWork, clock, ct))
+            // 403: an assistant key or its token (T20's gate); 429: T18's speed limits (T62d, T62c's review N3).
             .WithName($"Save{name}StrategyAsTemplate")
             .Produces<StrategyTemplateResponse>(StatusCodes.Status201Created)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status409Conflict);
+            .Produces(StatusCodes.Status409Conflict)
+            .Produces(StatusCodes.Status429TooManyRequests);
     }
 
     /// <summary>

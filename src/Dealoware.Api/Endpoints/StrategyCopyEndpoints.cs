@@ -133,9 +133,10 @@ public static class StrategyCopyEndpoints
     /// none when the policy denies Read on StrategyDefaults) after the original's hold, and after
     /// the target's hold each parameter is found: given, else the original's default, else the
     /// profile's; with none, 400 with one fault per missing parameter (and T21's faults on the
-    /// four as found), nothing stored. The same unchanged original changes nothing only when the
+    /// four as found), nothing stored; so is a date given that is no longer after the copy's attach
+    /// time, read once the rows are held (T62d). The same unchanged original changes nothing only when the
     /// parameters found are also the copy's. With <c>saveAsMyDefaults</c> true, the parameters
-    /// given that had no default are saved to the profile, after the copy rows (last), in the
+    /// given that had no default are saved to the profile, after the copy rows (last; the save flushes the tracked copy rows first), in the
     /// same transaction; that save is made also when the copy is unchanged. A save that would
     /// leave the profile with a price in another currency, or as a set its own <c>PUT</c> refuses,
     /// is skipped as a whole, and the answer's <c>defaultsNotSaved</c> says why (the assignment is
@@ -212,9 +213,14 @@ public static class StrategyCopyEndpoints
                 // negotiation counts from it.
                 var at = NowAsStored(clock);
                 var (parameters, missing) = StrategyParameters.Resolve(given!, original.Defaults, profile ?? ParameterDefaults.None, kind, at);
-                if (parameters is null)
+
+                // A date given was checked against the time of the request, before the holds; the
+                // copy is attached at this later time. One that passed while the request waited is
+                // refused as the body's check refuses it, with any parameter not found.
+                var passed = given!.LatestEndAt is { } date && date <= at;
+                if (parameters is null || passed)
                 {
-                    refused = Invalid(missing);
+                    refused = Invalid(passed ? missing.Prepend(StrategyRules.LatestEndAtNotAfterNow) : missing);
                     return false;
                 }
 

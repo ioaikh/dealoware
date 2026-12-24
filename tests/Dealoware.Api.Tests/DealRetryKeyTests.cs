@@ -110,6 +110,32 @@ public class DealRetryKeyTests
         Assert.Single(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
     }
 
+    // T62d (T62b's review): strategyId is bound in the GUID's one lower-case form, so the same
+    // GUID spelt in upper case or in braces under the same key is the same request, and the
+    // start's hash is the one the lower-case spelling gives. Text that is no GUID is kept as sent.
+    [Fact]
+    public async Task T62_08_TheSameStrategyIdSpeltOtherwise_UnderTheSameKey_ReplaysTheFirst()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var original = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST first"}""");
+        var key = NewKey();
+
+        var first = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original.ToString("D").ToUpperInvariant(), NoLimits), key);
+        var braces = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original.ToString("B"), NoLimits), key);
+        var lower = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StrategyStartBody(listing, original.ToString("D"), NoLimits), key);
+
+        AssertSameAnswer(HttpStatusCode.Created, first, braces);
+        AssertSameAnswer(HttpStatusCode.Created, first, lower);
+        Assert.Equal(1, await NegotiationCountAsync(_factory, listing));
+        Assert.Single(await StrategyTestSupport.CopyRowsAsync(_factory, buyer.Sub));
+
+        Assert.Equal(original.ToString("D"), new CreateNegotiationRequest { StrategyId = original.ToString("N").ToUpperInvariant() }.StrategyId);
+        Assert.Equal("not-a-guid", new CreateNegotiationRequest { StrategyId = "not-a-guid" }.StrategyId);
+        Assert.Null(new CreateNegotiationRequest { StrategyId = null }.StrategyId);
+    }
+
     /// <summary>
     /// A fixed start as the release before T62 bound it and wrote it again (T16's body hash: the
     /// API's JSON options, which write members whose value is null), and the SHA-256 of that text.

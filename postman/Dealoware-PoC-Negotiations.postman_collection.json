@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters and profile defaults (T62)\n\nThe endpoints as on branch claude/t62e-parameters at `f3041b80bf7e33cdb0ec72f76a03185aa0c92de2`: `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `ff46ece60d512ab1de9fe0ad087d53792551207f`, `StrategyDefaultsEndpoints.cs` blob `14d0a5f0102bec5b15e32734cd9358021ad2bc9d`, `NegotiationEndpoints.cs` blob `317e12cc8bff6967b31f444c772fb10efbd08c22`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), and strategies, guardrails and copies (16-Strategies-and-Copies).\n",
+		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters, profile defaults, a strategy named at the start and templates (T62)\n\nThe endpoints as on branch claude/t62d-close at `902c7b0a89c517254534c01bee7d6dc7b02f0885` (main at T62c's merge, `a435e99`, with T62d): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `91ed1682ad826a84d87186a7a60844c3e09e4052`, `StrategyDefaultsEndpoints.cs` blob `610ae68722c497942364c1c353b43522aa5a17cd`, `NegotiationEndpoints.cs` blob `dfc895859b8e867a0235d380305a57e3db328a43`, `StrategyTemplateEndpoints.cs` blob `851beab7f70d74b83cffe146b2905887b971b322`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation, and a later change to it reaches only negotiations started afterwards. No listing copy at the start: no copy, and nothing applies to the owner's side.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt. A date given must still be after the time the copy is attached, which is checked again once the request holds its rows.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default, with the copy's currency when it saves a price and the profile has none. A save that would clash with the profile (a price in another currency, a lowest value above the highest, a set the PUT would refuse, or the profile changed since it was read) is skipped as a whole, the assignment made, and its answer says why (defaultsNotSaved).\n- **A strategy named at the start.** POST /negotiations takes strategyId (one of the caller's originals), strategyParameters and saveAsMyDefaults, as an attach takes them: the caller's side gets its copy in the same request. 400 for a parameter not found (errors.strategyParameters) or strategyParameters without strategyId (errors.strategyId); 404 { error: Strategy not found. } for another's, a deleted or an unknown original; nothing stored for any of them. The 201 is the negotiation, with defaultsNotSaved only when a save asked for was skipped. 17-A-Strategy-Named-at-the-Start walks it.\n- **Saving a copy as a template.** POST /artifacts/{id}/strategy/template and POST /negotiations/{id}/strategy/template, body { name? } or none: a new original of the caller's from the caller's own live copy there, in any status of the listing (but removed) or the negotiation, under the cap of 100. The parameters become its defaults, the end time as a duration (a date measured from the copy's attachedAt). 201, Location /strategies/{newId}, the original with savedFrom { copyId, endsAfterClamped }. 404 with no body for a target that is not the caller's; 404 { error: No strategy is attached here. } with no live copy; 400 for a name over 500 characters or holding U+0000; 409 at 100 originals; 403 for an assistant key; 429 over the speed limits. Not safe to repeat. 17-A-Strategy-Named-at-the-Start saves the buyer's copy.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), strategies, guardrails and copies (16-Strategies-and-Copies), and a strategy named at the start and saving a copy as a template (17-A-Strategy-Named-at-the-Start).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -196,6 +196,31 @@
 		},
 		{
 			"key": "buyerCopyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "startStrategyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "bareStrategyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "startNegotiationId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "startCopyId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "templateStrategyId",
 			"value": "",
 			"type": "string"
 		}
@@ -6967,6 +6992,975 @@
 							"mode": "raw",
 							"raw": "{\n  \"endsAfterMinutes\": 60,\n  \"version\": 0\n}"
 						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "17-A-Strategy-Named-at-the-Start",
+			"description": "A strategy named at the start of a negotiation (T62). The buyer names one of their own originals in POST /negotiations (strategyId), with the parameters it has no default for (strategyParameters) and saveAsMyDefaults: the buyer's side of the new negotiation gets its copy in the same request, and the parameters given that had no default are saved to the buyer's profile. The folder shows the refusals first (a parameter not found, 400; strategyParameters without strategyId, 400; another's or a deleted original, 404; nothing stored for any of them), then the start, each side's read (the seller, whose listing had no copy at the start, has none on the negotiation), the saved defaults, the negotiation closed, the buyer saving their copy on the closed negotiation as a new original, a template (with a name too long, and with no copy to save, refused), and then a start whose save would clash with the profile, made with defaultsNotSaved in its answer. Each negotiation is closed.\n\nNot covered here: a keyed start (Idempotency-Key) with strategyId replays as any start, and strategyId spelt in upper case or in braces is the same request; an assistant key is refused (403) on the start, as on every strategy route. Requires seller and buyer ApiKeys from 01-Auth, artifactId from 02-Artifact (Active, with no listing copy, as 16-Strategies-and-Copies leaves it), and strategyId from 16-Strategies-and-Copies.",
+			"item": [
+				{
+					"name": "Buyer Creates a Strategy for the Start",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"No default end time or lowest value\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.guardrails.endsAfterMinutes).to.be.null;",
+									"    pm.expect(jsonData.guardrails.lowestValue).to.be.null;",
+									"    pm.expect(jsonData.guardrails.highestValue).to.eql(110);",
+									"    pm.expect(jsonData.guardrails.noLimit).to.eql([]);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"startStrategyId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "POST /strategies (T21, T62) — the buyer's original to name at the start. Auth: ApiKey {{buyerApiKey}}. Its guardrails give a default for the highest value (110) and the currency (USD) only, so the end time and the lowest value have no default and must be given when it is assigned, unless the buyer's profile has them. Captures startStrategyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST start plan\",\n  \"strategyBody\": \"Stay under the budget.\",\n  \"guardrails\": {\n    \"highestValue\": 110,\n    \"currency\": \"USD\"\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer's Strategy Defaults (None Yet)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The empty set\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.endsAfterMinutes).to.be.null;",
+									"    pm.expect(jsonData.lowestValue).to.be.null;",
+									"    pm.expect(jsonData.currency).to.be.null;",
+									"    pm.expect(jsonData.version).to.eql(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/strategy-defaults",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"profile",
+								"strategy-defaults"
+							]
+						},
+						"description": "GET /profile/strategy-defaults (T62) by the buyer: nothing saved yet, so the empty set, version 0."
+					},
+					"response": []
+				},
+				{
+					"name": "Start Naming It Without the Parameters → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"One fault per missing parameter\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.errors.strategyParameters).to.eql([\"endsAfterMinutes or latestEndAt is needed: neither this strategy nor your profile has a default end time.\", \"lowestValue is needed: neither this strategy nor your profile has a default lowest value.\"]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations (T62) naming the buyer's original, with no strategyParameters. Neither the original nor the buyer's profile has a default end time or lowest value, so the start is refused: 400 with one fault per parameter not found, under errors.strategyParameters. This is checked after the original is found and before the listing's own refusals; nothing is stored, no negotiation, no copy, and a refused start keyed with Idempotency-Key is not kept for its retry.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"strategyId\": \"{{startStrategyId}}\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "strategyParameters Without strategyId → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The fault names strategyId\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.errors.strategyId).to.eql([\"strategyParameters and saveAsMyDefaults need strategyId.\"]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations (T62) with strategyParameters but no strategyId: a body fault, listed with the start's other body faults under errors.strategyId, before anything is read. saveAsMyDefaults alone, even false, is refused the same way.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"strategyParameters\": {\n    \"endsAfterMinutes\": 60\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Start Naming Another's or a Deleted Strategy → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"pm.test(\"Strategy not found\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('Strategy not found.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations (T62) naming {{strategyId}}, the seller's original, deleted in 16-Strategies-and-Copies. Another participant's original, a deleted one and an unknown ID all get the same answer: 404 { error: Strategy not found. }, and nothing is stored. A strategyId that is not an ID is a body fault instead (400, strategyId must be the ID of one of your strategies.).",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"strategyId\": \"{{strategyId}}\",\n  \"strategyParameters\": {\n    \"endsAfterMinutes\": 60,\n    \"noLimit\": [\n      \"lowestValue\"\n    ]\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Starts Naming Their Strategy, Saving Its Parameters",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"The negotiation, with no strategy in it\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(jsonData).to.not.have.property('defaultsNotSaved');",
+									"    pm.expect(pm.response.text()).to.not.include(pm.collectionVariables.get('startStrategyId'));",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"startNegotiationId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations (T62) — the buyer names one of their own originals, strategyId, so the buyer's side of the new negotiation gets a copy of it at once, made in the start's own transaction. strategyParameters gives the parameters the original has no default for (here the end time, 1 day, which becomes the negotiation's start time plus it, and the lowest value); the highest value and the currency come from the original. saveAsMyDefaults true saves to the buyer's profile the parameters given that had no default anywhere: the end time and the lowest value, with the currency, since a price is saved and the profile had none. The answer is the negotiation as always: no strategy member, and defaultsNotSaved only when a save asked for was skipped. The seller learns nothing of it. Captures startNegotiationId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"strategyId\": \"{{startStrategyId}}\",\n  \"strategyParameters\": {\n    \"endsAfterMinutes\": 1440,\n    \"lowestValue\": 90\n  },\n  \"saveAsMyDefaults\": true\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer's Side: the Copy Made at the Start",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The chosen copy applies to the buyer\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.attached.copiedFrom.strategyId).to.eql(pm.collectionVariables.get('startStrategyId'));",
+									"    pm.expect(jsonData.attached.copiedFrom.listingCopyId).to.be.null;",
+									"    pm.expect(jsonData.attached.version).to.eql(0);",
+									"    pm.expect(jsonData.attached.guardrails.lowestValue).to.eql(90);",
+									"    pm.expect(jsonData.attached.guardrails.highestValue).to.eql(110);",
+									"    pm.expect(jsonData.attached.guardrails.currency).to.eql('USD');",
+									"    pm.expect(jsonData.attached.guardrails.latestEndAt).to.not.be.null;",
+									"    pm.expect(jsonData.applies.copyId).to.eql(jsonData.attached.copyId);",
+									"    pm.expect(jsonData.applies.from).to.eql('negotiation');",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"startCopyId\", jsonData.attached.copyId);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /negotiations/{id}/strategy (T21, T62) by the buyer: the copy the start made of the named original, version 0, copiedFrom naming that original (listingCopyId null: it was not copied from the listing), with the parameters found: the lowest value given, the highest value and the currency from the original, and an end time one day after the start (latestEndAt). It applies to the buyer's side. Attaching the same original again with the same parameters would change nothing. Captures startCopyId."
+					},
+					"response": []
+				},
+				{
+					"name": "Seller's Side: No Copy (the Listing Had None at the Start)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Nothing attached, nothing applies\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.attached).to.be.null;",
+									"    pm.expect(jsonData.applies).to.be.null;",
+									"    pm.expect(pm.response.text()).to.not.include(pm.collectionVariables.get('startStrategyId'));",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/strategy",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"strategy"
+							]
+						},
+						"description": "GET /negotiations/{id}/strategy (T62) by the seller. The seller detached the listing's copy in 16-Strategies-and-Copies, so this start made no copy for the seller's side, and nothing applies there; a copy attached to the listing later would not apply here either. Nothing of the buyer's copy is answered."
+					},
+					"response": []
+				},
+				{
+					"name": "The Buyer's Defaults Saved by the Start",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"The saved parameters\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.endsAfterMinutes).to.eql(1440);",
+									"    pm.expect(jsonData.lowestValue).to.eql(90);",
+									"    pm.expect(jsonData.highestValue).to.be.null;",
+									"    pm.expect(jsonData.currency).to.eql('USD');",
+									"    pm.expect(jsonData.version).to.eql(1);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/strategy-defaults",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"profile",
+								"strategy-defaults"
+							]
+						},
+						"description": "GET /profile/strategy-defaults (T62) by the buyer: the end time and the lowest value the start gave, which had no default, and the currency that came with the price. The highest value, which the original gave, was not saved."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Closes the Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — the buyer closes it, so that the next start on the same listing is not refused for an open negotiation (T12). The copy stays on the closed negotiation, as history."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Saves That Copy as a Template",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"A new original from the copy\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.name).to.eql('TEST start plan, worked well');",
+									"    pm.expect(jsonData.ownerParticipantId).to.eql(pm.collectionVariables.get('buyerSub'));",
+									"    pm.expect(jsonData.version).to.eql(0);",
+									"    pm.expect(jsonData.copies).to.eql([]);",
+									"    pm.expect(jsonData.guardrails.endsAfterMinutes).to.eql(1440);",
+									"    pm.expect(jsonData.guardrails.lowestValue).to.eql(90);",
+									"    pm.expect(jsonData.guardrails.highestValue).to.eql(110);",
+									"    pm.expect(jsonData.guardrails.currency).to.eql('USD');",
+									"    pm.expect(jsonData.guardrails.noLimit).to.eql([]);",
+									"    pm.expect(jsonData.savedFrom.copyId).to.eql(pm.collectionVariables.get('startCopyId'));",
+									"    pm.expect(jsonData.savedFrom.endsAfterClamped).to.eql(false);",
+									"    pm.expect(pm.response.headers.get('Location')).to.eql('/strategies/' + jsonData.id);",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"templateStrategyId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/strategy/template",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"strategy",
+								"template"
+							]
+						},
+						"description": "POST /negotiations/{id}/strategy/template (T62) — the buyer saves their copy on the closed negotiation as a new original of their own: a save works on a negotiation in any status, Agreed, Closed and Expired included, and on a listing in any status but removed. Auth: ApiKey {{buyerApiKey}}. Body { name? } or none: left out, the copy's name. The new original takes the copy's body and four fixed guardrails as stored, and its parameters as defaults: the prices and the currency as they are (a price with no value a \"no limit\" default), the end time as a duration, a date measured from the copy's attachedAt and rounded down to whole minutes, less than a minute giving 1 (here exactly 1 day), more than 525,600 minutes cut to it with savedFrom.endsAfterClamped true, no end time a \"no limit\" default. Response 201, Location /strategies/{newId}, the original (version 0, copies []) with savedFrom { copyId, endsAfterClamped }, in this answer only. Nothing on the copy or the negotiation changes; it counts toward the 100 originals (409 { error: You have the most strategies allowed. Delete one first. }). Not safe to repeat: a save sent again makes a second original. Captures templateStrategyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST start plan, worked well\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Template Is One of the Buyer's Strategies",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"An original, no savedFrom\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData).to.not.have.property('savedFrom');",
+									"    pm.expect(jsonData.guardrails.endsAfterMinutes).to.eql(1440);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies/{{templateStrategyId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies",
+								"{{templateStrategyId}}"
+							]
+						},
+						"description": "GET /strategies/{id} (T21) by the buyer: the saved template is an original like any other, with no link back to the copy (savedFrom is not stored). It can be assigned with no parameter given, since each has a default."
+					},
+					"response": []
+				},
+				{
+					"name": "Save With a Name Too Long → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The name's fault\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.errors.errors).to.eql(['name must be at most 500 characters.']);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/strategy/template",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"strategy",
+								"template"
+							]
+						},
+						"description": "POST /negotiations/{id}/strategy/template (T62) with a name over 500 characters: 400 in the validation shape, errors.errors [ name must be at most 500 characters. ], before the copy is read; a name holding U+0000 is refused the same way. Nothing is stored.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Seller Has No Copy There to Save → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"pm.test(\"Nothing attached\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('No strategy is attached here.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/strategy/template",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"strategy",
+								"template"
+							]
+						},
+						"description": "POST /negotiations/{id}/strategy/template (T62) by the seller, a party with no copy on this negotiation: 404 { error: No strategy is attached here. }. A save reads the caller's own side only, never the other side's copy. A target that is not the caller's (a listing of another's, a negotiation the caller is not a party to, a removed listing or a deleted negotiation) is 404 with no body; an assistant key is refused (403)."
+					},
+					"response": []
+				},
+				{
+					"name": "The Seller's Listing Has No Copy to Save → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"pm.test(\"Nothing attached\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql('No strategy is attached here.');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{artifactId}}/strategy/template",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{artifactId}}",
+								"strategy",
+								"template"
+							]
+						},
+						"description": "POST /artifacts/{id}/strategy/template (T62) by the listing's owner, whose copy was detached in 16-Strategies-and-Copies: 404 { error: No strategy is attached here. }. With a copy there, the save works as on a negotiation; a listing copy's end time as a duration is kept as it is."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Creates a Strategy With No Prices",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"bareStrategyId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/strategies",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"strategies"
+							]
+						},
+						"description": "POST /strategies (T21) — a second original, with a name and a body only: no default for any parameter. Captures bareStrategyId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"name\": \"TEST bare plan\",\n  \"strategyBody\": \"Ask first.\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "A Start Whose Save Would Clash: defaultsNotSaved",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Made, and the save skipped\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Open');",
+									"    pm.expect(jsonData.defaultsNotSaved).to.eql(\"Your defaults were not saved: your profile's currency is different from this assignment's.\");",
+									"});",
+									"",
+									"var jsonData = pm.response.json();",
+									"pm.collectionVariables.set(\"startNegotiationId\", jsonData.id);"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations (T62) naming the bare original. The end time and the lowest value come from the buyer's profile; the highest value is given, in EUR, and has no default anywhere, so saveAsMyDefaults would save it, but the profile's prices are in USD. A save that would clash with the profile is skipped as a whole: the start is made (201, the copy in EUR) and its answer says why in defaultsNotSaved, a fixed text that names no value. The other texts: the profile's lowest value would be above its highest; the profile would not be a valid set of defaults; the profile was changed by another request after the start read it. Captures startNegotiationId.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{artifactId}}\",\n  \"callerIntent\": \"buy\",\n  \"strategyId\": \"{{bareStrategyId}}\",\n  \"strategyParameters\": {\n    \"highestValue\": 500,\n    \"currency\": \"EUR\"\n  },\n  \"saveAsMyDefaults\": true\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Buyer's Defaults Are Unchanged",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Unchanged\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.highestValue).to.be.null;",
+									"    pm.expect(jsonData.currency).to.eql('USD');",
+									"    pm.expect(jsonData.version).to.eql(1);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/profile/strategy-defaults",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"profile",
+								"strategy-defaults"
+							]
+						},
+						"description": "GET /profile/strategy-defaults (T62) by the buyer: as before the skipped save, version 1, no highest value."
+					},
+					"response": []
+				},
+				{
+					"name": "Buyer Closes the Second Negotiation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Negotiation is Closed\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Closed');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations/{{startNegotiationId}}/close",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations",
+								"{{startNegotiationId}}",
+								"close"
+							]
+						},
+						"description": "POST /negotiations/{id}/close — leaves the listing with no open negotiation of the buyer's, as the folder found it."
 					},
 					"response": []
 				}
