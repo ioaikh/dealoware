@@ -711,13 +711,14 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 - The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`.
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
+- The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).
 
 ```bash
 # The public keys, open to anyone, cacheable for 5 minutes (a JSON Web Key Set)
 curl http://localhost:5287/events/keys
 ```
 
-The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (the CoreOwner only; the host, never the full address).
+The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (the CoreOwner only; the host, never the full address). Each delivery given up also writes one Warning log line that starts `Event delivery given up after 24 hours: ` followed by its destination kind (`platform` or `callback`) and a comma, then the delivery's and the event's IDs, never an address or a host, so an alert can count the Platform's alone (T25f). A delivery to the Platform dropped because the copy has the Platform's address off (the setting removed, or a rollback) writes a Warning line that starts `Event delivery to the Platform dropped: this copy has the Platform's address off`.
 
 #### Settings
 
@@ -726,7 +727,7 @@ The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (t
 | `DEALOWARE_EVENT_SIGNING_KEY` | The current private key, PKCS#8 PEM, P-256 (`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`). Outside Development the API refuses to start without a valid key; Development makes one at each start when none is set |
 | `DEALOWARE_EVENT_SIGNING_KEY_ID` | Its ID (letters, digits, `.`, `_`, `-`; at most 40), for example `2026-12` |
 | `DEALOWARE_EVENT_RETIRED_KEYS` | Optional JSON list of `{kid, publicKeyPem}`, still published so old messages and deals check |
-| `DEALOWARE_EVENTS_PLATFORM_URL` | The Platform's address; empty (the default) means no Platform deliveries. A bad form stops the start. The first delivery pass that sees it set records the database's time, once; only events recorded from then on go to the Platform |
+| `DEALOWARE_EVENTS_PLATFORM_URL` | The Platform's address; empty (the default) means no Platform deliveries. A bad form stops the start. The first delivery pass that sees it set records the database's time, once; only events recorded from then on go to the Platform. While a copy of the engine with it set has been seen in the last 10 minutes (a deploy overlap, or just after a rollback), a copy with it empty takes no part in delivery, hands back the delivery lease, and logs a warning each pass in which it leaves events or deliveries waiting; after that, it delivers to the callback addresses as usual (T25f). That rule binds only copies running T25f or later, so the release that first sets the address must replace copies that already run T25f |
 | `DEALOWARE_ADDRESS_RULE_REFUSED_HOSTS` | Extra host names the engine never calls, comma separated; empty by default |
 | `DEALOWARE_EVENT_DELIVERY_DISABLED` | `true` stops the delivery task (tests); events are still written |
 
