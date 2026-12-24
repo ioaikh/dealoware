@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Buffers.Text;
 using System.Text.RegularExpressions;
+using Dealoware.Infrastructure.Contracts;
 
 namespace Dealoware.Api.Platform;
 
@@ -17,7 +18,8 @@ namespace Dealoware.Api.Platform;
 /// <item><see cref="OpenSignUpSetting"/>: <c>on</c> or <c>off</c>; missing is <c>on</c>.</item>
 /// </list>
 /// Anything else refuses the start (exit 1), and so does a Platform identity with open sign-up
-/// on (GA section 11). Messages never hold a secret. The verified-email rule applies exactly
+/// on (GA section 11), and, outside Development, the contract's published test-only secret
+/// (T25e). Messages never hold a secret. The verified-email rule applies exactly
 /// where a Platform identity is set (question 1 (a)).
 /// </summary>
 public sealed partial class PlatformSettings
@@ -66,9 +68,12 @@ public sealed partial class PlatformSettings
     /// Reads and checks both settings. Throws <see cref="InvalidOperationException"/>, with a
     /// message that names no secret, when either is malformed, when two entries share one secret,
     /// when a secret is the token signing key (<paramref name="tokenSigningKey"/>, as text or as
-    /// its bytes), or when a Platform identity is set while open sign-up is on.
+    /// its bytes), when a Platform identity is set while open sign-up is on, or (T25e) outside
+    /// Development when a secret is the contract's published test-only key
+    /// (<see cref="PublishedTestKeys"/>). Development takes that key, so the engine can be run
+    /// against the contract's examples.
     /// </summary>
-    public static PlatformSettings Read(Func<string, string?> setting, string? tokenSigningKey = null)
+    public static PlatformSettings Read(Func<string, string?> setting, string? tokenSigningKey = null, bool isDevelopment = false)
     {
         ArgumentNullException.ThrowIfNull(setting);
         var secrets = new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -95,6 +100,8 @@ public sealed partial class PlatformSettings
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is not base64url.");
                 if (secret.Length < MinimumSecretBytes)
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is shorter than {MinimumSecretBytes} bytes.");
+                if (!isDevelopment && PublishedTestKeys.IsPlatformSecret(secret))
+                    throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} {PublishedTestKeys.Refusal}");
                 if (secrets.Values.Any(other => CryptographicOperations.FixedTimeEquals(other, secret)))
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is the secret of another key ID; each needs its own.");
                 if (!string.IsNullOrEmpty(tokenSigningKey)

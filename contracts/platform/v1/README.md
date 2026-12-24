@@ -1,0 +1,45 @@
+# The Platform contract, version 1
+
+Fixed examples of what passes between the engine and the Platform, so that both sides can be checked against the same bytes. It describes the engine's public API only: the signed calls of the README's "The Platform, Bots and Passes (T20)" and the event messages of its "Events and Callback Addresses (T17)". The engine's side is checked by `PlatformContractTests` (in `tests/Dealoware.Api.Tests`), which CI runs on SQLite and on PostgreSQL. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](../../../docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
+
+Every file here is LF, UTF-8, with no byte order mark (`.gitattributes`), as the bytes are compared.
+
+## Files
+
+| File | What it holds |
+|------|---------------|
+| `contract.json` | `contract`, `version` and `maxMessageBytes`, the largest event message body either side must take |
+| `test-keys.json` | The published test-only keys the examples are made with: the Platform key (`keyId`, `secret` in base64url, and `setting` as `DEALOWARE_PLATFORM_KEYS` takes it) and the event key (`keyId`, `privateJwk`, and `keySet`, what `GET /events/keys` answers for it) |
+| `requests/NN-name.json` | One signed call each: `method`, `target` (path and query, exactly as sent), `body` (the exact text; its UTF-8 bytes are what is hashed), `authorization` and `idempotencyKey` (`null` when not sent), `keyId`, `time` (unix seconds), `nonce`; and what they must give: `bodySha256` (base64url), `signedText` and `header`, the `Dealoware-Platform` value |
+| `messages/NN-type.json` | One message of each event `type`: `headers` (`Dealoware-Message-Id`, `Dealoware-Key-Id`, `Dealoware-Signature`) and `body`, the exact text sent |
+
+## How each is checked
+
+- **Signed calls.** HMAC-SHA256 is deterministic, so the `signedText` and the `header` are compared byte for byte. The engine's verifier takes each call with its clock at `time`, and refuses it with any one part changed (method, target, body, `Authorization`, `Idempotency-Key`, time, nonce, signature, key ID).
+- **Messages.** The engine's message writer gives each `body` byte for byte from the same event. ES256 signatures are not deterministic, so a signature is never compared: it is verified over the exact body bytes with the published public key (`keySet`), and so is the deal's own `dealSignature` over the `deal` text. A body with one byte changed fails its signature and is no longer the writer's.
+- **The deal.** `08-deal.json` carries a real signed deal, made by a real accept in the test, with its IDs and times set to the example's. Its contact emails are `seller@example.com` and `buyer@example.com`.
+
+## `maxMessageBytes`
+
+16 MiB (16,777,216 bytes). It is set from the engine test that builds the largest `deal` message: a listing at every text cap (the create body at the engine's 1,048,576-byte request limit), filled with `<`, the character that grows most as the signed deal is written and then carried as a string inside the message, the longest contact emails and offer terms.
+
+| Case | Largest deal message | Rule tested |
+|------|----------------------|-------------|
+| A listing as a participant can make it | 7,344,454 bytes | at most half of `maxMessageBytes` |
+| The same with the operator's edits, which take each of the 50 entities' name and description to 4,096 characters | 10,219,677 bytes | at most two thirds of `maxMessageBytes` |
+
+Twice the second case is over 16 MiB, so for it the margin is 1.5 times. Both rules are tests: a change to the engine that makes a larger message fails them before it is merged.
+
+## The test-only keys
+
+The keys of `test-keys.json` are published on purpose, so anyone can check the examples. They are **never** for a live engine or a live Platform. Outside Development the engine refuses to start (exit 1, one line naming the setting, never the key) when a secret of `DEALOWARE_PLATFORM_KEYS` is the published Platform secret, under any key ID, or when `DEALOWARE_EVENT_SIGNING_KEY` or a key of `DEALOWARE_EVENT_RETIRED_KEYS` is the published event key. The engine keeps only their fingerprints (`src/Dealoware.Infrastructure/Contracts/PublishedTestKeys.cs`); a test checks that they are this folder's keys. In Development both are taken, so a local engine can be run against these examples.
+
+## Changing the examples
+
+A change to the signed text, a route, a body's form or a message's form fails `PlatformContractTests`; the folder is then written again, in the same change, and the new version is reviewed as a contract change:
+
+```bash
+DEALOWARE_CONTRACT_WRITE=1 dotnet test tests/Dealoware.Api.Tests --filter "FullyQualifiedName~PlatformContractTests.WriteTheExamples"
+```
+
+Writing again makes new ES256 signatures in every message, the `deal` message's `dealSignature` among them, and changes nothing else when nothing else changed. Without `DEALOWARE_CONTRACT_WRITE=1` the writer is skipped. A change that breaks a receiver is a new version folder, `v2`, beside this one.

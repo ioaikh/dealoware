@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Dealoware.Infrastructure.Contracts;
 
 namespace Dealoware.Infrastructure.Events;
 
@@ -7,7 +8,8 @@ namespace Dealoware.Infrastructure.Events;
 /// T17 (task document 2.9): reads and checks the signing keys at start. Outside Development a
 /// missing key, a key that is not a P-256 private key, a missing or malformed key ID, or a
 /// retired key that is not a P-256 public key or repeats an ID refuses the start (the API exits
-/// with 1, as for the token key). In Development, with no key set, a new key is made, with the
+/// with 1, as for the token key); so does (T25e) the contract's published test-only key, as
+/// the current key or a retired one. In Development, with no key set, a new key is made, with the
 /// ID <c>dev-</c> and a random suffix; a key that is set is checked as anywhere else. There is no
 /// built-in key. Messages never hold key material.
 /// </summary>
@@ -42,7 +44,22 @@ public static class EventSigningKeyValidator
 
         var current = PrivateKey(pem);
         CheckRetiredIds(keyId!, retired);
+        if (!isDevelopment)
+            RefusePublishedTestKeys(current, retired);
         return new EventSigningKeys(current, keyId!, retired, generated: false);
+    }
+
+    /// <summary>
+    /// T25e: the contract's published test-only event key (<see cref="PublishedTestKeys"/>) can
+    /// never sign or be published outside Development: anyone holds its private half, so a
+    /// receiver that trusted it could be sent any message. As the current key or as a retired one.
+    /// </summary>
+    private static void RefusePublishedTestKeys(ECParameters current, IReadOnlyList<EventSigningKeys.PublishedKey> retired)
+    {
+        if (PublishedTestKeys.IsEventKey(current))
+            throw new InvalidOperationException($"{EventSigningKeys.KeySetting} {PublishedTestKeys.Refusal}");
+        if (retired.Any(key => PublishedTestKeys.IsEventKey(key.PublicKey)))
+            throw new InvalidOperationException($"{EventSigningKeys.RetiredKeysSetting} holds a key that {PublishedTestKeys.Refusal}");
     }
 
     private static ECParameters PrivateKey(string pem)

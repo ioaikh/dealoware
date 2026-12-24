@@ -1,0 +1,10 @@
+{
+  "description": "The complete closed the paused negotiation; to its buyer.",
+  "type": "negotiation-closed",
+  "headers": {
+    "Dealoware-Message-Id": "1b1a3aaa-be4a-4dc5-b2ee-b653c18d092e",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "u2O_bmBKssUfUpl7jMdbtVMBZyVhoFbQ9W8MWeD_NCRZwFPzUIduOfG1ilXxXRQuevHd_DXPpVVkiOKaEOHkaA"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"1b1a3aaa-be4a-4dc5-b2ee-b653c18d092e\",\"eventId\":\"96c474d6-1713-4b84-9e80-f15d17e40c6a\",\"type\":\"negotiation-closed\",\"formatVersion\":1,\"time\":\"2026-12-23T15:30:00.000Z\",\"recipient\":\"participant:62ec9a36-1960-4750-b043-aedf2605f583\",\"by\":\"other-party\",\"negotiationId\":\"d6e3a061-0496-4c99-abcc-aef2a79ace40\",\"reason\":\"listing-completed\"}"
+}

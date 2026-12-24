@@ -220,7 +220,7 @@ The Platform is the website that people use. It proves who it is with a signatur
 | `DEALOWARE_PLATFORM_KEYS` | Empty, or one or two entries `kid:secret` separated by `;` (key ID `[a-z0-9-]`, 1 to 32 characters; secret in base64url, at least 32 bytes) | Empty: no Platform identity, every `/platform` route is 404 |
 | `DEALOWARE_OPEN_SIGNUP` | `on`, `off` | `on` |
 
-A Platform identity with open sign-up `on` (set or missing) stops the engine at start, as does a malformed value. When sign-up is `off`, `POST /auth/register` answers 403 `{"error":"Sign-up is closed. Participants are created through the Platform."}`. The start-up line names the key IDs, never a secret. Each deployment has its own secrets. Two entries let a secret be replaced without a pause.
+A Platform identity with open sign-up `on` (set or missing) stops the engine at start, as does a malformed value. When sign-up is `off`, `POST /auth/register` answers 403 `{"error":"Sign-up is closed. Participants are created through the Platform."}`. The start-up line names the key IDs, never a secret. Each deployment has its own secrets. Two entries let a secret be replaced without a pause. Outside Development, a secret equal to the published test-only key of [`contracts/platform/v1/`](contracts/platform/v1/README.md) stops the start, under any key ID (T25e).
 
 #### The signature
 
@@ -259,6 +259,10 @@ A pass acts for its participant for five minutes, and only on a call the Platfor
 With a Platform identity set, a participant needs a verified contact email (the Platform's mark) to start a negotiation (403 without it) or accept an offer (403); a listing whose owner has no mark answers as one that takes no negotiations, and an offer whose maker has no mark cannot be accepted (409). Only verified emails are released at the accept. `PATCH /profile` with `contactEmail` is 403: the Platform sets the email.
 
 New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailVerifiedAt`; the negotiation and offer reads and the accept's answer have `counterpartyContactEmailVerified` beside `counterpartyContactEmail` (present only with `includesContactEmail`); in the signed deal each party has `contactEmailVerified` (format version still 1). With no Platform identity every email is marked not verified.
+
+#### The contract (T25e)
+
+[`contracts/platform/v1/`](contracts/platform/v1/README.md) holds fixed examples of every signed call above and of a message of every event type (the `deal` message among them), signed with published test-only keys, and `maxMessageBytes`, the largest message the engine can send. `PlatformContractTests` checks the engine against them on SQLite and on PostgreSQL, so a change to the signed text, a route, a body or a message's form fails the build. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
 
 ### Artifact API (PoC)
 
@@ -723,9 +727,9 @@ The operator lists given-up deliveries at `GET /admin/api/events/undelivered` (t
 
 | Setting | Meaning |
 |---------|---------|
-| `DEALOWARE_EVENT_SIGNING_KEY` | The current private key, PKCS#8 PEM, P-256 (`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`). Outside Development the API refuses to start without a valid key; Development makes one at each start when none is set |
+| `DEALOWARE_EVENT_SIGNING_KEY` | The current private key, PKCS#8 PEM, P-256 (`openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256`). Outside Development the API refuses to start without a valid key, or with the published test-only key of [`contracts/platform/v1/`](contracts/platform/v1/README.md) (T25e); Development makes one at each start when none is set |
 | `DEALOWARE_EVENT_SIGNING_KEY_ID` | Its ID (letters, digits, `.`, `_`, `-`; at most 40), for example `2026-12` |
-| `DEALOWARE_EVENT_RETIRED_KEYS` | Optional JSON list of `{kid, publicKeyPem}`, still published so old messages and deals check |
+| `DEALOWARE_EVENT_RETIRED_KEYS` | Optional JSON list of `{kid, publicKeyPem}`, still published so old messages and deals check. Outside Development, the published test-only key in this list stops the start too |
 | `DEALOWARE_EVENTS_PLATFORM_URL` | The Platform's address; empty (the default) means no Platform deliveries. A bad form stops the start. The first delivery pass that sees it set records the database's time, once; only events recorded from then on go to the Platform |
 | `DEALOWARE_ADDRESS_RULE_REFUSED_HOSTS` | Extra host names the engine never calls, comma separated; empty by default |
 | `DEALOWARE_EVENT_DELIVERY_DISABLED` | `true` stops the delivery task (tests); events are still written |

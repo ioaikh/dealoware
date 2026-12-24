@@ -1,0 +1,10 @@
+{
+  "description": "The reopen resumed a paused negotiation; to its buyer.",
+  "type": "negotiation-resumed",
+  "headers": {
+    "Dealoware-Message-Id": "dc49c732-80e8-4aeb-9b1b-bebaabb05143",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "zXuCIzqecvdM7bjny_m7deNhSL3mwuRdO9P3Y3lXQm4P0zko4n_lxFCTo3ldrerexq_TyE6k2GqgdUFu-ILX1w"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"dc49c732-80e8-4aeb-9b1b-bebaabb05143\",\"eventId\":\"7de86df0-56e9-488e-8fa8-5e45e4d1c83a\",\"type\":\"negotiation-resumed\",\"formatVersion\":1,\"time\":\"2026-12-23T16:00:00.000Z\",\"recipient\":\"participant:62ec9a36-1960-4750-b043-aedf2605f583\",\"by\":\"other-party\",\"negotiationId\":\"d6e3a061-0496-4c99-abcc-aef2a79ace40\"}"
+}

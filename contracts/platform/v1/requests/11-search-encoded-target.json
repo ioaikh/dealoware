@@ -1,0 +1,14 @@
+{
+  "description": "A signed call with no credential, on a route with a query. The target is signed exactly as sent: path and query, percent-encoding and all, never decoded.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "MK9zSo05z78tUBIKPFmQlcuPl0Tv1IgH",
+  "method": "GET",
+  "target": "/search/artifacts?q=caf%C3%A9%20racer&category=vehicles&state=TX",
+  "body": "",
+  "authorization": null,
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\nMK9zSo05z78tUBIKPFmQlcuPl0Tv1IgH\nGET\n/search/artifacts?q=caf%C3%A9%20racer&category=vehicles&state=TX\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\n\n",
+  "header": "kid=contract-test,t=1798038000,n=MK9zSo05z78tUBIKPFmQlcuPl0Tv1IgH,sig=iX3Yeok5o_Yu0krzF04xSs-EgD46mbXhtjxmqiYpTdA"
+}

@@ -1,0 +1,14 @@
+{
+  "description": "A user's read with a pass: the Authorization value is in the signed text.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "DdEJbqSwj_HAORXRhisvGO484X5MvNTx",
+  "method": "GET",
+  "target": "/negotiations?limit=20&status=Open",
+  "body": "",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\nDdEJbqSwj_HAORXRhisvGO484X5MvNTx\nGET\n/negotiations?limit=20&status=Open\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=DdEJbqSwj_HAORXRhisvGO484X5MvNTx,sig=1nUbn8l7qL9O174Os8Crs-ry4uTAXTSQCmhM-efNaok"
+}

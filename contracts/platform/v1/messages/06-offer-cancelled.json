@@ -1,0 +1,10 @@
+{
+  "description": "The engine cancelled an open offer, as the listing changed; to the buyer.",
+  "type": "offer-cancelled",
+  "headers": {
+    "Dealoware-Message-Id": "2e9477de-a339-4657-9800-ff640ff5d4c8",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "9OGIKQoVPfxhk6UfW-iCwA24IbmHTW4_DEMYq2Q8FFAuktjxeoYlws-83Q58QBiCQtUY9s9Y_r9tlVCNJ7nXLA"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"2e9477de-a339-4657-9800-ff640ff5d4c8\",\"eventId\":\"7be09abc-0214-41ca-bfcc-a8c3146b6130\",\"type\":\"offer-cancelled\",\"formatVersion\":1,\"time\":\"2026-12-23T15:05:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"engine\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"offerId\":\"1673268c-3af4-4368-8ede-fb694cad3afe\",\"reason\":\"listing-changed\",\"amount\":439.99,\"currency\":\"USD\"}"
+}

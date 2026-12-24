@@ -1,0 +1,14 @@
+{
+  "description": "Power 2: end a session, and every pass of it.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "9v-PuflmE35OapX6XbvqlXSItVeNSI1a",
+  "method": "POST",
+  "target": "/platform/sessions/end",
+  "body": "{\"session\":\"session-4f1c9a7e2b6d8e03\"}",
+  "authorization": null,
+  "idempotencyKey": null,
+  "bodySha256": "_gA5hh95mad2KRd8BNhSkVB5bcb505omk1tTP76UUuQ",
+  "signedText": "v1\n1798038000\n9v-PuflmE35OapX6XbvqlXSItVeNSI1a\nPOST\n/platform/sessions/end\n_gA5hh95mad2KRd8BNhSkVB5bcb505omk1tTP76UUuQ\n\n",
+  "header": "kid=contract-test,t=1798038000,n=9v-PuflmE35OapX6XbvqlXSItVeNSI1a,sig=WCWJEz6eR6jm6fA0UPUC6kvZEEicJ9LB__DxT-SXmmc"
+}

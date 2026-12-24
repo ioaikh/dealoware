@@ -163,4 +163,53 @@ public class PlatformStartupTests
         Assert.Contains(lines, l => l.Contains($"[Platform] identity: set (keys: {PlatformTestHost.KeyId}); open sign-up: off; verified-email rule: on", StringComparison.Ordinal));
         Assert.DoesNotContain(Base64Url.EncodeToString(host.Secret), string.Join('\n', lines));
     }
+
+    // ---- T25-23 (the T25 task document (private), section 2.8): the published test-only keys ----
+
+    [Fact]
+    public void T25_23_Process_ThePublishedPlatformKey_ExitsWithCode1_OutsideDevelopment()
+    {
+        var keys = PlatformContract.Keys;
+        var (exitCode, stderr) = RunApiProcess(new Dictionary<string, string>
+        {
+            [EventSigningKeys.KeySetting] = EventSigningKeys.NewPrivateKeyPem(),
+            [EventSigningKeys.KeyIdSetting] = "2026-12",
+            [PlatformSettings.KeysSetting] = keys.PlatformSetting,
+            [PlatformSettings.OpenSignUpSetting] = "off",
+        });
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(PlatformSettings.KeysSetting, stderr);
+        Assert.Contains("published test-only key", stderr);
+        Assert.DoesNotContain(keys.PlatformSecretText, stderr);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void T25_23_Process_ThePublishedEventKey_ExitsWithCode1_OutsideDevelopment(bool retired)
+    {
+        var keys = PlatformContract.Keys;
+        var settings = retired
+            ? new Dictionary<string, string>
+            {
+                [EventSigningKeys.KeySetting] = EventSigningKeys.NewPrivateKeyPem(),
+                [EventSigningKeys.KeyIdSetting] = "2027-01",
+                [EventSigningKeys.RetiredKeysSetting] = EventSigningKeys.RetiredKeysJson(("2026-12", EventSigningKeys.PublicKeyPemOf(keys.EventKeyPem))),
+            }
+            : new Dictionary<string, string>
+            {
+                [EventSigningKeys.KeySetting] = keys.EventKeyPem,
+                [EventSigningKeys.KeyIdSetting] = "2026-12",
+            };
+
+        var (exitCode, stderr) = RunApiProcess(settings);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains(retired ? EventSigningKeys.RetiredKeysSetting : EventSigningKeys.KeySetting, stderr);
+        Assert.Contains("published test-only key", stderr);
+        Assert.DoesNotContain("PRIVATE KEY", stderr);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.OrdinalIgnoreCase);
+    }
 }

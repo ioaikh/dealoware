@@ -1,0 +1,10 @@
+{
+  "description": "The owner reopened the listing; to the owner.",
+  "type": "listing-reopened",
+  "headers": {
+    "Dealoware-Message-Id": "1cb95beb-7986-4e39-928a-084e44a29663",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "hOArxfDfrA0W4397YWQQ8XktnhG_Ssqj8mNfw2NXcahfnFBt_60uaMiHrGs1irV7LRj7FR9X1jjqiSgOYdwzsA"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"1cb95beb-7986-4e39-928a-084e44a29663\",\"eventId\":\"cc1ad0bd-3e3a-4a0f-90d7-da2efa24d275\",\"type\":\"listing-reopened\",\"formatVersion\":1,\"time\":\"2026-12-23T16:00:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"you\",\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\"}"
+}

@@ -1,0 +1,10 @@
+{
+  "description": "The 24-hour warning before a negotiation's end time; to the buyer.",
+  "type": "negotiation-expiring",
+  "headers": {
+    "Dealoware-Message-Id": "169ec526-a34e-4b99-b567-b99e90634333",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "Pt8rfYzBkxhYF0BubgmYYxn5Z_N387otB_fXjZIUndtB0f2SlFMrGr4SILtjPbV4SQhEl5CS7MAmuJV2GTXW3A"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"169ec526-a34e-4b99-b567-b99e90634333\",\"eventId\":\"24057f8a-7369-418b-bdec-ead3b608ff8c\",\"type\":\"negotiation-expiring\",\"formatVersion\":1,\"time\":\"2026-12-23T16:01:00.000Z\",\"recipient\":\"participant:62ec9a36-1960-4750-b043-aedf2605f583\",\"by\":\"engine\",\"negotiationId\":\"d6e3a061-0496-4c99-abcc-aef2a79ace40\",\"endsAt\":\"2026-12-24T16:01:00.000Z\"}"
+}
