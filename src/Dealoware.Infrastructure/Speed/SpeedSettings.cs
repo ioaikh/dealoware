@@ -1,14 +1,30 @@
+using Dealoware.Domain.Settings;
 using Dealoware.Domain.Speed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace Dealoware.Infrastructure.Speed;
 
-/// <summary>The speed limits as one copy holds them for a minute (T18's five, and T20's Platform limit).</summary>
-public sealed record SpeedLimits(int KeyPerMinute, int AddressPerMinute, int ChangesPerMinute, int SearchesPerMinute, int StartsPerDay, int PlatformPerMinute = SpeedLimit.PlatformPerMinuteDefault)
+/// <summary>
+/// The speed limits as one copy holds them for a minute (T18's five, and T20's Platform limit), and
+/// T22's three assistant limits, read with them (task document 2.9).
+/// </summary>
+public sealed record SpeedLimits(
+    int KeyPerMinute,
+    int AddressPerMinute,
+    int ChangesPerMinute,
+    int SearchesPerMinute,
+    int StartsPerDay,
+    int PlatformPerMinute = SpeedLimit.PlatformPerMinuteDefault,
+    int RoundLimit = AssistantSetting.RoundLimitDefault,
+    int DailyCallLimit = AssistantSetting.DailyCallLimitDefault,
+    int SafetyLimit = AssistantSetting.SafetyLimitDefault)
 {
     public int Of(string key) => key switch
     {
+        AssistantSetting.RoundLimitKey => RoundLimit,
+        AssistantSetting.DailyCallLimitKey => DailyCallLimit,
+        AssistantSetting.SafetyLimitKey => SafetyLimit,
         SpeedLimit.KeyPerMinuteKey => KeyPerMinute,
         SpeedLimit.AddressPerMinuteKey => AddressPerMinute,
         SpeedLimit.ParticipantChangesPerMinuteKey => ChangesPerMinute,
@@ -27,6 +43,12 @@ public sealed record SpeedLimits(int KeyPerMinute, int AddressPerMinute, int Cha
 /// number from 1 to 1,000,000 uses the default, and each read (so once a minute) writes one
 /// Warning line naming the setting. If the read fails, the copy keeps what it held (the defaults
 /// before the first read); the counter's own statement decides whether the request is served.
+/// <para>
+/// T22 (task document 2.9): the assistant's three limits (<see cref="AssistantSetting.LimitKeys"/>)
+/// are read in the same read, at most a minute old. A missing row uses the engine's default, with
+/// no log line (no configuration names another); a row whose value the limit does not allow uses
+/// the default, and each read writes one Warning line naming the setting, as the speed limits.
+/// </para>
 /// </summary>
 public sealed class SpeedSettings
 {
@@ -73,6 +95,9 @@ public sealed class SpeedSettings
             Read(SpeedLimit.PlatformPerMinuteKey));
     }
 
+    /// <summary>The rows one read names: the speed limits' and the assistant's three (T22).</summary>
+    private static readonly IReadOnlyList<string> ReadKeys = [.. SpeedLimit.Keys, .. AssistantSetting.LimitKeys];
+
     /// <summary>The limits, read again when the last read is a minute old.</summary>
     public async ValueTask<SpeedLimits> CurrentAsync(CancellationToken cancellationToken)
     {
@@ -87,7 +112,7 @@ public sealed class SpeedSettings
                 return _current;
             try
             {
-                var rows = await _counter.ReadSettingsAsync(SpeedLimit.Keys, cancellationToken);
+                var rows = await _counter.ReadSettingsAsync(ReadKeys, cancellationToken);
                 _current = From(rows);
             }
             catch (SpeedCounterUnavailableException ex)
@@ -121,12 +146,28 @@ public sealed class SpeedSettings
             return _defaults.Of(key);
         }
 
+        // T22: the assistant's limits, with the engine's defaults only.
+        int Assistant(string key)
+        {
+            if (!rows.TryGetValue(key, out var text))
+                return AssistantSetting.DefaultOf(key);
+            if (AssistantSetting.Parse(key, text) is { } value)
+                return value;
+            _logger.LogWarning(
+                "[AssistantLimits] The engine setting {Setting} is not a whole number from {Min} to {Max}; the default {Default} is used.",
+                key, AssistantSetting.MinOf(key), AssistantSetting.MaxOf(key), AssistantSetting.DefaultOf(key));
+            return AssistantSetting.DefaultOf(key);
+        }
+
         return new SpeedLimits(
             Value(SpeedLimit.KeyPerMinuteKey),
             Value(SpeedLimit.AddressPerMinuteKey),
             Value(SpeedLimit.ParticipantChangesPerMinuteKey),
             Value(SpeedLimit.ParticipantSearchesPerMinuteKey),
             Value(SpeedLimit.StartsPerDayKey),
-            Value(SpeedLimit.PlatformPerMinuteKey));
+            Value(SpeedLimit.PlatformPerMinuteKey),
+            Assistant(AssistantSetting.RoundLimitKey),
+            Assistant(AssistantSetting.DailyCallLimitKey),
+            Assistant(AssistantSetting.SafetyLimitKey));
     }
 }
