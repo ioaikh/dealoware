@@ -163,8 +163,9 @@ public class PlatformContractTests
     /// only the example's fixed values (subs, IDs, the Platform's references, the session, the
     /// pass) replaced by those of things made for real on the host, signed with the host's key at
     /// the host's time. The engine answers with the example's <c>expectedStatus</c> and takes
-    /// what the body and the query say, so a route, a body member or a query parameter the engine
-    /// renamed fails here, in the engine's own build.
+    /// what the body and the query say: each query parameter, set to a value that must change the
+    /// answer, changes it. So a route, a body member or a query parameter the engine renamed fails
+    /// here, in the engine's own build.
     /// </summary>
     [Theory]
     [MemberData(nameof(RequestNames))]
@@ -187,6 +188,7 @@ public class PlatformContractTests
             (int)response.StatusCode == example.ExpectedStatus,
             $"{name}: {call.Method} {call.Target} answered {(int)response.StatusCode}, not {example.ExpectedStatus}: {text}");
         await AssertTakenAsync(host, world, example, text);
+        await AssertEachQueryParameterTakenAsync(host, world, example);
     }
 
     /// <summary>
@@ -822,6 +824,58 @@ public class PlatformContractTests
         {
             Assert.Fail($"{example.Name}: this test has no check of what {example.Method} {example.Path} does.");
         }
+    }
+
+    /// <summary>
+    /// Each query parameter of the example is read by the engine under its name: the same call
+    /// with that one parameter set to a value that must change the answer (a limit out of range,
+    /// another status, words, a category or a state the listing does not have) no longer lists
+    /// what the example's call lists. A parameter the engine renamed would be ignored, the answer
+    /// would be unchanged, and this fails. A parameter this test has no such value for fails too.
+    /// </summary>
+    private static async Task AssertEachQueryParameterTakenAsync(PlatformTestHost host, ContractWorld world, RequestExample example)
+    {
+        var parts = example.Target.Split('?', 2);
+        if (parts.Length == 1)
+            return;
+
+        var parameters = parts[1].Split('&');
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            var name = parameters[i].Split('=', 2)[0];
+            var other = name switch
+            {
+                "limit" => "0",
+                "status" => "Closed",
+                "q" => "zzzzqx",
+                "category" => "electronics",
+                "state" => "CA",
+                _ => null
+            };
+            Assert.True(other is not null, $"{example.Name}: this test has no value that shows the engine takes {name}.");
+
+            var changed = parameters.ToArray();
+            changed[i] = $"{name}={other}";
+            var call = world.Call(host, example with { Target = $"{parts[0]}?{string.Join('&', changed)}" });
+            using var response = await SendAsync(host, call);
+            var text = await response.Content.ReadAsStringAsync();
+
+            Assert.False(
+                response.StatusCode == HttpStatusCode.OK && Lists(world, example.Path, text),
+                $"{example.Name}: with {name}={other} the engine still lists what the example's call lists, so it does not take {name}: {text}");
+        }
+    }
+
+    /// <summary>Whether a read's answer lists the negotiation, or a search's the listing, made for the example.</summary>
+    private static bool Lists(ContractWorld world, string path, string answerText)
+    {
+        var answer = JsonDocument.Parse(answerText).RootElement;
+        return path switch
+        {
+            "/negotiations" => answer.GetProperty("items").EnumerateArray().Any(n => n.GetProperty("id").GetGuid() == world.Negotiation),
+            "/search/artifacts" => answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
+            _ => throw new ArgumentOutOfRangeException(nameof(path), path, "No query check for this path.")
+        };
     }
 
     /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, or a listing's owner.</summary>

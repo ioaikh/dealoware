@@ -262,7 +262,7 @@ New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailV
 
 #### The contract (T25e)
 
-[`contracts/platform/v1/`](contracts/platform/v1/README.md) holds fixed examples of every signed call above and of a message of every event type (the `deal` message among them), signed with published test-only keys, and `maxMessageBytes`, the largest message the engine can send. `PlatformContractTests` checks the engine against them on SQLite and on PostgreSQL, so a change to the signed text, a route, a body or a message's form fails the build. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
+[`contracts/platform/v1/`](contracts/platform/v1/README.md) holds fixed examples of every signed call above and of a message of every event type (the `deal` message among them), signed with published test-only keys, and `maxMessageBytes`, the largest message the engine can send. `PlatformContractTests` checks the engine against them on SQLite and on PostgreSQL, so a change to the signed text, a route, a body, a query parameter or a message's form fails the build. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
 
 ### Artifact API (PoC)
 
