@@ -629,8 +629,9 @@ public class StageCThinAssistantTests
 
     /// <summary>
     /// T20 (task document 2.5, T20-29): the same doorway with a key of an <c>assistant</c> bot:
-    /// invoke, with a tool, and capabilities answer 200 for the owner as with the owner's key; the
-    /// key is refused (403) everywhere else.
+    /// invoke, with a tool, and capabilities answer 200 for the owner. Since T22 only an assistant
+    /// key gets 200 there (the owner's own key is refused with 403); the key is refused (403)
+    /// everywhere else.
     /// </summary>
     [Fact]
     public async Task T20_AnAssistantBotsKey_InvokesAndReadsCapabilities_AsItsOwner_AndIsRefusedElsewhere()

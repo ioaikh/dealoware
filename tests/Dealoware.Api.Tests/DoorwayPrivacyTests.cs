@@ -187,8 +187,22 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         using (var fault = await InvokeAsync(buyer.Assistant, "get_listing", new { artifactId = "not-an-id" }))
             Assert.Equal(HttpStatusCode.BadRequest, fault.StatusCode);
 
+        // The values in the doorway's own body (T22-35): a sub, the amount and the terms in input, a
+        // strategyId; the same as unknown members of toolParameters (a 400 that is still logged); and
+        // a search whose text and lowest value are the terms and the amount.
+        var strategyId = Guid.NewGuid();
+        var carried = $"{Input} {owner.Sub} 731.5 {Terms}";
+        using (var withValues = await RawAsync(buyer.Assistant,
+                   $$$"""{"toolName":"get_negotiation","toolParameters":{"negotiationId":"{{{negotiation}}}"},"strategyId":"{{{strategyId}}}","input":"{{{carried}}}"}"""))
+            Assert.Equal(HttpStatusCode.OK, withValues.StatusCode);
+        using (var asMembers = await InvokeAsync(buyer.Assistant, "get_negotiation",
+                   new { negotiationId = negotiation, amount = 731.5m, terms = Terms, sub = owner.Sub }))
+            Assert.Equal(HttpStatusCode.BadRequest, asMembers.StatusCode);
+        using (var search = await InvokeAsync(buyer.Assistant, "list_artifacts", new { q = Terms, valueUnit = "USD", valueMin = 731.5m }))
+            Assert.Equal(HttpStatusCode.OK, search.StatusCode);
+
         var lines = DoorwayLines().Where(l => l.Contains(buyer.BotId.ToString(), StringComparison.Ordinal)).ToList();
-        Assert.Equal(4, lines.Count);
+        Assert.Equal(7, lines.Count);
         Assert.Contains(lines, l => l.Contains($"Doorway call: tool get_negotiation, assistant bot {buyer.BotId}, target {negotiation}, outcome 200, ", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains($"Doorway call: tool get_negotiation, assistant bot {buyer.BotId}, target ", StringComparison.Ordinal) && l.Contains(", outcome 404, ", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains($"Doorway call: tool unknown, assistant bot {buyer.BotId}, target none, outcome 400, ", StringComparison.Ordinal));
@@ -199,7 +213,7 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
             // category|level|message|exception type|exception message: no exception on a read's line.
             Assert.EndsWith(" ms||", line, StringComparison.Ordinal);
             foreach (var value in new[] { buyer.Sub, owner.Sub, buyer.AssistantKey, buyer.Person.ApiKey, buyer.DisplayName, buyer.ContactEmail,
-                         "731.5", Terms, Input, "share_contact_email", "not-an-id" })
+                         "731.5", Terms, Input, "share_contact_email", "not-an-id", strategyId.ToString() })
                 Assert.False(line.Contains(value, StringComparison.OrdinalIgnoreCase), "A doorway log line holds a value it must not.");
         }
 
@@ -223,7 +237,7 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         }
 
         Assert.Equal(before, DoorwayLines().Count);
-        foreach (var value in new[] { person.ApiKey, person.Sub, party.Person.ApiKey })
+        foreach (var value in new[] { person.ApiKey, person.Sub, party.Person.ApiKey, party.Sub })
             Assert.DoesNotContain(_host.LogCollector.Lines, l => l.Contains(value, StringComparison.Ordinal));
     }
 

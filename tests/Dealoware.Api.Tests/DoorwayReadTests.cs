@@ -98,26 +98,66 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         // The person's own full bot, and a participant key (written to the store, as open sign-up
         // made them before the Platform), each with its token.
         var person = await PlatformTestSupport.UnmarkedPartyAsync(_host);
-        var refused = new List<HttpClient> { party.Client, person.Client };
-        foreach (var key in new[] { party.Person.ApiKey, person.ApiKey })
+        var refused = new List<(HttpClient Client, string Sub)> { (party.Client, party.Sub), (person.Client, person.Sub) };
+        foreach (var (key, sub) in new[] { (party.Person.ApiKey, party.Sub), (person.ApiKey, person.Sub) })
         {
             var byToken = _host.CreateClient();
             byToken.DefaultRequestHeaders.Add("Authorization", $"Bearer {await SpeedTokenAsync(key)}");
-            refused.Add(byToken);
+            refused.Add((byToken, sub));
         }
 
-        foreach (var client in refused)
+        // A negotiation of the caller's with an open offer to it, so a body read would have something to change.
+        var other = await PartyAsync(_host, "other");
+        var listing = await ListingTestHarness.CreateIdAsync(party.Client);
+        var negotiation = await StartIdAsync(other.Client, listing);
+        var offer = await CreatedIdAsync(PlaceAsync(party.Client, negotiation, 500m));
+        var subs = new[] { party.Sub, person.Sub, other.Sub };
+
+        Task<int> HistoryAsync() => ListingTestHarness.ReadAsync(_host, db => db.OfferHistory.CountAsync(h => h.NegotiationId == negotiation));
+        Task<int> ReceiptsAsync() => ListingTestHarness.ReadAsync(_host, db => db.RequestReceipts.CountAsync(r => subs.Contains(r.CallerSub)));
+        var historyBefore = await HistoryAsync();
+        var receiptsBefore = await ReceiptsAsync();
+
+        foreach (var (client, sub) in refused)
         {
+            // T18 counts the refused call as built: the invoke is a changing call of its participant.
+            var participant = (await ListingTestHarness.ReadAsync(_host, db => db.Participants.AsNoTracking()
+                .Where(p => p.Sub == sub).Select(p => p.Id).SingleAsync())).ToString("D");
+            await SpeedTestSupport.AwayFromWindowEdgeAsync(_host);
+            var changesBefore = await ChangesOfAsync(participant);
+
             using var capabilities = await client.GetAsync("/assistant/capabilities");
             await AssertErrorAsync(capabilities, HttpStatusCode.Forbidden, OnlyAnAssistantKey);
-            using var invoke = await InvokeAsync(client, "get_profile");
+            using var invoke = await InvokeAsync(client, "accept_offer", new { offerId = offer });
             await AssertErrorAsync(invoke, HttpStatusCode.Forbidden, OnlyAnAssistantKey);
+
+            Assert.Equal(changesBefore + 1, await ChangesOfAsync(participant));
         }
+
+        // No body read and nothing written: the history and the receipts as they were.
+        Assert.Equal(historyBefore, await HistoryAsync());
+        Assert.Equal(receiptsBefore, await ReceiptsAsync());
+        Assert.Equal(OfferStatus.Open, await ListingTestHarness.ReadAsync(_host, db => db.Offers.AsNoTracking()
+            .Where(o => o.Id == offer).Select(o => o.Status).SingleAsync()));
+
+        // The Platform alone (signed, no pass) and no credential: 401 on both routes.
+        using (var signedCapabilities = await PlatformTestSupport.SignedAsync(_host, HttpMethod.Get, "/assistant/capabilities"))
+            Assert.Equal(HttpStatusCode.Unauthorized, signedCapabilities.StatusCode);
+        using (var signedInvoke = await PlatformTestSupport.SignedAsync(_host, HttpMethod.Post, "/assistant/invoke", new { toolName = "get_profile" }))
+            Assert.Equal(HttpStatusCode.Unauthorized, signedInvoke.StatusCode);
 
         using var none = _host.CreateClient();
         using (var noCredential = await InvokeAsync(none, "get_profile"))
             Assert.Equal(HttpStatusCode.Unauthorized, noCredential.StatusCode);
+        using (var noCredentialCapabilities = await none.GetAsync("/assistant/capabilities"))
+            Assert.Equal(HttpStatusCode.Unauthorized, noCredentialCapabilities.StatusCode);
     }
+
+    private Task<int> ChangesOfAsync(string participant)
+        => ListingTestHarness.ReadAsync(_host, async db => await db.SpeedWindows.AsNoTracking()
+            .Where(w => w.Kind == Dealoware.Domain.Speed.SpeedWindow.ChangesKind && w.Subject == participant)
+            .Select(w => (int?)w.Count)
+            .FirstOrDefaultAsync() ?? 0);
 
     private async Task<string> SpeedTokenAsync(string apiKey)
     {
@@ -373,9 +413,11 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         Assert.Equal("Come down a little.", buyers["strategyBody"].Value.GetString());
         Assert.Equal("Hold at the asking price.", ByName(await ReadOkAsync(owner.Assistant, "get_strategy", Target(negotiation)))["strategyBody"].Value.GetString());
 
-        // A strategyId naming a looser original, or the other side's, is ignored (S10, S23).
+        // A strategyId naming a looser original (S10), the seller's original, or the seller's own
+        // copy on this negotiation (S23) is ignored.
         var loose = await StrategyTestSupport.CreateIdAsync(buyer.Client, LooseOriginal);
-        foreach (var named in new[] { loose, original })
+        var sellersCopy = Assert.Single((await CopyRowsAsync(_host, owner.Sub)).Where(c => c.TargetId == negotiation)).Id;
+        foreach (var named in new[] { loose, original, sellersCopy })
         {
             using var withId = await RawAsync(buyer.Assistant,
                 $$$"""{"toolName":"get_strategy","toolParameters":{"negotiationId":"{{{negotiation}}}"},"strategyId":"{{{named}}}"}""");
