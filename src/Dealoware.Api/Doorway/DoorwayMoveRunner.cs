@@ -231,6 +231,11 @@ public sealed class DoorwayMoveRunner
                 return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(StatusCodes.Status409Conflict, DealIdempotency.InProgress));
             if (DatabaseErrors.IsTransactionCollision(exception))
                 return ToolResponse.Refused(tool.Name, new ToolRefusal(null, StatusCodes.Status503ServiceUnavailable, TryAgainShortly, CollisionWait));
+            // A write that lost to another (the negotiation or the offer changed meanwhile): the
+            // public route's answer, EngineWriteConflictMiddleware's 409 and its text (T22-23: a
+            // place that meets a Closed negotiation after a close).
+            if (exception is DbUpdateConcurrencyException)
+                return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(StatusCodes.Status409Conflict, EngineWriteConflictMiddleware.Message));
             throw;
         }
 
