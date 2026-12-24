@@ -157,11 +157,15 @@ internal sealed record RequestExample(
     string? IdempotencyKey,
     string BodySha256,
     string SignedText,
-    string Header)
+    string Header,
+    int ExpectedStatus)
 {
     public byte[] BodyBytes => Encoding.UTF8.GetBytes(Body);
 
     public DateTimeOffset At => DateTimeOffset.FromUnixTimeSeconds(Time);
+
+    /// <summary>The target's path, without its query.</summary>
+    public string Path => Target.Split('?')[0];
 
     public static RequestExample Read(string name)
     {
@@ -178,7 +182,8 @@ internal sealed record RequestExample(
             e.GetProperty("idempotencyKey").GetString(),
             e.GetProperty("bodySha256").GetString()!,
             e.GetProperty("signedText").GetString()!,
-            e.GetProperty("header").GetString()!);
+            e.GetProperty("header").GetString()!,
+            e.GetProperty("expectedStatus").GetInt32());
     }
 }
 
@@ -243,13 +248,27 @@ internal static class PlatformContractExamples
     /// <summary>A placeholder pass: the signature covers the <c>Authorization</c> value, whatever it holds.</summary>
     public const string Pass = "Bearer example-pass-not-a-real-token";
 
-    /// <summary>The example listing, made through the real create call for the deal example.</summary>
+    /// <summary>The Platform's own reference of the example participant it makes.</summary>
+    public const string ParticipantRef = "acct-1001";
+
+    /// <summary>The Platform's own reference of the example bot it makes.</summary>
+    public const string BotRef = "bot-2001";
+
+    /// <summary>The Platform's reference of a signed-in user's session (the engine keeps only its hash).</summary>
+    public const string Session = "session-4f1c9a7e2b6d8e03";
+
+    /// <summary>
+    /// The example listing, made through the real create call for the deal example. Its name is
+    /// plain ASCII, so the search example's <c>café</c> finds it on both databases (the engine's
+    /// cut folds the accent away; SQLite compares the stored text as it is); its description keeps
+    /// a character outside ASCII, which the signed deal escapes.
+    /// </summary>
     public const string ListingJson = """
         {
           "entities": [
             {
-              "name": "Café racer",
-              "description": "A 1972 frame, rebuilt in 2025",
+              "name": "Cafe racer",
+              "description": "A 1972 frame, rebuilt in 2025 in café style",
               "properties": [ { "name": "colour", "type": "text", "value": "British racing green" } ],
               "facts": [ "Serviced in May", "New tyres" ]
             }
@@ -282,50 +301,51 @@ internal static class PlatformContractExamples
     public static string Nonce(string name)
         => EventSigner.Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes("dealoware-contract-v1:nonce:" + name)))[..32];
 
-    /// <summary>A signed call to write as an example.</summary>
-    public sealed record RequestSpec(string Name, string Description, string Method, string Target, string Body, string? Authorization, string? IdempotencyKey);
+    /// <summary>A signed call to write as an example, and the engine's answer to it.</summary>
+    public sealed record RequestSpec(
+        string Name, string Description, string Method, string Target, string Body, string? Authorization, string? IdempotencyKey, int ExpectedStatus);
 
     public static IReadOnlyList<RequestSpec> Requests { get; } =
     [
         new("01-create-participant",
             "Power 1: make a participant, its contact email verified. The body holds a character outside ASCII: the hash is over the body's exact UTF-8 bytes.",
             "POST", "/platform/participants",
-            $$"""{"platformRef":"acct-1001","contactEmail":"{{SellerEmail}}","displayName":"Zoë's bikes"}""", null, null),
+            $$"""{"platformRef":"{{ParticipantRef}}","contactEmail":"{{SellerEmail}}","displayName":"Zoë's bikes"}""", null, null, 201),
         new("02-set-contact",
             "Power 1: set a participant's contact email. The sub's colon is sent as it is, and signed as sent.",
             "PUT", $"/platform/participants/{SellerSub}/contact",
-            """{"contactEmail":"sales@example.com"}""", null, null),
+            """{"contactEmail":"sales@example.com"}""", null, null, 200),
         new("03-create-bot",
             "Power 1: give a participant an assistant bot.",
             "POST", $"/platform/participants/{SellerSub}/bots",
-            """{"platformRef":"bot-2001","name":"Price watcher","scope":"assistant"}""", null, null),
+            $$"""{"platformRef":"{{BotRef}}","name":"Price watcher","scope":"assistant"}""", null, null, 201),
         new("04-replace-bot-key",
             "Power 1: replace a bot's key. No body: the hash is the hash of no bytes.",
-            "POST", $"/platform/bots/{Bot}/key", "", null, null),
+            "POST", $"/platform/bots/{Bot}/key", "", null, null, 200),
         new("05-cancel-bot",
             "Power 1: cancel a bot.",
-            "POST", $"/platform/bots/{Bot}/cancel", "", null, null),
+            "POST", $"/platform/bots/{Bot}/cancel", "", null, null, 200),
         new("06-issue-pass",
             "Power 2: a pass for a signed-in user's session.",
             "POST", "/platform/passes",
-            $$"""{"participant":"{{BuyerSub}}","session":"session-4f1c9a7e2b6d8e03"}""", null, null),
+            $$"""{"participant":"{{BuyerSub}}","session":"{{Session}}"}""", null, null, 201),
         new("07-end-session",
             "Power 2: end a session, and every pass of it.",
             "POST", "/platform/sessions/end",
-            """{"session":"session-4f1c9a7e2b6d8e03"}""", null, null),
+            $$"""{"session":"{{Session}}"}""", null, null, 204),
         new("08-pass-read",
             "A user's read with a pass: the Authorization value is in the signed text.",
-            "GET", "/negotiations?limit=20&status=Open", "", Pass, null),
+            "GET", "/negotiations?limit=20&status=Open", "", Pass, null, 200),
         new("09-pass-place-offer",
             "A user's deal action with a pass and T16's request key: both header values are in the signed text.",
             "POST", $"/negotiations/{Negotiation}/offers",
-            """{"amount":449.99,"currency":"USD","terms":"Collected in person"}""", Pass, "offer-7c2e-0001"),
+            """{"amount":449.99,"currency":"USD","terms":"Collected in person"}""", Pass, "offer-7c2e-0001", 201),
         new("10-pass-accept",
             "A deal action with no body, a pass and a request key.",
-            "POST", $"/offers/{DealOffer}/accept", "", Pass, "accept-7c2e-0002"),
+            "POST", $"/offers/{DealOffer}/accept", "", Pass, "accept-7c2e-0002", 200),
         new("11-search-encoded-target",
-            "A signed call with no credential, on a route with a query. The target is signed exactly as sent: path and query, percent-encoding and all, never decoded.",
-            "GET", "/search/artifacts?q=caf%C3%A9%20racer&category=vehicles&state=TX", "", null, null),
+            "A user's search with a pass, on a route with a query. The target is signed exactly as sent: path and query, percent-encoding and all, never decoded.",
+            "GET", "/search/artifacts?q=caf%C3%A9%20racer&category=vehicles&state=TX", "", Pass, null, 200),
     ];
 
     /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
@@ -376,8 +396,8 @@ internal static class PlatformContractExamples
             EngineEvent.OfferDeclined, At.AddMinutes(3), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: Counter, Amount: 424.99m, Currency: "USD"),
         new("05-offer-withdrawn", "The seller withdrew an offer of terms only; to the buyer. An offer with no amount sends neither amount nor currency.",
             EngineEvent.OfferWithdrawn, At.AddMinutes(4), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: WithdrawnOffer),
-        new("06-offer-cancelled", "The engine cancelled an open offer, as the listing changed; to the buyer.",
-            EngineEvent.OfferCancelled, At.AddMinutes(5), BuyerSub, SellerSub, EngineEvent.ActorEngine, Negotiation: Negotiation, Offer: CancelledOffer, Reason: EngineEvent.ReasonListingChanged, Amount: 439.99m, Currency: "USD"),
+        new("06-offer-cancelled", "The owner's material edit of the listing cancelled an open offer; to the buyer. The edit is the owner's move.",
+            EngineEvent.OfferCancelled, At.AddMinutes(5), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: CancelledOffer, Reason: EngineEvent.ReasonListingChanged, Amount: 439.99m, Currency: "USD"),
         new("07-offer-accepted", "The buyer accepted the seller's offer; to the seller.",
             EngineEvent.OfferAccepted, AgreedAt, SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation, Offer: DealOffer, Amount: 434.99m, Currency: "USD"),
         new("08-deal", "The deal of that accept; to the seller. deal is the signed deal's exact text, checked with dealSignature and the key dealKeyId names.",
@@ -398,8 +418,8 @@ internal static class PlatformContractExamples
             EngineEvent.NegotiationExpiring, At.AddMinutes(61), OtherBuyerSub, SellerSub, EngineEvent.ActorEngine, Negotiation: OtherNegotiation, EndsAt: At.AddMinutes(61).AddHours(24)),
         new("16-negotiation-expired", "The negotiation reached its end time; to the buyer.",
             EngineEvent.NegotiationExpired, At.AddMinutes(61).AddHours(24), OtherBuyerSub, SellerSub, EngineEvent.ActorEngine, Negotiation: OtherNegotiation),
-        new("17-listing-removed", "The operator removed the listing; to its owner.",
-            EngineEvent.ListingRemoved, At.AddHours(26), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
+        new("17-listing-removed", "The owner removed the listing; to the owner.",
+            EngineEvent.ListingRemoved, At.AddHours(26), SellerSub, null, SellerSub, Listing: Listing),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>
@@ -471,6 +491,77 @@ internal static class PlatformContractExamples
             .SingleAsync(e => e.NegotiationId == negotiation && e.Type == EngineEvent.Deal));
         return new RealDeal(record.Body, record.Signature, record.KeyId, dealEvent, seller.Sub, buyer.Sub, listing, negotiation, offerId);
     }
+}
+
+/// <summary>
+/// What the request examples name, made through the engine's real calls on one host: two
+/// participants the Platform made (a seller with the example listing, and a buyer who started a
+/// negotiation on it), an assistant bot of the seller's, the seller's open offer in that
+/// negotiation, and a pass of the buyer's for a session, with fresh references for the
+/// Platform's creates. <see cref="Map"/> puts these in place of the example's fixed values: the
+/// reverse of <see cref="PlatformContractExamples.RealDeal.AsExample"/>.
+/// </summary>
+internal sealed record ContractWorld(
+    ListingParty Seller,
+    ListingParty Buyer,
+    Guid Bot,
+    Guid Listing,
+    Guid Negotiation,
+    Guid Offer,
+    string Session,
+    string Pass,
+    string ParticipantRef,
+    string BotRef)
+{
+    public static async Task<ContractWorld> MakeAsync(PlatformTestHost host)
+    {
+        var seller = await PlatformPartyAsync(host);
+        var buyer = await PlatformPartyAsync(host);
+        var bot = await CreateBotAsync(host, seller.Sub, Dealoware.Domain.Participants.Bot.ScopeAssistant);
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client, PlatformContractExamples.ListingJson);
+        var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        var offer = await ListingTestHarness.CreatedIdAsync(
+            seller.Client.PostAsJsonAsync($"/negotiations/{negotiation}/offers", PlatformContractExamples.DealOfferBody));
+        var session = NewSession();
+        var pass = await IssuePassAsync(host, buyer.Sub, session);
+        return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"));
+    }
+
+    /// <summary>Each fixed value of the examples, with this world's in its place.</summary>
+    public IReadOnlyList<(string Example, string Run)> Values =>
+    [
+        (PlatformContractExamples.SellerSub, Seller.Sub),
+        (PlatformContractExamples.BuyerSub, Buyer.Sub),
+        (PlatformContractExamples.Bot.ToString("D"), Bot.ToString("D")),
+        (PlatformContractExamples.Listing.ToString("D"), Listing.ToString("D")),
+        (PlatformContractExamples.Negotiation.ToString("D"), Negotiation.ToString("D")),
+        (PlatformContractExamples.DealOffer.ToString("D"), Offer.ToString("D")),
+        (PlatformContractExamples.Pass, $"Bearer {Pass}"),
+        (PlatformContractExamples.ParticipantRef, ParticipantRef),
+        (PlatformContractExamples.BotRef, BotRef),
+        (PlatformContractExamples.Session, Session),
+    ];
+
+    public string Map(string text)
+    {
+        foreach (var (example, run) in Values)
+            text = text.Replace(example, run, StringComparison.Ordinal);
+        return text;
+    }
+
+    /// <summary>
+    /// The example as this world's call: its method, its target, body, <c>Authorization</c> and
+    /// <c>Idempotency-Key</c> with the fixed values mapped and nothing else changed, signed with
+    /// the host's key at the host's time.
+    /// </summary>
+    public SignedCall Call(PlatformTestHost host, RequestExample example)
+        => Sign(
+            host,
+            new HttpMethod(example.Method),
+            Map(example.Target),
+            Encoding.UTF8.GetBytes(Map(example.Body)),
+            example.Authorization is null ? null : Map(example.Authorization),
+            example.IdempotencyKey);
 }
 
 /// <summary>

@@ -1,4 +1,6 @@
+using System.Buffers.Text;
 using System.Text;
+using Dealoware.Infrastructure.Contracts;
 
 namespace Dealoware.Infrastructure.Auth;
 
@@ -6,8 +8,9 @@ namespace Dealoware.Infrastructure.Auth;
 /// Resolves and validates the JWT signing key.
 ///
 /// Strict mode (every environment except Development: Production, Staging, Testing, custom names):
-/// the key must be set, must not be the development placeholder, and must be at least
-/// <see cref="MinimumKeyBytes"/> bytes (UTF-8). Otherwise startup fails fast.
+/// the key must be set, must not be the development placeholder, must be at least
+/// <see cref="MinimumKeyBytes"/> bytes (UTF-8), and must not be the Platform contract's published
+/// test-only secret (T25e, <see cref="PublishedTestKeys"/>). Otherwise startup fails fast.
 /// Development: unchanged PoC behavior, falling back to the development placeholder when no key is set.
 ///
 /// Exception messages never include the key value.
@@ -53,6 +56,28 @@ public static class JwtSigningKeyValidator
                 $"{EnvironmentVariableName} is too short. A JWT signing key of at least {MinimumKeyBytes} bytes (UTF-8) is required outside Development.");
         }
 
+        // T25e (review): the published Platform secret is long enough to pass the check above,
+        // and anyone can read it, so anyone could sign tokens with it.
+        if (IsPublishedSecret(key))
+        {
+            throw new InvalidOperationException($"{EnvironmentVariableName} {PublishedTestKeys.Refusal}");
+        }
+
         return key;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="key"/> is the contract's published Platform secret: its UTF-8 bytes
+    /// as an HMAC key, or its text in base64url (or base64, padded or not) decoding to it.
+    /// </summary>
+    private static bool IsPublishedSecret(string key)
+    {
+        if (PublishedTestKeys.IsPlatformSecret(Encoding.UTF8.GetBytes(key)))
+        {
+            return true;
+        }
+
+        var text = key.Trim().TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return Base64Url.IsValid(text) && PublishedTestKeys.IsPlatformSecret(Base64Url.DecodeFromChars(text));
     }
 }

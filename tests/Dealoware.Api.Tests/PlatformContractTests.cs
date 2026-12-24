@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,9 +11,13 @@ using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
 using static Dealoware.Api.Tests.PlatformContractExamples;
+using static Dealoware.Api.Tests.PlatformTestSupport;
 
 namespace Dealoware.Api.Tests;
 
@@ -23,10 +28,15 @@ namespace Dealoware.Api.Tests;
 /// <item>Each signed call of <c>requests/</c> gives its <c>Dealoware-Platform</c> header byte for
 /// byte (the HMAC is deterministic), the engine's verifier takes it, and refuses it with any part
 /// changed.</item>
+/// <item>Each signed call, sent through the engine's real pipeline with its fixed IDs mapped to
+/// things made for real, is answered with its <c>expectedStatus</c>, and the engine takes what its
+/// body and query say; every <c>/platform</c> route of the engine has an example.</item>
 /// <item>Each event message of <c>messages/</c> is the body the engine's writer gives for the same
 /// event, byte for byte; its signature (and the deal's) checks with the published key (ES256 is
 /// not deterministic, so a signature is verified, never compared); one changed byte fails both.
-/// The deal inside the <c>deal</c> example is the deal the engine writes on a real accept.</item>
+/// The deal inside the <c>deal</c> example is the deal the engine writes on a real accept, and each
+/// message's <c>by</c>, <c>reason</c> and members are those of a message the engine sends for an
+/// event it records on real moves.</item>
 /// <item>The largest deal message the engine can make stays within <c>maxMessageBytes</c>.</item>
 /// <item>Outside Development the engine refuses the published test-only keys.</item>
 /// </list>
@@ -80,6 +90,8 @@ public class PlatformContractTests
         Assert.Contains(requests, r => r.Target.Contains('%', StringComparison.Ordinal) && r.Target.Contains('?', StringComparison.Ordinal));
         Assert.Contains(requests, r => r.Body.Length == 0);
         Assert.Contains(requests, r => r.BodyBytes.Length != r.Body.Length);
+        Assert.Equal(Requests.Select(r => r.ExpectedStatus), requests.Select(r => r.ExpectedStatus));
+        Assert.All(requests, r => Assert.InRange(r.ExpectedStatus, 200, 299));
     }
 
     [Fact]
@@ -145,6 +157,72 @@ public class PlatformContractTests
         Assert.Equal(change == "key-id" ? PlatformSignature.UnknownKey : PlatformSignature.Signature, refusal);
     }
 
+    /// <summary>
+    /// Each signed call of <c>requests/</c>, sent through the engine's real pipeline: its method,
+    /// target, body, <c>Authorization</c> and <c>Idempotency-Key</c> as the file holds them, with
+    /// only the example's fixed values (subs, IDs, the Platform's references, the session, the
+    /// pass) replaced by those of things made for real on the host, signed with the host's key at
+    /// the host's time. The engine answers with the example's <c>expectedStatus</c> and takes
+    /// what the body and the query say, so a route, a body member or a query parameter the engine
+    /// renamed fails here, in the engine's own build.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RequestNames))]
+    public async Task T25_22_EachRequestExample_IsAnsweredByTheEngine_WithItsStatus_AndWhatItSaysIsTaken(string name)
+    {
+        var example = RequestExample.Read(name);
+        await using var host = new PlatformTestHost();
+        var world = await ContractWorld.MakeAsync(host);
+
+        var call = world.Call(host, example);
+        var sent = $"{call.Target}\n{Utf8(call.Body)}\n{call.Authorization}";
+        Assert.All(world.Values, v => Assert.DoesNotContain(v.Example, sent, StringComparison.Ordinal));
+        Assert.Equal(example.Method, call.Method.Method);
+        Assert.Equal(example.IdempotencyKey, call.IdempotencyKey);
+
+        using var response = await SendAsync(host, call);
+        var text = await response.Content.ReadAsStringAsync();
+
+        Assert.True(
+            (int)response.StatusCode == example.ExpectedStatus,
+            $"{name}: {call.Method} {call.Target} answered {(int)response.StatusCode}, not {example.ExpectedStatus}: {text}");
+        await AssertTakenAsync(host, world, example, text);
+    }
+
+    /// <summary>
+    /// Every route of the engine under <c>/platform</c> (with the identity set) has an example,
+    /// and every example's method and path is a route of the engine: a route added, renamed or
+    /// moved without its example fails here.
+    /// </summary>
+    [Fact]
+    public async Task T25_22_EveryPlatformRoute_HasARequestExample_AndEveryExample_IsARouteOfTheEngine()
+    {
+        await using var host = new PlatformTestHost();
+        var routes = host.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Select(e => (e.RoutePattern, Methods: e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? []))
+            .ToList();
+        var requests = PlatformContract.Names("requests").Select(RequestExample.Read).ToList();
+
+        var platform = routes
+            .Where(r => r.RoutePattern.PathSegments.FirstOrDefault()?.Parts is [RoutePatternLiteralPart { Content: "platform" }])
+            .ToList();
+        Assert.NotEmpty(platform);
+        foreach (var route in platform)
+        {
+            Assert.True(
+                requests.Any(r => route.Methods.Contains(r.Method) && IsRoute(route.RoutePattern, r.Path)),
+                $"No example of {string.Join('|', route.Methods)} {route.RoutePattern.RawText}.");
+        }
+
+        foreach (var request in requests)
+        {
+            Assert.True(
+                routes.Any(r => r.Methods.Contains(request.Method) && IsRoute(r.RoutePattern, request.Path)),
+                $"{request.Name}: {request.Method} {request.Path} is no route of the engine.");
+        }
+    }
+
     // ---- Event messages (T17's writer and signature) ----
 
     [Theory]
@@ -202,6 +280,83 @@ public class PlatformContractTests
             var changedDeal = deal.Body.Replace("\"kind\"", "\"kinD\"", StringComparison.Ordinal);
             Assert.NotEqual(deal.Body, changedDeal);
             Assert.False(EventSigner.Verify(Encoding.UTF8.GetBytes(changedDeal), deal.Signature, keys.EventPublicKey));
+        }
+    }
+
+    /// <summary>
+    /// Each message example is one the engine sends: for an event of its type that the engine
+    /// records on real moves, the example's recipient (with its other party) is one the delivery
+    /// sends that event to, and the message built for it has the example's <c>by</c>,
+    /// <c>reason</c> and members. The moves: on one listing a start, an offer, a counter, its
+    /// decline, an offer of terms only withdrawn, the owner's material edit with an offer open, an
+    /// accept that pauses another buyer's negotiation, the owner's reopen, a second deal and the
+    /// owner's complete; on a second listing a negotiation warned, then expired, then the owner's
+    /// removal.
+    /// </summary>
+    [Fact]
+    public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
+    {
+        await using var host = new PlatformTestHost();
+        var seller = await PlatformPartyAsync(host);
+        var buyer = await PlatformPartyAsync(host);
+        var other = await PlatformPartyAsync(host);
+        var third = await PlatformPartyAsync(host);
+        var owner = seller.Client;
+
+        var listing = await ListingTestHarness.CreateIdAsync(owner, ListingJson);
+        var first = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        var placed = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 449.99m));
+        var counter = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.CounterAsync(buyer.Client, placed, 424.99m));
+        await ListingTestHarness.OkAsync(ListingTestHarness.DeclineAsync(owner, counter));
+        var termsOnly = await ListingTestHarness.CreatedIdAsync(owner.PostAsJsonAsync($"/negotiations/{first}/offers", new { terms = "Collected in person" }));
+        await ListingTestHarness.OkAsync(owner.PostAsync($"/offers/{termsOnly}/withdraw", null));
+        await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 439.99m));
+        var version = (await ListingTestHarness.ListingAsync(host, listing)).Version;
+        await ListingTestHarness.EditOkAsync(owner, listing, ListingJson.Replace("Cafe racer", "Cafe racer, repainted", StringComparison.Ordinal), version);
+        var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
+        var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
+        await ListingTestHarness.OkAsync(NegotiationDealHelper.ReopenAsync(owner, listing));
+        var last = await ListingTestHarness.StartIdAsync(third.Client, listing);
+        var secondDeal = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, last, 429.99m));
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(third.Client, secondDeal));
+        await ListingTestHarness.OkAsync(NegotiationDealHelper.CompleteAsync(owner, listing));
+
+        var removed = await ListingTestHarness.CreateIdAsync(owner, ListingJson);
+        var lapsing = await ListingTestHarness.StartIdAsync(other.Client, removed);
+        await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddHours(2));
+        await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
+        await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddMinutes(-2));
+        await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
+        await ListingTestHarness.RemoveOkAsync(owner, removed);
+
+        var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
+            .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
+            .ToList();
+        Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
+        Assert.Contains(events, e => e.Type == EngineEvent.NegotiationPaused && e.NegotiationId == paused);
+
+        var subs = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SellerSub] = seller.Sub,
+            [BuyerSub] = buyer.Sub,
+            [OtherBuyerSub] = other.Sub
+        };
+        foreach (var spec in Messages)
+        {
+            var example = MessageExample.Read(spec.Name);
+            var recipient = subs[spec.Recipient];
+            var otherParty = spec.OtherParty is null ? null : subs[spec.OtherParty];
+            var sent = new List<string>();
+            foreach (var engineEvent in events.Where(e => e.Type == spec.Type))
+            {
+                if ((await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
+                    sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal)));
+            }
+
+            Assert.True(
+                sent.Contains(ShapeOf(example.Body)),
+                $"{spec.Name}: {ShapeOf(example.Body)} is not among the messages the engine sends that recipient for a {spec.Type} event: {string.Join(" / ", sent.Distinct())}.");
         }
     }
 
@@ -321,8 +476,10 @@ public class PlatformContractTests
     {
         var keys = PlatformContract.Keys;
 
+        // The key HMAC-SHA256 makes of a 32-byte secret: the secret padded with zero bytes to 64.
+        byte[] hmacKey = [.. keys.PlatformSecret, .. new byte[64 - keys.PlatformSecret.Length]];
         Assert.Equal(
-            new[] { Convert.ToHexString(SHA256.HashData(keys.PlatformSecret)).ToLowerInvariant() },
+            new[] { Convert.ToHexString(SHA256.HashData(hmacKey)).ToLowerInvariant() },
             PublishedTestKeys.PlatformSecretFingerprints);
         Assert.Equal(
             new[] { (EventSigner.Base64Url(keys.EventKey.Q.X!), EventSigner.Base64Url(keys.EventKey.Q.Y!)) },
@@ -331,6 +488,15 @@ public class PlatformContractTests
         Assert.True(PublishedTestKeys.IsEventKey(keys.EventKey));
         Assert.True(PublishedTestKeys.IsEventKey(keys.EventPublicKey));
         Assert.False(PublishedTestKeys.IsPlatformSecret(RandomNumberGenerator.GetBytes(32)));
+        // Zero bytes added to the end sign exactly as the secret does (RFC 2104), so they are the
+        // published key too; a byte less is another key.
+        Assert.True(PublishedTestKeys.IsPlatformSecret([.. keys.PlatformSecret, 0]));
+        Assert.True(PublishedTestKeys.IsPlatformSecret(hmacKey));
+        Assert.False(PublishedTestKeys.IsPlatformSecret(keys.PlatformSecret[..^1]));
+        Assert.False(PublishedTestKeys.IsPlatformSecret([.. hmacKey, 0]));
+        Assert.Equal(
+            PlatformSignature.Header("k", keys.PlatformSecret, At, Nonce("hmac"), "GET", "/health", [], null, null),
+            PlatformSignature.Header("k", [.. keys.PlatformSecret, 0], At, Nonce("hmac"), "GET", "/health", [], null, null));
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         Assert.False(PublishedTestKeys.IsEventKey(other.ExportParameters(includePrivateParameters: false)));
     }
@@ -339,12 +505,16 @@ public class PlatformContractTests
     public void T25_23_ThePublishedPlatformKey_IsRefusedOutsideDevelopment_AndTakenInIt()
     {
         var keys = PlatformContract.Keys;
-        // As the only key, beside a key of the operator's own, and under another key ID.
+        // As the only key, beside a key of the operator's own, under another key ID, and with
+        // zero bytes added to its end (one, and up to the 64-byte block), which HMAC-SHA256 signs
+        // with as the same key.
         var settings = new[]
         {
             keys.PlatformSetting,
             $"own-1:{Base64Url(RandomNumberGenerator.GetBytes(32))};{keys.PlatformSetting}",
-            $"renamed:{keys.PlatformSecretText}"
+            $"renamed:{keys.PlatformSecretText}",
+            $"own-2:{Base64Url([.. keys.PlatformSecret, 0])}",
+            $"padded:{Base64Url([.. keys.PlatformSecret, .. new byte[64 - keys.PlatformSecret.Length]])}"
         };
 
         foreach (var keysSetting in settings)
@@ -364,6 +534,59 @@ public class PlatformContractTests
 
             Assert.True(PlatformSettings.Read(Read, isDevelopment: true).IdentitySet);
         }
+    }
+
+    /// <summary>
+    /// The settings' other two checks of a Platform secret compare HMAC keys too: two entries
+    /// whose secrets differ only by zero bytes at the end are one secret, and so is a secret that
+    /// is the token signing key's bytes with zero bytes added.
+    /// </summary>
+    [Fact]
+    public void T25_23_TwoSecrets_AreComparedAsTheHmacKeysTheyMake()
+    {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        string? Read(string name, string keysSetting) => name switch
+        {
+            PlatformSettings.KeysSetting => keysSetting,
+            PlatformSettings.OpenSignUpSetting => "off",
+            _ => null
+        };
+
+        var twice = Assert.Throws<InvalidOperationException>(() => PlatformSettings.Read(
+            name => Read(name, $"k1:{Base64Url(secret)};k2:{Base64Url([.. secret, 0, 0])}"), isDevelopment: true));
+        Assert.Contains("is the secret of another key ID", twice.Message);
+
+        var tokenKey = Base64Url(RandomNumberGenerator.GetBytes(32));
+        var token = Assert.Throws<InvalidOperationException>(() => PlatformSettings.Read(
+            name => Read(name, $"k1:{Base64Url([.. Encoding.UTF8.GetBytes(tokenKey), 0])}"), tokenKey, isDevelopment: true));
+        Assert.Contains("is the token signing key", token.Message);
+
+        Assert.Equal(2, PlatformSettings.Read(
+            name => Read(name, $"k1:{Base64Url(secret)};k2:{Base64Url([.. secret[..^1], (byte)(secret[^1] ^ 1)])}"), tokenKey, isDevelopment: true).KeyIds.Count);
+    }
+
+    /// <summary>
+    /// The published Platform secret is long enough for a token signing key, and anyone can read
+    /// it, so outside Development it is refused as <c>DEALOWARE_JWT_SIGNING_KEY</c> too: as its
+    /// text, padded, or in standard base64. Development takes it.
+    /// </summary>
+    [Fact]
+    public void T25_23_ThePublishedPlatformKey_IsRefusedAsTheTokenSigningKey_OutsideDevelopment()
+    {
+        var keys = PlatformContract.Keys;
+        var text = keys.PlatformSecretText;
+
+        foreach (var key in new[] { text, text + "=", Convert.ToBase64String(keys.PlatformSecret), $" {text} " })
+        {
+            var refused = Assert.Throws<InvalidOperationException>(() => Dealoware.Infrastructure.Auth.JwtSigningKeyValidator.Validate(key, requireStrictKey: true));
+            Assert.StartsWith(Dealoware.Infrastructure.Auth.JwtSigningKeyValidator.EnvironmentVariableName + " ", refused.Message);
+            Assert.Contains("published test-only key", refused.Message);
+            Assert.DoesNotContain(text, refused.Message);
+            Assert.Equal(key, Dealoware.Infrastructure.Auth.JwtSigningKeyValidator.Validate(key, requireStrictKey: false));
+        }
+
+        var own = Base64Url(RandomNumberGenerator.GetBytes(32));
+        Assert.Equal(own, Dealoware.Infrastructure.Auth.JwtSigningKeyValidator.Validate(own, requireStrictKey: true));
     }
 
     [Fact]
@@ -451,6 +674,7 @@ public class PlatformContractTests
                     seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), nonce, spec.Method, spec.Target, bodyHash, spec.Authorization, spec.IdempotencyKey));
                 json.WriteString("header", PlatformSignature.Header(
                     keys.PlatformKeyId, keys.PlatformSecret, At, nonce, spec.Method, spec.Target, body, spec.Authorization, spec.IdempotencyKey));
+                json.WriteNumber("expectedStatus", spec.ExpectedStatus);
                 json.WriteEndObject();
             });
         }
@@ -512,6 +736,144 @@ public class PlatformContractTests
             context.Request.Headers[PlatformSignature.IdempotencyKeyHeader] = example.IdempotencyKey;
         context.Request.Body = new MemoryStream(example.BodyBytes);
         return await PlatformSignature.VerifyAsync(context, settings, example.At, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// The engine did what the example's call says. Each member of the body is in the answer with
+    /// the same value; one an answer never gives back is found where the engine keeps it (a
+    /// Platform reference) or in its effect (a session: the pass issued in it, or no pass of it
+    /// acting once it is ended). A call with no body: the bot it names is re-keyed or cancelled,
+    /// the read lists the negotiation its query asks for, the accept makes the deal, the search
+    /// finds the listing its query and filters name.
+    /// </summary>
+    private static async Task AssertTakenAsync(PlatformTestHost host, ContractWorld world, RequestExample example, string answerText)
+    {
+        var answer = answerText.Length == 0 ? default : JsonDocument.Parse(answerText).RootElement;
+        var path = world.Map(example.Path);
+        var body = world.Map(example.Body);
+        if (body.Length > 0)
+        {
+            foreach (var member in JsonDocument.Parse(body).RootElement.EnumerateObject())
+            {
+                if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty(member.Name, out var given))
+                {
+                    Assert.True(SameValue(member.Value, given), $"{example.Name}: {member.Name} was {member.Value.GetRawText()}, the answer has {given.GetRawText()}.");
+                    continue;
+                }
+
+                switch (member.Name)
+                {
+                    case "platformRef":
+                    {
+                        var reference = member.Value.GetString();
+                        Assert.True(
+                            await host.ReadAsync(db => db.Participants.AnyAsync(p => p.PlatformRef == reference))
+                            || await host.ReadAsync(db => db.Bots.AnyAsync(b => b.PlatformRef == reference)),
+                            $"{example.Name}: no participant or bot has the platformRef sent.");
+                        break;
+                    }
+                    case "session" when path == "/platform/passes":
+                    {
+                        var hash = PlatformEndpoints.SessionHash(member.Value.GetString()!);
+                        Assert.Equal(2, await host.ReadAsync(db => db.PlatformPasses.CountAsync(p => p.SessionHash == hash)));
+                        break;
+                    }
+                    case "session" when path == "/platform/sessions/end":
+                    {
+                        using var read = await WithPassAsync(host, world.Pass, HttpMethod.Get, "/negotiations");
+                        Assert.Equal(HttpStatusCode.Unauthorized, read.StatusCode);
+                        break;
+                    }
+                    default:
+                        Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
+                        break;
+                }
+            }
+
+            return;
+        }
+
+        if (path.StartsWith("/platform/bots/", StringComparison.Ordinal))
+        {
+            Assert.Equal(world.Bot, answer.GetProperty("botId").GetGuid());
+            Assert.Equal(
+                path.EndsWith("/cancel", StringComparison.Ordinal) ? "cancelledAt" : "apiKey",
+                answer.EnumerateObject().Select(p => p.Name).Single(n => n is "cancelledAt" or "apiKey"));
+        }
+        else if (path == "/negotiations")
+        {
+            Assert.Contains(
+                answer.GetProperty("items").EnumerateArray(),
+                n => n.GetProperty("id").GetGuid() == world.Negotiation && n.GetProperty("status").GetString() == "Open");
+        }
+        else if (path.StartsWith("/offers/", StringComparison.Ordinal) && path.EndsWith("/accept", StringComparison.Ordinal))
+        {
+            Assert.True(await host.ReadAsync(db => db.DealRecords.AnyAsync(d => d.NegotiationId == world.Negotiation)), $"{example.Name}: no deal was made.");
+        }
+        else if (path == "/search/artifacts")
+        {
+            var q = example.Target.Split('?')[1].Split('&').Single(p => p.StartsWith("q=", StringComparison.Ordinal))[2..];
+            Assert.Equal(Uri.UnescapeDataString(q), answer.GetProperty("query").GetString());
+            Assert.True(
+                answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
+                $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else
+        {
+            Assert.Fail($"{example.Name}: this test has no check of what {example.Method} {example.Path} does.");
+        }
+    }
+
+    /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, or a listing's owner.</summary>
+    private static Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(PlatformTestHost host, EngineEvent engineEvent)
+        => host.ReadAsync(async db =>
+        {
+            if (engineEvent.NegotiationId is { } negotiation)
+            {
+                var n = await db.Negotiations.AsNoTracking().SingleAsync(x => x.Id == negotiation);
+                return new List<(string, string?)> { (n.PartyAParticipantId, n.PartyBParticipantId), (n.PartyBParticipantId, n.PartyAParticipantId) };
+            }
+
+            var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();
+            return new List<(string, string?)> { (listingOwner!, null) };
+        });
+
+    /// <summary>What a message says beyond its IDs and times: its <c>by</c>, its <c>reason</c>, its members in order.</summary>
+    private static string ShapeOf(string message)
+    {
+        using var document = JsonDocument.Parse(message);
+        var root = document.RootElement;
+        var reason = root.TryGetProperty("reason", out var r) ? r.GetString() : null;
+        return $"by {root.GetProperty("by").GetString()}, reason {reason ?? "none"}, members {string.Join(',', root.EnumerateObject().Select(p => p.Name))}";
+    }
+
+    private static bool SameValue(JsonElement sent, JsonElement given)
+        => (sent.ValueKind, given.ValueKind) switch
+        {
+            (JsonValueKind.String, JsonValueKind.String) => string.Equals(sent.GetString(), given.GetString(), StringComparison.Ordinal),
+            (JsonValueKind.Number, JsonValueKind.Number) => sent.GetDecimal() == given.GetDecimal(),
+            _ => sent.GetRawText() == given.GetRawText()
+        };
+
+    /// <summary>Whether <paramref name="path"/> matches the route's pattern: each literal segment, and any value for a parameter.</summary>
+    private static bool IsRoute(RoutePattern pattern, string path)
+    {
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length != pattern.PathSegments.Count)
+            return false;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var matches = pattern.PathSegments[i].Parts switch
+            {
+                [RoutePatternLiteralPart literal] => string.Equals(literal.Content, segments[i], StringComparison.OrdinalIgnoreCase),
+                [RoutePatternParameterPart { IsCatchAll: false }] => true,
+                _ => false
+            };
+            if (!matches)
+                return false;
+        }
+
+        return true;
     }
 
     private static void WriteStringOrNull(Utf8JsonWriter json, string name, string? value)

@@ -10,5 +10,6 @@
   "idempotencyKey": null,
   "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
   "signedText": "v1\n1798038000\nHih-QM19r2ldADjIEItpYyDq3uoI0EAQ\nPOST\n/platform/bots/2f4b1573-c064-41b9-a576-d8a889d60b2d/key\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\n\n",
-  "header": "kid=contract-test,t=1798038000,n=Hih-QM19r2ldADjIEItpYyDq3uoI0EAQ,sig=He8o4OVmBrhUv1V8ckcEv2sUAMQW3p-Xx-rAvdZXbsk"
+  "header": "kid=contract-test,t=1798038000,n=Hih-QM19r2ldADjIEItpYyDq3uoI0EAQ,sig=He8o4OVmBrhUv1V8ckcEv2sUAMQW3p-Xx-rAvdZXbsk",
+  "expectedStatus": 200
 }

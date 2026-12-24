@@ -80,7 +80,7 @@ The API uses API key and/or JWT authentication. All protected endpoints require 
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DEALOWARE_JWT_SIGNING_KEY` | JWT signing key (min 32 bytes). Required in Production: startup fails if it is missing, too short, or the placeholder | Development placeholder (non-Production only) |
+| `DEALOWARE_JWT_SIGNING_KEY` | JWT signing key (min 32 bytes). Required in Production: startup fails if it is missing, too short, the placeholder, or the published test-only Platform secret of [`contracts/platform/v1/`](contracts/platform/v1/README.md) (T25e) | Development placeholder (non-Production only) |
 | `DEALOWARE_JWT_LIFETIME_MINUTES` | JWT token lifetime | 60 |
 
 > **Security:** Never commit real signing keys. Use environment variables for production.
@@ -220,7 +220,7 @@ The Platform is the website that people use. It proves who it is with a signatur
 | `DEALOWARE_PLATFORM_KEYS` | Empty, or one or two entries `kid:secret` separated by `;` (key ID `[a-z0-9-]`, 1 to 32 characters; secret in base64url, at least 32 bytes) | Empty: no Platform identity, every `/platform` route is 404 |
 | `DEALOWARE_OPEN_SIGNUP` | `on`, `off` | `on` |
 
-A Platform identity with open sign-up `on` (set or missing) stops the engine at start, as does a malformed value. When sign-up is `off`, `POST /auth/register` answers 403 `{"error":"Sign-up is closed. Participants are created through the Platform."}`. The start-up line names the key IDs, never a secret. Each deployment has its own secrets. Two entries let a secret be replaced without a pause. Outside Development, a secret equal to the published test-only key of [`contracts/platform/v1/`](contracts/platform/v1/README.md) stops the start, under any key ID (T25e).
+A Platform identity with open sign-up `on` (set or missing) stops the engine at start, as does a malformed value. When sign-up is `off`, `POST /auth/register` answers 403 `{"error":"Sign-up is closed. Participants are created through the Platform."}`. The start-up line names the key IDs, never a secret. Each deployment has its own secrets. Two entries let a secret be replaced without a pause. Outside Development, a secret equal to the published test-only key of [`contracts/platform/v1/`](contracts/platform/v1/README.md) stops the start, under any key ID (T25e). Secrets are compared as the HMAC-SHA256 keys they make: a secret with zero bytes added to its end is the same key, so it counts as the published key, as another entry's secret, or as the token signing key.
 
 #### The signature
 

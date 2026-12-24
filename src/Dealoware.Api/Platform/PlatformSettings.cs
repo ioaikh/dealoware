@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Buffers.Text;
 using System.Text.RegularExpressions;
@@ -102,11 +101,13 @@ public sealed partial class PlatformSettings
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is shorter than {MinimumSecretBytes} bytes.");
                 if (!isDevelopment && PublishedTestKeys.IsPlatformSecret(secret))
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} {PublishedTestKeys.Refusal}");
-                if (secrets.Values.Any(other => CryptographicOperations.FixedTimeEquals(other, secret)))
+                // T25e (review): secrets are compared as the HMAC keys they make, so zero bytes
+                // added to the end of one do not make it another key.
+                if (secrets.Values.Any(other => PublishedTestKeys.IsSameHmacKey(other, secret)))
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is the secret of another key ID; each needs its own.");
                 if (!string.IsNullOrEmpty(tokenSigningKey)
                     && (string.Equals(secretText, tokenSigningKey, StringComparison.Ordinal)
-                        || CryptographicOperations.FixedTimeEquals(secret, Encoding.UTF8.GetBytes(tokenSigningKey))))
+                        || PublishedTestKeys.IsSameHmacKey(secret, Encoding.UTF8.GetBytes(tokenSigningKey))))
                     throw new InvalidOperationException($"{KeysSetting}: the secret of key ID {keyId} is the token signing key; the Platform needs a secret of its own.");
                 secrets[keyId] = secret;
                 keyIds.Add(keyId);
