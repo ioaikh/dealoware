@@ -1,4 +1,5 @@
 using Dealoware.Application.Artifacts.Dtos;
+using Dealoware.Domain;
 using Dealoware.Domain.Artifacts;
 
 namespace Dealoware.Application.Artifacts.Validation;
@@ -56,6 +57,8 @@ public static class ArtifactValidator
         {
             errors.Add($"Intent exceeds maximum length of {MaxIntentLength} characters.");
         }
+
+        AddNulFault(request.Intent, "Intent", errors);
 
         if (request.Values is not null)
         {
@@ -146,6 +149,11 @@ public static class ArtifactValidator
             errors.Add($"Location city must be at most {Artifact.LocationCityMaxLength} characters.");
         }
 
+        if (hasCity)
+        {
+            AddNulFault(location.City, "Location city", errors);
+        }
+
         if (hasZip && !IsZip(location.Zip!))
         {
             errors.Add("Location ZIP must be 5 digits.");
@@ -173,6 +181,9 @@ public static class ArtifactValidator
         {
             errors.Add($"Entities[{index}]: Description exceeds maximum length of {MaxStringLength} characters.");
         }
+
+        AddNulFault(entity.Name, $"Entities[{index}]: Name", errors);
+        AddNulFault(entity.Description, $"Entities[{index}]: Description", errors);
 
         if (entity.Properties is not null)
         {
@@ -230,6 +241,22 @@ public static class ArtifactValidator
         {
             errors.Add($"Entities[{entityIndex}].Properties[{propIndex}]: Value exceeds maximum length of {MaxPropertyStringLength} characters.");
         }
+
+        AddNulFault(prop.Name, $"Entities[{entityIndex}].Properties[{propIndex}]: Name", errors);
+        AddNulFault(prop.Type, $"Entities[{entityIndex}].Properties[{propIndex}]: Type", errors);
+        AddNulFault(prop.Value, $"Entities[{entityIndex}].Properties[{propIndex}]: Value", errors);
+    }
+
+    /// <summary>
+    /// U+0000 in a text stored in its own column (PostgreSQL cannot hold it). The free-text
+    /// locations and the facts are stored as JSON, where it is escaped, so they are not checked.
+    /// </summary>
+    private static void AddNulFault(string? text, string field, List<string> errors)
+    {
+        if (StoredText.HasNul(text))
+        {
+            errors.Add(StoredText.NulFault(field));
+        }
     }
 
     private static void ValidateValues(List<CreateValueDto> values, List<string> errors)
@@ -250,6 +277,8 @@ public static class ArtifactValidator
                 {
                     errors.Add($"Values[{i}]: Currency exceeds maximum length of {MaxCurrencyLength} characters.");
                 }
+
+                AddNulFault(value.Currency, $"Values[{i}]: Currency", errors);
 
                 var normalizedCurrency = value.Currency.ToUpperInvariant();
                 if (!currencies.Add(normalizedCurrency))
