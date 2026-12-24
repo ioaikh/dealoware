@@ -260,6 +260,9 @@ internal sealed class ExitRunner : IDisposable
 
     private const string NothingWritten = "Nothing was written.";
 
+    /// <summary>T22 (question 1 (c)): the gate's refusal of a participant key at the assistant doorway.</summary>
+    private const string OnlyAnAssistantKey = "Only an assistant key works at the assistant doorway.";
+
     private async Task Step1PartsAsync(CancellationToken ct)
     {
         var health = await SendAsync(1, "C01", null, "HealthReady", Get, "/health/ready", anonymous: true, ct: ct);
@@ -734,28 +737,25 @@ internal sealed class ExitRunner : IDisposable
             }
         }
 
-        // C12: the assistant stub, for each participant.
+        // C12: the assistant doorway, for each participant (T22-33; question 1 (c)). The run signs
+        // up by open sign-up, so its keys are participant keys, and the doorway takes only an
+        // assistant key: each call is 403 with the gate's text, and no answer holds an identity.
         foreach (var actor in Actors)
         {
-            var listed = Expect(await SendAsync(10, "C12", actor, "GetAssistantCapabilities", Get, "/assistant/capabilities", ct: ct), 200, "C12");
-            var capabilities = Object(listed, "C12");
-            var answers = new List<Answer> { listed };
-            answers.Add(Expect(await SendAsync(10, "C12", actor, "InvokeAssistant", Post, "/assistant/invoke",
-                Body(("input", "TEST hello")), CallKind.Write, ct: ct), 200, "C12"));
-            var listedTools = capabilities.TryGetProperty("availableTools", out var t) && t.ValueKind == JsonValueKind.Array;
-            Should(listedTools, "C12", $"The assistant's capabilities for the {actor.Role} hold no availableTools list.", "GetAssistantCapabilities", 200);
-            var tools = listedTools
-                ? t.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : null)
-                    .Where(x => x is not null && x.StartsWith("get_", StringComparison.Ordinal)).ToList()
-                : [];
-            foreach (var tool in tools)
+            var answers = new List<Answer>
             {
-                answers.Add(Expect(await SendAsync(10, "C12", actor, "InvokeAssistant", Post, "/assistant/invoke",
-                    Body(("toolName", tool!)), CallKind.Write, ct: ct), 200, "C12"));
-            }
+                Expect(await SendAsync(10, "C12", actor, "GetAssistantCapabilities", Get, "/assistant/capabilities", ct: ct), 403, "C12"),
+                Expect(await SendAsync(10, "C12", actor, "InvokeAssistant", Post, "/assistant/invoke",
+                    Body(("input", "TEST hello")), CallKind.Write, ct: ct), 403, "C12"),
+                Expect(await SendAsync(10, "C12", actor, "InvokeAssistant", Post, "/assistant/invoke",
+                    Body(("toolName", "get_negotiation")), CallKind.Write, ct: ct), 403, "C12"),
+            };
 
             foreach (var answer in answers)
             {
+                var refusal = Object(answer, "C12");
+                Should(S(refusal, "error") == OnlyAnAssistantKey, "C12",
+                    $"The assistant doorway's refusal to the {actor.Role} is not \"{OnlyAnAssistantKey}\".", answer.Route, answer.Status);
                 var held = Leaks.Holds(answer.Body, Actors.SelectMany(a => PersonalAndSub(IdentityOf(a))));
                 Should(held.Count == 0, "C12", $"An assistant answer to the {actor.Role} holds {string.Join(", ", held)}.", answer.Route, answer.Status);
             }
