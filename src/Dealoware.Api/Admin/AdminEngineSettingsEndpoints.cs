@@ -39,6 +39,14 @@ namespace Dealoware.Api.Admin;
 /// edit token of a row at version 0, and the first change stores the row (version 1) with its
 /// audit row; a second first change at once finds the row stored and is 409.
 /// </para>
+/// <para>
+/// T22 (task document 2.9; A6): the assistant's four settings at <c>BasePath/{key}</c>
+/// (<see cref="AssistantPaths"/>), built as the speed limits, none seeded: "every accept waits"
+/// takes the text <c>on</c> or <c>off</c> and reads as the one in force (on for a missing row or any
+/// value but <c>off</c>); the three limits take a whole number in their range
+/// (<see cref="AssistantSetting.MinOf"/> to <see cref="AssistantSetting.MaxOf"/>) and read as the
+/// limit in force (the default for a missing or bad row).
+/// </para>
 /// </summary>
 public static class AdminEngineSettingsEndpoints
 {
@@ -52,6 +60,10 @@ public static class AdminEngineSettingsEndpoints
     public static readonly IReadOnlyDictionary<string, string> SpeedPaths =
         Dealoware.Domain.Speed.SpeedLimit.Keys.ToDictionary(key => key, key => BasePath + "/" + key, StringComparer.Ordinal);
 
+    /// <summary>T22 (task document 2.9): each assistant setting's read and change, by its key.</summary>
+    public static readonly IReadOnlyDictionary<string, string> AssistantPaths =
+        AssistantSetting.Keys.ToDictionary(key => key, key => BasePath + "/" + key, StringComparer.Ordinal);
+
     /// <summary>The audit row's record type, as the audit viewer offers it.</summary>
     public const string AuditEntityType = "EngineSetting";
 
@@ -62,30 +74,28 @@ public static class AdminEngineSettingsEndpoints
     };
 
     /// <summary>One setting of S-E1: its key, its rule, its refusal and its projection.</summary>
+    /// <param name="Parse">The value sent, as the row stores it (text), or null when the rule refuses it.</param>
     /// <param name="MissingRowId">
     /// T18: set for a setting with no seeded row; a missing row then reads as the default and the
     /// first change stores it under this id. Null: a missing row is 404, as before.
     /// </param>
     private sealed record Kind(
         string Key,
-        Func<JsonElement, int?> Parse,
+        Func<JsonElement, string?> Parse,
         string Invalid,
-        Func<int, string> Text,
         Func<EngineSetting, IFieldPolicy, FieldPrincipal, IServiceProvider, Dictionary<string, object?>> Project,
         Guid? MissingRowId = null);
 
     private static readonly Kind ListingLimit = new(
         EngineSetting.ListingLimitKey,
-        value => AdminEditEndpoints.TryListingLimit(value, out var limit) ? limit : null,
+        value => AdminEditEndpoints.TryListingLimit(value, out var limit) ? EngineSetting.ListingLimitText(limit) : null,
         AdminEditCopy.ListingLimitInvalid,
-        EngineSetting.ListingLimitText,
         (setting, policy, principal, _) => AdminReadProjection.ListingLimitSetting(setting, policy, principal));
 
     private static readonly Kind PauseLimit = new(
         EngineSetting.PauseLimitKey,
-        value => AdminEditEndpoints.TryPauseLimit(value, out var days) ? days : null,
+        value => AdminEditEndpoints.TryPauseLimit(value, out var days) ? EngineSetting.PauseLimitText(days) : null,
         AdminEditCopy.PauseLimitInvalid,
-        EngineSetting.PauseLimitText,
         (setting, policy, principal, _) => AdminReadProjection.PauseLimitSetting(setting, policy, principal));
 
     /// <summary>T18: the five speed limits, by key.</summary>
@@ -93,9 +103,10 @@ public static class AdminEngineSettingsEndpoints
         key => key,
         key => new Kind(
             key,
-            value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && Dealoware.Domain.Speed.SpeedLimit.IsLimit(key, limit) ? limit : null,
+            value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && Dealoware.Domain.Speed.SpeedLimit.IsLimit(key, limit)
+                ? Dealoware.Domain.Speed.SpeedLimit.Text(limit)
+                : null,
             AdminEditCopy.SpeedLimitInvalid(key),
-            Dealoware.Domain.Speed.SpeedLimit.Text,
             (setting, policy, principal, services) => AdminReadProjection.SpeedSetting(
                 setting,
                 Dealoware.Domain.Speed.SpeedLimit.Parse(key, setting.Value)
@@ -103,6 +114,33 @@ public static class AdminEngineSettingsEndpoints
                 policy,
                 principal),
             Dealoware.Domain.Speed.SpeedLimit.RowIds[key]),
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// T22 (task document 2.9): the assistant's four settings, by key. "Every accept waits" takes
+    /// the JSON text <c>on</c> or <c>off</c>, exactly; each limit a whole number in its range.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, Kind> AssistantKinds = AssistantSetting.Keys.ToDictionary(
+        key => key,
+        key => key == AssistantSetting.EveryAcceptWaitsKey
+            ? new Kind(
+                key,
+                value => value.ValueKind == JsonValueKind.String && AssistantSetting.IsEveryAcceptWaitsValue(value.GetString())
+                    ? value.GetString()
+                    : null,
+                AdminEditCopy.EveryAcceptWaitsInvalid,
+                (setting, policy, principal, _) => AdminReadProjection.TextSetting(
+                    setting, AssistantSetting.EveryAcceptWaitsText(AssistantSetting.EveryAcceptWaitsFrom(setting.Value)), policy, principal),
+                AssistantSetting.RowIds[key])
+            : new Kind(
+                key,
+                value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var limit) && AssistantSetting.IsLimit(key, limit)
+                    ? AssistantSetting.Text(limit)
+                    : null,
+                AdminEditCopy.AssistantLimitInvalid(key),
+                (setting, policy, principal, _) => AdminReadProjection.AssistantLimitSetting(
+                    setting, AssistantSetting.LimitFrom(key, setting.Value), policy, principal),
+                AssistantSetting.RowIds[key]),
         StringComparer.Ordinal);
 
     public static void MapAdminEngineSettings(this WebApplication app)
@@ -116,8 +154,8 @@ public static class AdminEngineSettingsEndpoints
         api.MapGet("/pause-limit", GetPauseLimit).WithName("AdminGetPauseLimit");
         api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
 
-        // T18 (task document §2.12): the five speed limits.
-        foreach (var kind in SpeedKinds.Values)
+        // T18 (task document §2.12): the five speed limits; T22 (task document 2.9): the assistant's four.
+        foreach (var kind in SpeedKinds.Values.Concat(AssistantKinds.Values))
         {
             api.MapGet("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
                     => GetAsync(kind, context, db, fieldPolicy, cancellationToken))
@@ -186,6 +224,16 @@ public static class AdminEngineSettingsEndpoints
         CancellationToken cancellationToken)
         => (await ReadAsync(SpeedKinds[key], db, fieldPolicy, principal, services, cancellationToken))!;
 
+    /// <summary>T22 (task document 2.9): an assistant setting, as <see cref="ReadSpeedLimitAsync"/>; never null.</summary>
+    internal static async Task<AdminReadEndpoints.Detail> ReadAssistantSettingAsync(
+        string key,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        FieldPrincipal principal,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+        => (await ReadAsync(AssistantKinds[key], db, fieldPolicy, principal, services, cancellationToken))!;
+
     private static async Task<AdminReadEndpoints.Detail?> ReadAsync(
         Kind kind,
         DealowareDbContext db,
@@ -240,7 +288,7 @@ public static class AdminEngineSettingsEndpoints
         if (request is null)
             return refusal!;
 
-        if (kind.Parse(request.Fields["value"]) is not { } parsed)
+        if (kind.Parse(request.Fields["value"]) is not { } value)
         {
             return AdminDeny.ValidationResult(new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -251,7 +299,7 @@ public static class AdminEngineSettingsEndpoints
         var setting = await db.EngineSettings
             .FirstOrDefaultAsync(s => s.Key == kind.Key, cancellationToken);
         if (setting is null && kind.MissingRowId is { } missingId)
-            return await PatchMissingAsync(kind, missingId, parsed, request, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken);
+            return await PatchMissingAsync(kind, missingId, value, request, context, db, fieldPolicy, unitOfWork, recorder, clock, cancellationToken);
         if (setting is null)
             return AdminDeny.NotFoundResult();
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
@@ -263,7 +311,6 @@ public static class AdminEngineSettingsEndpoints
         var hadValue = setting.Value;
         var wasUpdatedAt = setting.UpdatedAt;
 
-        var value = kind.Text(parsed);
         if (string.Equals(value, hadValue, StringComparison.Ordinal))
             return AdminEditEndpoints.NoChanges(db);
 
@@ -305,7 +352,7 @@ public static class AdminEngineSettingsEndpoints
     private static async Task<IResult> PatchMissingAsync(
         Kind kind,
         Guid id,
-        int parsed,
+        string value,
         AdminEditEndpoints.EditRequest request,
         HttpContext context,
         DealowareDbContext db,
@@ -319,7 +366,6 @@ public static class AdminEngineSettingsEndpoints
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(setting)))
             return AdminDeny.ConflictResult();
 
-        var value = kind.Text(parsed);
         var now = AdminEditEndpoints.EditTime(clock);
         setting.Edit(value, now);
         db.EngineSettings.Add(setting);
