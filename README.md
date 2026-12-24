@@ -653,7 +653,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, and a save skipped with `defaultsNotSaved`.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, and a save skipped with `defaultsNotSaved`; then the buyer saves that copy as a template.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
@@ -734,7 +734,7 @@ The Postman collection's `14-Callbacks-and-Event-Keys` covers these routes and `
 
 ### Strategies, Guardrails and Copies (T21, T62)
 
-A strategy is a participant's own plan for negotiating: a name (at most 500 characters), a free-text body (`strategyBody`, at most 10,000) and eight guardrails. A participant keeps their strategies, the originals, under `/strategies`, and attaches one to a listing they own or to their own side of a negotiation: attaching puts a copy there, which they can then edit there alone. Four of the guardrails are **parameters**, asked each time a strategy is assigned (T62). A negotiation started on a listing gets its own copy of the owner's listing copy, and the caller may name a strategy at the start. Only the owner ever sees an original or a copy. Until T22 builds the assistant's real actions, nothing reads the guardrails but the [stricter after-deal rule](#the-stricter-after-deal-rule). The task documents are [docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md](docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md) and [docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md](docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md).
+A strategy is a participant's own plan for negotiating: a name (at most 500 characters), a free-text body (`strategyBody`, at most 10,000) and eight guardrails. A participant keeps their strategies, the originals, under `/strategies`, and attaches one to a listing they own or to their own side of a negotiation: attaching puts a copy there, which they can then edit there alone. Four of the guardrails are **parameters**, asked each time a strategy is assigned (T62). A negotiation started on a listing gets its own copy of the owner's listing copy, the caller may name a strategy at the start, and a copy can be saved as a new original, a template. Only the owner ever sees an original or a copy. Until T22 builds the assistant's real actions, nothing reads the guardrails but the [stricter after-deal rule](#the-stricter-after-deal-rule). The task documents are [docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md](docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md) and [docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md](docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md).
 
 #### Guardrails
 
@@ -898,6 +898,49 @@ curl -X POST http://localhost:5287/negotiations \
 - **Request keys.** `strategyId`, `strategyParameters` and `saveAsMyDefaults` are part of the request a key covers: the same key with another strategy or other parameters is 409 `KeyReused`. A start without them covers what it did before T62. `strategyId` is taken in its one lower-case form, so the same ID in upper case or in braces is the same request. `strategyId` sent as anything but a string gets the framework's 400.
 - **What the other side sees: nothing.** The start's answer carries no strategy, no event is added, and `GET /negotiations/{id}/strategy` answers each party's own side only. The caller reads the copy there.
 
+#### Saving a Copy as a Template (T62)
+
+A copy that worked well can be kept as a new original of the caller's, to assign again later. The copy may be on a listing or on the caller's side of a negotiation.
+
+| Route | Body | Answer |
+|-------|------|--------|
+| `POST /artifacts/{id}/strategy/template` | `{"name"?}`, or no body | 201, `Location: /strategies/{newId}`, the new original |
+| `POST /negotiations/{id}/strategy/template` | As for the listing | 201, the same |
+
+```bash
+# Save your copy on a negotiation as a new strategy, under another name
+curl -X POST http://localhost:5287/negotiations/<negotiationId>/strategy/template \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"name": "TEST used cars, worked well"}'
+# Returns 201 { id, ownerParticipantId, name, strategyBody, includesStrategyBody, createdAt, updatedAt,
+#   version: 0, guardrails: { ... }, copies: [], savedFrom: { copyId, endsAfterClamped } }
+```
+
+- **Which copy.** The caller's own live copy on that target, never the other side's.
+  - The listing must be the caller's and not removed. Any other status is fine.
+  - The negotiation must be one the caller is a party to and not deleted by the operator. Any status is fine, `Agreed`, `Closed` and `Expired` included.
+- **What the new original holds.**
+  - Its name: the copy's name, or `name` when sent (at most 500 characters, no U+0000).
+  - The copy's body and its four fixed guardrails, as stored.
+  - The copy's parameters, as the new original's defaults:
+    - The prices and the currency are kept as they are. A price with no value becomes a "no limit" default.
+    - The end time becomes a duration. A listing copy's duration is kept as it is. A date is measured from the copy's `attachedAt` and rounded down to whole minutes. A date at or before `attachedAt` gives no default. More than 525,600 minutes is cut to 525,600, and then `savedFrom.endsAfterClamped` is true.
+    - No end time becomes a "no limit" default.
+  - `savedFrom` names the copy saved. It appears in this answer only and is not stored. The new original keeps no link to the copy.
+- **Nothing else changes.** The save writes nothing on the copy, the listing or the negotiation, and it always makes a new original; no route overwrites an existing one. It counts toward the 100 originals.
+- **Errors**, checked in this order:
+  1. The target is not the caller's, or not found: 404 with no body.
+  2. The policy refuses: 404 with no body.
+  3. `name` too long or holding U+0000: 400 (`name must be at most 500 characters.`, `name cannot contain the character U+0000.`).
+  4. The caller has no live copy there (never attached, or detached): 404 `{"error":"No strategy is attached here."}`. On a negotiation started before T62 and not yet given its copy, an owner's listing copy may apply there; save it from the listing's route.
+  5. The caller was deactivated since signing in: 401.
+  6. The caller already has 100 originals: 409 `{"error":"You have the most strategies allowed. Delete one first."}`.
+  7. The copy was detached while the save ran: 404 `No strategy is attached here.`.
+
+  A refused save changes nothing.
+- **Not safe to repeat.** A save takes no `Idempotency-Key`, so a save whose answer is lost and is sent again makes a second original. Read `GET /strategies` first.
+- **No event.** Each save counts as a change for the speed limits.
+
 #### The Copy That Applies
 
 `applies` is `{ copyId, from }`, or null: the one copy the engine uses for the caller's side of that negotiation. It is the side's own live copy on the negotiation (`"from": "negotiation"`), or else none. So, from T62, the listing owner's side is covered by the copy made at the start, or by what the owner attached or edited there since; when the owner detaches it, nothing applies there, and the listing's copy does not come back. For a negotiation started before T62 and not yet given its copy (see [A Copy at the Start](#a-copy-at-the-start-t62)), T21's rule still holds: when the side owns the listing now, its copy on the listing applies (`"from": "listing"`). It is read from the copies alone, never from an original.
@@ -912,9 +955,9 @@ Originals, copies, guardrails, profile defaults and where copies are attached ar
 
 #### Who May Call These Routes
 
-A participant key or its token, a `full` bot key and a [pass](#passes) act as the owner. An `assistant` bot key or its token is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}` on all sixteen routes (the fourteen strategy and copy routes and the two profile defaults routes), and on `POST /negotiations`, so an assistant can never change its own limits; the Platform alone gets 401. The operator cannot read strategies, copies or profile defaults. When the operator moves a listing to another owner in the admin console, the old owner's live copy on that listing is detached (reason `owner-moved`) in the same transaction; a negotiation started after the move copies the new owner's listing copy.
+A participant key or its token, a `full` bot key and a [pass](#passes) act as the owner. An `assistant` bot key or its token is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}` on all eighteen routes (the fourteen strategy and copy routes, the two profile defaults routes and the two template routes), and on `POST /negotiations`, so an assistant can never change its own limits; the Platform alone gets 401. The operator cannot read strategies, copies or profile defaults. When the operator moves a listing to another owner in the admin console, the old owner's live copy on that listing is detached (reason `owner-moved`) in the same transaction; a negotiation started after the move copies the new owner's listing copy.
 
-`POST`, `PUT`, `PATCH` and `DELETE` on these routes count as changing calls for the [speed limits](#speed-limits-t18). They take no `Idempotency-Key` and send no event. `POST /strategies` is not safe to repeat: a create whose answer is lost and is sent again makes a second strategy, so read `GET /strategies` first. The Postman collection's `16-Strategies-and-Copies` walks these routes and the profile defaults, and `17-A-Strategy-Named-at-the-Start` the start with a strategy.
+`POST`, `PUT`, `PATCH` and `DELETE` on these routes count as changing calls for the [speed limits](#speed-limits-t18). They take no `Idempotency-Key` and send no event. `POST /strategies` and a save as template are not safe to repeat: one whose answer is lost and is sent again makes a second strategy, so read `GET /strategies` first. The Postman collection's `16-Strategies-and-Copies` walks these routes and the profile defaults, and `17-A-Strategy-Named-at-the-Start` the start with a strategy and saving a copy as a template.
 
 ### The Assistant Test Sets (T53)
 
