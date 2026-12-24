@@ -104,6 +104,9 @@ public static class DependencyInjection
             provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Speed.SpeedSettings>>(),
             configuredDefaults: !strictNonDevelopment));
+        // T22 (task document 2.9): the assistant's four settings, the three limits read with the
+        // speed limits and "every accept waits" read per accept.
+        services.AddSingleton<Speed.AssistantSettings>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
         services.AddScoped<Dealoware.Domain.Events.IEngineEventLog, EngineEventLog>();
