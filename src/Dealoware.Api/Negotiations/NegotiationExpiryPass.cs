@@ -212,7 +212,7 @@ public static class NegotiationExpiryPass
 
             db.EngineEvents.Add(EngineEvent.Record(EngineEvent.NegotiationExpired, at, EngineEvent.ActorEngine, negotiationId: id));
             await new OfferRepository(db).CancelOpenOffersOfNegotiationsAsync(
-                [id], null, at, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, cancellationToken);
+                [id], null, at, OfferHistoryEntry.EngineActor, EngineEvent.ReasonNegotiationEnded, doorwayBotId: null, cancellationToken);
 
             // T16 (E3.7): the cancelled entries, saved before the commit.
             await db.SaveChangesAsync(cancellationToken);

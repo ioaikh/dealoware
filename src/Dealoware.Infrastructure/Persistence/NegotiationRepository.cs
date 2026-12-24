@@ -276,6 +276,11 @@ public class NegotiationRepository : INegotiationRepository
             .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
     }
 
+    public Task<int> HoldAnyStatusAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Negotiations
+            .Where(n => n.Id == id && n.DeletedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+
     public Task<int> CloseAsync(Guid id, NegotiationStatus statusRead, uint version, DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         if (statusRead is not (NegotiationStatus.Open or NegotiationStatus.Paused))
