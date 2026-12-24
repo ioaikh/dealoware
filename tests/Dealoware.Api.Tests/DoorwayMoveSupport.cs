@@ -300,6 +300,12 @@ internal static class DoorwayMoveSupport
             var text = await read.Content.ReadAsStringAsync();
             Assert.True(read.StatusCode == HttpStatusCode.OK, $"{(int)read.StatusCode}: {text}");
             etag = read.Headers.ETag!.ToString();
+            // The console refuses a change to the value it holds.
+            if (JsonDocument.Parse(text).RootElement.GetProperty("value").GetInt32() == limit)
+            {
+                host.Clock.Move(TimeSpan.FromSeconds(61));
+                return;
+            }
         }
 
         using (var saved = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Patch, path, session,
