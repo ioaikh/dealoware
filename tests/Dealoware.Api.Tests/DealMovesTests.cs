@@ -19,9 +19,13 @@ namespace Dealoware.Api.Tests;
 /// <c>Event…</c>, <c>Strategy…</c>). Here: <see cref="INegotiationRepository.HoldAnyStatusAsync"/>
 /// holds a negotiation whatever its status, not a soft-deleted one, and changes no value; the
 /// public moves write the history's <c>DoorwayBotId</c> null; a doorway origin writes its bot on
-/// the mover's entries and leaves the engine's null; the hooks run at their points, a hook's
-/// refusal rolls the move back and is its answer, and the answer builder's answer is what the move
-/// answers and T16's receipt stores. Run on both databases (CI's PostgreSQL job names the class).
+/// the mover's entries and leaves the engine's null; the hooks run at their points, pinned in one
+/// list with the moves' repository calls (the guard under the negotiation's hold, the doorway
+/// close's <c>HoldAnyStatusAsync</c>, the after-replay hook after T16's replay and never on a
+/// repeat, the decision right after <c>AgreeAsync</c>); a hook's refusal rolls the move back and is
+/// its answer; the answer builder's answer is what the move answers and T16's receipt stores, and
+/// a doorway origin must have one that never hands back the route's answer object. Run on both
+/// databases (CI's PostgreSQL job names the class).
 /// </summary>
 [Collection("WebAppTests")]
 public class DealMovesTests
@@ -106,14 +110,14 @@ public class DealMovesTests
         // accepts the counter, which cancels its own open offer by the engine; the accept pauses the
         // second negotiation, whose buyer's assistant closes it (the doorway close's hold, on a
         // Paused negotiation), cancelling the owner's offer there.
-        var countered = await MoveAsync(m => m.CounterAsync(MoveOrigin.Doorway(null, BotA), deal.Buyer.Sub, deal.Offer, 450m, "USD", null, default));
+        var countered = await MoveAsync(m => m.CounterAsync(Doorway(BotA), deal.Buyer.Sub, deal.Offer, 450m, "USD", null, default));
         var counter = OfferIdOf(countered);
-        var placed = OfferIdOf(await MoveAsync(m => m.PlaceAsync(MoveOrigin.Doorway(null, BotB), deal.Owner.Sub, deal.Negotiation, 470m, "USD", null, default)));
-        await MoveAsync(m => m.WithdrawAsync(MoveOrigin.Doorway(null, BotB), deal.Owner.Sub, placed, default));
-        var open = OfferIdOf(await MoveAsync(m => m.PlaceAsync(MoveOrigin.Doorway(null, BotB), deal.Owner.Sub, deal.Negotiation, 460m, "USD", null, default)));
-        await MoveAsync(m => m.AcceptAsync(MoveOrigin.Doorway(null, BotB), deal.Owner.Sub, counter, default));
+        var placed = OfferIdOf(await MoveAsync(m => m.PlaceAsync(Doorway(BotB), deal.Owner.Sub, deal.Negotiation, 470m, "USD", null, default)));
+        await MoveAsync(m => m.WithdrawAsync(Doorway(BotB), deal.Owner.Sub, placed, default));
+        var open = OfferIdOf(await MoveAsync(m => m.PlaceAsync(Doorway(BotB), deal.Owner.Sub, deal.Negotiation, 460m, "USD", null, default)));
+        await MoveAsync(m => m.AcceptAsync(Doorway(BotB), deal.Owner.Sub, counter, default));
         Assert.Equal(nameof(NegotiationStatus.Paused), await StatusReadAsync(second.Buyer.Client, second.Negotiation));
-        await MoveAsync(m => m.CloseAsync(MoveOrigin.Doorway(null, BotC), second.Buyer.Sub, second.Negotiation, default));
+        await MoveAsync(m => m.CloseAsync(Doorway(BotC), second.Buyer.Sub, second.Negotiation, default));
 
         var rows = await HistoryAsync(deal.Negotiation, second.Negotiation);
         Guid? BotOf(Guid offer, string action) => Assert.Single(rows, r => r.OfferId == offer && r.Action == action).DoorwayBotId;
@@ -225,6 +229,94 @@ public class DealMovesTests
     }
 
     [Fact]
+    public async Task TheHooks_StandAtTheirPointsAmongTheMovesStatements_InPlaceCounterWithdrawDeclineAndClose()
+    {
+        // Task document 2.4 ("Where it runs"), point L, 2.12: the repository calls and the hooks in
+        // one list. The after-replay hook after T16's replay read and before the key's claim; the
+        // guard right after the negotiation's hold (ClaimOpenAsync; the doorway close's
+        // HoldAnyStatusAsync) and before the move's own writes; the final-move write after them;
+        // the answer last. The public close takes no hold.
+        var deal = await DealAsync(_factory);
+        var second = await AnotherSideAsync(_factory, deal);
+
+        var (countered, seen) = await RecordAsync(deal.Buyer.Sub, BotA, (m, o) => m.CounterAsync(o, deal.Buyer.Sub, deal.Offer, 450m, "USD", null, default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Counter", "receipts.ClaimAsync", "negotiations.ClaimOpenAsync", "guard Counter",
+             "offers.MoveOpenOfferAsync", "offers.AddAsync", "answer Counter"],
+            seen);
+
+        var (placed, placing) = await RecordAsync(deal.Owner.Sub, BotB, (m, o) => m.PlaceAsync(o, deal.Owner.Sub, deal.Negotiation, 470m, "USD", null, default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Place", "receipts.ClaimAsync", "negotiations.ClaimOpenAsync", "guard Place",
+             "offers.AddAsync", "answer Place"],
+            placing);
+
+        var (_, withdrawing) = await RecordAsync(deal.Owner.Sub, BotB, (m, o) => m.WithdrawAsync(o, deal.Owner.Sub, OfferIdOf(placed), default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Withdraw", "receipts.ClaimAsync", "negotiations.ClaimOpenAsync", "guard Withdraw",
+             "offers.MoveOpenOfferAsync", "answer Withdraw"],
+            withdrawing);
+
+        var (_, declining) = await RecordAsync(deal.Owner.Sub, BotB, (m, o) => m.DeclineAsync(o, deal.Owner.Sub, OfferIdOf(countered), default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Decline", "receipts.ClaimAsync", "negotiations.ClaimOpenAsync", "guard Decline",
+             "offers.MoveOpenOfferAsync", "final-move Decline", "answer Decline"],
+            declining);
+
+        var (_, doorwayClose) = await RecordAsync(deal.Buyer.Sub, BotA, (m, o) => m.CloseAsync(o, deal.Buyer.Sub, deal.Negotiation, default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Close", "receipts.ClaimAsync", "negotiations.HoldAnyStatusAsync", "guard Close",
+             "negotiations.CloseAsync", "offers.CancelOpenOffersOfNegotiationsAsync", "final-move Close", "answer Close"],
+            doorwayClose);
+
+        var (_, publicClose) = await RecordAsync(second.Buyer.Sub, null, (m, o) => m.CloseAsync(o, second.Buyer.Sub, second.Negotiation, default));
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Close", "receipts.ClaimAsync", "guard Close",
+             "negotiations.CloseAsync", "offers.CancelOpenOffersOfNegotiationsAsync", "final-move Close", "answer Close"],
+            publicClose);
+    }
+
+    [Fact]
+    public async Task TheAcceptsDecisionHook_StandsRightAfterAgree_BeforeTheReservationAndTheOffersMove()
+    {
+        // Task document 2.6, 2.12: the decision right after AgreeAsync holds the negotiation, with
+        // the listing not yet reserved and the offer still Open; the approval's final write after
+        // the accept's writes, before its answer.
+        var deal = await DealAsync(_factory);
+
+        var (_, seen) = await RecordAsync(deal.Buyer.Sub, BotA, (m, o) => m.AcceptAsync(o, deal.Buyer.Sub, deal.Offer, default));
+
+        Assert.Equal(
+            ["receipts.FindAsync", "after-replay Accept", "receipts.ClaimAsync", "negotiations.AgreeAsync", "decision Accept",
+             "reservations.HoldAsync", "offers.CancelOpenOffersOfNegotiationsAsync", "offers.MoveOpenOfferAsync",
+             "offers.CancelOpenOffersOfNegotiationsAsync", "approval Accept", "answer Accept"],
+            seen);
+    }
+
+    [Fact]
+    public async Task ARepeatedKey_AnswersItsStoredAnswer_WithoutTheAfterReplayHook_AndA404_RunsNoHook()
+    {
+        // 2.7: the daily counter (the after-replay hook) never counts a repeat. The first decline
+        // commits its receipt; the same key again is answered from it, and no hook runs.
+        var deal = await DealAsync(_factory);
+        var value = $"t22b-{Guid.NewGuid():N}";
+        var (first, _) = await RecordAsync(deal.Buyer.Sub, BotA, (m, o) => m.DeclineAsync(o, deal.Buyer.Sub, deal.Offer, default), value);
+        Assert.True(first.TookEffect);
+
+        var (repeat, seen) = await RecordAsync(deal.Buyer.Sub, BotA, (m, o) => m.DeclineAsync(o, deal.Buyer.Sub, deal.Offer, default), value);
+
+        Assert.False(repeat.TookEffect);
+        Assert.NotNull(repeat.Stored);
+        Assert.Equal(200, repeat.StatusCode);
+        Assert.Equal(["receipts.FindAsync", "receipts.StillVisibleAsync"], seen);
+
+        // A party who is not the offer's receiver gets 404 before T16's replay and before any hook.
+        var (notFound, refused) = await RecordAsync(deal.Owner.Sub, BotB, (m, o) => m.CounterAsync(o, deal.Owner.Sub, deal.Offer, 450m, "USD", null, default));
+        Assert.Equal(404, notFound.StatusCode);
+        Assert.Empty(refused);
+    }
+
+    [Fact]
     public async Task TheAcceptsDecisionHook_RunsAfterAgree_AndItsRefusalRollsTheAcceptBack()
     {
         var deal = await DealAsync(_factory);
@@ -282,10 +374,32 @@ public class DealMovesTests
         var byHand = MoveOrigin.ByHand(null);
         Assert.False(byHand.IsDoorway);
         Assert.Null(byHand.DoorwayBotId);
-        var doorway = MoveOrigin.Doorway(null, BotA);
+        var doorway = Doorway(BotA);
         Assert.True(doorway.IsDoorway);
         Assert.Equal(BotA, doorway.DoorwayBotId);
-        Assert.Throws<ArgumentException>(() => MoveOrigin.Doorway(null, Guid.Empty));
+        Assert.Throws<ArgumentException>(() => MoveOrigin.Doorway(null, Guid.Empty, FieldList));
+        // The doorway's answer builder is required: no fallback to the route's answer (2.2).
+        Assert.Throws<ArgumentNullException>(() => MoveOrigin.Doorway(null, BotA, null!));
+    }
+
+    [Fact]
+    public async Task ADoorwayBuilderThatGivesTheRoutesAnswer_IsRefused_AndTheMoveRollsBack_NoReceiptStored()
+    {
+        // Task document 2.2 and T16's decision 4: a doorway receipt never stores the route's answer
+        // object (the other party's sub; for an accept, its contact). A builder that hands it back
+        // fails closed, inside the transaction, so nothing of the move is kept.
+        var deal = await DealAsync(_factory);
+        var before = await SnapshotAsync(_factory, deal.Listing);
+        using var scope = _factory.Services.CreateScope();
+        var origin = MoveOrigin.Doorway(KeyOf(scope, deal.Buyer.Sub), BotA, static answer => answer);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => scope.ServiceProvider.GetRequiredService<DealMoves>().AcceptAsync(origin, deal.Buyer.Sub, deal.Offer, default));
+
+        Assert.Equal(before, await SnapshotAsync(_factory, deal.Listing));
+        Assert.Equal(0, await GrantCountOfNegotiationAsync(_factory, deal.Negotiation));
+        Assert.Equal(0, await ReadAsync(_factory, d => d.RequestReceipts.CountAsync(r => r.CallerSub == deal.Buyer.Sub)));
+        Assert.Equal(nameof(NegotiationStatus.Open), await StatusReadAsync(deal.Buyer.Client, deal.Negotiation));
     }
 
     // ---- helpers ---------------------------------------------------------------------------------
@@ -302,7 +416,7 @@ public class DealMovesTests
 
         public MoveOrigin Build()
         {
-            var origin = bot is { } id ? MoveOrigin.Doorway(key, id) : MoveOrigin.ByHand(key);
+            var origin = bot is { } id ? MoveOrigin.Doorway(key, id, FieldList) : MoveOrigin.ByHand(key);
             return origin with
             {
                 AfterReplay = AfterReplay ?? origin.AfterReplay,
@@ -315,12 +429,68 @@ public class DealMovesTests
         }
     }
 
-    private static DealKey KeyOf(IServiceScope scope, string sub)
+    /// <summary>A stand-in for the doorway's field list (T22e1): a new object, never the route's.</summary>
+    private sealed record FieldListAnswer(Guid? Id);
+
+    private static MoveAnswer FieldList(MoveAnswer answer) => answer with { Answer = new FieldListAnswer(answer.OfferId) };
+
+    private static MoveOrigin Doorway(Guid bot) => MoveOrigin.Doorway(null, bot, FieldList);
+
+    private static DealKey KeyOf(IServiceScope scope, string sub, string? value = null, IRequestReceiptRepository? receipts = null)
         => new(
-            sub, $"t22b-{Guid.NewGuid():N}", "InvokeAssistant", string.Empty, new string('0', 64),
-            scope.ServiceProvider.GetRequiredService<IRequestReceiptRepository>(),
+            sub, value ?? $"t22b-{Guid.NewGuid():N}", "InvokeAssistant", string.Empty, new string('0', 64),
+            receipts ?? scope.ServiceProvider.GetRequiredService<IRequestReceiptRepository>(),
             new JsonSerializerOptions(JsonSerializerDefaults.Web),
             null);
+
+    /// <summary>
+    /// Runs one keyed move in its own scope, on a <see cref="DealMoves"/> whose negotiation, offer,
+    /// reservation and receipt repositories log their writes (and T16's reads) in the same list as
+    /// the origin's hooks. A null bot is an origin by hand with the same hooks.
+    /// </summary>
+    private async Task<(MoveResult Result, List<string> Seen)> RecordAsync(
+        string sub, Guid? bot, Func<DealMoves, MoveOrigin, Task<MoveResult>> move, string? keyValue = null)
+    {
+        var seen = new List<string>();
+        using var scope = _factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var moves = ActivatorUtilities.CreateInstance<DealMoves>(
+            services,
+            DealMovesCallLog<INegotiationRepository>.Wrap(
+                services.GetRequiredService<INegotiationRepository>(), "negotiations", seen,
+                "ClaimOpenAsync", "HoldAnyStatusAsync", "CloseAsync", "AgreeAsync"),
+            DealMovesCallLog<IOfferRepository>.Wrap(
+                services.GetRequiredService<IOfferRepository>(), "offers", seen,
+                "AddAsync", "MoveOpenOfferAsync", "CancelOpenOffersOfNegotiationsAsync"),
+            DealMovesCallLog<IListingReservationRepository>.Wrap(
+                services.GetRequiredService<IListingReservationRepository>(), "reservations", seen, "HoldAsync"));
+        var receipts = DealMovesCallLog<IRequestReceiptRepository>.Wrap(
+            services.GetRequiredService<IRequestReceiptRepository>(), "receipts", seen,
+            "FindAsync", "ClaimAsync", "StillVisibleAsync");
+
+        Task<MoveResult?> Hook(string name, MovePoint point)
+        {
+            seen.Add($"{name} {point.Move}");
+            return Task.FromResult<MoveResult?>(null);
+        }
+
+        var origin = new OriginBuilder(KeyOf(scope, sub, keyValue, receipts), bot)
+        {
+            AfterReplay = (point, _) => Hook("after-replay", point),
+            Guard = (point, _) => Hook("guard", point),
+            FinalMoveWrite = (point, _) => Hook("final-move", point),
+            AcceptDecision = (point, _) => Hook("decision", point),
+            ApprovalWrite = (point, _) => Hook("approval", point),
+            AnswerBuilder = answer =>
+            {
+                seen.Add($"answer {answer.Point.Move}");
+                return bot is null ? answer : FieldList(answer);
+            }
+        }.Build();
+
+        var result = await move(moves, origin);
+        return (result, seen);
+    }
 
     private async Task<MoveResult> MoveAsync(Func<DealMoves, Task<MoveResult>> move, bool expectEffect = true)
     {
@@ -352,5 +522,46 @@ public class DealMovesTests
         using var response = await sending;
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"{(int)response.StatusCode} {text}");
+    }
+}
+
+/// <summary>
+/// A pass-through proxy over a repository that logs the named calls, before passing each on, into
+/// a list it shares with <see cref="DealMovesTests"/>' hooks (review T22B-1: the hooks' points
+/// among the moves' own statements).
+/// </summary>
+public class DealMovesCallLog<T> : System.Reflection.DispatchProxy
+    where T : class
+{
+    private T _target = null!;
+    private string _prefix = string.Empty;
+    private List<string> _seen = null!;
+    private HashSet<string> _logged = null!;
+
+    public static T Wrap(T target, string prefix, List<string> seen, params string[] logged)
+    {
+        var proxy = Create<T, DealMovesCallLog<T>>();
+        var log = (DealMovesCallLog<T>)(object)proxy;
+        log._target = target;
+        log._prefix = prefix;
+        log._seen = seen;
+        log._logged = new HashSet<string>(logged, StringComparer.Ordinal);
+        return proxy;
+    }
+
+    protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
+    {
+        ArgumentNullException.ThrowIfNull(targetMethod);
+        if (_logged.Contains(targetMethod.Name))
+            _seen.Add($"{_prefix}.{targetMethod.Name}");
+        try
+        {
+            return targetMethod.Invoke(_target, args);
+        }
+        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
     }
 }

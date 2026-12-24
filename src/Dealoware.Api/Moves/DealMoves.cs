@@ -902,17 +902,17 @@ public sealed class DealMoves
 
     /// <summary>
     /// The move's answer, by the origin's answer builder, written into T16's receipt before the
-    /// commit (<c>Fill</c>). By hand, the route's answer as built, with the route's
-    /// <paramref name="scrub"/> of the stored copy (the accept's contact); the doorway's answer is
-    /// stored as its builder gives it, with no scrub (task document 2.2: never the route's answer
-    /// object, never a <c>rewrite</c>).
+    /// commit (<c>Fill</c>). By hand, the route's answer as built; the doorway's, its field list
+    /// (task document 2.2: never the route's answer object, which <see cref="MoveOrigin.BuildAnswer"/>
+    /// refuses for a doorway origin, never a <c>rewrite</c>). The route's <paramref name="scrub"/>
+    /// of the stored copy (the accept's contact; T16's decision 4) is applied to either: it blanks
+    /// only members a field list does not hold, so it changes nothing there and fails closed.
     /// </summary>
     private static MoveResult Fill(MoveOrigin origin, MoveAnswer routeAnswer, Action<JsonObject>? scrub)
     {
         var answer = origin.BuildAnswer(routeAnswer);
         DealIdempotency.Fill(
-            origin.Key, answer.StatusCode, answer.Answer, answer.Location, answer.NegotiationId, answer.OfferId,
-            origin.IsDoorway ? null : scrub);
+            origin.Key, answer.StatusCode, answer.Answer, answer.Location, answer.NegotiationId, answer.OfferId, scrub);
         return MoveResult.Answered(answer.StatusCode, answer.Answer, answer.Location);
     }
 }
