@@ -4,6 +4,7 @@ using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -285,6 +286,47 @@ public class StrategyParameterTests
         Assert.Equal(row.AttachedAt.AddMinutes(1440), row.LatestEndAt);
         Assert.Null(row.EndsAfterMinutes);
         Assert.Equal(TimeOf(copy.GetProperty("attachedAt")).AddMinutes(1440), Parameters(copy).LatestEndAt);
+    }
+
+    /// <summary>A date a few seconds ahead, as a request sends it.</summary>
+    private static (DateTimeOffset Date, string Text) SoonDate()
+    {
+        var date = DateTimeOffset.UtcNow.AddSeconds(3);
+        return (date, date.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// The same host, with the requests <paramref name="which"/> selects held before their
+    /// transaction until <paramref name="date"/> has passed: the body's check sees the date ahead,
+    /// the copy's attach time is after it.
+    /// </summary>
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> HeldPast(DateTimeOffset date, Func<HttpContext, bool> which)
+        => NegotiationDealHelper.WithEngineWriteHooks(_factory, which, beforeWrite: async () =>
+        {
+            var wait = date - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(500);
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait);
+        });
+
+    // A date given is checked again after the holds, against the copy's attach time: one that
+    // passed while the request waited is refused as the body's check refuses it, nothing stored.
+    [Fact]
+    public async Task T62_26_ADateThatPassedWhileTheAttachWaited_400_NothingStored()
+    {
+        var (owner, listing, negotiation) = await TargetsAsync();
+        var bare = await CreateIdAsync(owner.Client, """{"name":"TEST none"}""");
+
+        foreach (var target in new[] { OnListing(listing), OnNegotiation(negotiation) })
+        {
+            var (date, text) = SoonDate();
+            await using var host = HeldPast(date, c => HttpMethods.IsPut(c.Request.Method));
+            using var client = ListingTestHarness.ClientOf(host, owner);
+            using var response = await AssignAsync(client, target, bare, new { latestEndAt = text, noLimit = NoPrices });
+            var body = await JsonOfAsync(response, HttpStatusCode.BadRequest);
+            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], body.GetProperty("errors").GetProperty("errors").EnumerateArray().Select(e => e.GetString()).ToArray());
+        }
+
+        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
     }
 
     [Fact]
@@ -670,6 +712,25 @@ public class StrategyParameterTests
 
         var (_, copy, _) = await StartOkAsync(buyer.Client, bare, new { latestEndAt = "2031-01-31T12:00:00+02:00", noLimit = NoPrices });
         Assert.Equal(DateTimeOffset.Parse(FarDate, CultureInfo.InvariantCulture), Parameters(copy).LatestEndAt);
+    }
+
+    // A date given is checked again once the negotiation's start time is known: one that passed
+    // while the start waited is refused under strategyParameters; nothing stored, no negotiation.
+    [Fact]
+    public async Task T62_26_AtTheStart_ADateThatPassedWhileTheStartWaited_400_NothingStored()
+    {
+        var buyer = await PartyAsync("strategy-buyer");
+        var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
+        var listing = await ListingAsync();
+        var (date, text) = SoonDate();
+        await using var host = HeldPast(date, c => HttpMethods.IsPost(c.Request.Method) && c.Request.Path == "/negotiations");
+        using var client = ListingTestHarness.ClientOf(host, buyer);
+
+        using (var response = await StartWithAsync(client, listing, bare, new { latestEndAt = text, noLimit = NoPrices }))
+            Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await StartFaultsOfAsync(response));
+
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
     }
 
     [Fact]

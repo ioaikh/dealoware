@@ -45,7 +45,8 @@ namespace Dealoware.Api.Endpoints;
 /// The body's faults first; then the policy's Write on StrategyAttachment (404
 /// <c>Strategy not found.</c>) before the listing check; in the transaction, the original held
 /// after the daily start limit and before the listing's claim (404 <c>Strategy not found.</c>),
-/// and the parameters found there (400); the caller's copy made after the negotiation, in the same
+/// and the parameters found there (400); a date given checked again against the negotiation's
+/// start time once it is known (400, T62d); the caller's copy made after the negotiation, in the same
 /// transaction, and the save to the profile last. The 201 carries <c>defaultsNotSaved</c> only
 /// when a save asked for was skipped.
 /// </summary>
@@ -366,8 +367,23 @@ public static class NegotiationEndpoints
                 if (refusal is not null)
                     return false;
 
-                await negotiationRepository.AddAsync(negotiation!, ct);
                 var startedAt = StrategyRules.ToStoredInstant(negotiation!.CreatedAt);
+
+                // T62 (task document 2.14, "Where the 400 falls"): a date given for the end time was
+                // checked against the time of the request, before the holds; the copy is attached at
+                // the negotiation's start time, known only now. A start that waited on a hold past
+                // that date is refused as the body's check refuses it, so no copy starts ended;
+                // the refusal rolls back, nothing stored.
+                if (given?.LatestEndAt is { } date && date <= startedAt)
+                {
+                    refusal = Results.ValidationProblem(new Dictionary<string, string[]>
+                    {
+                        { StrategyParametersField, [StrategyRules.LatestEndAtNotAfterNow] }
+                    });
+                    return false;
+                }
+
+                await negotiationRepository.AddAsync(negotiation!, ct);
 
                 // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
                 // one, is copied onto the new negotiation for the seller's side, as stored, by the
