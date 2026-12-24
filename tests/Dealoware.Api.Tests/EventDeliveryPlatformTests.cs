@@ -16,12 +16,14 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T25-25 (T25f, the delivery prerequisites before the Platform is switched on; T17 5.4): a copy
 /// with the Platform's address off takes and renews no lease while a copy with it set was seen in
-/// the last 10 minutes, and logs a warning; the Platform's start time is read in each expansion's
-/// transaction, so an event recorded at the switch reaches the Platform; a receiver answering just
-/// under the 5-second threshold does not delay the Platform's deliveries; each delivery given up
-/// writes one Warning line with its destination kind and no address. Runs on SQLite, and in CI's
-/// PostgreSQL job too (.github/workflows/ci.yml), where the lease's condition runs on the
-/// database's clock.
+/// the last 10 minutes, hands back one it holds, and logs a warning when it leaves something; the
+/// Platform's start time is read in each expansion's transaction, so an event recorded at the
+/// switch reaches the Platform; a receiver answering just under the 5-second threshold does not
+/// delay the Platform's deliveries, an event recorded during a pass reaches the Platform in that
+/// pass, and a Platform with a backlog still leaves the callback addresses their turn; each
+/// delivery given up writes one Warning line with its destination kind and no address. Runs on
+/// SQLite, and in CI's PostgreSQL job too (.github/workflows/ci.yml), where the lease's condition
+/// runs on the database's clock.
 /// </summary>
 [Collection("WebAppTests")]
 public class EventDeliveryPlatformTests
@@ -45,6 +47,7 @@ public class EventDeliveryPlatformTests
         await using var offBase = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
         await using var off = offBase.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
         var offHolder = off.Services.GetRequiredService<DeliveryLease>().Holder;
+        var onHolder = env.Host.Services.GetRequiredService<DeliveryLease>().Holder;
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
@@ -70,7 +73,7 @@ public class EventDeliveryPlatformTests
         Assert.Contains(EventDeliveryPass.StandingAsideMessageStart, warning, StringComparison.Ordinal);
         AssertNoAddress(warning);
 
-        // A lease it already holds, live: it does not renew it.
+        // A lease it already holds, live: it does not renew it, and hands it back.
         var lapses = DateTimeOffset.UtcNow.AddSeconds(30);
         await ReadAsync(_factory, db => db.EventDeliveryLease.ExecuteUpdateAsync(s => s
             .SetProperty(l => l.Holder, offHolder)
@@ -79,19 +82,26 @@ public class EventDeliveryPlatformTests
 
         Assert.False((await PassAsync(off)).Held);
         lease = await LeaseAsync();
-        Assert.Equal(offHolder, lease.Holder);
-        Assert.True(lease.LapsesAt <= lapses.AddSeconds(1), "the lease was renewed");
+        Assert.Null(lease.Holder);
+        Assert.Null(lease.LapsesAt);
         Assert.Single(WarningsOf(logs));
         Assert.Null((await EventAsync(started.Id)).ExpandedAt);
 
-        // Once that lease lapses, the copy with the address set expands the event, with its
-        // Platform delivery, and sends it.
-        await ReadAsync(_factory, FreeLeaseAsync);
+        // So the copy with the address set takes it at its next pass, without waiting for it to
+        // lapse, and expands the event, with its Platform delivery, and sends it.
         Assert.True((await PassAsync(env.Host)).Held);
+        Assert.Equal(onHolder, (await LeaseAsync()).Holder);
         var deliveries = await DeliveriesOfEventAsync(_factory, started.Id);
         Assert.Contains(deliveries, d => d.Destination == EventDelivery.PlatformDestination);
         Assert.Contains(deliveries, d => d.Destination == EventDelivery.CallbackDestination(ownerAddress));
+        Assert.All(deliveries, d => Assert.NotNull(d.DeliveredAt));
         Assert.Contains(MessagesOf(env.Receiver), m => m.ToPlatform && m.EventId == started.Id);
+
+        // Nothing left to it: the copy with the address off still stands aside, and writes no line.
+        logs.Clear();
+        Assert.False((await PassAsync(off)).Held);
+        Assert.Equal(onHolder, (await LeaseAsync()).Holder);
+        Assert.Empty(WarningsOf(logs));
         await ReadAsync(_factory, FreeLeaseAsync);
 
         // No copy with the address set seen for more than 10 minutes: the copy with it off takes
@@ -179,15 +189,23 @@ public class EventDeliveryPlatformTests
     public async Task T25_25_OnPostgreSql_TheOffCopysConditionRunsOnTheDatabasesClock()
     {
         await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
-        await using var off = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
+        var logs = new CollectingLoggerProvider();
+        await using var offBase = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
+        await using var off = offBase.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
+        var owner = await RegisterAsync(env.Host, "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
         await QuietAsync(env.Host);
         Assert.True((await PassAsync(env.Host)).Held);
         await ReadAsync(_factory, FreeLeaseAsync);
+        await StartIdAsync(buyer.Client, listing);
 
         // A copy with the address off whose clock runs a day ahead still sees the copy with it
-        // set as seen just now, by the database's clock.
+        // set as seen just now, by the database's clock, both in the lease's condition and in
+        // the check that writes the warning.
         Assert.False((await PassAsync(off, DateTimeOffset.UtcNow.AddDays(1))).Held);
         Assert.Null((await LeaseAsync()).Holder);
+        Assert.Contains(EventDeliveryPass.StandingAsideMessageStart, Assert.Single(WarningsOf(logs)), StringComparison.Ordinal);
     }
 
     // ---- (2) The start time read in each expansion's transaction ----
@@ -252,7 +270,12 @@ public class EventDeliveryPlatformTests
         Assert.Equal(12, urls.Count);
         Assert.Equal(Enumerable.Repeat(PlatformUrl, 8), urls.Take(8));
         Assert.Equal(Enumerable.Repeat(UrlFor("slow"), 4), urls.Skip(8));
-        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.PlatformDestination), d => Assert.NotNull(d.DeliveredAt));
+        // This test's own Platform deliveries: the database is shared, and earlier tests leave
+        // theirs behind (dropped, not deleted).
+        var ids = (await EventsOfNegotiationAsync(_factory, negotiation)).Select(e => e.Id).ToHashSet();
+        var platform = (await DeliveriesToAsync(_factory, EventDelivery.PlatformDestination)).Where(d => ids.Contains(d.EventId)).ToList();
+        Assert.Equal(8, platform.Count);
+        Assert.All(platform, d => Assert.NotNull(d.DeliveredAt));
         var toPlatform = MessagesOf(env.Receiver).Where(m => m.ToPlatform).ToList();
         Assert.Equal(
             [EngineEvent.NegotiationStarted, EngineEvent.NegotiationStarted, EngineEvent.OfferPlaced, EngineEvent.OfferPlaced,
@@ -304,6 +327,123 @@ public class EventDeliveryPlatformTests
         await ReadAsync(_factory, FreeLeaseAsync);
     }
 
+    [Fact]
+    public async Task T25_25_ADeadPlatform_IsTriedOnceInItsPlace_AndTheCallbackAddressesStillGoInThatPass()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        env.Receiver.Answer = r => r.Host == PlatformHost ? Down : ReceiverAnswer.Ok;
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var started = Assert.Single(await EventsOfNegotiationAsync(_factory, negotiation));
+        var now = DateTimeOffset.UtcNow;
+
+        var result = await PassAsync(host, now);
+
+        // Two messages for the Platform (both parties'), one for the owner's address: the Platform
+        // is tried once, fails, and is done with for the pass; the owner's address still goes.
+        Assert.False(result.LeaseLost);
+        Assert.Equal([PlatformUrl, UrlFor("owner")], sender.Urls);
+        var deliveries = await DeliveriesOfEventAsync(_factory, started.Id);
+        var toPlatform = deliveries.Where(d => d.Destination == EventDelivery.PlatformDestination).ToList();
+        Assert.Equal(2, toPlatform.Count);
+        Assert.Equal(1, toPlatform.Sum(d => d.AttemptCount));
+        Assert.All(toPlatform, d => Assert.Null(d.DeliveredAt));
+        Assert.NotNull(Assert.Single(deliveries, d => d.Destination == EventDelivery.CallbackDestination(ownerAddress)).DeliveredAt);
+        var platform = (await DestinationAsync(_factory, EventDelivery.PlatformDestination))!;
+        Assert.Equal(1, platform.Failures);
+        Assert.True(platform.NextTryAt > now);
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
+    [Fact]
+    public async Task T25_25_AnEventRecordedDuringAPass_ReachesThePlatformInThatPass_AfterOneSendOfASlowReceiver()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, _) = await WithAddressAsync(env, "owner", "slow-1");
+        await ProvedAsync(env, owner.Client, UrlFor("slow-2"));
+        await ProvedAsync(env, owner.Client, UrlFor("slow-3"));
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        // Every callback address answers in 3 seconds: under the slow threshold, so none is
+        // struck, and more than the time after which the Platform's place comes again.
+        var hooks = new EventDeliveryPassTestHooks(
+            ExtraSendTime: d => d.CallbackId is null ? TimeSpan.Zero : TimeSpan.FromSeconds(3));
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender, hooks: hooks);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var started = Assert.Single(await EventsOfNegotiationAsync(_factory, negotiation));
+
+        // During the first send to a callback address, the owner places an offer: an event
+        // recorded in the middle of the pass.
+        Guid? offer = null;
+        var placing = 0;
+        sender.Before = async call =>
+        {
+            if (call.Url != PlatformUrl && Interlocked.Increment(ref placing) == 1)
+                offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        };
+
+        var result = await PassAsync(host);
+
+        // Both events expanded in the one pass. The Platform's two messages of the new event went
+        // right after that first send, before the slow addresses' other two of the first event.
+        Assert.False(result.LeaseLost);
+        Assert.Equal(2, result.Expanded);
+        Assert.NotNull(offer);
+        var placed = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.OfferId == offer);
+        var order = MessagesOf(env.Receiver).Select(m => (m.ToPlatform, m.EventId)).ToList();
+        Assert.Equal(
+            [
+                (true, started.Id), (true, started.Id), (false, started.Id),
+                (true, placed.Id), (true, placed.Id),
+                (false, started.Id), (false, started.Id),
+                (false, placed.Id), (false, placed.Id), (false, placed.Id)
+            ],
+            order);
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
+    [Fact]
+    public async Task T25_25_APlatformWithABacklog_LeavesTheCallbackAddressesTheirTurnInEachRound()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        // The Platform answers in 3 seconds: under the slow threshold, so it is never struck.
+        var hooks = new EventDeliveryPassTestHooks(
+            ExtraSendTime: d => d.CallbackId is null ? TimeSpan.FromSeconds(3) : TimeSpan.Zero);
+        var sender = new ScriptedSender(RealSender(env));
+        await using var host = HostWithSender(env, sender, hooks: hooks);
+
+        // Four events: eight messages for the Platform, four for the owner's address.
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var placed = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
+        var countered = await CreatedIdAsync(CounterAsync(buyer.Client, placed, 450m));
+        await CreatedIdAsync(CounterAsync(owner.Client, countered, 480m));
+
+        var result = await PassAsync(host);
+
+        // The Platform's place ends once it has spent twice the others' time since its last place,
+        // and at least 4 seconds: two of its 3-second sends; then the owner's address has its turn.
+        Assert.False(result.LeaseLost);
+        var owners = UrlFor("owner");
+        Assert.Equal(
+            [PlatformUrl, PlatformUrl, owners, PlatformUrl, PlatformUrl, owners, PlatformUrl, PlatformUrl, owners, PlatformUrl, PlatformUrl, owners],
+            sender.Urls);
+        Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress)), d => Assert.NotNull(d.DeliveredAt));
+        var platform = (await DestinationAsync(_factory, EventDelivery.PlatformDestination))!;
+        Assert.Equal(0, platform.Failures);
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
     // ---- (4) One Warning line for each delivery given up ----
 
     [Fact]
@@ -347,6 +487,48 @@ public class EventDeliveryPlatformTests
         logs.Clear();
         Assert.Equal(0, (await PassAsync(host, now + EventDelivery.TryFor + TimeSpan.FromMinutes(2))).GaveUp);
         Assert.Empty(WarningsOf(logs));
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
+    // ---- Review: a delivery to the Platform dropped because the address is off ----
+
+    [Fact]
+    public async Task T25f_ACopyWithThePlatformOff_DropsThePlatformsWaitingDeliveries_WithOneWarningLineEach()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var owner = await RegisterAsync(env.Host, "owner");
+        var buyer = await RegisterAsync(env.Host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body());
+        await QuietAsync(env.Host);
+        env.Receiver.Answer = _ => Down;
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var started = Assert.Single(await EventsOfNegotiationAsync(_factory, negotiation));
+        var now = DateTimeOffset.UtcNow;
+        Assert.True((await PassAsync(env.Host, now)).Held);
+        await ReadAsync(_factory, FreeLeaseAsync);
+
+        // The address removed, or the release rolled back: no copy with it set seen for more than
+        // 10 minutes, and the Platform's pause over.
+        var logs = new CollectingLoggerProvider();
+        await using var offBase = TestReceiver.HostWith(_factory, env.Resolver, env.Receiver, platformUrl: null);
+        await using var off = offBase.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
+        await ReadAsync(_factory, db => SetPlatformSeenAsync(db, DateTimeOffset.UtcNow - EventDeliveryLease.PlatformCopySeenWithin - TimeSpan.FromMinutes(1)));
+
+        var result = await PassAsync(off, now + EventDeliveryLease.PlatformCopySeenWithin + TimeSpan.FromMinutes(1));
+
+        Assert.True(result.Held);
+        Assert.Equal(2, result.Dropped);
+        var lines = WarningsOf(logs);
+        Assert.Equal(2, lines.Count);
+        foreach (var delivery in await DeliveriesOfEventAsync(_factory, started.Id))
+        {
+            Assert.NotNull(delivery.DroppedAt);
+            var line = Assert.Single(lines, l => l.Contains(delivery.Id.ToString(), StringComparison.Ordinal));
+            Assert.Contains("|" + EventDeliveryPass.PlatformDroppedMessageStart, line, StringComparison.Ordinal);
+            Assert.Contains(started.Id.ToString(), line, StringComparison.Ordinal);
+            AssertNoAddress(line);
+        }
+
         await ReadAsync(_factory, FreeLeaseAsync);
     }
 

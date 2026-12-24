@@ -18,8 +18,10 @@ namespace Dealoware.Api.Events;
 /// update, so it is read in the transaction of every write the lease guards (each expansion,
 /// each record, each drop, the give-up), at the moment of the renewal, and on PostgreSQL that
 /// update holds the row until the transaction ends: a copy with the setting on cannot mark
-/// itself seen in between. Such a copy stands aside: it expands and sends nothing, and leaves
-/// it all to the copy with the setting on.
+/// itself seen in between. Such a copy stands aside: it expands and sends nothing, hands back a
+/// lease it still holds (<see cref="ReleaseAsync"/>), and leaves it all to the copy with the
+/// setting on. The rule binds only copies that run this code: a copy of an older release has no
+/// such condition.
 /// </para>
 /// </summary>
 public sealed class DeliveryLease
@@ -118,13 +120,43 @@ public sealed class DeliveryLease
     }
 
     /// <summary>
+    /// T25f: a copy that stands aside hands back a lease it still holds, by one
+    /// conditional update that matches only while the holder is this copy, so the copy with the
+    /// Platform's address set takes it at its next pass rather than when it lapses (up to 2
+    /// minutes). Nothing changes when another copy holds it.
+    /// </summary>
+    public async Task ReleaseAsync(DealowareDbContext db, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var mine = Holder;
+        await db.EventDeliveryLease
+            .Where(l => l.Id == EventDeliveryLease.RowId && l.Holder == mine)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(l => l.Holder, (string?)null)
+                .SetProperty(l => l.LapsesAt, (DateTimeOffset?)null), cancellationToken);
+    }
+
+    /// <summary>
     /// T25f: whether a copy with the Platform's address set was seen within
-    /// <see cref="EventDeliveryLease.PlatformCopySeenWithin"/> of <paramref name="now"/>, the
-    /// case in which a copy with the address off stands aside. Read only to say so in the log.
+    /// <see cref="EventDeliveryLease.PlatformCopySeenWithin"/>, the case in which a copy with the
+    /// address off stands aside. On PostgreSQL by the database's clock (<c>now()</c>), as the
+    /// lease's own condition; on SQLite, used in tests only, against <paramref name="now"/>.
     /// </summary>
     public static async Task<bool> PlatformCopySeenAsync(DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(db);
+        if (db.Database.IsNpgsql())
+        {
+            var within = EventDeliveryLease.PlatformCopySeenWithin;
+            return await db.Database.SqlQuery<bool>(
+                    $"""
+                    SELECT ("PlatformSeenAt" IS NOT NULL AND "PlatformSeenAt" > now() - {within}) AS "Value"
+                    FROM "EventDeliveryLease"
+                    WHERE "Id" = 1
+                    """)
+                .SingleOrDefaultAsync(cancellationToken);
+        }
+
         var seen = await db.EventDeliveryLease.AsNoTracking()
             .Where(l => l.Id == EventDeliveryLease.RowId)
             .Select(l => l.PlatformSeenAt)
