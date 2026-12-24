@@ -119,7 +119,7 @@ Counts are from each run's results files (`.trx`), not the log: tests run, passe
 | T62c | `4e6def1` | 51481316258 | 4973 run, 4973 passed, 0 failed | 2322 run, 2322 passed, 0 failed |
 | T62d | `e9274a1` | 51484206759 | 4978 run, 4978 passed, 0 failed | 2327 run, 2327 passed, 0 failed |
 
-T62d's counts are T62c's plus its own new tests (the date re-checks, the GUID spelling and the start's `StrategyDefaults` policy); its admin UI CI run 51484206983 passed too. The commits after `e9274a1` on the branch change text only (this record and the task document's status). The push runs on each merge to `main` are not counted here.
+T62d's counts are T62c's plus its own new tests (the date re-checks, the GUID spelling and the start's `StrategyDefaults` policy); its admin UI CI run 51484206983 passed too. The commits after `e9274a1` on the branch change text only (this record, the task document, the README and the Postman collection's descriptions). The push runs on each merge to `main` are not counted here.
 
 ## Known limits
 
