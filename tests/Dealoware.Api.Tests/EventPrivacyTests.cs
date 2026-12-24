@@ -35,7 +35,9 @@ public class EventPrivacyTests
         [EngineEvent.ListingCompleted] = ["listingId"],
         [EngineEvent.ListingReopened] = ["listingId"],
         [EngineEvent.ListingRemoved] = ["listingId"],
-        [EngineEvent.Deal] = ["negotiationId", "offerId", "deal", "dealSignature", "dealKeyId"]
+        [EngineEvent.Deal] = ["negotiationId", "offerId", "deal", "dealSignature", "dealKeyId"],
+        // T22e1 (task document 2.10): the stop of a side's assistant, by the round limit or the repeat.
+        [EngineEvent.DoorwayStopped] = ["negotiationId", "reason"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -168,6 +170,13 @@ public class EventPrivacyTests
                 listingEvent.Type == EngineEvent.ListingReserved ? EventMessages.ByEngine : EventMessages.ByYou,
                 ByOf(listingEvent, owner));
         }
+
+        // T22e1: the doorway's repeat stop, told to both parties, by the engine, with its reason.
+        var stopped = events.Single(e => e.Type == EngineEvent.DoorwayStopped);
+        Assert.Equal(s.Negotiations[5], stopped.NegotiationId);
+        Assert.Equal(EventMessages.ByEngine, ByOf(stopped, owner));
+        Assert.Equal(EventMessages.ByEngine, ByOf(stopped, third));
+        Assert.All(messages.Where(m => m.EventId == stopped.Id), m => Assert.Equal(EngineEvent.ReasonRepeat, m.Body.GetProperty("reason").GetString()));
 
         // The warning, with its end time.
         var expiring = events.Single(e => e.Type == EngineEvent.NegotiationExpiring);
