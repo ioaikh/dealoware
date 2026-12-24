@@ -106,6 +106,17 @@ public interface INegotiationRepository
     Task<int> ClaimOpenAsync(Guid id, DateTimeOffset now, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T22 (task document 2.12, 2.4 "Where it runs", point L): <see cref="ClaimOpenAsync"/>'s
+    /// statement without its status and end-time filters: the negotiation's row is held whatever its
+    /// status, while it is not soft-deleted, and no value changes (its <c>Version</c> set to
+    /// itself). A lapsed or ended negotiation is still held; the guard's end-time rule or the move's
+    /// own conditional update decides. Matching, it holds the row until the commit, so it queues with
+    /// every move that holds the same row. For the doorway close's hold, the refusal's record, the
+    /// daily limit's event and the rejection. Returns the rows matched, 1 or 0.
+    /// </summary>
+    Task<int> HoldAnyStatusAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T13 (spec §6.1): a party's close, one conditional statement: its ID, the status
     /// <paramref name="statusRead"/> (Open or Paused), at <paramref name="version"/>, not
     /// soft-deleted and not lapsed at <paramref name="now"/>. Closed, the next version, the time
