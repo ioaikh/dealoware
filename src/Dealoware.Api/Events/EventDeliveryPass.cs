@@ -34,7 +34,15 @@ public sealed record EventDeliveryPassTestHooks(
 /// times and the record times all come from it (review B5). Tests give their own time.
 /// </para>
 /// <para>
-/// Logs name the delivery, the callback ID and the host, never the full address.
+/// Logs name the delivery, the callback ID and the host, never the full address; the give-up
+/// line names no host either (T25f).
+/// </para>
+/// <para>
+/// T25f, the delivery prerequisites before the Platform is switched on (T17 5.4): a copy with the
+/// Platform's address off stands aside while a copy with it set was seen in the last 10 minutes
+/// (<see cref="DeliveryLease"/>), and says so in a Warning line; the Platform's start time is read
+/// in each expansion's transaction; the Platform has its own place, first, in each round of sends;
+/// each delivery given up writes one Warning line with its destination kind.
 /// </para>
 /// </summary>
 public sealed class EventDeliveryPass
@@ -88,32 +96,60 @@ public sealed class EventDeliveryPass
         var clock = Stopwatch.StartNew();
         DateTimeOffset Now() => now + clock.Elapsed;
 
-        // Owner's decision 2 (review A1): the first pass that sees the Platform's address set
-        // marks the time from which events go to it.
-        DateTimeOffset? platformFrom = null;
+        // Owner's decision 2 (review A1) and re-check point 4: a copy with the Platform's address
+        // set marks, lease or not, that it runs; the first such mark sets the time from which
+        // events go to the Platform.
         if (_settings.PlatformUrl is not null)
-            platformFrom = await _lease.PlatformDeliveriesFromAsync(_db, cancellationToken);
+            await DeliveryLease.MarkPlatformCopyAsync(_db, cancellationToken);
 
+        // T25f: a copy with the setting off does not take the lease while a copy with it on was
+        // seen in the last 10 minutes (the lease's own condition), and says so.
         if (!await _lease.TryTakeAsync(_db, Now(), cancellationToken))
+        {
+            await WarnIfStandingAsideAsync(Now(), cancellationToken);
             return DeliveryPassResult.NotHeld;
+        }
 
-        // Re-check point 4: a copy with the setting off leaves the events a copy with it on must
-        // expand (with their Platform delivery), while such a copy is running.
-        DateTimeOffset? leaveFrom = null;
-        if (_settings.PlatformUrl is null)
-            leaveFrom = await DeliveryLease.LeaveForThePlatformFromAsync(_db, Now(), cancellationToken);
+        var result = await HeldPassAsync(Now, clock, cancellationToken);
+        if (result.LeaseLost)
+            await WarnIfStandingAsideAsync(Now(), cancellationToken);
+        return result;
+    }
 
-        var (expanded, lost) = await ExpandAsync(Now, platformFrom, leaveFrom, cancellationToken);
+    private async Task<DeliveryPassResult> HeldPassAsync(Func<DateTimeOffset> now, Stopwatch clock, CancellationToken cancellationToken)
+    {
+        var (expanded, lost) = await ExpandAsync(now, cancellationToken);
         if (lost)
             return new DeliveryPassResult(true, expanded, 0, 0, 0, 0, true);
 
-        var gaveUp = await GiveUpOldAsync(Now(), cancellationToken);
+        var gaveUp = await GiveUpOldAsync(now(), cancellationToken);
         if (gaveUp < 0)
             return new DeliveryPassResult(true, expanded, 0, 0, 0, 0, true);
 
-        var (sent, delivered, dropped, lostInSend) = await SendAsync(Now, clock, cancellationToken);
+        var (sent, delivered, dropped, lostInSend) = await SendAsync(now, clock, cancellationToken);
         return new DeliveryPassResult(true, expanded, gaveUp, sent, delivered, dropped, lostInSend);
     }
+
+    /// <summary>
+    /// T25f (T17 5.4): a copy with the Platform's address off that could not take or keep the
+    /// lease while a copy with it set was seen in the last 10 minutes leaves its events to that
+    /// copy: one Warning line, with the number of events not yet expanded, never an address.
+    /// Nothing is written when the lease is simply another copy's.
+    /// </summary>
+    private async Task WarnIfStandingAsideAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (_settings.PlatformUrl is not null || !await DeliveryLease.PlatformCopySeenAsync(_db, now, cancellationToken))
+            return;
+        var waiting = await _db.EngineEvents.CountAsync(e => e.ExpandedAt == null, cancellationToken);
+        _logger.LogWarning(StandingAsideTemplate, waiting);
+    }
+
+    /// <summary>T25f: the line a copy with the Platform's address off writes when it stands aside.</summary>
+    public const string StandingAsideMessageStart =
+        "Event delivery: this copy has the Platform's address off and a copy with it set was seen in the last 10 minutes";
+
+    private const string StandingAsideTemplate =
+        StandingAsideMessageStart + "; this copy does not take the lease and leaves the {Waiting} events not yet expanded to that copy";
 
     // ---- Expansion (2.4) ----
 
@@ -122,21 +158,16 @@ public sealed class EventDeliveryPass
     /// an event that commits late with a lower number than one already expanded is in the next
     /// batch, not passed over. An event whose expansion fails is logged and left for the next
     /// pass (review B4); once it is more than 24 hours old it is marked expanded with no delivery,
-    /// so its group moves on (re-check point 3). One another copy claimed is passed over. Events
-    /// recorded at or after <paramref name="leaveFrom"/> are left for a copy with the Platform set.
+    /// so its group moves on (re-check point 3). One another copy claimed is passed over.
     /// </summary>
-    private async Task<(int Expanded, bool Lost)> ExpandAsync(
-        Func<DateTimeOffset> now, DateTimeOffset? platformFrom, DateTimeOffset? leaveFrom, CancellationToken cancellationToken)
+    private async Task<(int Expanded, bool Lost)> ExpandAsync(Func<DateTimeOffset> now, CancellationToken cancellationToken)
     {
         var expanded = 0;
         var passedOver = new List<long>();
         while (true)
         {
-            var unexpanded = _db.EngineEvents.AsNoTracking()
-                .Where(e => e.ExpandedAt == null && !passedOver.Contains(e.Sequence));
-            if (leaveFrom is { } leave)
-                unexpanded = unexpanded.Where(e => e.CreatedAt < leave);
-            var batch = await unexpanded
+            var batch = await _db.EngineEvents.AsNoTracking()
+                .Where(e => e.ExpandedAt == null && !passedOver.Contains(e.Sequence))
                 .OrderBy(e => e.Sequence)
                 .Take(ExpandBatch)
                 .ToListAsync(cancellationToken);
@@ -150,7 +181,7 @@ public sealed class EventDeliveryPass
                 {
                     if (_hooks.BeforeExpandOne is { } before)
                         await before(engineEvent);
-                    outcome = await ExpandOneAsync(engineEvent, now(), platformFrom, cancellationToken);
+                    outcome = await ExpandOneAsync(engineEvent, now(), cancellationToken);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
                 {
@@ -203,9 +234,16 @@ public sealed class EventDeliveryPass
         return claimed == 1;
     }
 
-    /// <summary>One event, in one transaction: renew the lease, claim the event, write its deliveries. Null: the lease is lost.</summary>
-    private async Task<bool?> ExpandOneAsync(
-        EngineEvent engineEvent, DateTimeOffset now, DateTimeOffset? platformFrom, CancellationToken cancellationToken)
+    /// <summary>
+    /// One event, in one transaction: renew the lease, claim the event, write its deliveries. Null:
+    /// the lease is lost. T25f (T17 5.4): both of the lease row's Platform times are read again in
+    /// this transaction, never carried from the start of the pass. <c>PlatformSeenAt</c> is read
+    /// by the renewal itself: a copy with the address off cannot renew while a copy with it set was
+    /// seen in the last 10 minutes, so it never expands an event recorded at or after the switch
+    /// without its Platform delivery. The start time is read after the renewal, by a copy with the
+    /// address set, and decides this event's Platform delivery.
+    /// </summary>
+    private async Task<bool?> ExpandOneAsync(EngineEvent engineEvent, DateTimeOffset now, CancellationToken cancellationToken)
     {
         await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
         try
@@ -215,6 +253,10 @@ public sealed class EventDeliveryPass
                 await transaction.RollbackAsync(CancellationToken.None);
                 return null;
             }
+
+            DateTimeOffset? platformFrom = null;
+            if (_settings.PlatformUrl is not null)
+                platformFrom = await DeliveryLease.PlatformDeliveriesFromAsync(_db, cancellationToken);
 
             var claimed = await _db.EngineEvents
                 .Where(e => e.Sequence == engineEvent.Sequence && e.ExpandedAt == null)
@@ -341,28 +383,71 @@ public sealed class EventDeliveryPass
 
     // ---- 24 hours (2.5) ----
 
-    /// <summary>Every pending delivery of an event more than 24 hours old is given up. -1: the lease is lost.</summary>
+    /// <summary>
+    /// T25f: the start of the one Warning line written for each delivery given up. The destination
+    /// kind follows it (<c>platform</c> or <c>callback</c>), then a comma, so an alert can count
+    /// the Platform's give-ups alone by the start of the message.
+    /// </summary>
+    public const string GivenUpMessageStart = "Event delivery given up after 24 hours: ";
+
+    private const string GivenUpTemplate = GivenUpMessageStart + "{DestinationKind}, delivery {DeliveryId}, event {EventId}";
+
+    /// <summary>The destination kind a log line and the operator's list name: <c>platform</c> or <c>callback</c>.</summary>
+    public static string DestinationKindOf(Guid? callbackId) => callbackId is null ? EventDelivery.PlatformDestination : "callback";
+
+    /// <summary>
+    /// Every pending delivery of an event more than 24 hours old is given up. -1: the lease is
+    /// lost. T25f: one Warning line for each delivery given up (<see cref="GivenUpMessageStart"/>),
+    /// with its destination kind, its ID and its event's ID, never an address or a host, written
+    /// after the commit. Each delivery is given up by its own conditional update, so a line is
+    /// written only for a delivery this pass moved (not one the removal route dropped meanwhile).
+    /// </summary>
     private async Task<int> GiveUpOldAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         var line = now - EventDelivery.TryFor;
-        await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
-        if (!await _lease.TryTakeAsync(_db, now, cancellationToken))
+        var givenUp = new List<(Guid Id, Guid EventId, Guid? CallbackId)>();
+        await using (var transaction = await _db.Database.BeginTransactionAsync(cancellationToken))
         {
-            await transaction.RollbackAsync(CancellationToken.None);
-            return -1;
+            if (!await _lease.TryTakeAsync(_db, now, cancellationToken))
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                return -1;
+            }
+
+            var old = await _db.EventDeliveries.AsNoTracking()
+                .Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null && d.EventCreatedAt <= line)
+                .OrderBy(d => d.EventSequence)
+                .ThenBy(d => d.Id)
+                .Select(d => new { d.Id, d.EventId, d.CallbackId })
+                .ToListAsync(cancellationToken);
+            foreach (var delivery in old)
+            {
+                var moved = await _db.EventDeliveries
+                    .Where(d => d.Id == delivery.Id && d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.GaveUpAt, now), cancellationToken);
+                if (moved == 1)
+                    givenUp.Add((delivery.Id, delivery.EventId, delivery.CallbackId));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
         }
 
-        var gaveUp = await _db.EventDeliveries
-            .Where(d => d.DeliveredAt == null && d.GaveUpAt == null && d.DroppedAt == null && d.EventCreatedAt <= line)
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.GaveUpAt, now), cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        if (gaveUp != 0)
-            _logger.LogWarning("Event delivery: {GaveUp} deliveries given up after 24 hours", gaveUp);
-        return gaveUp;
+        foreach (var (id, eventId, callbackId) in givenUp)
+            _logger.LogWarning(GivenUpTemplate, DestinationKindOf(callbackId), id, eventId);
+        return givenUp.Count;
     }
 
     // ---- Sending (2.5) ----
 
+    /// <summary>
+    /// The sends, in rounds, for at most <see cref="SendBudget"/>. T25f (T17 5.4): each round
+    /// starts with the Platform's own place, before every other destination: there the Platform
+    /// sends, one at a time and in order, every delivery it may send, until it has none left, it
+    /// fails or answers slowly (then it is done with for the pass, as any destination), or the
+    /// pass's time is spent. Then the other destinations take their places, one delivery each, as
+    /// before. So a receiver that answers just under the slow threshold, which costs about 5
+    /// seconds in every round it is in, never stands between the Platform and its next message.
+    /// </summary>
     private async Task<(int Sent, int Delivered, int Dropped, bool Lost)> SendAsync(
         Func<DateTimeOffset> now, Stopwatch clock, CancellationToken cancellationToken)
     {
@@ -371,11 +456,56 @@ public sealed class EventDeliveryPass
         var done = new HashSet<string>(StringComparer.Ordinal);
         var struckSpent = TimeSpan.Zero;
         int sent = 0, delivered = 0, dropped = 0;
+
+        // Counts one send; false when the lease is lost and the pass must stop.
+        bool Count(EventDelivery delivery, SendOutcome outcome)
+        {
+            switch (outcome)
+            {
+                case SendOutcome.LeaseLost:
+                    return false;
+                case SendOutcome.Dropped:
+                    dropped++;
+                    break;
+                case SendOutcome.Delivered:
+                    sent++;
+                    delivered++;
+                    break;
+                case SendOutcome.DeliveredSlowly:
+                    sent++;
+                    delivered++;
+                    done.Add(delivery.Destination);
+                    break;
+                case SendOutcome.Failed:
+                    sent++;
+                    done.Add(delivery.Destination);
+                    break;
+            }
+
+            return true;
+        }
+
         while (clock.Elapsed < SendBudget)
         {
+            // T25f: the Platform's own place, first in the round.
+            var platformSends = 0;
+            while (clock.Elapsed < SendBudget
+                   && !done.Contains(EventDelivery.PlatformDestination)
+                   && await PlatformHeadAsync(now(), cancellationToken) is { } head)
+            {
+                platformSends++;
+                var (outcome, _) = await SendOneAsync(head, now, cancellationToken);
+                if (!Count(head, outcome))
+                    return (sent, delivered, dropped, true);
+            }
+
             var round = await RoundAsync(now(), done, cancellationToken);
             if (round.Count == 0)
-                break;
+            {
+                if (platformSends == 0)
+                    break;
+                continue;
+            }
 
             foreach (var (delivery, struck) in round)
             {
@@ -390,31 +520,32 @@ public sealed class EventDeliveryPass
                 var (outcome, took) = await SendOneAsync(delivery, now, cancellationToken);
                 if (struck)
                     struckSpent += took;
-                switch (outcome)
-                {
-                    case SendOutcome.LeaseLost:
-                        return (sent, delivered, dropped, true);
-                    case SendOutcome.Dropped:
-                        dropped++;
-                        break;
-                    case SendOutcome.Delivered:
-                        sent++;
-                        delivered++;
-                        break;
-                    case SendOutcome.DeliveredSlowly:
-                        sent++;
-                        delivered++;
-                        done.Add(delivery.Destination);
-                        break;
-                    case SendOutcome.Failed:
-                        sent++;
-                        done.Add(delivery.Destination);
-                        break;
-                }
+                if (!Count(delivery, outcome))
+                    return (sent, delivered, dropped, true);
             }
         }
 
         return (sent, delivered, dropped, false);
+    }
+
+    /// <summary>
+    /// T25f: the Platform's next delivery in its own place: none while its destination is paused
+    /// (after a failure or a slow answer, on the same steps as any destination) or has no row;
+    /// otherwise the lowest-numbered delivery it may send. A strike in the last hour does not move
+    /// the Platform after the others, and the time spent on struck destinations is not counted
+    /// for it: its pause alone limits what a failing or slow Platform costs a pass.
+    /// </summary>
+    private async Task<EventDelivery?> PlatformHeadAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var open = await _db.DeliveryDestinations.AsNoTracking()
+            .AnyAsync(x => x.Destination == EventDelivery.PlatformDestination && (x.NextTryAt == null || x.NextTryAt <= now), cancellationToken);
+        if (!open)
+            return null;
+        return await Sendable(now)
+            .Where(d => d.Destination == EventDelivery.PlatformDestination)
+            .OrderBy(d => d.EventSequence)
+            .ThenBy(d => d.Id)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     /// <summary>
@@ -443,7 +574,8 @@ public sealed class EventDeliveryPass
     /// pass and not paused; those with no strike in the last hour first (re-check S1), then, in
     /// each part, the one last tried longest ago first (by the destination's own last try); then,
     /// for each, its one head: the lowest-numbered delivery it may send. A destination with a long
-    /// backlog still sends one per round, as every other does.
+    /// backlog still sends one per round, as every other does. The Platform is not among them: it
+    /// has its own place, before them (T25f, <see cref="PlatformHeadAsync"/>).
     /// </summary>
     private async Task<List<(EventDelivery Delivery, bool Struck)>> RoundAsync(
         DateTimeOffset now, IReadOnlySet<string> done, CancellationToken cancellationToken)
@@ -452,6 +584,7 @@ public sealed class EventDeliveryPass
         var struckAfter = now - DeliveryDestination.StrikeKeptFor;
         var destinations = await _db.DeliveryDestinations.AsNoTracking()
             .Where(x => (x.NextTryAt == null || x.NextTryAt <= now)
+                        && x.Destination != EventDelivery.PlatformDestination
                         && !skip.Contains(x.Destination)
                         && Sendable(now).Any(d => d.Destination == x.Destination))
             .Select(x => new { x.Destination, x.LastTriedAt, Struck = x.LastStrikeAt != null && x.LastStrikeAt > struckAfter })
@@ -541,7 +674,7 @@ public sealed class EventDeliveryPass
         _logger.LogInformation(
             "Event delivery {DeliveryId} to {DestinationKind} {CallbackId} at host {Host}: {Outcome} {StatusCode}{Slow}",
             delivery.Id,
-            delivery.CallbackId is null ? "platform" : "callback",
+            DestinationKindOf(delivery.CallbackId),
             delivery.CallbackId,
             host,
             result.Outcome,

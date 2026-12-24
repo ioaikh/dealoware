@@ -242,10 +242,11 @@ public class EventExpansionTests
 
         // The copy with the setting off again, while the one with it on runs (re-check point 4):
         // it leaves the new event, recorded after the start time, unexpanded, and leaves the
-        // start time as it is.
+        // start time as it is. Since T25f it does not even take the lease while the copy with
+        // the setting on was seen in the last 10 minutes (EventDeliveryPlatformTests).
         var first = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));
         var placed = (await EventsOfNegotiationAsync(_factory, negotiation)).Single(e => e.OfferId == first);
-        Assert.True((await PassAsync(off)).Held);
+        Assert.False((await PassAsync(off)).Held);
         Assert.Null((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == placed.Id))).ExpandedAt);
         Assert.Empty(await DeliveriesOfEventAsync(_factory, placed.Id));
         Assert.Equal(from, await PlatformFromAsync(_factory));
