@@ -99,7 +99,8 @@ public sealed class StrategyDefaultsRepository : IStrategyDefaultsRepository
 
     /// <summary>
     /// Task document 2.8: the defaults row is written last in an assignment, after the copy rows:
-    /// the copies the unit of work tracks are written first, in the same transaction.
+    /// the copies (and, at the start, the negotiation) the unit of work tracks are written first,
+    /// in the same transaction, so the order holds on the wire, not only in the code.
     /// </summary>
     private async Task<int> SaveLastAsync(string sql, List<DbParameter> parameters, CancellationToken cancellationToken)
     {

@@ -136,7 +136,7 @@ public static class StrategyCopyEndpoints
     /// four as found), nothing stored; so is a date given that is no longer after the copy's attach
     /// time, read once the rows are held (T62d). The same unchanged original changes nothing only when the
     /// parameters found are also the copy's. With <c>saveAsMyDefaults</c> true, the parameters
-    /// given that had no default are saved to the profile, after the copy rows (last), in the
+    /// given that had no default are saved to the profile, after the copy rows (last; the save flushes the tracked copy rows first), in the
     /// same transaction; that save is made also when the copy is unchanged. A save that would
     /// leave the profile with a price in another currency, or as a set its own <c>PUT</c> refuses,
     /// is skipped as a whole, and the answer's <c>defaultsNotSaved</c> says why (the assignment is

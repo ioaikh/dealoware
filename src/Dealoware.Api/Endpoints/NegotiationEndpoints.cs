@@ -396,7 +396,9 @@ public static class NegotiationEndpoints
 
                 // T62 (task document 2.4, 2.14): the caller's copy of the named original on the new
                 // negotiation, version 0, attached at the negotiation's start time, its end time as a
-                // duration being that time plus it; then the save to the profile asked for, last.
+                // duration being that time plus it; then the save to the profile asked for, last: the
+                // save flushes the rows tracked so far (the negotiation, the copies) before its own
+                // statement, so it is last on the wire too (task document 2.8).
                 string? defaultsNotSaved = null;
                 if (original is not null)
                 {
