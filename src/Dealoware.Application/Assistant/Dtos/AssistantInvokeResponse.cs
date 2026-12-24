@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Dealoware.Application.Assistant.Dtos;
 
 /// <summary>
@@ -16,6 +18,18 @@ public sealed class AssistantInvokeResponse
     /// Whether the invocation succeeded.
     /// </summary>
     public bool Success { get; set; }
+
+    /// <summary>
+    /// T22 (task document 3.2): <c>done</c>, <c>waits</c> or <c>refused</c>; left out on a read
+    /// and on a call with no tool.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Outcome { get; set; }
+
+    /// <summary>
+    /// T22 (task document 3.2, 3.4): which rule refused the call; set only on 403 and 429.
+    /// </summary>
+    public string? Reason { get; set; }
 
     /// <summary>
     /// Error code if failed.
@@ -41,8 +55,7 @@ public sealed class AssistantInvokeResponse
     public AssistantToolResult? ToolResult { get; set; }
 
     /// <summary>
-    /// Strategy context if strategy was used.
-    /// Only owner's own strategy (OwnAgent R/W).
+    /// Strategy context if strategy was used. T22 (point C): always null.
     /// </summary>
     public AssistantStrategyInfo? StrategyUsed { get; set; }
 }

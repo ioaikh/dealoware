@@ -49,7 +49,8 @@ public class StageCAgentHardwallTests
         Assert.True(_toolAllowlist.IsAllowed("get_profile"));
         Assert.True(_toolAllowlist.IsAllowed("get_negotiation"));
         Assert.True(_toolAllowlist.IsAllowed("get_strategy"));
-        Assert.True(_toolAllowlist.IsAllowed("share_contact_email"));
+        // T22 (E5.6): share_contact_email is gone from the list.
+        Assert.False(_toolAllowlist.IsAllowed("share_contact_email"));
     }
 
     [Fact]
@@ -84,8 +85,10 @@ public class StageCAgentHardwallTests
 
         Assert.NotNull(tool);
         Assert.Equal("get_profile", tool.Name);
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+        // T22 (question 11 (a)): get_profile declares neither a name nor an email.
+        Assert.True(tool.DeclaresAccess(FieldClass.DoorwayFacts, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
     }
 
@@ -143,10 +146,11 @@ public class StageCAgentHardwallTests
 
         Assert.DoesNotContain(scrubbed.AllowedFields, 
             f => f.FieldClass == FieldClass.LoginEmail);
-        Assert.Equal(1, scrubbed.StrippedFieldCount);
-        
-        Assert.Contains(scrubbed.AllowedFields, f => f.FieldClass == FieldClass.DisplayName);
-        Assert.Contains(scrubbed.AllowedFields, f => f.FieldClass == FieldClass.ContactEmail);
+
+        // T22 (question 11 (a)): OwnAgent is denied the display name and the contact email too.
+        Assert.Equal(3, scrubbed.StrippedFieldCount);
+        Assert.DoesNotContain(scrubbed.AllowedFields, f => f.FieldClass == FieldClass.DisplayName);
+        Assert.DoesNotContain(scrubbed.AllowedFields, f => f.FieldClass == FieldClass.ContactEmail);
     }
 
     [Fact]
@@ -174,9 +178,10 @@ public class StageCAgentHardwallTests
         var principal = FieldPrincipal.Agent("owner-sub");
         var context = FieldResourceContext.ForSelfProfile("owner-sub");
 
-        var response = ToolResponse.Ok("get_profile",
-            AgentContextField.ForDisplayName("Test User"),
-            AgentContextField.ForContactEmail("contact@example.com")
+        // T22 (question 11 (a)): two classes OwnAgent reads.
+        var response = ToolResponse.Ok("get_negotiation",
+            AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "buyer"),
+            AgentContextField.Create("offers.0.amount", FieldClass.OfferAmount, 90m)
         );
 
         var scrubbed = _scrubber.Scrub(response, principal, context, FieldAction.Read);
@@ -212,11 +217,15 @@ public class StageCAgentHardwallTests
 
         var contactEmailAllowed = _fieldPolicy.Evaluate(principal, FieldClass.ContactEmail, FieldAction.Read, context);
         var loginEmailAllowed = _fieldPolicy.Evaluate(principal, FieldClass.LoginEmail, FieldAction.Read, context);
+        var factsAllowed = _fieldPolicy.Evaluate(principal, FieldClass.DoorwayFacts, FieldAction.Read, context);
 
-        Assert.True(contactEmailAllowed, "OwnAgent should be allowed ContactEmail Read");
+        // T22 (question 11 (a)): OwnAgent is denied the contact email.
+        Assert.False(contactEmailAllowed, "OwnAgent should be denied ContactEmail Read");
         Assert.False(loginEmailAllowed, "OwnAgent should be denied LoginEmail Read");
+        Assert.True(factsAllowed, "OwnAgent should be allowed DoorwayFacts Read");
 
         var response = ToolResponse.Ok("test_tool",
+            AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "seller"),
             AgentContextField.ForContactEmail("contact@example.com"),
             AgentContextField.ForLoginEmail("secret@login.example")
         );
@@ -224,8 +233,8 @@ public class StageCAgentHardwallTests
         var scrubbed = _scrubber.Scrub(response, principal, context, FieldAction.Read);
 
         Assert.Single(scrubbed.AllowedFields);
-        Assert.Equal(FieldClass.ContactEmail, scrubbed.AllowedFields[0].FieldClass);
-        Assert.Equal(1, scrubbed.StrippedFieldCount);
+        Assert.Equal(FieldClass.DoorwayFacts, scrubbed.AllowedFields[0].FieldClass);
+        Assert.Equal(2, scrubbed.StrippedFieldCount);
     }
 
     #endregion
@@ -431,9 +440,10 @@ public class StageCAgentHardwallTests
     public void ToolDeclarations_Enforced_NotPromptGuidance()
     {
         var tool = _toolAllowlist.GetTool("get_profile")!;
-        
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+
+        // T22 (question 11 (a)): get_profile declares neither a name nor an email.
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.StrategyBody, FieldAction.Read));
     }
@@ -441,15 +451,15 @@ public class StageCAgentHardwallTests
     [Fact]
     public void ValidateToolDeclarations_RejectsUndeclaredFields()
     {
-        var tool = _toolAllowlist.GetTool("get_profile")!;
-        
-        var validResponse = ToolResponse.Ok("get_profile",
-            AgentContextField.ForDisplayName("User"),
-            AgentContextField.ForContactEmail("contact@example.com")
+        // T22: a get_negotiation answer with a DoorwayFacts field is declared; a login email is not.
+        var tool = _toolAllowlist.GetTool("get_negotiation")!;
+
+        var validResponse = ToolResponse.Ok("get_negotiation",
+            AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "buyer")
         );
 
-        var invalidResponse = ToolResponse.Ok("get_profile",
-            AgentContextField.ForDisplayName("User"),
+        var invalidResponse = ToolResponse.Ok("get_negotiation",
+            AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "buyer"),
             AgentContextField.ForLoginEmail("secret@login.example")
         );
 
@@ -464,8 +474,9 @@ public class StageCAgentHardwallTests
         var strangerPrincipal = FieldPrincipal.Agent("stranger-sub");
         var context = FieldResourceContext.ForSelfProfile("owner-sub");
 
+        // T22 (question 11 (a)): a DoorwayFacts field, which the owner's assistant reads.
         var response = ToolResponse.Ok("get_profile",
-            AgentContextField.ForContactEmail("contact@example.com")
+            AgentContextField.Create("safetyUsed", FieldClass.DoorwayFacts, 1)
         );
 
         var ownerScrubbed = _scrubber.Scrub(response, ownerPrincipal, context, FieldAction.Read);
@@ -506,16 +517,17 @@ public class StageCAgentHardwallTests
         var principal = FieldPrincipal.Agent("owner-sub");
         var context = FieldResourceContext.ForSelfProfile("owner-sub");
 
+        // T22 (question 11 (a)): a class OwnAgent still reads, in place of DisplayName.
         var unknownField = FieldClass.Custom("FutureSecretField");
         var response = ToolResponse.Ok("test_tool",
             AgentContextField.Create("futureSecret", unknownField, "secret value"),
-            AgentContextField.ForDisplayName("User")
+            AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "seller")
         );
 
         var scrubbed = _scrubber.Scrub(response, principal, context, FieldAction.Read);
 
         Assert.Single(scrubbed.AllowedFields);
-        Assert.Equal(FieldClass.DisplayName, scrubbed.AllowedFields[0].FieldClass);
+        Assert.Equal(FieldClass.DoorwayFacts, scrubbed.AllowedFields[0].FieldClass);
         Assert.Equal(1, scrubbed.StrippedFieldCount);
     }
 
@@ -527,9 +539,10 @@ public class StageCAgentHardwallTests
     public void GetProfile_DeclaresDisplayNameAndContactEmail_NotLoginEmail()
     {
         var tool = _toolAllowlist.GetTool("get_profile")!;
-        
-        Assert.True(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
+
+        // T22 (question 11 (a)): get_profile declares neither DisplayName nor ContactEmail.
+        Assert.False(tool.DeclaresAccess(FieldClass.DisplayName, FieldAction.Read));
+        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.Read));
         Assert.False(tool.DeclaresAccess(FieldClass.StrategyBody, FieldAction.Read));
     }
@@ -547,11 +560,8 @@ public class StageCAgentHardwallTests
     [Fact]
     public void ShareContactEmail_DeclaresShareOutboundOnly()
     {
-        var tool = _toolAllowlist.GetTool("share_contact_email")!;
-        
-        Assert.True(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.ShareOutbound));
-        Assert.False(tool.DeclaresAccess(FieldClass.ContactEmail, FieldAction.Read));
-        Assert.False(tool.DeclaresAccess(FieldClass.LoginEmail, FieldAction.ShareOutbound));
+        // T22 (E5.6): the tool is gone from the list.
+        Assert.Null(_toolAllowlist.GetTool("share_contact_email"));
     }
 
     #endregion
@@ -567,8 +577,9 @@ public class StageCAgentHardwallTests
         var executor = new TestToolExecutor();
         var gateway = new Dealoware.Domain.AgentGateway.AgentGateway(toolAllowlist, scrubber, executor);
 
+        // T22: get_negotiation, a read that declares DoorwayFacts; its executor answers one.
         var request = ToolInvocationRequest.Create(
-            "get_profile",
+            "get_negotiation",
             FieldPrincipal.Agent("owner-sub"),
             FieldResourceContext.ForSelfProfile("owner-sub")
         );
@@ -577,7 +588,19 @@ public class StageCAgentHardwallTests
 
         Assert.True(result.Success);
         Assert.NotNull(result.Response);
+        Assert.Single(result.Response.AllowedFields);
+        Assert.Equal(FieldClass.DoorwayFacts, result.Response.AllowedFields[0].FieldClass);
         Assert.DoesNotContain(result.Response.AllowedFields, f => f.FieldClass == FieldClass.LoginEmail);
+
+        // A display name or a contact email there is refused by the declaration check.
+        foreach (var identity in new[] { AgentContextField.ForDisplayName("Test User"), AgentContextField.ForContactEmail("contact@example.com") })
+        {
+            var leaking = new Dealoware.Domain.AgentGateway.AgentGateway(toolAllowlist, scrubber, new TestToolExecutor(identity));
+            var refused = await leaking.InvokeToolAsync(request);
+            Assert.False(refused.Success);
+            Assert.Equal("UNDECLARED_FIELD", refused.ErrorCode);
+            Assert.Null(refused.Response);
+        }
     }
 
     [Fact]
@@ -643,14 +666,12 @@ public class StageCAgentHardwallTests
         Assert.Equal("NOT_AGENT", result.ErrorCode);
     }
 
-    private class TestToolExecutor : IToolExecutor
+    private class TestToolExecutor(params AgentContextField[] more) : IToolExecutor
     {
         public Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
         {
             return Task.FromResult(ToolResponse.Ok(tool.Name,
-                AgentContextField.ForDisplayName("Test User"),
-                AgentContextField.ForContactEmail("contact@example.com")
-            ));
+                new[] { AgentContextField.Create("yourSide", FieldClass.DoorwayFacts, "buyer") }.Concat(more)));
         }
     }
 
@@ -699,7 +720,14 @@ public class StageCAgentHardwallTests
 
         using var direct = await assistant.GetAsync("/profile");
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, direct.StatusCode);
+
+        // T22 (question 1 (c)): the person's own key is refused at the doorway.
+        using var own = await owner.PostAsJsonAsync("/assistant/invoke", new { toolName = "get_profile" });
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, own.StatusCode);
+        Assert.Equal(CallerScopeGateText, System.Text.Json.JsonDocument.Parse(await own.Content.ReadAsStringAsync()).RootElement.GetProperty("error").GetString());
     }
+
+    private const string CallerScopeGateText = "Only an assistant key works at the assistant doorway.";
 
     #endregion
 }

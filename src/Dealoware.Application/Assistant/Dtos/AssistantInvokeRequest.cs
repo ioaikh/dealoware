@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Dealoware.Application.Assistant.Dtos;
 
 /// <summary>
@@ -10,8 +12,8 @@ namespace Dealoware.Application.Assistant.Dtos;
 public sealed class AssistantInvokeRequest
 {
     /// <summary>
-    /// Optional strategy ID to use for this invocation.
-    /// Must be owned by the authenticated participant.
+    /// Optional strategy ID. T22 (point C): read and ignored; the copy that applies to the
+    /// caller's side is the one the doorway reads.
     /// </summary>
     public Guid? StrategyId { get; set; }
 
@@ -28,7 +30,9 @@ public sealed class AssistantInvokeRequest
     public string? ToolName { get; set; }
 
     /// <summary>
-    /// Optional parameters for tool invocation.
+    /// Optional parameters for tool invocation. T22 (task document 2.2, step 1): read as raw JSON,
+    /// so a member sent twice or in two spellings can be seen and refused, and parsed once by the
+    /// handler into the tool's typed parameters.
     /// </summary>
-    public Dictionary<string, object?>? ToolParameters { get; set; }
+    public JsonElement? ToolParameters { get; set; }
 }

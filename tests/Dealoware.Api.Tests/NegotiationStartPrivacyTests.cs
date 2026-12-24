@@ -135,12 +135,13 @@ public class NegotiationStartPrivacyTests
     // ---- T12-17: the one door ----
 
     [Fact]
-    public void T12_17_TheAssistantsAllowlist_IsExactlyTheSevenTools_NoneOfWhichStartsANegotiation()
+    public void T12_17_TheAssistantsAllowlist_IsExactlyTheDoorwaysTools_NoneOfWhichStartsANegotiation()
     {
         var allowlist = new ToolAllowlist();
 
+        // T22d: the five reads; the moves come with T22e1 and T22f, share_contact_email is gone.
         Assert.Equal(
-            ["accept_offer", "create_offer", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "share_contact_email"],
+            ["get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts"],
             allowlist.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.False(allowlist.IsAllowed("create_negotiation"));
         Assert.False(allowlist.IsAllowed("start_negotiation"));

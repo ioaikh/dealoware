@@ -32,12 +32,18 @@ public sealed class AgentContextScrubber : IAgentContextScrubber
     {
         if (!response.Success)
         {
+            // T22 (task document 2.2, step 7): a refusal is carried up with its status and reason;
+            // its text passes the same rule as an error text (2.3, wall 5).
+            var refusal = response.Refusal is null
+                ? null
+                : response.Refusal with { Text = SanitizeErrorMessage(response.Refusal.Text) };
             return ScrubbedToolResponse.Create(
                 response.ToolName,
                 false,
                 SanitizeErrorMessage(response.ErrorMessage),
                 Array.Empty<AgentContextField>(),
-                0);
+                0,
+                refusal);
         }
 
         var allowedFields = new List<AgentContextField>();

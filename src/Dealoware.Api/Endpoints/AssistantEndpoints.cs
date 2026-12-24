@@ -1,6 +1,10 @@
+using System.Diagnostics;
+using System.Globalization;
 using Dealoware.Api.Auth;
+using Dealoware.Api.Doorway;
 using Dealoware.Application.Assistant.Dtos;
 using Dealoware.Application.Assistant.Mapping;
+using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Assistant;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -35,60 +39,120 @@ public static class AssistantEndpoints
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
-            .Produces(StatusCodes.Status404NotFound);
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status422UnprocessableEntity);
 
         group.MapGet("/capabilities", GetCapabilities)
             .WithName("GetAssistantCapabilities")
             .AllowAssistantScope()
             .Produces<AssistantCapabilitiesResponse>(StatusCodes.Status200OK)
-            .Produces(StatusCodes.Status401Unauthorized);
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
     }
 
     /// <summary>
     /// Invokes the thin OwnAgent assistant for the authenticated owner.
     /// All tool I/O goes through #67 gateway exclusively.
-    /// 
-    /// Security:
-    /// - Requires valid #5 principal (unauth → 401)
-    /// - OwnAgent-only 1:1 — acts only for authenticated owner
-    /// - StrategyBody via FieldPolicy OwnAgent R/W
-    /// - No LoginEmail in context packs or tool outputs
-    /// - Wrong principal / cross-tenant → fail-closed (404 for strategy, tool errors)
+    ///
+    /// T22 (task document 2.2, steps 1 to 7; 3.3; 3.4): the caller is always an assistant key or
+    /// its token (T20's gate refuses every other caller here, question 1 (c)). The handler reads
+    /// the body once: the tool by the list's own name for it, and <c>toolParameters</c> as raw JSON
+    /// parsed into the tool's typed parameters (400 in the validation shape for what it refuses).
+    /// <c>strategyId</c> and <c>input</c> are read and ignored. A refusal carried up from the
+    /// executor is answered with its status: 404 with no body; with a reason, the doorway's
+    /// refusal shape; otherwise <c>{"error": text}</c>. One log line per call: the tool, the
+    /// assistant bot's ID, the target's ID, the outcome and the time taken, never a value of the
+    /// body, the sub or the key (4.5).
     /// </summary>
     private static async Task<IResult> InvokeAssistant(
         HttpContext context,
         AssistantInvokeRequest request,
         IAssistantService assistantService,
-        IParticipantRepository participantRepository,
-        IApiKeyRepository apiKeyRepository,
-        JwtService jwtService,
+        IToolAllowlist allowlist,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
-        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
-            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
-
-        if (string.IsNullOrWhiteSpace(sub))
+        var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
+        if (caller is null || string.IsNullOrWhiteSpace(caller.Sub))
             return Results.Unauthorized();
 
-        var domainRequest = AssistantMapper.ToDomain(request);
-        var result = await assistantService.InvokeAsync(sub, domainRequest);
+        // T20's gate has already refused every other caller here (question 1 (c)); this keeps the
+        // rule where the doorway's caller is read.
+        if (!caller.IsAssistantScope || caller.BotId is not { } botId)
+            return Results.Json(new { error = CallerScopeGate.OnlyAssistantKeyAtDoorway }, statusCode: StatusCodes.Status403Forbidden);
 
-        var response = AssistantMapper.ToResponse(result);
+        var started = Stopwatch.GetTimestamp();
+        var logger = loggerFactory.CreateLogger(DoorwayLogCategory);
 
-        if (!result.Success)
+        string? listedName = null;
+        var parameters = DoorwayParameters.None;
+        var named = !string.IsNullOrWhiteSpace(request.ToolName);
+        if (named && allowlist.GetTool(request.ToolName!) is { } tool)
         {
-            return result.ErrorCode switch
+            listedName = tool.Name;
+            var (read, faults) = DoorwayParameterReader.Read(tool.Name, request.ToolParameters);
+            if (faults is not null)
             {
-                "STRATEGY_NOT_FOUND" => Results.NotFound(response),
-                "TOOL_NOT_ALLOWED" => Results.BadRequest(response),
-                "UNAUTHENTICATED" => Results.Unauthorized(),
-                "NOT_AGENT" => Results.Forbid(),
-                "ACCESS_DENIED" => Results.Forbid(),
-                _ => Results.BadRequest(response)
-            };
+                LogCall(logger, listedName, botId, null, StatusCodes.Status400BadRequest, started);
+                return Results.ValidationProblem(faults);
+            }
+
+            parameters = read!;
         }
 
-        return Results.Ok(response);
+        var domainRequest = AssistantMapper.ToDomain(
+            request,
+            listedName ?? request.ToolName,
+            parameters,
+            new DoorwayCaller(caller.Sub, caller.ParticipantId, botId));
+        var result = await assistantService.InvokeAsync(caller.Sub, domainRequest);
+
+        var (answer, status) = Answer(context, result);
+        LogCall(logger, listedName ?? (named ? "unknown" : "none"), botId, parameters.TargetId, status, started);
+        return answer;
+    }
+
+    /// <summary>T22 (task document 4.5): the category of the doorway's one line per call.</summary>
+    public const string DoorwayLogCategory = "Dealoware.Api.Assistant.Doorway";
+
+    private static (IResult Answer, int Status) Answer(HttpContext context, AssistantResult result)
+    {
+        if (result.Success)
+            return (Results.Ok(AssistantMapper.ToResponse(result)), StatusCodes.Status200OK);
+
+        if (result.Refusal is { } refusal)
+        {
+            if (refusal.Status == StatusCodes.Status404NotFound)
+                return (Results.NotFound(), refusal.Status);
+
+            if (refusal.Wait is { } wait)
+                context.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+
+            return refusal.Reason is null
+                ? (Results.Json(new { error = refusal.Text }, statusCode: refusal.Status), refusal.Status)
+                : (Results.Json(AssistantMapper.ToRefusalResponse(refusal), statusCode: refusal.Status), refusal.Status);
+        }
+
+        var response = AssistantMapper.ToResponse(result);
+        return result.ErrorCode switch
+        {
+            "UNAUTHENTICATED" => (Results.Unauthorized(), StatusCodes.Status401Unauthorized),
+            "NOT_AGENT" => (Results.Forbid(), StatusCodes.Status403Forbidden),
+            "ACCESS_DENIED" => (Results.Forbid(), StatusCodes.Status403Forbidden),
+            _ => (Results.BadRequest(response), StatusCodes.Status400BadRequest)
+        };
+    }
+
+    private static void LogCall(ILogger logger, string tool, Guid botId, Guid? targetId, int status, long started)
+    {
+        var elapsed = Stopwatch.GetElapsedTime(started);
+        logger.LogInformation(
+            "Doorway call: tool {Tool}, assistant bot {BotId}, target {TargetId}, outcome {Outcome}, {ElapsedMs} ms",
+            tool,
+            botId,
+            targetId?.ToString() ?? "none",
+            status,
+            (long)elapsed.TotalMilliseconds);
     }
 
     /// <summary>

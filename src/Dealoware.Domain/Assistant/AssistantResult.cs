@@ -37,13 +37,20 @@ public sealed class AssistantResult
     /// </summary>
     public AssistantStrategyContext? StrategyContext { get; }
 
+    /// <summary>
+    /// T22 (task document 2.2, step 7): the refusal of a call the doorway refused after its body
+    /// was read, which the handler answers with its status (3.4); null otherwise.
+    /// </summary>
+    public ToolRefusal? Refusal { get; }
+
     private AssistantResult(
         bool success,
         string? errorCode,
         string? errorMessage,
         string? responseText,
         ScrubbedToolResponse? toolResponse,
-        AssistantStrategyContext? strategyContext)
+        AssistantStrategyContext? strategyContext,
+        ToolRefusal? refusal = null)
     {
         Success = success;
         ErrorCode = errorCode;
@@ -51,6 +58,7 @@ public sealed class AssistantResult
         ResponseText = responseText;
         ToolResponse = toolResponse;
         StrategyContext = strategyContext;
+        Refusal = refusal;
     }
 
     public static AssistantResult Ok(
@@ -88,7 +96,7 @@ public sealed class AssistantResult
 
     public static AssistantResult GatewayError(GatewayResult gatewayResult)
     {
-        return new AssistantResult(false, gatewayResult.ErrorCode, gatewayResult.ErrorMessage, null, null, null);
+        return new AssistantResult(false, gatewayResult.ErrorCode, gatewayResult.ErrorMessage, null, null, null, gatewayResult.Refusal);
     }
 
     public static AssistantResult Error(string code, string message)

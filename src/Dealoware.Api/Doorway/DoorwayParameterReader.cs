@@ -1,0 +1,213 @@
+using System.Text.Json;
+using Dealoware.Domain.AgentGateway;
+
+namespace Dealoware.Api.Doorway;
+
+/// <summary>
+/// T22 (task document 2.2, step 1; 3.3): reads a doorway call's <c>toolParameters</c> once, as raw
+/// JSON, into the tool's typed parameters. Members are matched without regard to case. Refused,
+/// each fault keyed <c>toolParameters.&lt;member&gt;</c> and every fault found listed (400 in the
+/// validation shape <c>main</c> uses):
+/// <list type="bullet">
+/// <item>a member the tool does not take: <c>toolParameters may hold only &lt;the tool's members&gt;.</c>;</item>
+/// <item>a member sent twice, or in two spellings: <c>toolParameters may hold each member once.</c>;</item>
+/// <item>an ID missing, not a GUID, or of another JSON kind: <c>negotiationId must be the ID of a
+/// negotiation.</c> (and the same for <c>artifactId</c>);</item>
+/// <item>a search member of the wrong JSON kind, or text that cannot be read as text (a lone half
+/// of a two-unit character, which T11 left to T22 to refuse before the database):
+/// <c>&lt;member&gt; must be text.</c>, and for <c>limit</c> <c>limit must be a whole number.</c></item>
+/// </list>
+/// What the search itself refuses is answered as the search answers it, after this read.
+/// </summary>
+public static class DoorwayParameterReader
+{
+    public const string HoldEachOnce = "toolParameters may hold each member once.";
+    public const string NotAnObject = "toolParameters must be an object.";
+
+    private const string NegotiationId = "negotiationId";
+    private const string ArtifactId = "artifactId";
+
+    /// <summary>The members of <c>GET /search/artifacts</c>, in the task document's order (2.2).</summary>
+    public static readonly IReadOnlyList<string> SearchMembers =
+        ["q", "sort", "cursor", "intent", "category", "state", "city", "zip", "valueUnit", "valueMin", "valueMax", "timeFrom", "timeTo", "limit"];
+
+    /// <summary>Each tool's members.</summary>
+    public static IReadOnlyList<string> MembersOf(string toolName) => toolName switch
+    {
+        DoorwayTools.GetNegotiation or DoorwayTools.GetStrategy => [NegotiationId],
+        DoorwayTools.GetListing => [ArtifactId],
+        DoorwayTools.ListArtifacts => SearchMembers,
+        _ => []
+    };
+
+    /// <summary>The fault of a member the tool does not take.</summary>
+    public static string HoldOnly(string toolName)
+    {
+        var members = MembersOf(toolName);
+        return members.Count == 0
+            ? "toolParameters may hold no member."
+            : $"toolParameters may hold only {string.Join(", ", members)}.";
+    }
+
+    public static string MustBeIdOf(string member, string what) => $"{member} must be the ID of a {what}.";
+
+    public static string MustBeText(string member) => $"{member} must be text.";
+
+    public const string LimitMustBeWhole = "limit must be a whole number.";
+
+    /// <summary>
+    /// The tool's typed parameters, or the faults found. <paramref name="toolName"/> is the list's
+    /// own name for the tool.
+    /// </summary>
+    public static (DoorwayParameters? Parameters, Dictionary<string, string[]>? Errors) Read(string toolName, JsonElement? toolParameters)
+    {
+        var faults = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var members = MembersOf(toolName);
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+
+        if (toolParameters is { } body && body.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+        {
+            if (body.ValueKind != JsonValueKind.Object)
+            {
+                // Its one fault: what it holds is not read.
+                return (null, new Dictionary<string, string[]>(StringComparer.Ordinal) { ["toolParameters"] = [NotAnObject] });
+            }
+            else
+            {
+                var twice = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in body.EnumerateObject())
+                {
+                    string? sent;
+                    try
+                    {
+                        sent = property.Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // A name that cannot be read as text names no member.
+                        sent = null;
+                    }
+
+                    var member = sent is null
+                        ? null
+                        : members.FirstOrDefault(m => string.Equals(m, sent, StringComparison.OrdinalIgnoreCase));
+                    if (member is null)
+                    {
+                        Add(faults, "toolParameters." + (sent ?? "?"), HoldOnly(toolName));
+                        continue;
+                    }
+
+                    if (!values.TryAdd(member, property.Value) && twice.Add(member))
+                        Add(faults, "toolParameters." + member, HoldEachOnce);
+                }
+
+                foreach (var member in twice)
+                    values.Remove(member);
+            }
+        }
+
+        DoorwayParameters? parameters = null;
+        switch (toolName)
+        {
+            case DoorwayTools.GetNegotiation:
+            case DoorwayTools.GetStrategy:
+                if (Id(values, NegotiationId, "negotiation", faults) is { } negotiationId)
+                    parameters = new NegotiationTarget(negotiationId);
+                break;
+            case DoorwayTools.GetListing:
+                if (Id(values, ArtifactId, "listing", faults) is { } artifactId)
+                    parameters = new ListingTarget(artifactId);
+                break;
+            case DoorwayTools.ListArtifacts:
+                parameters = Search(values, faults);
+                break;
+            default:
+                parameters = DoorwayParameters.None;
+                break;
+        }
+
+        if (faults.Count > 0)
+            return (null, faults.ToDictionary(f => f.Key, f => f.Value.ToArray(), StringComparer.Ordinal));
+        return (parameters, null);
+    }
+
+    private static Guid? Id(Dictionary<string, JsonElement> values, string member, string what, Dictionary<string, List<string>> faults)
+    {
+        if (values.TryGetValue(member, out var value)
+            && value.ValueKind == JsonValueKind.String
+            && TryText(value, out var text)
+            && Guid.TryParse(text, out var id))
+            return id;
+
+        // Sent twice: that fault alone is listed for it.
+        if (!faults.ContainsKey("toolParameters." + member))
+            Add(faults, "toolParameters." + member, MustBeIdOf(member, what));
+        return null;
+    }
+
+    private static SearchParameters? Search(Dictionary<string, JsonElement> values, Dictionary<string, List<string>> faults)
+    {
+        string? Text(string member, bool numberToo = false)
+        {
+            if (!values.TryGetValue(member, out var value) || value.ValueKind == JsonValueKind.Null)
+                return null;
+            if (value.ValueKind == JsonValueKind.String && TryText(value, out var text))
+                return text;
+            if (numberToo && value.ValueKind == JsonValueKind.Number)
+                return value.GetRawText();
+            Add(faults, "toolParameters." + member, MustBeText(member));
+            return null;
+        }
+
+        int? limit = null;
+        if (values.TryGetValue("limit", out var sentLimit) && sentLimit.ValueKind != JsonValueKind.Null)
+        {
+            if (sentLimit.ValueKind == JsonValueKind.Number && sentLimit.TryGetInt32(out var whole))
+                limit = whole;
+            else
+                Add(faults, "toolParameters.limit", LimitMustBeWhole);
+        }
+
+        return new SearchParameters(
+            Q: Text("q"),
+            Limit: limit,
+            Sort: Text("sort"),
+            Cursor: Text("cursor"),
+            Intent: Text("intent"),
+            Category: Text("category"),
+            State: Text("state"),
+            City: Text("city"),
+            Zip: Text("zip"),
+            ValueUnit: Text("valueUnit"),
+            ValueMin: Text("valueMin", numberToo: true),
+            ValueMax: Text("valueMax", numberToo: true),
+            TimeFrom: Text("timeFrom"),
+            TimeTo: Text("timeTo"));
+    }
+
+    /// <summary>
+    /// The text of a JSON string; false when it cannot be read as text: a lone half of a two-unit
+    /// character (<c>"\ud800"</c>) parses as JSON, but reading it throws.
+    /// </summary>
+    private static bool TryText(JsonElement value, out string? text)
+    {
+        try
+        {
+            text = value.GetString();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            text = null;
+            return false;
+        }
+    }
+
+    private static void Add(Dictionary<string, List<string>> faults, string key, string text)
+    {
+        if (!faults.TryGetValue(key, out var list))
+            faults[key] = list = [];
+        if (!list.Contains(text))
+            list.Add(text);
+    }
+}

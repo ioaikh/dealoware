@@ -5,14 +5,20 @@ using Dealoware.Domain.FieldAcl;
 /// <summary>
 /// Deny-by-default tool allowlist implementation.
 /// Stage C #67: Only explicitly registered tools are allowed.
-/// 
-/// MVP Platform Tools (example set — not exhaustive; no LoginEmail tool):
-/// - get_profile: Read DisplayName, ContactEmail (no LoginEmail)
-/// - get_negotiation: Read DisplayName (identity sealed pre-Accept)
-/// - share_contact_email: ShareOutbound ContactEmail (requires AcceptGrant)
-/// - get_strategy: Read StrategyBody (owner/OwnAgent only)
-/// 
-/// CRITICAL: No tool declares LoginEmail — LoginEmail is User-only, never agent context.
+///
+/// T22 (task document 2.2, 2.3, 3.6): the doorway's reads. Each tool declares, for Read, exactly
+/// the classes its answer holds (3.2); none declares <c>DisplayName</c>, <c>ContactEmail</c>,
+/// <c>ContactEmailVerified</c>, <c>LoginEmail</c>, <c>BotName</c>, <c>BotScope</c>,
+/// <c>NegotiationPartyA</c> or <c>NegotiationPartyB</c>, and none declares <c>ShareOutbound</c>,
+/// so the gateway's declaration check refuses any answer that holds one.
+/// <list type="bullet">
+/// <item><c>get_profile</c>: the safety allowance (<c>DoorwayFacts</c>); answers no field until
+/// the safety limit is built.</item>
+/// <item><c>get_negotiation</c>, <c>get_strategy</c>, <c>get_listing</c>, <c>list_artifacts</c>:
+/// the reads.</item>
+/// </list>
+/// <c>share_contact_email</c> is gone (E5.6): a call naming it is refused as any unknown tool.
+/// The moves (<c>create_offer</c>, <c>accept_offer</c> and the new ones) come with the moves.
 /// </summary>
 public sealed class ToolAllowlist : IToolAllowlist
 {
@@ -28,45 +34,50 @@ public sealed class ToolAllowlist : IToolAllowlist
     {
         Register(AgentTool.Create(
             "get_profile",
-            "Get participant profile (DisplayName, ContactEmail). LoginEmail excluded.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName),
-            FieldClassDeclaration.ForRead(FieldClass.ContactEmail)
+            "Get the caller's safety allowance at the doorway. No name and no email.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts)
         ));
 
         Register(AgentTool.Create(
             "get_negotiation",
-            "Get negotiation details. Identity sealed pre-Accept.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
+            "Get a negotiation the caller is a party to: its status, times, listing and offers. No party is named.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+            FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
+            FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus),
+            FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt),
+            FieldClassDeclaration.ForRead(FieldClass.NegotiationEndsAt),
+            FieldClassDeclaration.ForRead(FieldClass.NegotiationArtifactId),
+            FieldClassDeclaration.ForRead(FieldClass.OfferAmount),
+            FieldClassDeclaration.ForRead(FieldClass.OfferCurrency),
+            FieldClassDeclaration.ForRead(FieldClass.OfferTerms),
+            FieldClassDeclaration.ForRead(FieldClass.OfferStatus)
         ));
 
         Register(AgentTool.Create(
             "get_strategy",
-            "Get strategy body (owner/OwnAgent only).",
-            FieldClassDeclaration.ForRead(FieldClass.StrategyBody)
+            "Get the strategy copy that applies to the caller's side of a negotiation.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+            FieldClassDeclaration.ForRead(FieldClass.StrategyAttachment),
+            FieldClassDeclaration.ForRead(FieldClass.StrategyBody),
+            FieldClassDeclaration.ForRead(FieldClass.StrategyGuardrails)
         ));
 
         Register(AgentTool.Create(
-            "share_contact_email",
-            "Share ContactEmail with counterparty. Requires AcceptGrant server-side.",
-            FieldClassDeclaration.ForShareOutbound(FieldClass.ContactEmail)
+            "get_listing",
+            "Get a listing: the caller's own, or one search shows the caller. Never its owner.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactName),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
+            FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt)
         ));
 
         Register(AgentTool.Create(
             "list_artifacts",
-            "List discoverable artifacts.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
-        ));
-
-        Register(AgentTool.Create(
-            "create_offer",
-            "Create an offer on a negotiation.",
-            FieldClassDeclaration.ForRead(FieldClass.DisplayName)
-        ));
-
-        Register(AgentTool.Create(
-            "accept_offer",
-            "Accept an offer. Triggers ContactEmail ShareOutbound if AcceptGrant conditions met.",
-            FieldClassDeclaration.ForShareOutbound(FieldClass.ContactEmail)
+            "Search listings, as GET /search/artifacts. Never their owners.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactName),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
+            FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt)
         ));
     }
 
