@@ -146,9 +146,10 @@ catch (InvalidOperationException ex)
 }
 
 // T17 (task document 2.9): the event signing key, read and checked once, after the token key and
-// in the same way. Outside Development a missing or wrong key exits with 1 when running as the
-// real Dealoware.Api process; Development makes its own key when none is set. The one-shot
-// commands above return before this and need no key.
+// in the same way. Outside Development a missing or wrong key, or the contract's published
+// test-only key (T25e), exits with 1 when running as the real Dealoware.Api process; Development
+// makes its own key when none is set. The one-shot commands above return before this and need
+// no key.
 Dealoware.Infrastructure.Events.EventSigningKeys eventSigningKeys;
 EventDeliverySettings eventDeliverySettings;
 try
@@ -181,11 +182,13 @@ builder.Services.AddSingleton<Dealoware.Infrastructure.Events.EventSigner>();
 // T20 (task document 2.3, 2.4, 3.1): the Platform's identity and open sign-up, read and checked
 // once. A malformed DEALOWARE_PLATFORM_KEYS or DEALOWARE_OPEN_SIGNUP, or a Platform identity with
 // open sign-up on, exits with 1 when running as the real Dealoware.Api process, with one line
-// saying why. The start-up line names the key IDs, never a secret.
+// saying why; so does, outside Development, the contract's published test-only secret (T25e).
+// The start-up line names the key IDs, never a secret.
 Dealoware.Api.Platform.PlatformSettings platformSettings;
 try
 {
-    platformSettings = Dealoware.Api.Platform.PlatformSettings.Read(key => builder.Configuration[key], signingKey);
+    platformSettings = Dealoware.Api.Platform.PlatformSettings.Read(
+        key => builder.Configuration[key], signingKey, builder.Environment.IsDevelopment());
 }
 catch (InvalidOperationException ex)
 {

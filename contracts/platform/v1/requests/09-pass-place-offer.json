@@ -1,0 +1,15 @@
+{
+  "description": "A user's deal action with a pass and T16's request key: both header values are in the signed text.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "x-QhJpGQEh98sZsKiMZgVZNMRVDWwFat",
+  "method": "POST",
+  "target": "/negotiations/941dda6d-a8ea-425c-b8af-f09fb941cf0a/offers",
+  "body": "{\"amount\":449.99,\"currency\":\"USD\",\"terms\":\"Collected in person\"}",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": "offer-7c2e-0001",
+  "bodySha256": "O1RaDATWpzzLznIJhXNUIDNNJJxngr3OZzEwo9anEZE",
+  "signedText": "v1\n1798038000\nx-QhJpGQEh98sZsKiMZgVZNMRVDWwFat\nPOST\n/negotiations/941dda6d-a8ea-425c-b8af-f09fb941cf0a/offers\nO1RaDATWpzzLznIJhXNUIDNNJJxngr3OZzEwo9anEZE\nBearer example-pass-not-a-real-token\noffer-7c2e-0001",
+  "header": "kid=contract-test,t=1798038000,n=x-QhJpGQEh98sZsKiMZgVZNMRVDWwFat,sig=_X1drVQ4QFu1epGyIp4aTtOMAbAj6GoBlGWa5RH3Tbw",
+  "expectedStatus": 201
+}

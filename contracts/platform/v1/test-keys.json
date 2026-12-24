@@ -1,0 +1,32 @@
+{
+  "warning": "Test-only keys, published on purpose so that both sides can check this folder's examples. Never use them for a live engine or a live Platform: outside Development the engine refuses to start with either of them.",
+  "platform": {
+    "keyId": "contract-test",
+    "secret": "z9UCI7s6dZ_uEqREeW2M4Nj2EwS9H_oq3F1fcf3ablc",
+    "setting": "contract-test:z9UCI7s6dZ_uEqREeW2M4Nj2EwS9H_oq3F1fcf3ablc"
+  },
+  "events": {
+    "keyId": "contract-test-events",
+    "privateJwk": {
+      "kty": "EC",
+      "crv": "P-256",
+      "kid": "contract-test-events",
+      "x": "Sgg86JO-kAlIo00hXc16yxZ3C8EZ0C-difi_kgY8v3Q",
+      "y": "MaFQ2B_tk3bYZGo1VULALxrbE1FD4ZAG3KMz6r1CIUw",
+      "d": "m1-Si1FrxmQNbtk-2zKWuBfAWC8IgEhjLAQSMUmrXo4"
+    },
+    "keySet": {
+      "keys": [
+        {
+          "kty": "EC",
+          "crv": "P-256",
+          "alg": "ES256",
+          "use": "sig",
+          "kid": "contract-test-events",
+          "x": "Sgg86JO-kAlIo00hXc16yxZ3C8EZ0C-difi_kgY8v3Q",
+          "y": "MaFQ2B_tk3bYZGo1VULALxrbE1FD4ZAG3KMz6r1CIUw"
+        }
+      ]
+    }
+  }
+}

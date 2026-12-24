@@ -1,0 +1,10 @@
+{
+  "description": "The owner completed the listing; to the owner.",
+  "type": "listing-completed",
+  "headers": {
+    "Dealoware-Message-Id": "6cc37da7-c879-44e3-92ec-3019e43d4d3c",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "YSX7L2TohqaveD4JOxVlZB1tGbW1SYX1w0vaQlEmXBzZy1tMDlmsMfEO9hsEKcJyHPubuFLy-sB_5egmcv8QKQ"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"6cc37da7-c879-44e3-92ec-3019e43d4d3c\",\"eventId\":\"a351cebb-3eaa-4e7d-94d2-884d329bcde1\",\"type\":\"listing-completed\",\"formatVersion\":1,\"time\":\"2026-12-23T15:30:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"you\",\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\"}"
+}
