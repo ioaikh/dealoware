@@ -41,6 +41,47 @@ public sealed class SpeedWindow
     /// <summary>The one subject of <see cref="PlatformKind"/>.</summary>
     public const string PlatformSubject = "platform";
 
+    /// <summary>
+    /// T22 (task document 2.7; E5.7): a side's assistant's doorway calls on one negotiation in a
+    /// UTC day, under <see cref="DoorwayDaySubject"/>, window <see cref="DaySeconds"/>.
+    /// </summary>
+    public const string DoorwayDayKind = "doorway-day";
+
+    /// <summary>
+    /// T22 (task document 2.7; E6.4): a participant's doorway calls in a UTC day, all tools and all
+    /// its assistant keys, under <see cref="DoorwaySafetySubject"/>, window <see cref="DaySeconds"/>.
+    /// </summary>
+    public const string DoorwaySafetyKind = "doorway-safety";
+
+    /// <summary>The two doorway kinds, which the clean-up keeps two days (task document 2.7).</summary>
+    public static readonly IReadOnlyList<string> DoorwayKinds = [DoorwayDayKind, DoorwaySafetyKind];
+
+    /// <summary>
+    /// T22: the doorway counters' window, 86,400 seconds; windows start at whole multiples of their
+    /// length since 1970, so this window is exactly the UTC day.
+    /// </summary>
+    public const int DaySeconds = 86_400;
+
+    /// <summary>Whether a kind is one of the two doorway kinds.</summary>
+    public static bool IsDoorwayKind(string kind) => kind is DoorwayDayKind or DoorwaySafetyKind;
+
+    /// <summary>
+    /// T22: the subject of <see cref="DoorwayDayKind"/>: the negotiation's ID (<c>N</c> format) and
+    /// the side, <c>a</c> or <c>b</c> (<c>{negotiationId:N}:a</c>, 34 characters).
+    /// </summary>
+    public static string DoorwayDaySubject(Guid negotiationId, string side)
+    {
+        if (side is not ("a" or "b"))
+            throw new ArgumentException("A side is a or b.", nameof(side));
+        return negotiationId.ToString("N") + ":" + side;
+    }
+
+    /// <summary>
+    /// T22: the subject of <see cref="DoorwaySafetyKind"/>: the participant's ID (<c>D</c> format, 36
+    /// characters), as T18 keys its own rows by participant ID, never the sub.
+    /// </summary>
+    public static string DoorwaySafetySubject(Guid participantId) => participantId.ToString("D");
+
     public string Kind { get; private set; } = string.Empty;
 
     public string Subject { get; private set; } = string.Empty;

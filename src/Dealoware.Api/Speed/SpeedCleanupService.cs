@@ -7,7 +7,8 @@ namespace Dealoware.Api.Speed;
 
 /// <summary>
 /// T18 (task document §2.4): on every copy, every <see cref="Interval"/>, deletes the speed
-/// counters whose window started more than two hours ago and the issued-token records that expired
+/// counters whose window started more than two hours ago (T22: the two doorway kinds, two days ago)
+/// and the issued-token records that expired
 /// more than an hour ago (<see cref="SpeedCleanup"/>). Tests turn it off; when it is off, it says so
 /// once, at Warning, at start. A fault is logged at Error with its type only.
 /// </summary>
