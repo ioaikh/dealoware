@@ -398,6 +398,45 @@ public static class AdminConsoleCopy
         => "No setting is stored, so the default of "
            + defaultValue.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " is in use. Saving a value stores it.";
 
+    /// <summary>T22 (task document 2.9): the heading of S-E1's assistant settings.</summary>
+    public const string AssistantHeading = "The assistant";
+
+    /// <summary>T22: each assistant setting's name on S-E1, by its key.</summary>
+    public static string AssistantSettingName(string key) => key switch
+    {
+        Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey => "Every accept waits",
+        Dealoware.Domain.Settings.AssistantSetting.RoundLimitKey => "Assistant rounds per negotiation",
+        Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitKey => "Assistant calls per negotiation in a day",
+        Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey => "Assistant calls per participant in a day",
+        _ => key,
+    };
+
+    /// <summary>T22: each assistant setting's hint, on S-E1 and under its input.</summary>
+    public static string AssistantSettingHint(string key) => key switch
+    {
+        Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey =>
+            "When on, every accept an assistant makes waits for its owner to approve it. On or off. A change applies to the next accept.",
+        Dealoware.Domain.Settings.AssistantSetting.RoundLimitKey =>
+            "The most offers and counters one side's assistant can make in one negotiation. A whole number from 1 to 100. A change applies within a minute.",
+        Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitKey =>
+            "The most calls one side's assistant can make on one negotiation in a UTC day, reads included. A whole number from 1 to 10,000. A change applies within a minute.",
+        Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey =>
+            "The most calls one participant's assistants can make in a UTC day, across all its negotiations. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        _ => string.Empty,
+    };
+
+    /// <summary>T22: an assistant setting's Edit on S-E1, by its name.</summary>
+    public static string EditAssistantSetting(string key) => "Edit " + AssistantSettingName(key).ToLowerInvariant();
+
+    /// <summary>T22: "every accept waits" as S-E1 shows it, and its two choices.</summary>
+    public const string EveryAcceptWaitsOn = "On";
+
+    /// <summary>T22: the other choice of "every accept waits".</summary>
+    public const string EveryAcceptWaitsOff = "Off";
+
+    /// <summary>T22: S-E1 with no row stored for "every accept waits": on, the default, in use.</summary>
+    public const string EveryAcceptWaitsSettingMissing = "No setting is stored, so the default, on, is in use. Saving a value stores it.";
+
     /// <summary>A participant with no limit of their own: the setting applies.</summary>
     public const string ListingLimitFromSetting = "Uses the listing limit setting";
 

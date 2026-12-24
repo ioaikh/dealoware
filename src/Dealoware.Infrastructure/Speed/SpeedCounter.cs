@@ -55,6 +55,14 @@ public interface ISpeedCounter
     /// </summary>
     Task<IReadOnlyList<SpeedCount>> TakeAsync(IReadOnlyList<SpeedTake> takes, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// T22 (task document 2.7): the count of one counter in its current window, read and nothing
+    /// added: 0 when the row is missing or its window is an earlier one. On the counter's own
+    /// connections; not a counting statement (<see cref="Statements"/> does not move). Throws
+    /// <see cref="SpeedCounterUnavailableException"/> when the read fails.
+    /// </summary>
+    Task<int> PeekAsync(string kind, string subject, int windowSeconds, CancellationToken cancellationToken);
+
     /// <summary>The values of the engine settings rows named, read on the counter's own connections.</summary>
     Task<IReadOnlyDictionary<string, string>> ReadSettingsAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken);
 
@@ -139,8 +147,11 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         + "RETURNING w.\"Kind\", w.\"Subject\", w.\"Count\", w.\"WindowStartedAt\", w.\"ChangedAt\"";
 
     /// <summary>SQLite's text for a window's start (the model's sortable UTC format).</summary>
-    private const string SqliteWindowStart =
-        "strftime('%Y-%m-%dT%H:%M:%S', (CAST(strftime('%s', 'now') AS INTEGER) / column3) * column3, 'unixepoch') || '.0000000Z'";
+    private static readonly string SqliteWindowStart = SqliteWindowStartOf("column3");
+
+    /// <summary>SQLite's text for the start of the window of length <paramref name="windowSeconds"/> (an SQL expression).</summary>
+    private static string SqliteWindowStartOf(string windowSeconds) =>
+        $"strftime('%Y-%m-%dT%H:%M:%S', (CAST(strftime('%s', 'now') AS INTEGER) / {windowSeconds}) * {windowSeconds}, 'unixepoch') || '.0000000Z'";
 
     private const string SqliteNow = "strftime('%Y-%m-%dT%H:%M:%f', 'now') || '0000Z'";
 
@@ -156,6 +167,19 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
                + "\"ChangedAt\" = excluded.\"ChangedAt\" "
                + "RETURNING \"Kind\", \"Subject\", \"Count\", \"WindowStartedAt\", \"ChangedAt\"";
     }
+
+    /// <summary>
+    /// T22 (task document 2.7): PostgreSQL's read of one counter: its count when its window is the
+    /// current one on the database's clock, 0 when it is an earlier one; no row when there is none.
+    /// </summary>
+    public const string PostgresPeekSql =
+        "SELECT CASE WHEN \"WindowStartedAt\" >= to_timestamp(floor(extract(epoch FROM now()) / @window) * @window) THEN \"Count\" ELSE 0 END "
+        + "FROM \"SpeedWindows\" WHERE \"Kind\" = @kind AND \"Subject\" = @subject";
+
+    /// <summary>T22: SQLite's read of one counter, as <see cref="PostgresPeekSql"/>.</summary>
+    public static readonly string SqlitePeekSql =
+        $"SELECT CASE WHEN \"WindowStartedAt\" >= {SqliteWindowStartOf("@window")} THEN \"Count\" ELSE 0 END "
+        + "FROM \"SpeedWindows\" WHERE \"Kind\" = @kind AND \"Subject\" = @subject";
 
     /// <summary>The rows of one statement in the one order: kind, then subject (ordinal), each once.</summary>
     public static IReadOnlyList<SpeedTake> InOrder(IEnumerable<SpeedTake> takes)
@@ -269,6 +293,48 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
     private static DateTimeOffset ParseSqliteTime(string text)
         => DateTimeOffset.ParseExact(text, SqliteSortableUtcDateTimeOffsetConverter.Format, CultureInfo.InvariantCulture,
             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+
+    public async Task<int> PeekAsync(string kind, string subject, int windowSeconds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        ArgumentNullException.ThrowIfNull(subject);
+        if (kind.Length > SpeedWindow.KindMax || subject.Length > SpeedWindow.SubjectMax || windowSeconds < 1)
+            throw new ArgumentException("A counter's kind, subject or window is out of range.", nameof(kind));
+
+        await EnsureSetUpAsync(cancellationToken);
+        try
+        {
+            DbConnection connection = _postgres is not null
+                ? await _postgres.OpenConnectionAsync(cancellationToken)
+                : await OpenSqliteAsync(cancellationToken);
+            await using (connection)
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = _postgres is not null ? PostgresPeekSql : SqlitePeekSql;
+                if (command is NpgsqlCommand npgsql)
+                {
+                    npgsql.Parameters.Add(new NpgsqlParameter<string>("kind", kind));
+                    npgsql.Parameters.Add(new NpgsqlParameter<string>("subject", subject));
+                    npgsql.Parameters.Add(new NpgsqlParameter<int>("window", windowSeconds));
+                }
+                else
+                {
+                    var sqlite = (SqliteCommand)command;
+                    sqlite.Parameters.AddWithValue("@kind", kind);
+                    sqlite.Parameters.AddWithValue("@subject", subject);
+                    sqlite.Parameters.AddWithValue("@window", windowSeconds);
+                }
+
+                var value = await command.ExecuteScalarAsync(cancellationToken);
+                return value is null or DBNull ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+            }
+        }
+        catch (Exception ex) when (ex is DbException or TimeoutException or InvalidOperationException
+                                       || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            throw new SpeedCounterUnavailableException("The speed counter could not be read.", ex);
+        }
+    }
 
     public async Task<IReadOnlyDictionary<string, string>> ReadSettingsAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken)
     {

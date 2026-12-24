@@ -58,9 +58,11 @@ public static class AdminEditPage
         bool ListingLimit = false,
         bool PauseLimit = false,
         string Suffix = "",
-        string? SpeedLimitKey = null)
+        string? SpeedLimitKey = null,
+        string? AssistantSettingKey = null)
     {
-        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit || SpeedLimitKey is not null;
+        public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit
+                              || SpeedLimitKey is not null || AssistantSettingKey is not null;
 
         public bool Any => Fields || Close || Expire || CancelOffer;
     }
@@ -482,6 +484,35 @@ public static class AdminEditPage
             ? Edit(LimitInput("value", AdminConsoleCopy.SpeedLimitHint(key), value.ToString(CultureInfo.InvariantCulture),
                 AdminConsoleCopy.SpeedLimitName(key), plan.Suffix, maxLength: 7))
             : null;
+
+    /// <summary>T22 (task document 2.9): one of the assistant's three limits on S-E1, up to seven digits.</summary>
+    internal static string? AssistantLimitSetting(Plan plan, int value)
+        => plan.AssistantSettingKey is { } key && Dealoware.Domain.Settings.AssistantSetting.IsLimitKey(key)
+            ? Edit(LimitInput("value", AdminConsoleCopy.AssistantSettingHint(key), value.ToString(CultureInfo.InvariantCulture),
+                AdminConsoleCopy.AssistantSettingName(key), plan.Suffix, maxLength: 7))
+            : null;
+
+    /// <summary>
+    /// T22 (task document 2.9): "every accept waits" on S-E1, as two radio buttons, On and Off; the
+    /// script sends the checked one's value, <c>on</c> or <c>off</c>.
+    /// </summary>
+    internal static string? EveryAcceptWaitsSetting(Plan plan, bool on)
+    {
+        if (plan.AssistantSettingKey != Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey)
+            return null;
+        var x = plan.Suffix;
+        string Radio(string value, string label, bool chosen)
+            => $"<span class=\"check\"><input type=\"radio\" id=\"edit-value-{value}{x}\" name=\"value{x}\" value=\"{value}\"{(chosen ? " checked" : string.Empty)}"
+               + $" aria-describedby=\"edit-value-hint{x} edit-value-error{x}\"><label for=\"edit-value-{value}{x}\">{E(label)}</label></span>";
+        return Edit(
+            $"<fieldset id=\"edit-value{x}\" class=\"edit-choice\" data-key=\"value\">"
+            + $"<legend>{E(AdminConsoleCopy.AssistantSettingName(plan.AssistantSettingKey))}</legend>"
+            + $"<p id=\"edit-value-hint{x}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(plan.AssistantSettingKey))}</p>"
+            + Radio(Dealoware.Domain.Settings.AssistantSetting.On, AdminConsoleCopy.EveryAcceptWaitsOn, on)
+            + Radio(Dealoware.Domain.Settings.AssistantSetting.Off, AdminConsoleCopy.EveryAcceptWaitsOff, !on)
+            + "</fieldset>"
+            + Error("value", x));
+    }
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>
     internal static string? EndsAt(Plan plan, Dictionary<string, object?> record)
