@@ -140,7 +140,7 @@ public class TextNulTests
     }
 
     [Fact]
-    public async Task Strategy_AcceptedTerm_WithU0000_Is400_NothingStored()
+    public async Task Strategy_AcceptedTerm_WithU0000_IsStoredAsJson_SoItIsKept_NotRefused()
     {
         var owner = await PartyAsync("nul-strategy");
         using var create = await PostJsonAsync(owner.Client, "/strategies", JsonSerializer.Serialize(new
@@ -150,8 +150,12 @@ public class TextNulTests
             guardrails = new { acceptedTerms = new[] { Nul } },
         }));
 
-        Assert.Equal([StrategyRules.TermRefused(0, OfferTerms.HasNul)], ErrorsOf(await BadRequestAsync(create)));
-        Assert.Equal(0, await ReadAsync(_factory, db => db.Strategies.CountAsync(s => s.OwnerParticipantId == owner.Sub)));
+        var text = await create.Content.ReadAsStringAsync();
+        Assert.True(create.StatusCode == HttpStatusCode.Created, $"expected 201, got {(int)create.StatusCode}: {text}");
+        var id = JsonDocument.Parse(text).RootElement.GetProperty("id").GetGuid();
+        using var read = await owner.Client.GetAsync($"/strategies/{id}");
+        var body = JsonDocument.Parse(await read.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal([Nul], body.GetProperty("guardrails").GetProperty("acceptedTerms").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 
     // ---- Profile, register, keys and token IDs -------------------------------------------------
@@ -195,8 +199,19 @@ public class TextNulTests
         using (var revokeKey = await party.Client.PostAsJsonAsync("/auth/revoke", new { apiKey = key }))
             Assert.Equal("Invalid API key format", (await BadRequestAsync(revokeKey)).GetProperty("title").GetString());
 
+        // U+0000 only in the secret: the prefix is looked up as before, the key does not match,
+        // so the answers are the ones they were (the secret never reaches the database).
+        var parts = party.ApiKey.Split('_');
+        var secretOnly = $"{parts[0]}_{parts[1]}_x\0{string.Join("_", parts.Skip(2))}";
+        using (var token = await _factory.CreateClient().PostAsJsonAsync("/auth/token", new { apiKey = secretOnly }))
+            Assert.Equal(HttpStatusCode.Unauthorized, token.StatusCode);
+        using (var revokeSecret = await party.Client.PostAsJsonAsync("/auth/revoke", new { apiKey = secretOnly }))
+            Assert.Equal("API key not found or already revoked", (await BadRequestAsync(revokeSecret)).GetProperty("title").GetString());
+
+        var revoked = await ReadAsync(_factory, db => db.RevokedTokens.CountAsync());
         using (var revokeToken = await party.Client.PostAsJsonAsync("/auth/revoke", new { tokenJti = Nul }))
             Assert.Equal(HttpStatusCode.NoContent, revokeToken.StatusCode);
+        Assert.Equal(revoked, await ReadAsync(_factory, db => db.RevokedTokens.CountAsync()));
 
         // The caller's key still works: nothing was revoked.
         using var profile = await party.Client.GetAsync("/profile");
@@ -310,9 +325,9 @@ public class TextNulTests
     public void CallbackAddress_U0000InThePathOrQuery_IsEscapedInTheStoredForm()
     {
         var form = AddressRule.CheckForm("https://example.com/a\0b?c=\0", []);
-        if (form.Url is { } url)
-            Assert.DoesNotContain('\0', url.AbsoluteUri);
-        _output.WriteLine($"verdict {form.Verdict}; stored form {form.Url?.AbsoluteUri ?? "(none)"}");
+
+        Assert.Equal(AddressRule.Verdict.Allowed, form.Verdict);
+        Assert.Equal("https://example.com/a%00b?c=%00", form.Url!.AbsoluteUri);
     }
 
     // ---- Lone surrogates: no 500 --------------------------------------------------------------
