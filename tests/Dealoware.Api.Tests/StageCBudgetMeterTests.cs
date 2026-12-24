@@ -51,6 +51,18 @@ public class StageCBudgetMeterTests
         return (client, participant.Sub, participant.ApiKey);
     }
 
+    /// <summary>
+    /// T22 (question 1 (c)): an assistant key of the participant's own, written to the store on
+    /// this host, the only key the doorway takes. The usage counter is the participant's.
+    /// </summary>
+    private async Task<HttpClient> AssistantOfAsync(string sub)
+    {
+        var key = await PlatformTestSupport.StoredBotKeyAsync(_factory, sub, "assistant");
+        var assistant = _factory.CreateClient();
+        assistant.DefaultRequestHeaders.Add("Authorization", $"ApiKey {key}");
+        return assistant;
+    }
+
     private static AssistantInvokeRequest CreateInvokeRequest(string? toolName = null) => new()
     {
         ToolName = toolName ?? "get_profile"
@@ -63,7 +75,8 @@ public class StageCBudgetMeterTests
     [Fact]
     public async Task Assistant_Invoke_UnderBudget_Returns200()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"under-budget-{Guid.NewGuid()}");
+        var (_, sub, _) = await CreateAuthenticatedClientAsync($"under-budget-{Guid.NewGuid()}");
+        var client = await AssistantOfAsync(sub);
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
         var result = await response.Content.ReadFromJsonAsync<AssistantInvokeResponse>();
@@ -73,10 +86,26 @@ public class StageCBudgetMeterTests
         Assert.True(result.Success);
     }
 
+    /// <summary>T22 (question 1 (c)): the person's own key is refused at the doorway, and uses nothing.</summary>
+    [Fact]
+    public async Task Assistant_ParticipantKey_RefusedAtTheDoorway()
+    {
+        var (client, _, _) = await CreateAuthenticatedClientAsync($"own-key-{Guid.NewGuid()}");
+        var before = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
+
+        var response = await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("Only an assistant key works at the assistant doorway.", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var after = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
+        Assert.Equal(before!.UsedUnits, after!.UsedUnits);
+    }
+
     [Fact]
     public async Task Assistant_Invoke_UnderBudget_DecrementsUsage()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"usage-decrement-{Guid.NewGuid()}");
+        var (client, sub, _) = await CreateAuthenticatedClientAsync($"usage-decrement-{Guid.NewGuid()}");
+        var assistant = await AssistantOfAsync(sub);
 
         // Get initial budget status
         var initialStatus = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
@@ -84,7 +113,7 @@ public class StageCBudgetMeterTests
         var initialUsed = initialStatus.UsedUnits;
 
         // Invoke assistant (should consume 1 unit)
-        await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
+        await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
 
         // Verify usage increased
         var afterStatus = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
@@ -279,13 +308,14 @@ public class StageCBudgetMeterTests
     {
         var (ownerClient, ownerSub, _) = await CreateAuthenticatedClientAsync($"ct-owner-{Guid.NewGuid()}");
         var (strangerClient, strangerSub, _) = await CreateAuthenticatedClientAsync($"ct-stranger-{Guid.NewGuid()}");
+        var strangerAssistant = await AssistantOfAsync(strangerSub);
 
         // Get initial budget status for both
         var ownerInitial = await ownerClient.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
         var strangerInitial = await strangerClient.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
 
         // Stranger invokes their assistant
-        await strangerClient.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
+        await strangerAssistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
 
         // Verify stranger's budget was consumed
         var strangerAfter = await strangerClient.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");

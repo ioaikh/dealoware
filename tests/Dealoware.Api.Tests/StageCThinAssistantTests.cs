@@ -55,6 +55,19 @@ public class StageCThinAssistantTests
         return (client, participant.Sub, participant.ApiKey);
     }
 
+    /// <summary>
+    /// T22 (question 1 (c)): a participant made by open sign-up on this host, and an assistant
+    /// key of its own written to the store (as T20-29 does), the only key the doorway takes.
+    /// </summary>
+    private async Task<(HttpClient Owner, HttpClient Assistant, string Sub)> CreateAssistantClientAsync(string suffix)
+    {
+        var (owner, sub, _) = await CreateAuthenticatedClientAsync(suffix);
+        var key = await PlatformTestSupport.StoredBotKeyAsync(_factory, sub, "assistant");
+        var assistant = _factory.CreateClient();
+        assistant.DefaultRequestHeaders.Add("Authorization", $"ApiKey {key}");
+        return (owner, assistant, sub);
+    }
+
     private static AssistantInvokeRequest CreateInvokeRequest(
         Guid? strategyId = null, 
         string? input = null,
@@ -72,7 +85,7 @@ public class StageCThinAssistantTests
     [Fact]
     public async Task Assistant_Invoke_OwnerOK_Returns200()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"owner-ok-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"owner-ok-{Guid.NewGuid()}");
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
         var result = await response.Content.ReadFromJsonAsync<AssistantInvokeResponse>();
@@ -82,20 +95,37 @@ public class StageCThinAssistantTests
         Assert.True(result.Success);
     }
 
+    /// <summary>T22 (question 1 (c)): the person's own key is refused on both doorway routes.</summary>
     [Fact]
-    public async Task Assistant_Invoke_WithOwnStrategy_Returns200WithStrategyContext()
+    public async Task Assistant_ParticipantKey_RefusedAtTheDoorway()
     {
-        var (client, sub, _) = await CreateAuthenticatedClientAsync($"owner-strategy-{Guid.NewGuid()}");
+        var (client, _, _) = await CreateAuthenticatedClientAsync($"own-key-{Guid.NewGuid()}");
+
+        using var invoke = await client.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest(toolName: "get_profile"));
+        using var capabilities = await client.GetAsync("/assistant/capabilities");
+
+        foreach (var response in new[] { invoke, capabilities })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+            Assert.Equal("Only an assistant key works at the assistant doorway.", body.GetProperty("error").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Assistant_Invoke_WithOwnStrategy_Returns200_TheStrategyIdIgnored()
+    {
+        var (owner, client, _) = await CreateAssistantClientAsync($"owner-strategy-{Guid.NewGuid()}");
 
         // Create a strategy first
-        var strategyResponse = await client.PostAsJsonAsync("/strategies", new CreateStrategyRequest
+        var strategyResponse = await owner.PostAsJsonAsync("/strategies", new CreateStrategyRequest
         {
             Name = "Test Strategy",
             StrategyBody = "Accept offers above $100"
         });
         var strategy = await strategyResponse.Content.ReadFromJsonAsync<StrategyResponse>();
 
-        // Invoke assistant with strategy
+        // T22 (point C; T21 2.9): the strategy ID named is ignored, and strategyUsed is null.
         var request = CreateInvokeRequest(strategyId: strategy!.Id);
         var response = await client.PostAsJsonAsync("/assistant/invoke", request);
         var result = await response.Content.ReadFromJsonAsync<AssistantInvokeResponse>();
@@ -103,15 +133,13 @@ public class StageCThinAssistantTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(result);
         Assert.True(result.Success);
-        Assert.NotNull(result.StrategyUsed);
-        Assert.Equal(strategy.Id, result.StrategyUsed.StrategyId);
-        Assert.Equal("Test Strategy", result.StrategyUsed.StrategyName);
+        Assert.Null(result.StrategyUsed);
     }
 
     [Fact]
     public async Task Assistant_Invoke_WithTool_Returns200WithToolResult()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"owner-tool-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"owner-tool-{Guid.NewGuid()}");
 
         var request = CreateInvokeRequest(toolName: "get_profile");
         var response = await client.PostAsJsonAsync("/assistant/invoke", request);
@@ -122,28 +150,30 @@ public class StageCThinAssistantTests
         Assert.True(result.Success);
         Assert.NotNull(result.ToolResult);
         Assert.Equal("get_profile", result.ToolResult.ToolName);
+        // T22: the real tool, which answers no field until the safety limit gives it one.
+        Assert.Empty(result.ToolResult.AllowedFields);
     }
 
     [Fact]
     public async Task Assistant_Capabilities_OwnerOK_Returns200()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"caps-ok-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"caps-ok-{Guid.NewGuid()}");
 
         var response = await client.GetAsync("/assistant/capabilities");
         var result = await response.Content.ReadFromJsonAsync<AssistantCapabilitiesResponse>();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(result);
-        Assert.NotEmpty(result.AvailableTools);
+        Assert.Equal(["get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts"], result.AvailableTools.Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public async Task Assistant_Capabilities_WithStrategies_ReturnsStrategyCount()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"caps-strat-{Guid.NewGuid()}");
+        var (owner, client, _) = await CreateAssistantClientAsync($"caps-strat-{Guid.NewGuid()}");
 
         // Create a strategy
-        await client.PostAsJsonAsync("/strategies", new CreateStrategyRequest
+        await owner.PostAsJsonAsync("/strategies", new CreateStrategyRequest
         {
             Name = "Cap Test Strategy",
             StrategyBody = "Test body"
@@ -163,10 +193,10 @@ public class StageCThinAssistantTests
     #region Spec §8.1 Case 2: Stranger / Cross-Tenant Deny (Security points 1, 2, 5)
 
     [Fact]
-    public async Task Assistant_Invoke_StrangerStrategyDeny_Returns404NoPrivateLeak()
+    public async Task Assistant_Invoke_StrangerStrategy_Ignored_NoPrivateLeak()
     {
         var (ownerClient, _, _) = await CreateAuthenticatedClientAsync($"stranger-owner-{Guid.NewGuid()}");
-        var (strangerClient, _, _) = await CreateAuthenticatedClientAsync($"stranger-{Guid.NewGuid()}");
+        var (_, strangerClient, _) = await CreateAssistantClientAsync($"stranger-{Guid.NewGuid()}");
 
         // Owner creates a strategy
         var strategyResponse = await ownerClient.PostAsJsonAsync("/strategies", new CreateStrategyRequest
@@ -176,12 +206,13 @@ public class StageCThinAssistantTests
         });
         var strategy = await strategyResponse.Content.ReadFromJsonAsync<StrategyResponse>();
 
-        // Stranger tries to use owner's strategy
+        // T22 (point C): the stranger's assistant names the owner's strategy; the ID is ignored,
+        // so the answer is 200 with nothing of it.
         var request = CreateInvokeRequest(strategyId: strategy!.Id);
         var response = await strangerClient.PostAsJsonAsync("/assistant/invoke", request);
         var body = await response.Content.ReadAsStringAsync();
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain("Owner's Secret Strategy", body);
         Assert.DoesNotContain("Accept offers", body);
         Assert.DoesNotContain("$100", body);
@@ -192,7 +223,7 @@ public class StageCThinAssistantTests
     public async Task Assistant_Invoke_CrossTenantDeny_NoPrivateLeak()
     {
         var (tenantAClient, _, _) = await CreateAuthenticatedClientAsync($"tenant-a-{Guid.NewGuid()}");
-        var (tenantBClient, _, _) = await CreateAuthenticatedClientAsync($"tenant-b-{Guid.NewGuid()}");
+        var (_, tenantBClient, _) = await CreateAssistantClientAsync($"tenant-b-{Guid.NewGuid()}");
 
         // Tenant A creates a strategy
         var strategyResponse = await tenantAClient.PostAsJsonAsync("/strategies", new CreateStrategyRequest
@@ -202,12 +233,12 @@ public class StageCThinAssistantTests
         });
         var strategy = await strategyResponse.Content.ReadFromJsonAsync<StrategyResponse>();
 
-        // Tenant B tries to access Tenant A's strategy
+        // Tenant B's assistant names Tenant A's strategy: ignored (T22, point C), nothing of it answered.
         var request = CreateInvokeRequest(strategyId: strategy!.Id);
         var response = await tenantBClient.PostAsJsonAsync("/assistant/invoke", request);
         var body = await response.Content.ReadAsStringAsync();
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain("Tenant A Strategy", body);
         Assert.DoesNotContain("Confidential", body);
     }
@@ -216,7 +247,7 @@ public class StageCThinAssistantTests
     public async Task Assistant_Capabilities_OwnStrategiesOnly_NoOtherUserStrategies()
     {
         var (ownerClient, _, _) = await CreateAuthenticatedClientAsync($"caps-own-{Guid.NewGuid()}");
-        var (strangerClient, _, _) = await CreateAuthenticatedClientAsync($"caps-stranger-{Guid.NewGuid()}");
+        var (_, strangerClient, _) = await CreateAssistantClientAsync($"caps-stranger-{Guid.NewGuid()}");
 
         // Owner creates strategies
         await ownerClient.PostAsJsonAsync("/strategies", new CreateStrategyRequest
@@ -346,7 +377,7 @@ public class StageCThinAssistantTests
     [Fact]
     public async Task Assistant_ToolResult_NoLoginEmail()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"no-login-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"no-login-{Guid.NewGuid()}");
 
         var request = CreateInvokeRequest(toolName: "get_profile");
         var response = await client.PostAsJsonAsync("/assistant/invoke", request);
@@ -360,7 +391,7 @@ public class StageCThinAssistantTests
     [Fact]
     public async Task Assistant_Capabilities_NoLoginEmailTool()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"caps-no-login-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"caps-no-login-{Guid.NewGuid()}");
 
         var response = await client.GetAsync("/assistant/capabilities");
         var result = await response.Content.ReadFromJsonAsync<AssistantCapabilitiesResponse>();
@@ -420,7 +451,7 @@ public class StageCThinAssistantTests
     [Fact]
     public async Task Assistant_Invoke_UnallowedTool_ReturnsBadRequest()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"unallowed-tool-{Guid.NewGuid()}");
+        var (_, client, _) = await CreateAssistantClientAsync($"unallowed-tool-{Guid.NewGuid()}");
 
         var request = CreateInvokeRequest(toolName: "raw_db_query");
         var response = await client.PostAsJsonAsync("/assistant/invoke", request);
@@ -489,10 +520,13 @@ public class StageCThinAssistantTests
         var context = FieldResourceContext.ForSelfProfile("owner-sub");
 
         var canRead = fieldPolicy.Evaluate(principal, FieldClass.StrategyBody, FieldAction.Read, context);
+        var canList = fieldPolicy.Evaluate(principal, FieldClass.StrategyBody, FieldAction.List, context);
         var canWrite = fieldPolicy.Evaluate(principal, FieldClass.StrategyBody, FieldAction.Write, context);
 
         Assert.True(canRead, "OwnAgent should be allowed StrategyBody Read for owner");
-        Assert.True(canWrite, "OwnAgent should be allowed StrategyBody Write for owner");
+        Assert.True(canList, "OwnAgent should be allowed StrategyBody List for owner");
+        // T22 (question 11 (a)): an assistant never writes its own guidance.
+        Assert.False(canWrite, "OwnAgent should be denied StrategyBody Write");
     }
 
     [Fact]

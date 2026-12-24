@@ -56,6 +56,19 @@ public class StageCBasicUITests
         return (client, participant.Sub, participant.ApiKey);
     }
 
+    /// <summary>
+    /// T22 (question 1 (c)): a participant made by open sign-up on this host, and an assistant
+    /// key of its own written to the store, the only key the doorway takes.
+    /// </summary>
+    private async Task<(HttpClient Owner, HttpClient Assistant)> CreateAssistantClientAsync(string suffix)
+    {
+        var (owner, sub, _) = await CreateAuthenticatedClientAsync(suffix);
+        var key = await PlatformTestSupport.StoredBotKeyAsync(_factory, sub, "assistant");
+        var assistant = _factory.CreateClient();
+        assistant.DefaultRequestHeaders.Add("Authorization", $"ApiKey {key}");
+        return (owner, assistant);
+    }
+
     private HttpClient CreateUnauthenticatedClient()
     {
         return _factory.CreateClient();
@@ -350,7 +363,7 @@ public class StageCBasicUITests
     [Fact]
     public async Task Assistant_ToolInvoke_UsesGateway()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"assist-gateway-{Guid.NewGuid()}");
+        var (_, client) = await CreateAssistantClientAsync($"assist-gateway-{Guid.NewGuid()}");
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest
         {
@@ -363,12 +376,26 @@ public class StageCBasicUITests
         Assert.True(result.Success);
         Assert.NotNull(result.ToolResult);
         Assert.Equal("get_profile", result.ToolResult.ToolName);
+        // T22: get_profile answers no field until the safety limit gives it one.
+        Assert.Empty(result.ToolResult.AllowedFields);
+    }
+
+    /// <summary>T22 (question 1 (c)): the person's own key is refused at the doorway.</summary>
+    [Fact]
+    public async Task Assistant_ParticipantKey_RefusedAtTheDoorway()
+    {
+        var (client, _, _) = await CreateAuthenticatedClientAsync($"assist-own-key-{Guid.NewGuid()}");
+
+        var response = await client.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest { ToolName = "get_profile" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Contains("Only an assistant key works at the assistant doorway.", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Assistant_UnallowedTool_Denied()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"assist-deny-{Guid.NewGuid()}");
+        var (_, client) = await CreateAssistantClientAsync($"assist-deny-{Guid.NewGuid()}");
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest
         {
@@ -381,7 +408,7 @@ public class StageCBasicUITests
     [Fact]
     public async Task Assistant_ToolResult_NoLoginEmail()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"assist-nologin-{Guid.NewGuid()}");
+        var (_, client) = await CreateAssistantClientAsync($"assist-nologin-{Guid.NewGuid()}");
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest
         {
@@ -397,7 +424,7 @@ public class StageCBasicUITests
     [Fact]
     public async Task Assistant_Capabilities_NoLoginEmailTool()
     {
-        var (client, _, _) = await CreateAuthenticatedClientAsync($"assist-caps-{Guid.NewGuid()}");
+        var (_, client) = await CreateAssistantClientAsync($"assist-caps-{Guid.NewGuid()}");
 
         var response = await client.GetAsync("/assistant/capabilities");
         var result = await response.Content.ReadFromJsonAsync<AssistantCapabilitiesResponse>();
@@ -412,7 +439,7 @@ public class StageCBasicUITests
     public async Task Assistant_StrategyBinding_OwnOnly()
     {
         var (ownerClient, _, _) = await CreateAuthenticatedClientAsync($"assist-strat-owner-{Guid.NewGuid()}");
-        var (strangerClient, _, _) = await CreateAuthenticatedClientAsync($"assist-strat-stranger-{Guid.NewGuid()}");
+        var (_, strangerClient) = await CreateAssistantClientAsync($"assist-strat-stranger-{Guid.NewGuid()}");
 
         var stratResponse = await ownerClient.PostAsJsonAsync("/strategies", new CreateStrategyRequest
         {
@@ -425,8 +452,13 @@ public class StageCBasicUITests
         {
             StrategyId = strategy!.Id
         });
+        var body = await response.Content.ReadAsStringAsync();
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        // T22 (point C): another participant's strategyId is ignored, so 200, and nothing of it.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("Owner Strategy", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Private rules", body, StringComparison.Ordinal);
+        Assert.Contains("\"strategyUsed\":null", body, StringComparison.Ordinal);
     }
 
     #endregion
@@ -507,6 +539,9 @@ public class StageCBasicUITests
         var content = await response.Content.ReadAsStringAsync();
         Assert.Contains("Dealoware", content);
         Assert.Contains("MVP Stage C Basic UI", content);
+        // T22 (3.5): the page has no assistant section; the doorway takes only an assistant key.
+        Assert.DoesNotContain("assistant-section", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-section=\"assistant\"", content, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -519,6 +554,8 @@ public class StageCBasicUITests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var content = await response.Content.ReadAsStringAsync();
         Assert.Contains("UI is NOT a security boundary", content);
+        // T22 (3.5): the page calls neither doorway route.
+        Assert.DoesNotContain("/assistant/", content, StringComparison.Ordinal);
     }
 
     [Fact]

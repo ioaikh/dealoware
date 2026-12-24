@@ -45,7 +45,6 @@
                 <button class="nav-btn" data-section="search">Discovery</button>
                 <button class="nav-btn" data-section="negotiations">Negotiations</button>
                 <button class="nav-btn" data-section="strategies">Strategies</button>
-                <button class="nav-btn" data-section="assistant">Assistant</button>
                 <button class="nav-btn" data-section="budget">Budget</button>
             </nav>
 
@@ -106,25 +105,6 @@
                     <textarea id="strategy-body" placeholder="Strategy Body (rules/conditions)" required></textarea>
                     <button type="submit">Create</button>
                 </form>
-            </section>
-
-            <!-- Assistant Section (binds #66 which uses #67 hard wall) -->
-            <section id="assistant-section" class="section protected" style="display: none;">
-                <h2>AI Assistant</h2>
-                <p class="note">OwnAgent-only 1:1 assistant. All tool invocations go through server-side gateway (#67 hard wall).</p>
-                <div id="assistant-capabilities" class="data-display"></div>
-                <form id="assistant-form" class="edit-form">
-                    <h3>Invoke Assistant</h3>
-                    <select id="assistant-strategy">
-                        <option value="">No Strategy</option>
-                    </select>
-                    <select id="assistant-tool">
-                        <option value="">No Tool</option>
-                    </select>
-                    <input type="text" id="assistant-input" placeholder="Input (optional)">
-                    <button type="submit">Invoke</button>
-                </form>
-                <div id="assistant-result" class="result-box"></div>
             </section>
 
             <!-- Budget Section (minimal cutoff display per #68) -->
