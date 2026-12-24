@@ -150,9 +150,38 @@ public static class AdminReadProjection
         FieldPrincipal principal)
         => NumberSetting(setting, EngineSetting.PauseLimitDaysFrom(setting.Value), policy, principal);
 
+    /// <summary>
+    /// T22 (task document 2.9): one of the assistant's three limits, as a speed limit is shown: the
+    /// limit in force (<paramref name="value"/>, the default for a missing or bad row).
+    /// </summary>
+    public static Dictionary<string, object?> AssistantLimitSetting(
+        EngineSetting setting,
+        int value,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+        => NumberSetting(setting, value, policy, principal);
+
+    /// <summary>
+    /// T22 (task document 2.9): a setting whose value is text, as "every accept waits" is shown: the
+    /// value in force (<paramref name="value"/>, <c>on</c> for a missing or bad row).
+    /// </summary>
+    public static Dictionary<string, object?> TextSetting(
+        EngineSetting setting,
+        string value,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+        => ValueSetting(setting, value, policy, principal);
+
     private static Dictionary<string, object?> NumberSetting(
         EngineSetting setting,
         int value,
+        IFieldPolicy policy,
+        FieldPrincipal principal)
+        => ValueSetting(setting, value, policy, principal);
+
+    private static Dictionary<string, object?> ValueSetting(
+        EngineSetting setting,
+        object value,
         IFieldPolicy policy,
         FieldPrincipal principal)
     {
