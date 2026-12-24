@@ -57,6 +57,13 @@ public sealed class OfferHistoryEntry
     /// <summary>The time of the move (UTC).</summary>
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>
+    /// T22 (E5.7, task document 2.5, 3.6): the assistant bot whose key made a doorway move; null
+    /// for every move not made at the doorway, and for every row written before T22. Set at the
+    /// insert and never changed. No foreign key. Written from T22b.
+    /// </summary>
+    public Guid? DoorwayBotId { get; private set; }
+
     private OfferHistoryEntry() { }
 
     public static OfferHistoryEntry Record(

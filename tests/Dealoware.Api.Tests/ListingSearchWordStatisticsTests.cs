@@ -31,18 +31,19 @@ public class ListingSearchWordStatisticsTests
 
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, T17's, T18's, T20's, T21's and T62's last.
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^1]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^2]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^3]);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^4]);
-        Assert.Equal(T17Events.MigrationId, ordered[^5]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^6]);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^7]);
-        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^8]);
-        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^9]);
-        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^10]);
-        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^11]);
+        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, T17's, T18's, T20's, T21's, T62's and T22's last.
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^1]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^2]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^3]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^4]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^5]);
+        Assert.Equal(T17Events.MigrationId, ordered[^6]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^7]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^8]);
+        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^9]);
+        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^10]);
+        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^11]);
+        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^12]);
 
         var id = ListingSearchWordStatistics.MigrationId;
         var migration = ReleaseMigrationRules.Read(id, string.Empty, migrations[id]);

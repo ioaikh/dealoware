@@ -86,6 +86,8 @@ public static class SqliteDateTimeOffsetRewrite
         ("DeliveryDestinations", "LastStrikeAt"),
         ("DeliveryDestinations", "LastTriedAt"),
         ("DeliveryDestinations", "NextTryAt"),
+        ("DoorwayFinalMoves", "CreatedAt"),
+        ("DoorwayStops", "CreatedAt"),
         ("EngineEvents", "CreatedAt"),
         ("EngineEvents", "EndsAt"),
         ("EngineEvents", "ExpandedAt"),
@@ -136,7 +138,9 @@ public static class SqliteDateTimeOffsetRewrite
         ("Strategies", "LatestEndAt"),
         ("Strategies", "UpdatedAt"),
         ("TimePeriods", "End"),
-        ("TimePeriods", "Start")
+        ("TimePeriods", "Start"),
+        ("WaitingAccepts", "CreatedAt"),
+        ("WaitingAccepts", "DecidedAt")
     ];
 
     public static bool IsSqliteProvider(string? provider)

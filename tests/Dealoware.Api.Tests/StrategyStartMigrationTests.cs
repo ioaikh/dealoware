@@ -13,8 +13,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T62-21 (task document 3.6, 3.7): migration 25, <c>T62StrategyCopyAtStart</c>, is the 25th and
-/// last; it only adds, with no raw SQL, and passes the release check; the grants, the database
+/// T62-21 (task document 3.6, 3.7): migration 25, <c>T62StrategyCopyAtStart</c>, is the 25th,
+/// followed only by T22's (migration 26); it only adds, with no raw SQL, and passes the release check; the grants, the database
 /// check's lists and the SQLite time columns hold the new table. On both databases: the previous
 /// release's inserts into <c>Negotiations</c> and <c>AttachedStrategies</c> (without the new
 /// columns) succeed and read back the marker false and <c>SourceCopyId</c> null; the fill's index
@@ -37,13 +37,15 @@ public class StrategyStartMigrationTests
     ];
 
     [Fact]
-    public void T62_21_TheMigration_Is25thAndLast_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T62_21_TheMigration_Is25th_FollowedOnlyByT22s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(25, ordered.Count);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^1]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^2]);
+        // T22's migration (26) comes after it.
+        Assert.Equal(26, ordered.Count);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^1]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^2]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^3]);
         Assert.EndsWith("_T62StrategyCopyAtStart", T62StrategyCopyAtStart.MigrationId, StringComparison.Ordinal);
         // It sorts after T21's and after the 13 Dec build's T22 ID, so a later step taking a new ID sorts after it.
         Assert.True(string.CompareOrdinal(T62StrategyCopyAtStart.MigrationId, "20261213225913") > 0);
@@ -52,7 +54,7 @@ public class StrategyStartMigrationTests
         var source = root is null
             ? string.Empty
             : File.ReadAllText(Path.Combine(root, ReleaseMigrationRules.MigrationsFolder, T62StrategyCopyAtStart.MigrationId + ".cs"));
-        var released = ordered.Take(ordered.Count - 1).ToList();
+        var released = ordered.Take(ordered.IndexOf(T62StrategyCopyAtStart.MigrationId)).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
             released.Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         var migration = ReleaseMigrationRules.Read(T62StrategyCopyAtStart.MigrationId, source, migrations[T62StrategyCopyAtStart.MigrationId]);
