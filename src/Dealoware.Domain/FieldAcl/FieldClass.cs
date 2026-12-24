@@ -130,6 +130,15 @@ public sealed class FieldClass
     /// User R/W; OwnAgent and every other caller type, Platform and CoreOwner included, denied.
     /// </summary>
     public static readonly FieldClass StrategyDefaults = new("StrategyDefaults");
+
+    /// <summary>
+    /// T22 (task document 3.6, question 11 (a)): what the engine says of a negotiation or a listing
+    /// at the assistant doorway that holds no one's identity and no text a user wrote: the
+    /// doorway's IDs, <c>you</c> and <c>other-party</c>, a side's name, amounts and times as search
+    /// shows them, the waiting state, the stop, the allowance. OwnAgent and User read it; every
+    /// other caller type is denied.
+    /// </summary>
+    public static readonly FieldClass DoorwayFacts = new("DoorwayFacts");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

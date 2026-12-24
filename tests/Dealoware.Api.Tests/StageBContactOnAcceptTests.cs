@@ -332,7 +332,7 @@ public class StageBContactOnAcceptTests
 
     [Theory]
     [InlineData("User", true, true)]
-    [InlineData("OwnAgent", true, false)]
+    [InlineData("OwnAgent", false, false)] // T22 (question 11 (a))
     [InlineData("Counterparty", false, false)]
     [InlineData("Stranger", false, false)]
     public void ContactEmail_PolicyMatrix_PreAccept(string principalType, bool expectedRead, bool expectedWrite)
