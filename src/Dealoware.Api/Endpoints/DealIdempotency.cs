@@ -214,6 +214,28 @@ public sealed class DealKey
         return new StoredJsonResult(prior.StatusCode, body, prior.Location);
     }
 
+    /// <summary>
+    /// T22e1 (T22 task document 2.2, step 6): the replay of <see cref="ReplayAsync"/>, after the same
+    /// checks, returning the stored status and body (never through a <c>rewrite</c>) in place of
+    /// an HTTP result: null when no receipt is stored; 409 with <see cref="DealIdempotency.KeyReused"/>
+    /// for another request under the key; 404 with no text when what the answer names is no longer
+    /// the caller's to see. The doorway reads its twin's stored field list through it.
+    /// </summary>
+    public async Task<Dealoware.Domain.AgentGateway.DoorwayStoredAnswer?> ReplayStoredAsync(CancellationToken cancellationToken)
+    {
+        var prior = await _receipts.FindAsync(CallerSub, Value, cancellationToken);
+        if (prior is null)
+            return null;
+
+        if (!prior.SameRequest(RouteName, RouteValues, BodyHash))
+            return new(StatusCodes.Status409Conflict, null, DealIdempotency.KeyReused);
+
+        if (!await _receipts.StillVisibleAsync(prior, CallerSub, cancellationToken))
+            return new(StatusCodes.Status404NotFound, null, null);
+
+        return new(prior.StatusCode, prior.Body, null);
+    }
+
     internal async Task ClaimAsync(CancellationToken cancellationToken)
     {
         _claim = RequestReceipt.Claim(CallerSub, Value, RouteName, RouteValues, BodyHash, DateTimeOffset.UtcNow);

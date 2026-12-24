@@ -5,10 +5,10 @@ using Dealoware.Domain.FieldAcl;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T22-01 (task document 3.1, T22d's part): the assistant's list holds the five reads, each
-/// declaring only what its answer carries and only to read it; no tool declares an identity
-/// class or a share, and <c>share_contact_email</c> is gone. The moves join the list in T22e1 and
-/// T22f, which change this pin.
+/// T22-01 (task document 3.1, T22d's and T22e1's parts): the assistant's list holds the five
+/// reads and, from T22e1, the five moves but the accept, each declaring only what its answer
+/// carries and only to read it; no tool declares an identity class or a share, and
+/// <c>share_contact_email</c> is gone. The accept joins the list in T22f, which changes this pin.
 /// </summary>
 public class DoorwayToolListTests
 {
@@ -19,20 +19,30 @@ public class DoorwayToolListTests
         FieldClass.ArtifactOwnerParticipantId
     ];
 
+    private static readonly string[] DoorwayReads = ["get_profile", "get_negotiation", "get_strategy", "get_listing", "list_artifacts"];
+
+    private static readonly string[] DoorwayMoves = ["create_offer", "counter_offer", "decline_offer", "withdraw_offer", "close_negotiation"];
+
     private static string[] Declared(AgentTool tool)
         => tool.FieldDeclarations.Select(d => d.FieldClass.Name).ToArray();
 
     [Fact]
-    public void T22_01_TheList_IsTheFiveReads()
+    public void T22_01_TheList_IsTheFiveReads_AndTheFiveMovesButTheAccept()
     {
         var list = new ToolAllowlist();
         Assert.Equal(
-            ["get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts"],
+            ["close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile",
+             "get_strategy", "list_artifacts", "withdraw_offer"],
             list.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.Equal(
             [DoorwayTools.GetProfile, DoorwayTools.GetNegotiation, DoorwayTools.GetStrategy, DoorwayTools.GetListing, DoorwayTools.ListArtifacts],
             ["get_profile", "get_negotiation", "get_strategy", "get_listing", "list_artifacts"]);
-        foreach (var gone in new[] { "share_contact_email", "create_offer", "accept_offer", "raw_db_query" })
+        Assert.Equal(
+            [DoorwayTools.CreateOffer, DoorwayTools.CounterOffer, DoorwayTools.DeclineOffer, DoorwayTools.WithdrawOffer, DoorwayTools.CloseNegotiation],
+            ["create_offer", "counter_offer", "decline_offer", "withdraw_offer", "close_negotiation"]);
+        Assert.All(DoorwayMoves, m => Assert.True(DoorwayTools.IsMove(m)));
+        Assert.All(DoorwayReads, r => Assert.False(DoorwayTools.IsMove(r)));
+        foreach (var gone in new[] { "share_contact_email", "accept_offer", "raw_db_query" })
         {
             Assert.False(list.IsAllowed(gone));
             Assert.Null(list.GetTool(gone));
@@ -51,6 +61,10 @@ public class DoorwayToolListTests
         Assert.Equal(["DoorwayFacts", "StrategyAttachment", "StrategyBody", "StrategyGuardrails"], Declared(list.GetTool("get_strategy")!));
         Assert.Equal(["DoorwayFacts", "ArtifactName", "ArtifactDescription", "EntityCreatedAt"], Declared(list.GetTool("get_listing")!));
         Assert.Equal(["DoorwayFacts", "ArtifactName", "ArtifactDescription", "EntityCreatedAt"], Declared(list.GetTool("list_artifacts")!));
+        // T22e1: a move of an offer answers the offer; the close, the negotiation's ID and status.
+        foreach (var move in new[] { "create_offer", "counter_offer", "decline_offer", "withdraw_offer" })
+            Assert.Equal(["DoorwayFacts", "OfferNegotiationId", "OfferAmount", "OfferCurrency", "OfferTerms", "OfferStatus"], Declared(list.GetTool(move)!));
+        Assert.Equal(["OfferNegotiationId", "NegotiationStatus"], Declared(list.GetTool("close_negotiation")!));
 
         foreach (var name in list.GetAllowedToolNames())
         {

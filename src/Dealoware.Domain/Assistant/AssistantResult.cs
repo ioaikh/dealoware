@@ -81,7 +81,8 @@ public sealed class AssistantResult
 
     public static AssistantResult ToolInvoked(ScrubbedToolResponse toolResponse)
     {
-        return new AssistantResult(true, null, null, null, toolResponse, null);
+        // T22e1 (task document 3.2): a move's fixed text; a read has none.
+        return new AssistantResult(true, null, null, toolResponse.ResponseText, toolResponse, null);
     }
 
     public static AssistantResult StrategyNotFound()

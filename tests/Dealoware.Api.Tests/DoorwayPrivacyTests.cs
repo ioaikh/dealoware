@@ -248,7 +248,8 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {party.AssistantKey}");
         using var response = await InvokeAsync(client, "get_profile");
         var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode} {text}");
+        // T22e1 (3.4): a server fault is 500, not 400.
+        Assert.True(response.StatusCode == HttpStatusCode.InternalServerError, $"{(int)response.StatusCode} {text}");
         var body = JsonDocument.Parse(text).RootElement;
         Assert.Equal("ERROR", body.GetProperty("errorCode").GetString());
         Assert.Equal(GatewayResult.FaultText, body.GetProperty("errorMessage").GetString());

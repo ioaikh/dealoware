@@ -56,12 +56,21 @@ public sealed class EngineEvent
     public const string ListingRemoved = "listing-removed";
     public const string Deal = "deal";
 
-    /// <summary>Every type T17 writes.</summary>
+    /// <summary>
+    /// T22e1 (E5.7, T22 task document 2.10): a side's assistant was stopped at the doorway in a
+    /// negotiation: by the platform's round limit (<see cref="ReasonRoundLimit"/>, its actor the
+    /// stopped side's sub, to both parties) or by the repeat stop (<see cref="ReasonRepeat"/>, the
+    /// engine's, to both parties). Once per side and negotiation, by its dedupe key.
+    /// </summary>
+    public const string DoorwayStopped = "doorway-stopped";
+
+    /// <summary>Every type the engine writes: T17's seventeen, and T22's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
-        NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal
+        NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
+        DoorwayStopped
     ];
 
     // ---- Reasons ----
@@ -89,6 +98,12 @@ public sealed class EngineEvent
 
     /// <summary><c>negotiation-closed</c>: paused past the limit (the task, or the reopen).</summary>
     public const string ReasonPauseLimit = "pause-limit";
+
+    /// <summary><c>doorway-stopped</c>: the platform's limit on a side's assistant rounds (T22 2.5).</summary>
+    public const string ReasonRoundLimit = "round-limit";
+
+    /// <summary><c>doorway-stopped</c>: the same two amounts kept repeating (T22 2.8).</summary>
+    public const string ReasonRepeat = "repeat";
 
     // ---- Who moved ----
 
@@ -204,6 +219,16 @@ public sealed class EngineEvent
     /// <summary>The dedupe key of the 24-hour warning: one per negotiation and end time.</summary>
     public static string ExpiringKey(Guid negotiationId, DateTimeOffset endsAt)
         => $"expiring:{negotiationId:D}:{endsAt.ToUniversalTime().UtcTicks}";
+
+    /// <summary>
+    /// T22e1 (task document 2.10, "Once each"): the dedupe key of a side's stop by the round limit,
+    /// one per negotiation and side (<c>a</c> or <c>b</c>).
+    /// </summary>
+    public static string RoundLimitKey(Guid negotiationId, string side)
+        => $"{ReasonRoundLimit}:{negotiationId:N}:{side}";
+
+    /// <summary>T22e1 (2.10): the dedupe key of a negotiation's repeat stop, one per negotiation.</summary>
+    public static string RepeatKey(Guid negotiationId) => $"{ReasonRepeat}:{negotiationId:N}";
 
     private static string GroupOf(Guid? negotiationId, Guid? artifactId)
         => negotiationId is { } n ? $"n:{n:D}" : $"l:{artifactId:D}";

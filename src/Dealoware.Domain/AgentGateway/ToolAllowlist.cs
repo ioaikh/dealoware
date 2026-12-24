@@ -18,7 +18,10 @@ using Dealoware.Domain.FieldAcl;
 /// the reads.</item>
 /// </list>
 /// <c>share_contact_email</c> is gone (E5.6): a call naming it is refused as any unknown tool.
-/// The moves (<c>create_offer</c>, <c>accept_offer</c> and the new ones) come with the moves.
+/// T22e1 (task document 2.2): the five moves but the accept: <c>create_offer</c>,
+/// <c>counter_offer</c>, <c>decline_offer</c> and <c>withdraw_offer</c> answer the offer
+/// (<c>DoorwayFacts</c> for its ID, and the offer's own classes); <c>close_negotiation</c> answers
+/// the negotiation's ID and status. <c>accept_offer</c> comes with T22f.
 /// </summary>
 public sealed class ToolAllowlist : IToolAllowlist
 {
@@ -28,6 +31,7 @@ public sealed class ToolAllowlist : IToolAllowlist
     {
         _tools = new Dictionary<string, AgentTool>(StringComparer.OrdinalIgnoreCase);
         RegisterMvpTools();
+        RegisterMoves();
     }
 
     private void RegisterMvpTools()
@@ -79,6 +83,46 @@ public sealed class ToolAllowlist : IToolAllowlist
             FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
             FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt)
         ));
+    }
+
+    /// <summary>T22e1 (task document 2.2, 3.2): the classes of a move's answer of an offer.</summary>
+    private static FieldClassDeclaration[] OfferAnswer() =>
+    [
+        FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+        FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
+        FieldClassDeclaration.ForRead(FieldClass.OfferAmount),
+        FieldClassDeclaration.ForRead(FieldClass.OfferCurrency),
+        FieldClassDeclaration.ForRead(FieldClass.OfferTerms),
+        FieldClassDeclaration.ForRead(FieldClass.OfferStatus)
+    ];
+
+    private void RegisterMoves()
+    {
+        Register(AgentTool.Create(
+            "create_offer",
+            "Place an offer in a negotiation the caller is a party to, inside the copy that applies to its side.",
+            OfferAnswer()));
+
+        Register(AgentTool.Create(
+            "counter_offer",
+            "Counter an open offer made to the caller, inside the copy that applies to its side.",
+            OfferAnswer()));
+
+        Register(AgentTool.Create(
+            "decline_offer",
+            "Decline an open offer made to the caller.",
+            OfferAnswer()));
+
+        Register(AgentTool.Create(
+            "withdraw_offer",
+            "Withdraw an open offer the caller's side made.",
+            OfferAnswer()));
+
+        Register(AgentTool.Create(
+            "close_negotiation",
+            "Close a negotiation the caller is a party to.",
+            FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
+            FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus)));
     }
 
     private void Register(AgentTool tool)

@@ -59,10 +59,13 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         using (var capabilities = await buyer.Assistant.GetAsync("/assistant/capabilities"))
         {
             var body = await PlatformTestSupport.JsonOf(capabilities, HttpStatusCode.OK);
-            Assert.Equal(Reads, body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
+            // T22e1: the five moves but the accept join the reads.
+            Assert.Equal(
+                Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
+                body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
         }
 
-        foreach (var gone in new[] { "share_contact_email", "create_offer", "accept_offer" })
+        foreach (var gone in new[] { "share_contact_email", "accept_offer" })
         {
             using var refused = await InvokeAsync(buyer.Assistant, gone, new { offerId = Guid.NewGuid() });
             var text = await refused.Content.ReadAsStringAsync();
@@ -145,7 +148,7 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
                 ("offers.1.offerId", "DoorwayFacts"), ("offers.1.from", "DoorwayFacts"), ("offers.1.amount", "OfferAmount"),
                 ("offers.1.currency", "OfferCurrency"), ("offers.1.terms", "OfferTerms"), ("offers.1.status", "OfferStatus"),
                 ("offers.1.createdAt", "EntityCreatedAt"),
-                ("offersMore", "DoorwayFacts")
+                ("offersMore", "DoorwayFacts"), ("assistantStopped", "DoorwayFacts"), ("finalMoveLeft", "DoorwayFacts")
             ],
             fields.Select(f => (f.Name, f.Class)).ToArray());
 
@@ -163,6 +166,8 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         Assert.Equal(ownersOffer, byName["offers.1.offerId"].Value.GetGuid());
         Assert.Equal("other-party", byName["offers.1.from"].Value.GetString());
         Assert.False(byName["offersMore"].Value.GetBoolean());
+        Assert.False(byName["assistantStopped"].Value.GetBoolean());
+        Assert.False(byName["finalMoveLeft"].Value.GetBoolean());
 
         var sellers = ByName(await ReadOkAsync(owner.Assistant, "get_negotiation", Target(negotiation)));
         Assert.Equal("seller", sellers["yourSide"].Value.GetString());

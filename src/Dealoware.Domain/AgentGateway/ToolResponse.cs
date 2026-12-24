@@ -15,13 +15,42 @@ public sealed class ToolResponse
     /// <summary>The refusal of a call refused after its body was read; null otherwise.</summary>
     public ToolRefusal? Refusal { get; }
 
-    private ToolResponse(string toolName, bool success, string? errorMessage, IReadOnlyList<AgentContextField> fields, ToolRefusal? refusal = null)
+    /// <summary>
+    /// T22e1 (task document 3.2): a move's outcome, <c>done</c> (or, from T22f, <c>waits</c>);
+    /// null on a read, which answers no outcome.
+    /// </summary>
+    public string? Outcome { get; }
+
+    /// <summary>T22e1 (3.2): a move's fixed text, one per tool and outcome, never data; null on a read.</summary>
+    public string? ResponseText { get; }
+
+    private ToolResponse(
+        string toolName,
+        bool success,
+        string? errorMessage,
+        IReadOnlyList<AgentContextField> fields,
+        ToolRefusal? refusal = null,
+        string? outcome = null,
+        string? responseText = null)
     {
         ToolName = toolName ?? throw new ArgumentNullException(nameof(toolName));
         Success = success;
         ErrorMessage = errorMessage;
         Fields = fields ?? throw new ArgumentNullException(nameof(fields));
         Refusal = refusal;
+        Outcome = outcome;
+        ResponseText = responseText;
+    }
+
+    /// <summary>
+    /// T22e1 (task document 3.2): a move that took effect (<c>done</c>) or, from T22f, waits
+    /// (<c>waits</c>): its fields and its fixed text.
+    /// </summary>
+    public static ToolResponse Moved(string toolName, string outcome, string responseText, IEnumerable<AgentContextField> fields)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outcome);
+        ArgumentException.ThrowIfNullOrWhiteSpace(responseText);
+        return new ToolResponse(toolName, true, null, fields.ToList().AsReadOnly(), null, outcome, responseText);
     }
 
     public static ToolResponse Ok(string toolName, params AgentContextField[] fields)

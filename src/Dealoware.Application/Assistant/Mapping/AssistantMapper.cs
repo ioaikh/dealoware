@@ -14,6 +14,8 @@ public static class AssistantMapper
         return new AssistantInvokeResponse
         {
             Success = result.Success,
+            // T22e1 (task document 3.2): a move's outcome; a read leaves it out.
+            Outcome = result.ToolResponse?.Outcome,
             ErrorCode = result.ErrorCode,
             ErrorMessage = result.ErrorMessage,
             ResponseText = result.ResponseText,
@@ -63,7 +65,9 @@ public static class AssistantMapper
             Success = false,
             Outcome = "refused",
             Reason = refusal.Reason,
-            ErrorCode = "REFUSED",
+            // T22e1 (3.2, 3.4): REFUSED for the doorway's own rules and limits, MOVE_REFUSED for
+            // a refusal of the move's own route (no reason).
+            ErrorCode = refusal.ErrorCode ?? Domain.AgentGateway.ToolRefusal.RefusedCode,
             ErrorMessage = refusal.Text
         };
     }
