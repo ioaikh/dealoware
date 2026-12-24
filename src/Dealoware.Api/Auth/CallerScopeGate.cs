@@ -34,7 +34,11 @@ public static class AllowAssistantScopeExtensions
 /// <item>a caller with scope <c>assistant</c> passes only on an endpoint marked
 /// <see cref="AllowAssistantScopeMetadata"/>; anywhere else 403
 /// (<see cref="AssistantOnlyAtDoorway"/>);</item>
-/// <item>a pass is refused at a marked endpoint (the doorway) with 403 (<see cref="PassNotHere"/>).</item>
+/// <item>a pass is refused at a marked endpoint (the doorway) with 403 (<see cref="PassNotHere"/>);</item>
+/// <item>T22 (question 1 (c), task document 2.2, step 0): at a marked endpoint, every other caller
+/// whose scope is not <c>assistant</c> (a participant key, a full bot key, or a token of either) is
+/// refused with 403 (<see cref="OnlyAssistantKeyAtDoorway"/>). Like the gate's other refusals, it
+/// writes no log line.</item>
 /// </list>
 /// Outside the gate: the admin host's paths (the admin session guards them; the counting step
 /// reads no credential there), the routes exempt from counting (<c>/health</c>), and a request
@@ -45,6 +49,9 @@ public sealed class CallerScopeGate
     public const string AssistantOnlyAtDoorway = "An assistant key works only at the assistant doorway.";
 
     public const string PassNotHere = "A pass cannot be used here.";
+
+    /// <summary>T22 (question 1 (c)): the doorway takes only an assistant key or its token.</summary>
+    public const string OnlyAssistantKeyAtDoorway = "Only an assistant key works at the assistant doorway.";
 
     private readonly RequestDelegate _next;
 
@@ -76,6 +83,12 @@ public sealed class CallerScopeGate
         if (caller.IsPass && doorway)
         {
             await Results.Json(new { error = PassNotHere }, statusCode: StatusCodes.Status403Forbidden).ExecuteAsync(context);
+            return;
+        }
+
+        if (doorway && !caller.IsAssistantScope)
+        {
+            await Results.Json(new { error = OnlyAssistantKeyAtDoorway }, statusCode: StatusCodes.Status403Forbidden).ExecuteAsync(context);
             return;
         }
 

@@ -1,0 +1,277 @@
+using Dealoware.Api.Endpoints;
+using Dealoware.Application.Artifacts.Dtos;
+using Dealoware.Application.Artifacts.Mapping;
+using Dealoware.Application.Search;
+using Dealoware.Domain.AgentGateway;
+using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Strategies;
+using Dealoware.Infrastructure.Persistence;
+
+namespace Dealoware.Api.Doorway;
+
+/// <summary>
+/// T22 (task document 2.2, step 4; 2.3; 3.2): the assistant doorway's executor, in place of the
+/// Stage C stub. Each tool finds its target as the caller may see it (404, no body, otherwise) and
+/// answers fields built here, one value and one class each, named by path:
+/// <list type="bullet">
+/// <item><c>get_negotiation</c>: the party read of <c>GET /negotiations/{id}</c>, with
+/// <see cref="ExpiryOnRead"/>;</item>
+/// <item><c>get_strategy</c>: the copy that applies to the caller's side
+/// (<see cref="IStrategyResolver.ForSideAsync"/>), never an original and never the other side's;</item>
+/// <item><c>get_listing</c>: the caller's own listing as <c>GET /artifacts/{id}</c> shows it to its
+/// owner, or a listing <c>GET /search/artifacts</c> would show the caller;</item>
+/// <item><c>list_artifacts</c>: T11's one search function, <see cref="ListingSearch"/>;</item>
+/// <item><c>get_profile</c>: no field yet (the safety allowance comes with the safety limit).</item>
+/// </list>
+/// No field holds a name, an email, a bot's name or any participant's sub, the caller's own
+/// included: a participant is <c>you</c> or <c>other-party</c>, and a listing's owner is left out
+/// (2.3, wall 1). Text a user wrote is answered as written (point M).
+/// </summary>
+public sealed class DoorwayToolExecutor : IToolExecutor
+{
+    /// <summary>At most this many offers in a <c>get_negotiation</c> answer, newest first (3.2).</summary>
+    public const int OffersShown = 50;
+
+    private readonly INegotiationRepository _negotiations;
+    private readonly IArtifactRepository _artifacts;
+    private readonly IStrategyResolver _strategies;
+    private readonly ListingSearch _search;
+    private readonly DealowareDbContext _db;
+
+    public DoorwayToolExecutor(
+        INegotiationRepository negotiations,
+        IArtifactRepository artifacts,
+        IStrategyResolver strategies,
+        ListingSearch search,
+        DealowareDbContext db)
+    {
+        _negotiations = negotiations;
+        _artifacts = artifacts;
+        _strategies = strategies;
+        _search = search;
+        _db = db;
+    }
+
+    public async Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
+    {
+        // Only the doorway's handler calls the gateway with this executor, and it always names its
+        // caller; anything else is a fault, answered with the gateway's fixed text.
+        var caller = request.Caller ?? throw new InvalidOperationException("A doorway call names its caller.");
+        var cancellationToken = CancellationToken.None;
+
+        return tool.Name switch
+        {
+            DoorwayTools.GetProfile => ToolResponse.Ok(tool.Name),
+            DoorwayTools.GetNegotiation => await GetNegotiationAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
+            DoorwayTools.GetStrategy => await GetStrategyAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
+            DoorwayTools.GetListing => await GetListingAsync(tool.Name, caller, Parameters<ListingTarget>(request).ArtifactId, cancellationToken),
+            DoorwayTools.ListArtifacts => await ListArtifactsAsync(tool.Name, caller, Parameters<SearchParameters>(request), cancellationToken),
+            _ => throw new InvalidOperationException("The doorway has no such tool.")
+        };
+    }
+
+    private static T Parameters<T>(ToolInvocationRequest request) where T : DoorwayParameters
+        => request.Parameters as T ?? throw new InvalidOperationException("The call's parameters are not the tool's.");
+
+    private async Task<ToolResponse> GetNegotiationAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        var negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
+        if (negotiation is null)
+            return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        // As GET /negotiations/{id}: a read ends a negotiation past its end time.
+        negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+            negotiation, _db, ct => _negotiations.GetByIdForPartyAsync(id, caller.Sub, ct), cancellationToken);
+        if (negotiation is null)
+            return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        var fields = new List<AgentContextField>
+        {
+            Field("negotiationId", FieldClass.OfferNegotiationId, negotiation.Id),
+            Field("status", FieldClass.NegotiationStatus, negotiation.Status.ToString()),
+            Field("startsAt", FieldClass.EntityCreatedAt, negotiation.StartsAt),
+            Field("endsAt", FieldClass.NegotiationEndsAt, negotiation.EndsAt),
+            Field("listingId", FieldClass.NegotiationArtifactId, negotiation.ArtifactId),
+            // T62's words: the listing's owner (party B) sells, the party who started buys.
+            Field("yourSide", FieldClass.DoorwayFacts, negotiation.PartyBParticipantId == caller.Sub ? "seller" : "buyer")
+        };
+
+        var offers = negotiation.Offers
+            .OrderByDescending(o => o.CreatedAt)
+            .ThenByDescending(o => o.Id)
+            .ToList();
+        for (var i = 0; i < Math.Min(offers.Count, OffersShown); i++)
+        {
+            var offer = offers[i];
+            var at = $"offers.{i}.";
+            fields.Add(Field(at + "offerId", FieldClass.DoorwayFacts, offer.Id));
+            fields.Add(Field(at + "from", FieldClass.DoorwayFacts, offer.FromParticipantId == caller.Sub ? "you" : "other-party"));
+            fields.Add(Field(at + "amount", FieldClass.OfferAmount, offer.Amount));
+            fields.Add(Field(at + "currency", FieldClass.OfferCurrency, offer.Currency));
+            fields.Add(Field(at + "terms", FieldClass.OfferTerms, offer.Terms));
+            fields.Add(Field(at + "status", FieldClass.OfferStatus, offer.Status.ToString()));
+            fields.Add(Field(at + "createdAt", FieldClass.EntityCreatedAt, offer.CreatedAt));
+        }
+
+        fields.Add(Field("offersMore", FieldClass.DoorwayFacts, offers.Count > OffersShown));
+        return ToolResponse.Ok(toolName, fields);
+    }
+
+    private async Task<ToolResponse> GetStrategyAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        // A non-party gets 404, as for the negotiation itself.
+        var negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
+        if (negotiation is null)
+            return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        var applied = await _strategies.ForSideAsync(id, caller.Sub, cancellationToken);
+        if (applied is null)
+            return ToolResponse.Ok(toolName, Field("applies", FieldClass.DoorwayFacts, false));
+
+        var copy = applied.Copy;
+        var guardrails = copy.Guardrails;
+        // The end time the guard judges (2.4): the copy's date, or for a listing copy that holds a
+        // duration, the negotiation's start plus it.
+        var latestEndAt = guardrails.LatestEndAt
+            ?? (copy.EndsAfterMinutes is { } minutes ? StrategyRules.EndOf(negotiation.CreatedAt, minutes) : null);
+
+        var fields = new List<AgentContextField>
+        {
+            Field("applies", FieldClass.DoorwayFacts, true),
+            Field("from", FieldClass.StrategyAttachment, applied.From == StrategyTargetKind.Negotiation ? "negotiation" : "listing"),
+            Field("name", FieldClass.StrategyBody, copy.Name),
+            Field("strategyBody", FieldClass.StrategyBody, copy.StrategyBody),
+            Field("guardrails.lowestValue", FieldClass.StrategyGuardrails, guardrails.LowestValue),
+            Field("guardrails.highestValue", FieldClass.StrategyGuardrails, guardrails.HighestValue),
+            Field("guardrails.currency", FieldClass.StrategyGuardrails, guardrails.Currency),
+            Field("guardrails.maxRounds", FieldClass.StrategyGuardrails, guardrails.MaxRounds),
+            Field("guardrails.latestEndAt", FieldClass.StrategyGuardrails, latestEndAt),
+            Field("guardrails.acceptNeedsOwner", FieldClass.StrategyGuardrails, guardrails.AcceptNeedsOwner)
+        };
+        var terms = guardrails.AcceptedTerms.Entries;
+        for (var i = 0; i < terms.Count; i++)
+            fields.Add(Field($"guardrails.acceptedTerms.{i}", FieldClass.StrategyGuardrails, terms[i]));
+        fields.Add(Field("guardrails.stricterAfterDeal", FieldClass.StrategyGuardrails, guardrails.StricterAfterDeal));
+        fields.Add(Field("version", FieldClass.StrategyAttachment, copy.Version));
+        return ToolResponse.Ok(toolName, fields);
+    }
+
+    private async Task<ToolResponse> GetListingAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
+    {
+        // The caller's own listing, in any status, as GET /artifacts/{id} shows it to its owner.
+        var own = await _artifacts.GetByIdForOwnerAsync(id, caller.Sub, cancellationToken);
+        if (own is not null)
+        {
+            var fields = ListingFields(string.Empty, ArtifactMapper.ToDiscoverableResponse(own));
+            fields.Add(Field("status", FieldClass.DoorwayFacts, own.Status.ToString()));
+            return ToolResponse.Ok(toolName, fields);
+        }
+
+        // Else a listing search shows the caller, by T11's rules of who is shown; anything else 404.
+        var shown = await _artifacts.LoadSearchPageAsync([id], caller.Sub, cancellationToken);
+        var listing = shown.FirstOrDefault(a => a.Id == id);
+        if (listing is null)
+            return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        return ToolResponse.Ok(toolName, ListingFields(string.Empty, ArtifactMapper.ToDiscoverableResponse(listing)));
+    }
+
+    private async Task<ToolResponse> ListArtifactsAsync(string toolName, DoorwayCaller caller, SearchParameters parameters, CancellationToken cancellationToken)
+    {
+        var request = new ListingSearchRequest(
+            Q: parameters.Q,
+            Limit: parameters.Limit,
+            Sort: parameters.Sort,
+            Cursor: parameters.Cursor,
+            Intent: parameters.Intent,
+            Category: parameters.Category,
+            State: parameters.State,
+            City: parameters.City,
+            Zip: parameters.Zip,
+            ValueUnit: parameters.ValueUnit,
+            ValueMin: parameters.ValueMin,
+            ValueMax: parameters.ValueMax,
+            TimeFrom: parameters.TimeFrom,
+            TimeTo: parameters.TimeTo);
+
+        var result = await _search.SearchAsync(caller.Sub, request, cancellationToken);
+        switch (result.Outcome)
+        {
+            case ListingSearchOutcome.Refused:
+                return ToolResponse.Refused(toolName, ToolRefusal.WithText(StatusCodes.Status400BadRequest, result.Error!));
+            case ListingSearchOutcome.TimeLimitReached:
+                // The search function has written its one Warning line (T11 spec §10.3).
+                return ToolResponse.Refused(toolName, ToolRefusal.WithText(StatusCodes.Status422UnprocessableEntity, result.Error!));
+        }
+
+        var fields = new List<AgentContextField>();
+        var items = ArtifactMapper.ToDiscoverableResponseList(result.Listings);
+        for (var i = 0; i < items.Count; i++)
+            fields.AddRange(ListingFields($"items.{i}.", items[i]));
+        fields.Add(Field("nextCursor", FieldClass.DoorwayFacts, result.NextCursor));
+        return ToolResponse.Ok(toolName, fields);
+    }
+
+    /// <summary>
+    /// A listing at the doorway (3.2's table): the members of a search item under their own
+    /// names, each path with one class. Never the owner.
+    /// </summary>
+    internal static List<AgentContextField> ListingFields(string prefix, DiscoverableArtifactResponse listing)
+    {
+        var fields = new List<AgentContextField> { Field(prefix + "id", FieldClass.DoorwayFacts, listing.Id) };
+
+        for (var n = 0; n < listing.Entities.Count; n++)
+        {
+            var entity = listing.Entities[n];
+            var at = $"{prefix}entities.{n}.";
+            fields.Add(Field(at + "name", FieldClass.ArtifactName, entity.Name));
+            fields.Add(Field(at + "description", FieldClass.ArtifactDescription, entity.Description));
+            for (var m = 0; m < entity.Properties.Count; m++)
+            {
+                var property = entity.Properties[m];
+                fields.Add(Field($"{at}properties.{m}.name", FieldClass.ArtifactDescription, property.Name));
+                fields.Add(Field($"{at}properties.{m}.type", FieldClass.ArtifactDescription, property.Type));
+                fields.Add(Field($"{at}properties.{m}.value", FieldClass.ArtifactDescription, property.Value));
+            }
+
+            for (var m = 0; m < entity.Facts.Count; m++)
+                fields.Add(Field($"{at}facts.{m}", FieldClass.ArtifactDescription, entity.Facts[m]));
+        }
+
+        // A listing's intent is text its owner wrote (3.2).
+        fields.Add(Field(prefix + "intent", FieldClass.ArtifactDescription, listing.Intent));
+
+        for (var n = 0; n < listing.Values.Count; n++)
+        {
+            fields.Add(Field($"{prefix}values.{n}.amount", FieldClass.DoorwayFacts, listing.Values[n].Amount));
+            fields.Add(Field($"{prefix}values.{n}.currency", FieldClass.ArtifactDescription, listing.Values[n].Currency));
+        }
+
+        for (var n = 0; n < listing.Locations.Count; n++)
+            fields.Add(Field($"{prefix}locations.{n}", FieldClass.ArtifactDescription, listing.Locations[n]));
+
+        for (var n = 0; n < listing.TimePeriods.Count; n++)
+        {
+            fields.Add(Field($"{prefix}timePeriods.{n}.start", FieldClass.DoorwayFacts, listing.TimePeriods[n].Start));
+            fields.Add(Field($"{prefix}timePeriods.{n}.end", FieldClass.DoorwayFacts, listing.TimePeriods[n].End));
+        }
+
+        fields.Add(Field(prefix + "createdAt", FieldClass.EntityCreatedAt, listing.CreatedAt));
+        return fields;
+    }
+
+    private static AgentContextField Field(string name, FieldClass fieldClass, object? value)
+        => AgentContextField.Create(name, fieldClass, value);
+}
+
+/// <summary>T22 (task document 2.2): the names of the doorway's tools, as the list holds them.</summary>
+public static class DoorwayTools
+{
+    public const string GetProfile = "get_profile";
+    public const string GetNegotiation = "get_negotiation";
+    public const string GetStrategy = "get_strategy";
+    public const string GetListing = "get_listing";
+    public const string ListArtifacts = "list_artifacts";
+}

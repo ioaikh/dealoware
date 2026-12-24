@@ -8,11 +8,13 @@ namespace Dealoware.Domain.FieldAcl;
 /// | FieldClass    | User | OwnAgent      | Counterparty          | Stranger | ShareOutbound              |
 /// |---------------|------|---------------|-----------------------|----------|----------------------------|
 /// | LoginEmail    | R/W  | Deny all      | Deny                  | Deny     | Deny (never shared)        |
-/// | ContactEmail  | R/W  | Read only     | Deny until grant      | Deny     | Allow with HasAcceptGrant  |
-/// | DisplayName   | R/W  | R/W (soft)    | Read (soft)           | Deny     | N/A                        |
-/// | StrategyBody  | R/W  | R/W (owner)   | Deny                  | Deny     | Deny                       |
+/// | ContactEmail  | R/W  | Deny (T22)    | Deny until grant      | Deny     | Allow with HasAcceptGrant  |
+/// | DisplayName   | R/W  | Deny (T22)    | Read (soft)           | Deny     | N/A                        |
+/// | StrategyBody  | R/W  | Read/List (owner; T22: no Write) | Deny   | Deny     | Deny                       |
 /// | StrategyGuardrails, StrategyAttachment (T21) | R/W | Read (owner) | Deny | Deny | Deny  |
 /// | StrategyDefaults (T62) | R/W | Deny        | Deny                  | Deny     | Deny                       |
+/// | DoorwayFacts (T22) | Read | Read           | Deny                  | Deny     | Deny                       |
+/// | The deal classes (T22) | no rule | Read    | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -52,7 +54,28 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.BotScope.Name,
         FieldClass.StrategyGuardrails.Name,
         FieldClass.StrategyAttachment.Name,
-        FieldClass.StrategyDefaults.Name
+        FieldClass.StrategyDefaults.Name,
+        FieldClass.DoorwayFacts.Name
+    };
+
+    /// <summary>
+    /// T22 (task document 3.6, question 11 (a)): the deal classes the doorway's reads declare.
+    /// OwnAgent reads them (no Write, no List, no share); before T22 only CoreOwner had a rule for
+    /// them, and no other caller type's rule changes.
+    /// </summary>
+    private static readonly HashSet<FieldClass> DealClassesOwnAgentReads = new()
+    {
+        FieldClass.NegotiationStatus,
+        FieldClass.NegotiationEndsAt,
+        FieldClass.NegotiationArtifactId,
+        FieldClass.OfferAmount,
+        FieldClass.OfferCurrency,
+        FieldClass.OfferTerms,
+        FieldClass.OfferStatus,
+        FieldClass.OfferNegotiationId,
+        FieldClass.ArtifactName,
+        FieldClass.ArtifactDescription,
+        FieldClass.EntityCreatedAt
     };
 
     public bool IsRegistered(FieldClass fieldClass)
@@ -221,6 +244,15 @@ public sealed class FieldPolicy : IFieldPolicy
         // neither reads nor writes them.
         if (fieldClass == FieldClass.StrategyDefaults)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
+        // T22 (task document 3.6, question 11 (a)): OwnAgent and User read DoorwayFacts; nothing
+        // else of it is allowed to anyone.
+        if (fieldClass == FieldClass.DoorwayFacts)
+            return (principalType is PrincipalType.User or PrincipalType.OwnAgent) && action == FieldAction.Read;
+
+        // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
+        if (DealClassesOwnAgentReads.Contains(fieldClass))
+            return principalType == PrincipalType.OwnAgent && action == FieldAction.Read;
         
         return false;
     }
@@ -242,14 +274,15 @@ public sealed class FieldPolicy : IFieldPolicy
     }
 
     /// <summary>
-    /// ContactEmail: User R/W; OwnAgent Read; counterparty Deny; ShareOutbound Deny.
+    /// ContactEmail: User R/W; OwnAgent Deny (T22, question 11 (a): no assistant reads a contact
+    /// email); counterparty Deny; ShareOutbound Deny.
     /// </summary>
     private static bool EvaluateContactEmail(PrincipalType principalType, FieldAction action)
     {
         return principalType switch
         {
             PrincipalType.User => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
-            PrincipalType.OwnAgent => action == FieldAction.Read,
+            PrincipalType.OwnAgent => false,
             PrincipalType.Counterparty => false,
             PrincipalType.Stranger => false,
             PrincipalType.Unauthenticated => false,
@@ -272,7 +305,8 @@ public sealed class FieldPolicy : IFieldPolicy
     }
 
     /// <summary>
-    /// DisplayName: Soft/illustrative - User R/W; OwnAgent R/W; counterparty Read; stranger Deny.
+    /// DisplayName: Soft/illustrative - User R/W; OwnAgent Deny (T22, question 11 (a): no
+    /// assistant reads a name); counterparty Read; stranger Deny.
     /// Non-blocking if deferred.
     /// </summary>
     private static bool EvaluateDisplayName(PrincipalType principalType, FieldAction action)
@@ -280,7 +314,7 @@ public sealed class FieldPolicy : IFieldPolicy
         return principalType switch
         {
             PrincipalType.User => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
-            PrincipalType.OwnAgent => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
+            PrincipalType.OwnAgent => false,
             PrincipalType.Counterparty => action == FieldAction.Read,
             PrincipalType.Stranger => false,
             PrincipalType.Unauthenticated => false,
@@ -305,7 +339,9 @@ public sealed class FieldPolicy : IFieldPolicy
     }
 
     /// <summary>
-    /// StrategyBody: User R/W; OwnAgent R/W (for owner); Counterparty Deny; Stranger/Unauth Deny.
+    /// StrategyBody: User R/W; OwnAgent Read and List for the owner, never Write (T22, question
+    /// 11 (a): an assistant cannot change its own guidance, as it cannot change its guardrails);
+    /// Counterparty Deny; Stranger/Unauth Deny.
     /// MVP Stage B - never exposed to counterparty via Negotiation DTOs.
     /// </summary>
     private static bool EvaluateStrategyBody(PrincipalType principalType, FieldAction action)
@@ -313,7 +349,7 @@ public sealed class FieldPolicy : IFieldPolicy
         return principalType switch
         {
             PrincipalType.User => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
-            PrincipalType.OwnAgent => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
+            PrincipalType.OwnAgent => action is FieldAction.Read or FieldAction.List,
             PrincipalType.Counterparty => false,
             PrincipalType.Stranger => false,
             PrincipalType.Unauthenticated => false,

@@ -92,8 +92,33 @@ public class StrategyFieldPolicyTests
     public void T21_18_TheBody_KeepsItsRuleAsBuilt()
     {
         var self = FieldResourceContext.ForSelfProfile(Owner);
-        Assert.True(_policy.Evaluate(FieldPrincipal.Agent(Owner), FieldClass.StrategyBody, FieldAction.Write, self));
+        // T22 (question 11 (a)): OwnAgent reads and lists the body, and no longer writes it.
+        Assert.False(_policy.Evaluate(FieldPrincipal.Agent(Owner), FieldClass.StrategyBody, FieldAction.Write, self));
+        Assert.True(_policy.Evaluate(FieldPrincipal.Agent(Owner), FieldClass.StrategyBody, FieldAction.Read, self));
+        Assert.True(_policy.Evaluate(FieldPrincipal.Agent(Owner), FieldClass.StrategyBody, FieldAction.List, self));
         Assert.True(_policy.Evaluate(FieldPrincipal.User(Owner), FieldClass.StrategyBody, FieldAction.Write, self));
+    }
+
+    /// <summary>
+    /// T22-34 (question 11 (a)): the body is read-only for OwnAgent, as its guardrails and
+    /// attachment already are; User keeps Read, Write and List; every other caller is denied.
+    /// </summary>
+    [Fact]
+    public void T22_34_TheBody_IsReadOnlyForOwnAgent_AsItsLimitsAre()
+    {
+        var self = FieldResourceContext.ForSelfProfile(Owner);
+        foreach (var fieldClass in new[] { FieldClass.StrategyBody, FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment })
+        {
+            Assert.True(_policy.Evaluate(FieldPrincipal.Agent(Owner), fieldClass, FieldAction.Read, self), fieldClass.Name);
+            Assert.True(_policy.Evaluate(FieldPrincipal.Agent(Owner), fieldClass, FieldAction.List, self), fieldClass.Name);
+            Assert.False(_policy.Evaluate(FieldPrincipal.Agent(Owner), fieldClass, FieldAction.Write, self), fieldClass.Name);
+            Assert.False(_policy.Evaluate(FieldPrincipal.Agent(Owner), fieldClass, FieldAction.ShareOutbound, self), fieldClass.Name);
+            foreach (var action in new[] { FieldAction.Read, FieldAction.Write, FieldAction.List })
+                Assert.True(_policy.Evaluate(FieldPrincipal.User(Owner), fieldClass, action, self), $"{fieldClass.Name} {action}");
+            Assert.False(_policy.Evaluate(FieldPrincipal.Agent("someone-else"), fieldClass, FieldAction.Read, self), fieldClass.Name);
+            Assert.False(_policy.Evaluate(FieldPrincipal.Platform("k1"), fieldClass, FieldAction.Read, self), fieldClass.Name);
+            Assert.False(_policy.Evaluate(FieldPrincipal.CoreOwner("owner@example.com"), fieldClass, FieldAction.Read, self), fieldClass.Name);
+        }
     }
 
     [Fact]

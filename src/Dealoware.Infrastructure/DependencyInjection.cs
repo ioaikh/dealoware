@@ -9,7 +9,6 @@ using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
-using Dealoware.Infrastructure.AgentGateway;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -134,7 +133,8 @@ public static class DependencyInjection
         
         services.AddSingleton<IToolAllowlist, ToolAllowlist>();
         services.AddScoped<IAgentContextScrubber, AgentContextScrubber>();
-        services.AddScoped<IToolExecutor, StubToolExecutor>();
+        // T22: the doorway's executor (DoorwayToolExecutor) is registered by the API project,
+        // which holds the read code it shares with the public routes.
         services.AddScoped<IAgentGateway, Dealoware.Domain.AgentGateway.AgentGateway>();
         
         // Stage C #66: Thin OwnAgent-only Strategy-driven AI Assistant

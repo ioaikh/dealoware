@@ -13,7 +13,7 @@ public enum PrincipalType
     
     /// <summary>
     /// An agent acting on behalf of the owner.
-    /// LoginEmail: Deny all; ContactEmail: Read only.
+    /// LoginEmail, ContactEmail and DisplayName: Deny all (T22, question 11 (a)).
     /// </summary>
     OwnAgent,
     

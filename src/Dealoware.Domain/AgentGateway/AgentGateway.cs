@@ -60,9 +60,11 @@ public sealed class AgentGateway : IAgentGateway
         {
             rawResponse = await _toolExecutor.ExecuteAsync(tool, request);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return GatewayResult.Error($"Tool execution failed: {ex.Message}");
+            // T22 (task document 2.2, step 3; question 11): one fixed text, never the exception's
+            // message, so no value of a fault reaches a model.
+            return GatewayResult.Fault();
         }
 
         var action = DetermineAction(tool, request);
@@ -77,6 +79,12 @@ public sealed class AgentGateway : IAgentGateway
             request.Principal,
             request.ResourceContext,
             action);
+
+        // T22 (task document 2.2, step 7): a refusal travels up with its status.
+        if (scrubbedResponse.Refusal is not null)
+        {
+            return GatewayResult.Refused(scrubbedResponse);
+        }
 
         return GatewayResult.Ok(scrubbedResponse);
     }

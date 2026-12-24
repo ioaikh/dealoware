@@ -32,13 +32,40 @@ public static class AssistantMapper
         };
     }
 
-    public static AssistantInvocationRequest ToDomain(AssistantInvokeRequest request)
+    /// <summary>
+    /// T22 (task document 2.2, step 1): the body as the handler read it once: the list's own name
+    /// for the tool, its typed parameters, the doorway's caller and T16's key.
+    /// </summary>
+    public static AssistantInvocationRequest ToDomain(
+        AssistantInvokeRequest request,
+        string? toolName,
+        Domain.AgentGateway.DoorwayParameters parameters,
+        Domain.AgentGateway.DoorwayCaller caller,
+        Domain.AgentGateway.IDoorwayRequestKey? requestKey = null)
     {
         return AssistantInvocationRequest.Create(
             strategyId: request.StrategyId,
             input: request.Input,
-            toolName: request.ToolName,
-            toolParameters: request.ToolParameters);
+            toolName: toolName,
+            parameters: parameters,
+            caller: caller,
+            requestKey: requestKey);
+    }
+
+    /// <summary>
+    /// T22 (task document 3.2, 3.4): a refusal with a reason, 403 or 429: <c>outcome</c>
+    /// <c>refused</c>, its reason, <c>errorCode</c> <c>REFUSED</c> and its text.
+    /// </summary>
+    public static AssistantInvokeResponse ToRefusalResponse(Domain.AgentGateway.ToolRefusal refusal)
+    {
+        return new AssistantInvokeResponse
+        {
+            Success = false,
+            Outcome = "refused",
+            Reason = refusal.Reason,
+            ErrorCode = "REFUSED",
+            ErrorMessage = refusal.Text
+        };
     }
 
     private static AssistantToolResult? MapToolResponse(
