@@ -41,6 +41,47 @@ internal static class NegotiationStartHelper
     }
 
     /// <summary>
+    /// T62b (task document 2.4): sends the start naming <paramref name="strategyId"/> (any JSON
+    /// value), with <c>strategyParameters</c> and <c>saveAsMyDefaults</c> as given (null: sent as
+    /// JSON <c>null</c>, which counts as not sent). The answer, whatever it is.
+    /// </summary>
+    public static Task<HttpResponseMessage> StartWithStrategyAsync(
+        HttpClient caller,
+        Guid listing,
+        object? strategyId,
+        object? strategyParameters = null,
+        bool? saveAsMyDefaults = null,
+        string callerIntent = "buy")
+        => ListingTestHarness.PostJsonAsync(caller, "/negotiations", JsonSerializer.Serialize(new
+        {
+            artifactId = listing,
+            callerIntent,
+            strategyId,
+            strategyParameters,
+            saveAsMyDefaults
+        }));
+
+    /// <summary>
+    /// T62b: the start naming one of the caller's originals, with <paramref name="strategyParameters"/>
+    /// when given, else the original's neutral parameters ("no limit" for each parameter it has no
+    /// default for, <see cref="StrategyTestSupport.NeutralParameters"/>); 201 or the test fails. The
+    /// whole answer.
+    /// </summary>
+    public static async Task<JsonElement> StartWithStrategyOkAsync(
+        HttpClient caller,
+        Guid listing,
+        Guid strategyId,
+        object? strategyParameters = null,
+        bool? saveAsMyDefaults = null)
+    {
+        using var response = await StartWithStrategyAsync(
+            caller, listing, strategyId, strategyParameters ?? StrategyTestSupport.NeutralParameters(strategyId), saveAsMyDefaults);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.Created, $"start: {(int)response.StatusCode} {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    /// <summary>
     /// A 400 validation answer whose <c>errors</c> map holds exactly the given keys, each with
     /// exactly its messages, in order. The answer's text.
     /// </summary>

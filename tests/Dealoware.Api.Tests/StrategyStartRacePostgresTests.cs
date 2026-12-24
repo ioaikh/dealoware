@@ -24,7 +24,8 @@ namespace Dealoware.Api.Tests;
 /// No deadlock and no lost answer. These need row locks, so they run on PostgreSQL only
 /// (<see cref="PostgresOnlyFactAttribute"/>); the PostgreSQL CI job runs this class by its name.
 /// "First" means it holds its rows inside its transaction when the other starts, and the other is
-/// seen to wait on them. T62-17.
+/// seen to wait on them. T62-17. T62b: a start naming an original against its delete and its
+/// edit, both orders and together, and ten starts by ten buyers on one listing at once (T62-18).
 /// </summary>
 [Collection("WebAppTests")]
 public partial class StrategyStartRacePostgresTests
@@ -706,5 +707,188 @@ public partial class StrategyStartRacePostgresTests
                 }
             }
         }
+    }
+
+    // ---- T62-18: a start naming an original, against its delete and its edit (T62b) --------------
+
+    /// <summary>The two writes of an original a start naming it races with.</summary>
+    public enum OriginalChange
+    {
+        /// <summary><c>DELETE /strategies/{id}</c>.</summary>
+        Delete,
+
+        /// <summary><c>PUT /strategies/{id}</c>, "before" made "after".</summary>
+        Edit
+    }
+
+    /// <summary>"No limit" for each parameter: neither "before" nor "after" has a default.</summary>
+    private static readonly object NoLimits = new { noLimit = new[] { "endTime", "lowestValue", "highestValue" } };
+
+    private sealed record NamedSetup(ListingParty Buyer, Guid Listing, Guid Original);
+
+    /// <summary>A seller's listing with no copy, and a buyer with the "before" original.</summary>
+    private async Task<NamedSetup> NamedSetUpAsync()
+    {
+        var seller = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-seller");
+        var buyer = await ListingTestHarness.RegisterAsync(_factory, "strategy-race-buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        return new NamedSetup(buyer, listing, await CreateIdAsync(buyer.Client, Before));
+    }
+
+    private static Task<HttpResponseMessage> SendOriginalChangeAsync(HttpClient buyer, NamedSetup setup, OriginalChange change)
+        => change == OriginalChange.Delete
+            ? buyer.DeleteAsync($"/strategies/{setup.Original}")
+            : SendAsync(buyer, HttpMethod.Put, $"/strategies/{setup.Original}", After);
+
+    private static async Task AssertOriginalChangeDoneAsync(HttpResponseMessage response, OriginalChange change)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        var expected = change == OriginalChange.Delete ? HttpStatusCode.NoContent : HttpStatusCode.OK;
+        Assert.True(response.StatusCode == expected, $"{change}: {(int)response.StatusCode} {text}");
+    }
+
+    private static Task<HttpResponseMessage> NamedStartAsync(HttpClient buyer, NamedSetup setup)
+        => NegotiationStartHelper.StartWithStrategyAsync(buyer, setup.Listing, setup.Original, NoLimits);
+
+    private static Func<HttpContext, bool> IsOriginalWrite
+        => context => (HttpMethods.IsPut(context.Request.Method) || HttpMethods.IsDelete(context.Request.Method))
+                      && context.Request.Path.StartsWithSegments("/strategies");
+
+    /// <summary>
+    /// The start's outcome, given whether the change committed before the start held the
+    /// original: after a delete, 404 and nothing stored (no negotiation, no copy); otherwise 201
+    /// with the buyer's copy of one committed state of the original as a whole ("after" once the
+    /// edit was first, else "before"), whose <c>copiedFrom.state</c> tells what became of it since.
+    /// </summary>
+    private async Task AssertNamedStartAsync(NamedSetup setup, HttpResponseMessage started, OriginalChange change, bool changeFirst)
+    {
+        if (change == OriginalChange.Delete && changeFirst)
+        {
+            var text = await started.Content.ReadAsStringAsync();
+            Assert.True(started.StatusCode == HttpStatusCode.NotFound, $"start: {(int)started.StatusCode} {text}");
+            Assert.Contains(StrategyCopyEndpoints.StrategyNotFound, text, StringComparison.Ordinal);
+            Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, setup.Listing));
+            Assert.Empty(await CopyRowsAsync(_factory, setup.Buyer.Sub));
+            return;
+        }
+
+        var negotiation = await CreatedIdAsync(started);
+        var copy = Assert.Single(await SideRowsAsync(_factory, setup.Buyer.Sub, negotiation));
+        var edited = change == OriginalChange.Edit && changeFirst;
+        Assert.Equal(edited ? ("TEST after", "After.", (int?)7, 1u) : ("TEST before", "Before.", (int?)3, 0u),
+            (copy.Name, copy.StrategyBody, copy.MaxRounds, copy.SourceVersion));
+        var state = (await ReadTargetAsync(setup.Buyer.Client, OnNegotiation(negotiation))).GetProperty("attached").GetProperty("copiedFrom").GetProperty("state").GetString();
+        Assert.Equal(change == OriginalChange.Delete ? "deleted" : edited ? "same" : "changed", state);
+    }
+
+    // The change first: it holds the original's row when the start begins; the start waits at its
+    // hold of the original, then finds it deleted (404, nothing stored) or copies the edit.
+    [PostgresOnlyFact]
+    public async Task T62_18_PostgresOrdered_TheOriginalsDeleteOrEditFirst_TheStartWaits_404NothingStored_OrACopyOfTheEdit()
+    {
+        foreach (var change in Enum.GetValues<OriginalChange>())
+        {
+            var setup = await NamedSetUpAsync();
+            Task<HttpResponseMessage>? start = null;
+            await using var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsOriginalWrite, afterWrite: async () =>
+            {
+                start = NamedStartAsync(setup.Buyer.Client, setup);
+                await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, "UPDATE \"Strategies\"");
+                Assert.False(start.IsCompleted);
+            });
+            using var buyer = ListingTestHarness.ClientOf(host, setup.Buyer);
+
+            using (var changed = await SendOriginalChangeAsync(buyer, setup, change))
+                await AssertOriginalChangeDoneAsync(changed, change);
+            Assert.NotNull(start);
+            using var started = await start;
+            await AssertNamedStartAsync(setup, started, change, changeFirst: true);
+        }
+    }
+
+    // The start first: it holds the original (and every row after it) when the change begins; the
+    // change waits on the original's row, then deletes or edits the original only: the copy keeps
+    // the state the start read.
+    [PostgresOnlyFact]
+    public async Task T62_18_PostgresOrdered_TheStartFirst_TheDeleteOrEditWaits_TheCopyKeepsTheStateBefore()
+    {
+        foreach (var change in Enum.GetValues<OriginalChange>())
+        {
+            var setup = await NamedSetUpAsync();
+            Task<HttpResponseMessage>? changing = null;
+            await using var host = NegotiationDealHelper.WithEngineWriteHooks(_factory, IsStart, afterWrite: async () =>
+            {
+                changing = SendOriginalChangeAsync(setup.Buyer.Client, setup, change);
+                await ListingTestHarness.WaitUntilARequestWaitsAtAsync(_factory, "UPDATE \"Strategies\"");
+                Assert.False(changing.IsCompleted);
+            });
+            using var buyer = ListingTestHarness.ClientOf(host, setup.Buyer);
+
+            using var started = await NamedStartAsync(buyer, setup);
+            Assert.NotNull(changing);
+            using (var changed = await changing)
+                await AssertOriginalChangeDoneAsync(changed, change);
+            await AssertNamedStartAsync(setup, started, change, changeFirst: false);
+        }
+    }
+
+    // Sent together, several times over: both answered, no deadlock; the start is either 404 with
+    // nothing stored (the delete first) or a copy of one committed state as a whole.
+    [PostgresOnlyFact]
+    public async Task T62_18_AStartNamingAnOriginal_AndItsDeleteOrEdit_Together_OneStateOrTheOther()
+    {
+        foreach (var change in Enum.GetValues<OriginalChange>())
+        {
+            for (var round = 0; round < Rounds; round++)
+            {
+                var setup = await NamedSetUpAsync();
+                var answers = await Task.WhenAll(
+                    Task.Run(() => SendOriginalChangeAsync(setup.Buyer.Client, setup, change)),
+                    Task.Run(() => NamedStartAsync(setup.Buyer.Client, setup)));
+                try
+                {
+                    await AssertOriginalChangeDoneAsync(answers[0], change);
+                    var changeFirst = change == OriginalChange.Delete
+                        ? answers[1].StatusCode == HttpStatusCode.NotFound
+                        : (await CopyRowsAsync(_factory, setup.Buyer.Sub)).Single().Name == "TEST after";
+                    await AssertNamedStartAsync(setup, answers[1], change, changeFirst);
+                }
+                finally
+                {
+                    foreach (var answer in answers)
+                        answer.Dispose();
+                }
+            }
+        }
+    }
+
+    // Ten buyers start on one listing at once: they claim the listing row in turn, and each gets
+    // a start copy of the seller's listing copy, as it stands.
+    [PostgresOnlyFact]
+    public async Task T62_18_TenStartsByTenBuyersOnOneListingAtOnce_EachGetsAStartCopy()
+    {
+        var setup = await SetUpAsync(Change.Edit);
+        var buyers = new List<ListingParty>();
+        for (var i = 0; i < 10; i++)
+            buyers.Add(await ListingTestHarness.RegisterAsync(_factory, "strategy-race-buyer"));
+
+        var answers = await Task.WhenAll(buyers.Select(b => Task.Run(() => NegotiationStartHelper.StartAsync(b.Client, setup.Listing))));
+        try
+        {
+            var listingCopy = Assert.Single(await ListingRowsAsync(setup));
+            foreach (var answer in answers)
+            {
+                var negotiation = await CreatedIdAsync(answer);
+                var start = Assert.Single(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
+                Assert.Equal((listingCopy.Id, Content(listingCopy), 0u), (start.SourceCopyId!.Value, Content(start), start.Version));
+            }
+        }
+        finally
+        {
+            foreach (var answer in answers)
+                answer.Dispose();
+        }
+
+        Assert.Equal(10, await ListingTestHarness.NegotiationCountAsync(_factory, setup.Listing));
     }
 }

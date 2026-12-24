@@ -19,7 +19,8 @@ namespace Dealoware.Api.Tests;
 /// negotiation; after the start each copy stands alone; the stored values are copied as they are,
 /// the policy is not asked, and the start's answer does not change; an original lists a start copy
 /// only while its negotiation is Open or Paused. On both databases (the PostgreSQL CI job runs this
-/// class by name). T62-01 to T62-04, T62-15.
+/// class by name). T62-01 to T62-04, T62-15. T62b: a start naming the buyer's original
+/// (<c>strategyId</c>) makes the buyer's copy too (T62-05), and asks the policy for it (T62-07).
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyStartCopyTests
@@ -390,6 +391,113 @@ public class StrategyStartCopyTests
         var row = (await LiveOnAsync(seller.Sub, negotiation))!;
         Assert.Equal(IdOf(listingCopy), row.SourceCopyId);
         Assert.True(await MarkedAsync(_factory, negotiation));
+    }
+
+    // ---- T62-05: strategyId at the start (T62b) ------------------------------------------------
+
+    // The buyer names one of their originals at the start: the buyer's side gets a copy of it, made
+    // in the start's transaction beside the seller's start copy; the buyer reads it, the seller
+    // does not; it is listed under the original; attaching the same unchanged original again, with
+    // the same parameters, changes nothing.
+    [Fact]
+    public async Task T62_05_StrategyIdAtTheStart_TheBuyersCopyEqualsTheOriginal_Version0_ShownToTheBuyerOnly_Listed_TheSameAttachedAgainChangesNothing()
+    {
+        var (seller, listing, _, listingCopy) = await ListingWithCopyAsync();
+        var buyer = await PartyAsync("strategy-buyer");
+        var original = await CreateIdAsync(buyer.Client, ListingOriginal);
+        var originalAnswer = await GetAsync(buyer.Client, original);
+
+        var started = await NegotiationStartHelper.StartWithStrategyOkAsync(buyer.Client, listing, original);
+        var negotiation = started.GetProperty("id").GetGuid();
+
+        // The start's answer: the negotiation as built, with no strategy member and no defaultsNotSaved.
+        Assert.DoesNotContain(started.EnumerateObject(), p => p.Name.Contains("strateg", StringComparison.OrdinalIgnoreCase) || p.Name == "defaultsNotSaved");
+        Assert.True(await MarkedAsync(_factory, negotiation));
+
+        // The buyer's copy: the original's content, version 0, never edited, copied from the
+        // original at its version, no listingCopyId; it is the one that applies to the buyer.
+        var copy = await AssertAttachedAndAppliesAsync(buyer.Client, negotiation);
+        Assert.Equal(ContentOf(originalAnswer), ContentOf(copy));
+        Assert.Equal(0u, copy.GetProperty("version").GetUInt32());
+        Assert.Equal(JsonValueKind.Null, copy.GetProperty("updatedAt").ValueKind);
+        var from = copy.GetProperty("copiedFrom");
+        Assert.Equal(original, from.GetProperty("strategyId").GetGuid());
+        Assert.Equal(originalAnswer.GetProperty("version").GetUInt32(), from.GetProperty("version").GetUInt32());
+        Assert.Equal("same", from.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, from.GetProperty("listingCopyId").ValueKind);
+
+        // Stored: the buyer's, on the negotiation, attached at the negotiation's start time.
+        var row = Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+        var stored = await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == negotiation));
+        Assert.Equal((StrategyTargetKind.Negotiation, (Guid?)null, 0u, original), (row.TargetKind, row.SourceCopyId, row.Version, row.SourceStrategyId));
+        Assert.Equal(StrategyRules.ToStoredInstant(stored.CreatedAt), row.AttachedAt);
+
+        // The seller reads their own start copy, nothing of the buyer's.
+        var sellers = await ReadTargetAsync(seller.Client, OnNegotiation(negotiation));
+        Assert.Equal(IdOf(listingCopy), sellers.GetProperty("attached").GetProperty("copiedFrom").GetProperty("listingCopyId").GetGuid());
+        Assert.DoesNotContain(row.Id.ToString(), sellers.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(original.ToString(), sellers.GetRawText(), StringComparison.OrdinalIgnoreCase);
+
+        // Listed among the original's copies, as an attached copy is.
+        var link = Assert.Single((await GetAsync(buyer.Client, original)).GetProperty("copies").EnumerateArray());
+        Assert.Equal((row.Id, negotiation), (link.GetProperty("copyId").GetGuid(), link.GetProperty("negotiationId").GetGuid()));
+        Assert.Equal(JsonValueKind.Null, link.GetProperty("listingCopyId").ValueKind);
+
+        // The same unchanged original attached again with the same parameters: nothing changes.
+        var again = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), original);
+        Assert.Equal(row.Id, IdOf(again));
+        Assert.Equal(RowOf(row), RowOf(Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation))));
+    }
+
+    // A listing with no copy: only the buyer's copy is made; the seller's side has none.
+    [Fact]
+    public async Task T62_05_StrategyIdOnAListingWithNoCopy_OnlyTheBuyersCopy()
+    {
+        var seller = await PartyAsync("strategy-seller");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var buyer = await PartyAsync("strategy-buyer");
+        var original = await CreateIdAsync(buyer.Client, ListingOriginal);
+
+        var negotiation = (await NegotiationStartHelper.StartWithStrategyOkAsync(buyer.Client, listing, original)).GetProperty("id").GetGuid();
+
+        Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+        Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
+        await AssertNothingOnAsync(seller.Client, negotiation);
+    }
+
+    /// <summary>A policy that denies Write on <c>StrategyAttachment</c> for every principal, and nothing else.</summary>
+    private sealed class DenyingAttachmentWrites(IFieldPolicy inner) : IFieldPolicy
+    {
+        public bool Evaluate(FieldPrincipal principal, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
+            => !(fieldClass == FieldClass.StrategyAttachment && action == FieldAction.Write) && inner.Evaluate(principal, fieldClass, action, resourceContext);
+
+        public bool IsRegistered(FieldClass fieldClass) => inner.IsRegistered(fieldClass);
+    }
+
+    // T62-07: the policy asked for Write on StrategyAttachment when strategyId is sent (2.4):
+    // denied, 404 "Strategy not found." and nothing stored; a start without strategyId is not
+    // affected, and still gets its start copy.
+    [Fact]
+    public async Task T62_07_APolicyDenyingWriteOnStrategyAttachment_MakesTheStartWithStrategyId404_NothingStored()
+    {
+        var (seller, listing, _, _) = await ListingWithCopyAsync();
+        var buyer = await PartyAsync("strategy-buyer");
+        var original = await CreateIdAsync(buyer.Client, ListingOriginal);
+        await using var host = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IFieldPolicy>();
+            services.AddSingleton<IFieldPolicy>(new DenyingAttachmentWrites(new FieldPolicy()));
+        }));
+        using var client = ListingTestHarness.ClientOf(host, buyer);
+
+        using (var refused = await NegotiationStartHelper.StartWithStrategyAsync(client, listing, original, NeutralParameters(original)))
+            await AssertErrorAsync(refused, HttpStatusCode.NotFound, Dealoware.Api.Endpoints.StrategyCopyEndpoints.StrategyNotFound);
+        Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+
+        var negotiation = await NegotiationStartHelper.StartIdAsync(client, listing);
+        Assert.NotNull(await LiveOnAsync(seller.Sub, negotiation));
+        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
     }
 
     // ---- T62-15 -------------------------------------------------------------------------------
