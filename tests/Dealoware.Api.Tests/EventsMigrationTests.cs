@@ -28,13 +28,14 @@ public class EventsMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T18's migration comes after it, then T20's, then T21's, then T62's.
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^1]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^2]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^3]);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^4]);
-        Assert.Equal(T17Events.MigrationId, ordered[^5]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^6]);
+        // T18's migration comes after it, then T20's, then T21's, then T62's, then T22's.
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^1]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^2]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^3]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^4]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^5]);
+        Assert.Equal(T17Events.MigrationId, ordered[^6]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^7]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
