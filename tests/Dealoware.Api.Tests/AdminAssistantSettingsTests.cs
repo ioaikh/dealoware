@@ -75,6 +75,33 @@ public sealed class AdminAssistantSettingsTests
     private static List<string> WarningsNaming(SpeedWebApplicationFactory host, string key)
         => host.LogCollector.Lines.Where(l => l.Contains("|Warning|", StringComparison.Ordinal) && l.Contains(key, StringComparison.Ordinal)).ToList();
 
+    /// <summary>
+    /// The ids of the audit rows already stored for a setting's row. The class's PostgreSQL database
+    /// is shared by its hosts and keeps the audit rows of earlier tests, all stamped by a frozen admin
+    /// clock, so a test tells its own rows by id, not by time (as NegotiationDealAdminTests does).
+    /// </summary>
+    private static Task<HashSet<Guid>> AuditIdsAsync(SpeedWebApplicationFactory host, Guid id)
+        => host.ReadAsync(async db => (await db.AdminAuditLog.AsNoTracking().Where(a => a.EntityId == id).Select(a => a.Id).ToListAsync()).ToHashSet());
+
+    /// <summary>The audit rows stored for a setting's row since <paramref name="earlier"/> was taken.</summary>
+    private static async Task<List<Dealoware.Domain.Admin.AdminAuditEntry>> AuditsSinceAsync(SpeedWebApplicationFactory host, Guid id, HashSet<Guid> earlier)
+        => (await host.ReadAsync(db => db.AdminAuditLog.AsNoTracking().Where(a => a.EntityId == id).ToListAsync()))
+            .Where(a => !earlier.Contains(a.Id)).ToList();
+
+    private static int LimitOf(AssistantLimits limits, string key) => key switch
+    {
+        AssistantSetting.RoundLimitKey => limits.RoundLimit,
+        AssistantSetting.DailyCallLimitKey => limits.DailyCallLimit,
+        AssistantSetting.SafetyLimitKey => limits.SafetyLimit,
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, null)
+    };
+
+    /// <summary>The audit of a change from <paramref name="before"/> to <paramref name="after"/>, told by its snapshots, not by its place.</summary>
+    private static bool IsChange(Dealoware.Domain.Admin.AdminAuditEntry audit, string? before, string after)
+        => audit.AfterSnapshot.Contains($"\"{after}\"", StringComparison.Ordinal)
+           && (before is null || (audit.BeforeSnapshot ?? string.Empty).Contains($"\"{before}\"", StringComparison.Ordinal))
+           && !(audit.BeforeSnapshot ?? string.Empty).Contains($"\"{after}\"", StringComparison.Ordinal);
+
     [Fact]
     public void T22_25_TheFourSettings_KeysRowIdsDefaultsAndRanges()
     {
@@ -196,62 +223,71 @@ public sealed class AdminAssistantSettingsTests
         }
     }
 
-    [Fact]
-    public async Task T22_25_ALimitsChanges_AreStored_EachAudited_WithTheVersionCheck_AndTheLimitActsWithinAMinute()
+    [Theory]
+    [InlineData(AssistantSetting.RoundLimitKey, 6, 100)]
+    [InlineData(AssistantSetting.DailyCallLimitKey, 15, 10_000)]
+    [InlineData(AssistantSetting.SafetyLimitKey, 500, 1_000_000)]
+    public async Task T22_25_ALimitsChanges_AreStored_EachAudited_WithTheVersionCheck_AndTheLimitActsWithinAMinute(string key, int firstValue, int secondValue)
     {
         await using var host = await HostAsync();
         try
         {
             var session = await AdminSessionAsync(host);
-            var key = AssistantSetting.RoundLimitKey;
             var id = AssistantSetting.RowIds[key];
+            var fallback = AssistantSetting.DefaultOf(key);
             host.Clock.Move(TimeSpan.FromSeconds(61));
-            Assert.Equal(20, (await LimitsAsync(host)).RoundLimit);
+            Assert.Equal(fallback, LimitOf(await LimitsAsync(host), key));
             var (_, first) = await ReadOkAsync(host, session, key);
-            var started = DateTimeOffset.UtcNow.AddSeconds(-5);
+            var earlier = await AuditIdsAsync(host, id);
 
-            using (var saved = await PatchAsync(host, session, key, "6", first))
+            using (var saved = await PatchAsync(host, session, key, firstValue.ToString(System.Globalization.CultureInfo.InvariantCulture), first))
             {
                 var text = await saved.Content.ReadAsStringAsync();
                 Assert.True(saved.StatusCode == HttpStatusCode.OK, $"{(int)saved.StatusCode}: {text}");
                 var body = JsonDocument.Parse(text).RootElement;
-                Assert.Equal(6, body.GetProperty("value").GetInt32());
+                Assert.Equal(firstValue, body.GetProperty("value").GetInt32());
                 Assert.Equal(1, body.GetProperty("version").GetInt32());
             }
 
             var row = await host.ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key));
-            Assert.Equal(("6", 1u, id), (row.Value, row.Version, row.Id));
+            Assert.Equal((firstValue.ToString(System.Globalization.CultureInfo.InvariantCulture), 1u, id), (row.Value, row.Version, row.Id));
 
-            // The version-0 token again: stale.
-            using (var stale = await PatchAsync(host, session, key, "7", first))
+            // The version-0 token again, with a value the limit allows: stale.
+            using (var stale = await PatchAsync(host, session, key, (firstValue + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), first))
                 Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
 
-            // A second change with the token of the read after the first.
+            // A second change with the token of the read after the first; that token is then stale too.
             var (_, second) = await ReadOkAsync(host, session, key);
-            using (var again = await PatchAsync(host, session, key, "100", second))
+            using (var again = await PatchAsync(host, session, key, secondValue.ToString(System.Globalization.CultureInfo.InvariantCulture), second))
                 Assert.Equal(HttpStatusCode.OK, again.StatusCode);
-            using (var staleAgain = await PatchAsync(host, session, key, "8", second))
+            using (var staleAgain = await PatchAsync(host, session, key, (firstValue + 2).ToString(System.Globalization.CultureInfo.InvariantCulture), second))
                 Assert.Equal(HttpStatusCode.Conflict, staleAgain.StatusCode);
             row = await host.ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key));
-            Assert.Equal(("100", 2u), (row.Value, row.Version));
+            Assert.Equal((secondValue.ToString(System.Globalization.CultureInfo.InvariantCulture), 2u, id), (row.Value, row.Version, row.Id));
 
-            var audits = await host.ReadAsync(db => db.AdminAuditLog.AsNoTracking()
-                .Where(a => a.EntityId == id && a.Timestamp >= started).OrderBy(a => a.Timestamp).ToListAsync());
+            // Two audit rows on the setting's row id, one a change: the refused ones wrote none.
+            var audits = await AuditsSinceAsync(host, id, earlier);
             Assert.Equal(2, audits.Count);
             Assert.All(audits, a => Assert.Equal(AdminEngineSettingsEndpoints.AuditEntityType, a.EntityType));
-            Assert.Contains("\"6\"", audits[0].AfterSnapshot, StringComparison.Ordinal);
-            Assert.Contains("\"6\"", audits[1].BeforeSnapshot ?? string.Empty, StringComparison.Ordinal);
-            Assert.Contains("\"100\"", audits[1].AfterSnapshot, StringComparison.Ordinal);
+            var firstText = firstValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var secondText = secondValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Single(audits, a => IsChange(a, null, firstText));
+            Assert.Single(audits, a => IsChange(a, firstText, secondText));
 
-            // The copy holds the limits it read for up to a minute, then reads the change.
-            Assert.Equal(20, (await LimitsAsync(host)).RoundLimit);
+            // The copy holds the limits it read for up to a minute, then reads the change; the others keep their defaults.
+            Assert.Equal(fallback, LimitOf(await LimitsAsync(host), key));
             host.Clock.Move(TimeSpan.FromSeconds(61));
-            Assert.Equal(new AssistantLimits(100, 100, 1000), await LimitsAsync(host));
+            var limits = await LimitsAsync(host);
+            foreach (var other in new[] { AssistantSetting.RoundLimitKey, AssistantSetting.DailyCallLimitKey, AssistantSetting.SafetyLimitKey })
+                Assert.Equal(other == key ? secondValue : AssistantSetting.DefaultOf(other), LimitOf(limits, other));
 
             using var page = await AdminSendAsync(host, HttpMethod.Get, AdminSignedInPage.EngineSettings, session);
             var html = await page.Content.ReadAsStringAsync();
-            Assert.DoesNotContain($"id=\"assistant-missing{AdminEngineSettingsPage.AssistantSuffix(key)}\"", html, StringComparison.Ordinal);
-            Assert.Contains("<div class=\"view\">100</div>", html, StringComparison.Ordinal);
+            var x = AdminEngineSettingsPage.AssistantSuffix(key);
+            Assert.DoesNotContain($"id=\"assistant-missing{x}\"", html, StringComparison.Ordinal);
+            var details = html.IndexOf($"id=\"details{x}\"", StringComparison.Ordinal);
+            Assert.True(details > 0, key);
+            Assert.Contains($"<div class=\"view\">{secondValue.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}</div>", html[details..html.IndexOf("</dl>", details, StringComparison.Ordinal)], StringComparison.Ordinal);
         }
         finally
         {
@@ -268,8 +304,8 @@ public sealed class AdminAssistantSettingsTests
             var session = await AdminSessionAsync(host);
             var key = AssistantSetting.EveryAcceptWaitsKey;
             var id = AssistantSetting.RowIds[key];
-            var started = DateTimeOffset.UtcNow.AddSeconds(-5);
             var (_, etag) = await ReadOkAsync(host, session, key);
+            var earlier = await AuditIdsAsync(host, id);
 
             using (var off = await PatchAsync(host, session, key, "\"off\"", etag))
             {
@@ -277,6 +313,15 @@ public sealed class AdminAssistantSettingsTests
                 Assert.True(off.StatusCode == HttpStatusCode.OK, $"{(int)off.StatusCode}: {text}");
                 Assert.Equal("off", JsonDocument.Parse(text).RootElement.GetProperty("value").GetString());
             }
+
+            // The version-0 token again: stale, and the row stays off.
+            using (var stale = await PatchAsync(host, session, key, "\"on\"", etag))
+                Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            Assert.Equal(("off", 1u), await host.ReadAsync(async db =>
+            {
+                var r = await db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key);
+                return (r.Value, r.Version);
+            }));
 
             // Read by one row read: no minute's wait.
             Assert.False(await EveryAcceptWaitsAsync(host));
@@ -296,12 +341,11 @@ public sealed class AdminAssistantSettingsTests
 
             var row = await host.ReadAsync(db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key));
             Assert.Equal(("on", 2u, id), (row.Value, row.Version, row.Id));
-            var audits = await host.ReadAsync(db => db.AdminAuditLog.AsNoTracking()
-                .Where(a => a.EntityId == id && a.Timestamp >= started).OrderBy(a => a.Timestamp).ToListAsync());
+            var audits = await AuditsSinceAsync(host, id, earlier);
             Assert.Equal(2, audits.Count);
             Assert.All(audits, a => Assert.Equal(AdminEngineSettingsEndpoints.AuditEntityType, a.EntityType));
-            Assert.Contains("\"off\"", audits[0].AfterSnapshot, StringComparison.Ordinal);
-            Assert.Contains("\"on\"", audits[1].AfterSnapshot, StringComparison.Ordinal);
+            Assert.Single(audits, a => IsChange(a, null, "off"));
+            Assert.Single(audits, a => IsChange(a, "off", "on"));
 
             // Saving the value already stored is the edit's "No changes" (400), and writes no audit row.
             (_, etag) = await ReadOkAsync(host, session, key);
@@ -311,7 +355,7 @@ public sealed class AdminAssistantSettingsTests
                 Assert.Contains(AdminEditCopy.NoChanges, await same.Content.ReadAsStringAsync(), StringComparison.Ordinal);
             }
 
-            Assert.Equal(2, await host.ReadAsync(db => db.AdminAuditLog.CountAsync(a => a.EntityId == id && a.Timestamp >= started)));
+            Assert.Equal(2, (await AuditsSinceAsync(host, id, earlier)).Count);
         }
         finally
         {
@@ -346,7 +390,7 @@ public sealed class AdminAssistantSettingsTests
         {
             var session = await AdminSessionAsync(host);
             var (_, etag) = await ReadOkAsync(host, session, key);
-            var started = DateTimeOffset.UtcNow.AddSeconds(-5);
+            var earlier = await AuditIdsAsync(host, AssistantSetting.RowIds[key]);
 
             using var refused = await PatchAsync(host, session, key, json, etag);
             var text = await refused.Content.ReadAsStringAsync();
@@ -355,7 +399,7 @@ public sealed class AdminAssistantSettingsTests
             var message = key == AssistantSetting.EveryAcceptWaitsKey ? AdminEditCopy.EveryAcceptWaitsInvalid : AdminEditCopy.AssistantLimitInvalid(key);
             Assert.Equal(("value", message), (field.Name, field.Value.GetString()));
             Assert.False(await host.ReadAsync(db => db.EngineSettings.AnyAsync(s => s.Key == key)));
-            Assert.False(await host.ReadAsync(db => db.AdminAuditLog.AnyAsync(a => a.EntityId == AssistantSetting.RowIds[key] && a.Timestamp >= started)));
+            Assert.Empty(await AuditsSinceAsync(host, AssistantSetting.RowIds[key], earlier));
         }
         finally
         {
