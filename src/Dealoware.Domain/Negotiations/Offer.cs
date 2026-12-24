@@ -126,6 +126,8 @@ public sealed class Offer
 
         if (OfferTerms.Refusal(terms) is { } termsRefusal)
             errors.Add(termsRefusal);
+        else if (StoredText.HasNul(terms))
+            errors.Add(OfferTerms.HasNul);
 
         if (errors.Count > 0)
             return (null, errors);
