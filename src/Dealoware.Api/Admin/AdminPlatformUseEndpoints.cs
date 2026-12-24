@@ -31,6 +31,10 @@ public static class AdminPlatformUseEndpoints
         if (!AdminReadEndpoints.TryCoreOwner(context, out var deny))
             return deny!;
 
+        // U+0000 cannot be a PostgreSQL query parameter in text (Dealoware.Domain.StoredText).
+        if (Dealoware.Domain.StoredText.HasNul(participant))
+            return AdminDeny.BadRequestResult();
+
         var uses = db.PlatformUses.AsNoTracking();
         if (!string.IsNullOrEmpty(participant))
         {

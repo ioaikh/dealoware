@@ -20,11 +20,16 @@ public static class AdminEditCopy
     public const string Conflict = "This record changed after you opened it. Reload it and try again.";
 
     public const string DisplayNameTooLong = "Enter a display name of at most 256 characters.";
+
+    /// <summary>PostgreSQL cannot store the character U+0000 in text (<c>StoredText</c>).</summary>
+    public const string DisplayNameHasNul = "Enter a display name without the character U+0000.";
     public const string ActiveNotChosen = "Choose Active or Suspended.";
 
     public const string NameRequired = "Name is required.";
     public const string NameTooLong = "Enter a name of at most 4096 characters.";
     public const string DescriptionTooLong = "Enter a description of at most 4096 characters.";
+    public const string NameHasNul = "Enter a name without the character U+0000.";
+    public const string DescriptionHasNul = "Enter a description without the character U+0000.";
     public const string OwnerNotChosen = "Choose an existing participant.";
 
     /// <summary>T13 spec §11.3, item 1 (decision 91): the owner move of a Reserved listing.</summary>

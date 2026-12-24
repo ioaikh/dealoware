@@ -15,6 +15,13 @@ public static partial class OfferTerms
 
     public const string ContactDetails = "Terms cannot contain contact details.";
 
+    /// <summary>
+    /// An offer's terms holding U+0000, which PostgreSQL cannot hold in their text column
+    /// (<see cref="StoredText"/>). Checked by <see cref="Offer.Create"/> only: a strategy's
+    /// accepted terms are stored as JSON, where it is escaped, so they keep it as before.
+    /// </summary>
+    public static readonly string HasNul = StoredText.NulFault("Terms");
+
     /// <summary>Null when the terms may be stored. The refusal sentence otherwise.</summary>
     public static string? Refusal(string? terms)
     {

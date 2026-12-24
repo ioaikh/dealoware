@@ -172,6 +172,61 @@ public sealed class Strategy
     }
 
     /// <summary>
+    /// T62c (E5.2, PRD decisions 114 and 118, task document 2.5, 2.14, 3.3): a new original saved
+    /// from <paramref name="copy"/>, a live copy of its owner's, for that owner: version 0, made at
+    /// <paramref name="now"/>. Its name is <paramref name="name"/> when given, else the copy's;
+    /// its body and its four fixed guardrails are the copy's as stored, not checked again; the
+    /// four parameters become its defaults: the lowest and highest value and the currency as they
+    /// are, a bound with no value a "no limit" default; the end time a duration, never a date: a
+    /// listing copy's duration as it is (held to 1 to 525,600 minutes, as no call writes another);
+    /// a date converted from when the copy was attached (<see cref="StrategyRules.DurationFrom"/>:
+    /// at or before it, no default); no end time, a "no limit" default. <c>EndsAfterClamped</c>
+    /// says the duration was cut to the most allowed. Nothing links the original to the copy.
+    /// </summary>
+    public static (Strategy Strategy, bool EndsAfterClamped) SavedFrom(AttachedStrategy copy, string? name, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+
+        int? minutes = null;
+        var clamped = false;
+        var noLimit = 0;
+        if (copy.EndsAfterMinutes is { } kept)
+        {
+            minutes = Math.Clamp(kept, StrategyRules.EndsAfterMinutesLowest, StrategyRules.EndsAfterMinutesHighest);
+            clamped = kept > StrategyRules.EndsAfterMinutesHighest;
+        }
+        else if (copy.LatestEndAt is { } date)
+        {
+            (minutes, clamped) = StrategyRules.DurationFrom(date, copy.AttachedAt);
+        }
+        else
+        {
+            noLimit |= StrategyParameters.EndTimeBit;
+        }
+
+        if (copy.LowestValue is null)
+            noLimit |= StrategyParameters.LowestValueBit;
+        if (copy.HighestValue is null)
+            noLimit |= StrategyParameters.HighestValueBit;
+
+        var strategy = new Strategy
+        {
+            Id = Guid.NewGuid(),
+            OwnerParticipantId = copy.OwnerParticipantId,
+            Name = name ?? copy.Name,
+            StrategyBody = copy.StrategyBody,
+            CreatedAt = now,
+            UpdatedAt = now,
+            IsActive = true,
+            Version = 0,
+            EndsAfterMinutes = minutes,
+            NoLimitDefaults = noLimit
+        };
+        strategy.SetGuardrails(copy.Guardrails with { LatestEndAt = null });
+        return (strategy, clamped);
+    }
+
+    /// <summary>
     /// T21 (task document 2.8): this strategy as an edit leaves it, in memory only: the name, the
     /// body and the guardrails given, the edit's time, and the version one past
     /// <paramref name="expectedVersion"/>, the version the save checks. The repository's
