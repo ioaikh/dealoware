@@ -406,17 +406,18 @@ public static class AuthEndpoints
     }
 
     /// <summary>
-    /// The prefix a key is looked up by; null for a key not of the form. A key holding U+0000 is
-    /// not of the form: no key holds it, and PostgreSQL could not look it up.
+    /// The prefix a key is looked up by; null for a key not of the form. A prefix holding U+0000
+    /// is not of the form: no key has it, and PostgreSQL could not look it up. (U+0000 elsewhere
+    /// in the key never reaches the database: the key is only checked against its hash.)
     /// </summary>
     private static string? ExtractKeyPrefix(string apiKey)
     {
-        if (string.IsNullOrWhiteSpace(apiKey) || StoredText.HasNul(apiKey)) return null;
+        if (string.IsNullOrWhiteSpace(apiKey)) return null;
         
         var parts = apiKey.Split('_');
         if (parts.Length >= 2 && parts[0] == "dlw")
         {
-            return parts[1];
+            return StoredText.HasNul(parts[1]) ? null : parts[1];
         }
         return null;
     }
