@@ -59,10 +59,19 @@ public class CreateNegotiationRequest
     /// new negotiation for the caller's side. Read as text, as on <c>PUT .../strategy</c>, so a
     /// string that is not a GUID is a listed fault; a value that is not a string is refused by
     /// the web framework. Left out of T16's hash when null, so a start without it hashes as
-    /// before T62.
+    /// before T62. A text that is a GUID is kept in the GUID's one lower-case form, however it was
+    /// sent (upper case, braces), before T16 hashes the request, as T16 keeps route values, so a
+    /// keyed retry that spells the same GUID otherwise is the same request (T62d); any other text
+    /// is kept as sent, for its fault.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? StrategyId { get; set; }
+    public string? StrategyId
+    {
+        get => _strategyId;
+        set => _strategyId = value is not null && Guid.TryParse(value, out var id) ? id.ToString("D") : value;
+    }
+
+    private string? _strategyId;
 
     /// <summary>
     /// T62 (task document 2.4, 2.14): the parameters of this assignment, as <c>parameters</c> on
