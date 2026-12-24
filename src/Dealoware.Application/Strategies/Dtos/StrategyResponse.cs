@@ -87,3 +87,33 @@ public class StrategyCopyLinkResponse
     /// </summary>
     public Guid? ListingCopyId { get; set; }
 }
+
+/// <summary>
+/// T62c (task document 2.5, 3.2): <c>POST /artifacts/{id}/strategy/template</c> and
+/// <c>POST /negotiations/{id}/strategy/template</c>: the name of the new original; left out or
+/// null, the copy's name.
+/// </summary>
+public class SaveStrategyTemplateRequest
+{
+    public string? Name { get; set; }
+}
+
+/// <summary>
+/// T62c (task document 2.5, 3.2): the answer of a save as template: the new original in T21's
+/// strategy shape, plus <see cref="SavedFrom"/>, in this answer only (not stored).
+/// </summary>
+public class StrategyTemplateResponse : StrategyResponse
+{
+    /// <summary>The copy saved, and whether its end time was cut to the most allowed (FieldClass StrategyAttachment).</summary>
+    [JsonPropertyOrder(1)]
+    public StrategySavedFromResponse SavedFrom { get; set; } = new();
+}
+
+/// <summary>T62c (task document 3.2): <c>savedFrom</c>.</summary>
+public class StrategySavedFromResponse
+{
+    public Guid CopyId { get; set; }
+
+    /// <summary>True when the copy's end time, as a duration, was cut to 525,600 minutes (task document 2.14).</summary>
+    public bool EndsAfterClamped { get; set; }
+}

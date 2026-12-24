@@ -19,6 +19,31 @@ public static class StrategyMapper
         FieldPrincipal principal,
         IFieldPolicy fieldPolicy,
         IReadOnlyList<StrategyCopyLinkResponse>? copies = null)
+        => Fill(new StrategyResponse(), strategy, principal, fieldPolicy, copies);
+
+    /// <summary>
+    /// T62c (task document 2.5, 3.2): a new original saved from a copy, as its save answers it:
+    /// <see cref="ToResponse"/>'s shape (its <c>copies</c> empty), plus <c>savedFrom</c>.
+    /// </summary>
+    public static StrategyTemplateResponse ToTemplateResponse(
+        Strategy strategy,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy,
+        Guid copyId,
+        bool endsAfterClamped)
+    {
+        var response = Fill(new StrategyTemplateResponse(), strategy, principal, fieldPolicy, null);
+        response.SavedFrom = new StrategySavedFromResponse { CopyId = copyId, EndsAfterClamped = endsAfterClamped };
+        return response;
+    }
+
+    private static T Fill<T>(
+        T response,
+        Strategy strategy,
+        FieldPrincipal principal,
+        IFieldPolicy fieldPolicy,
+        IReadOnlyList<StrategyCopyLinkResponse>? copies)
+        where T : StrategyResponse
     {
         var resourceContext = FieldResourceContext.ForSelfProfile(strategy.OwnerParticipantId);
 
@@ -29,19 +54,17 @@ public static class StrategyMapper
         var canReadCopies = fieldPolicy.Evaluate(
             principal, FieldClass.StrategyAttachment, FieldAction.Read, resourceContext);
 
-        return new StrategyResponse
-        {
-            Id = strategy.Id,
-            OwnerParticipantId = strategy.OwnerParticipantId,
-            Name = strategy.Name,
-            StrategyBody = canReadStrategyBody ? strategy.StrategyBody : null,
-            IncludesStrategyBody = canReadStrategyBody,
-            CreatedAt = strategy.CreatedAt,
-            UpdatedAt = strategy.UpdatedAt,
-            Version = strategy.Version,
-            Guardrails = canReadGuardrails ? ToOriginalDto(strategy) : null,
-            Copies = canReadCopies ? (copies ?? []).ToList() : null
-        };
+        response.Id = strategy.Id;
+        response.OwnerParticipantId = strategy.OwnerParticipantId;
+        response.Name = strategy.Name;
+        response.StrategyBody = canReadStrategyBody ? strategy.StrategyBody : null;
+        response.IncludesStrategyBody = canReadStrategyBody;
+        response.CreatedAt = strategy.CreatedAt;
+        response.UpdatedAt = strategy.UpdatedAt;
+        response.Version = strategy.Version;
+        response.Guardrails = canReadGuardrails ? ToOriginalDto(strategy) : null;
+        response.Copies = canReadCopies ? (copies ?? []).ToList() : null;
+        return response;
     }
 
     /// <summary>
