@@ -15,7 +15,9 @@ namespace Dealoware.Api.Admin;
 /// ids end in <see cref="PauseSuffix"/>). T18 (task document §2.12) adds the five speed
 /// limits, each a record of its own whose parts' ids end in <see cref="SpeedSuffix"/> of its key;
 /// with no row stored, each shows the default the engine uses, says so, and offers the change that
-/// stores it. T22 adds its three to this page.
+/// stores it. T22 (task document 2.9) adds the assistant's four under a heading of their own,
+/// "The assistant", each a record whose parts' ids end in <see cref="AssistantSuffix"/> of its key,
+/// built as the speed limits ("every accept waits" as two radio buttons, On and Off).
 /// <para>
 /// The page is a detail page in the console's edit pattern (S-B6,
 /// <see cref="AdminEditPage"/>): the value as text, its input hidden beside
@@ -41,6 +43,9 @@ public static class AdminEngineSettingsPage
 
     /// <summary>T18: a speed limit's record's suffix, from its key.</summary>
     public static string SpeedSuffix(string key) => "-" + key;
+
+    /// <summary>T22: an assistant setting's record's suffix, from its key.</summary>
+    public static string AssistantSuffix(string key) => "-" + key;
 
     public static async Task<IResult> RenderAsync(
         HttpContext http,
@@ -71,6 +76,18 @@ public static class AdminEngineSettingsPage
                 : null;
             speedEditable |= speedPlan is not null;
             speedHtml.Append(SpeedLimitBody(key, speed, speedPlan, speedSettings.DefaultOf(key)));
+        }
+
+        // T22 (task document 2.9): the assistant's four, under their own heading.
+        speedHtml.Append($"<h2 id=\"assistant-heading\">{E(AdminConsoleCopy.AssistantHeading)}</h2>");
+        foreach (var key in AssistantSetting.Keys)
+        {
+            var setting = await AdminEngineSettingsEndpoints.ReadAssistantSettingAsync(key, db, policy, principal, http.RequestServices, cancellationToken);
+            var settingPlan = Editable(setting, policy, principal)
+                ? new AdminEditPage.Plan(setting.EditToken!, false, false, false, false, false, false, false, false, false, Suffix: AssistantSuffix(key), AssistantSettingKey: key)
+                : null;
+            speedEditable |= settingPlan is not null;
+            speedHtml.Append(AssistantSettingBody(key, setting, settingPlan));
         }
 
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
@@ -149,6 +166,55 @@ public static class AdminEngineSettingsPage
         html.Append(editHtml is null
             ? $"<div class=\"detail\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd>{valueHtml}</dd></div>"
             : $"<div class=\"detail editable\"><dt>{E(AdminConsoleCopy.PauseLimit)}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
+        html.Append("</dl>");
+        if (plan is not null)
+            html.Append(AdminEditPage.End(plan));
+        return html.ToString();
+    }
+
+    /// <summary>
+    /// T22 (task document 2.9): one assistant setting, a record of its own, as a speed limit. With no
+    /// row stored (version 0), the default and the sentence that says so; the change is offered and
+    /// stores the row.
+    /// </summary>
+    private static string AssistantSettingBody(string key, AdminReadEndpoints.Detail detail, AdminEditPage.Plan? plan)
+    {
+        var record = detail.Dto;
+        var x = AssistantSuffix(key);
+        var waits = key == AssistantSetting.EveryAcceptWaitsKey;
+        var html = new StringBuilder(4096);
+        var missing = record.TryGetValue("version", out var version) ? version is 0u : record.GetValueOrDefault("updatedAt") is null;
+        if (missing)
+        {
+            var sentence = waits
+                ? AdminConsoleCopy.EveryAcceptWaitsSettingMissing
+                : AdminConsoleCopy.SpeedLimitSettingMissing(AssistantSetting.DefaultOf(key));
+            html.Append($"<p id=\"assistant-missing{x}\" class=\"hint\">{E(sentence)}</p>");
+        }
+
+        if (plan is not null)
+            html.Append(AdminEditPage.StartSetting((Guid)record["id"]!, AdminEngineSettingsEndpoints.AssistantPaths[key], plan, AdminConsoleCopy.EditAssistantSetting(key)));
+
+        html.Append($"<dl id=\"details{x}\" class=\"details\">");
+        string? valueHtml;
+        string? editHtml;
+        if (waits)
+        {
+            var on = record.TryGetValue("value", out var v) && v is string text ? (bool?)AssistantSetting.EveryAcceptWaitsFrom(text) : null;
+            valueHtml = E(on switch { true => AdminConsoleCopy.EveryAcceptWaitsOn, false => AdminConsoleCopy.EveryAcceptWaitsOff, null => AdminConsoleCopy.NoValue });
+            editHtml = plan is null || on is null ? null : AdminEditPage.EveryAcceptWaitsSetting(plan, on.Value);
+        }
+        else
+        {
+            var limit = ValueOf(record);
+            valueHtml = limit is { } value ? E(value.ToString("N0", CultureInfo.InvariantCulture)) : E(AdminConsoleCopy.NoValue);
+            editHtml = plan is null || limit is null ? null : AdminEditPage.AssistantLimitSetting(plan, limit.Value);
+        }
+
+        var name = E(AdminConsoleCopy.AssistantSettingName(key));
+        html.Append(editHtml is null
+            ? $"<div class=\"detail\"><dt>{name}</dt><dd>{valueHtml}</dd></div>"
+            : $"<div class=\"detail editable\"><dt>{name}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
         html.Append("</dl>");
         if (plan is not null)
             html.Append(AdminEditPage.End(plan));

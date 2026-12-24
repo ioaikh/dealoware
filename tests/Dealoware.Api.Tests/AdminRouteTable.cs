@@ -183,6 +183,15 @@ public static class AdminRouteTable
         Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
         Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
         Api(Get, "/admin/api/platform-uses"),
+        // T22 (task document 2.9): the assistant's four settings.
+        Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-every-accept-waits"]),
+        Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-every-accept-waits"]),
+        Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-rounds-per-negotiation"]),
+        Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-rounds-per-negotiation"]),
+        Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-negotiation-per-day"]),
+        Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-negotiation-per-day"]),
+        Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
+        Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),

@@ -57,6 +57,14 @@ public static class AdminEditCopy
     public static string SpeedLimitInvalid(string key)
         => $"This speed limit must be a whole number from {Dealoware.Domain.Speed.SpeedLimit.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} to 1,000,000.";
 
+    /// <summary>T22 (task document 2.9): the rule of each of the assistant's three limits.</summary>
+    public static string AssistantLimitInvalid(string key)
+        => $"This limit must be a whole number from {Dealoware.Domain.Settings.AssistantSetting.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} "
+           + $"to {Dealoware.Domain.Settings.AssistantSetting.MaxOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.";
+
+    /// <summary>T22 (task document 2.9, 3.3): "every accept waits" takes on or off.</summary>
+    public const string EveryAcceptWaitsInvalid = "Every accept waits must be on or off.";
+
     /// <summary>A participant's own listing limit's rule (T10 spec §8.4).</summary>
     public const string ListingLimitOverrideInvalid =
         "Leave empty to use the listing limit setting, or give a whole number from 1 to 10,000.";
