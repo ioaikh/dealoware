@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Negotiations;
@@ -298,11 +299,14 @@ public class StrategyParameterTests
     /// <summary>
     /// The same host, with the requests <paramref name="which"/> selects held before their
     /// transaction until <paramref name="date"/> has passed: the body's check sees the date ahead,
-    /// the copy's attach time is after it.
+    /// the copy's attach time is after it. <paramref name="held"/> counts the requests held: the
+    /// hook runs only once the body's check has passed, so a count of 1 proves the refusal came
+    /// from the check after the holds, not from the body's.
     /// </summary>
-    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> HeldPast(DateTimeOffset date, Func<HttpContext, bool> which)
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> HeldPast(DateTimeOffset date, Func<HttpContext, bool> which, StrongBox<int> held)
         => NegotiationDealHelper.WithEngineWriteHooks(_factory, which, beforeWrite: async () =>
         {
+            Interlocked.Increment(ref held.Value);
             var wait = date - DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(500);
             if (wait > TimeSpan.Zero)
                 await Task.Delay(wait);
@@ -319,11 +323,13 @@ public class StrategyParameterTests
         foreach (var target in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
             var (date, text) = SoonDate();
-            await using var host = HeldPast(date, c => HttpMethods.IsPut(c.Request.Method));
+            var held = new StrongBox<int>();
+            await using var host = HeldPast(date, c => HttpMethods.IsPut(c.Request.Method), held);
             using var client = ListingTestHarness.ClientOf(host, owner);
             using var response = await AssignAsync(client, target, bare, new { latestEndAt = text, noLimit = NoPrices });
             var body = await JsonOfAsync(response, HttpStatusCode.BadRequest);
             Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], body.GetProperty("errors").GetProperty("errors").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(1, held.Value);
         }
 
         Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
@@ -723,11 +729,13 @@ public class StrategyParameterTests
         var bare = await CreateIdAsync(buyer.Client, """{"name":"TEST none"}""");
         var listing = await ListingAsync();
         var (date, text) = SoonDate();
-        await using var host = HeldPast(date, c => HttpMethods.IsPost(c.Request.Method) && c.Request.Path == "/negotiations");
+        var held = new StrongBox<int>();
+        await using var host = HeldPast(date, c => HttpMethods.IsPost(c.Request.Method) && c.Request.Path == "/negotiations", held);
         using var client = ListingTestHarness.ClientOf(host, buyer);
 
         using (var response = await StartWithAsync(client, listing, bare, new { latestEndAt = text, noLimit = NoPrices }))
             Assert.Equal([StrategyRules.LatestEndAtNotAfterNow], await StartFaultsOfAsync(response));
+        Assert.Equal(1, held.Value);
 
         Assert.Equal(0, await ListingTestHarness.NegotiationCountAsync(_factory, listing));
         Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));

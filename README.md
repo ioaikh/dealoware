@@ -852,7 +852,8 @@ A copy: `{ copyId, name, strategyBody, includesStrategyBody, version, attachedAt
 
 ```bash
 # Attach one of your originals to your listing: the copy is made from the original as it is now,
-# with the parameters it has no default for (here the end time, 3 days)
+# with an end time of 3 days in place of the original's default (a parameter the original has no
+# default for must be given, unless your profile has one)
 curl -X PUT http://localhost:5287/artifacts/<listingId>/strategy \
   -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
   -d '{"strategyId": "<strategyId>", "parameters": {"endsAfterMinutes": 4320}}'
