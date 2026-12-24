@@ -420,6 +420,10 @@ internal static class PlatformContractExamples
             EngineEvent.NegotiationExpired, At.AddMinutes(61).AddHours(24), OtherBuyerSub, SellerSub, EngineEvent.ActorEngine, Negotiation: OtherNegotiation),
         new("17-listing-removed", "The owner removed the listing; to the owner.",
             EngineEvent.ListingRemoved, At.AddHours(26), SellerSub, null, SellerSub, Listing: Listing),
+        new("18-doorway-stopped",
+            "The same two amounts kept repeating, so the engine stopped both sides' assistants in the negotiation; to the seller. "
+            + "A stop by the platform's limit on a side's assistant rounds has reason round-limit, and is that side's move (by you or other-party).",
+            EngineEvent.DoorwayStopped, At.AddMinutes(5).AddSeconds(30), SellerSub, BuyerSub, EngineEvent.ActorEngine, Negotiation: Negotiation, Reason: EngineEvent.ReasonRepeat),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>
