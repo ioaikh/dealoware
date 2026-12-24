@@ -28,7 +28,7 @@ namespace Dealoware.Api.Tests;
 /// edit, both orders and together, and ten starts by ten buyers on one listing at once (T62-18).
 /// </summary>
 [Collection("WebAppTests")]
-public class StrategyStartRacePostgresTests
+public partial class StrategyStartRacePostgresTests
 {
     private const int Rounds = 3;
 
