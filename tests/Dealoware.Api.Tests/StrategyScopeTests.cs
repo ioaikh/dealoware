@@ -138,6 +138,57 @@ public class StrategyScopeTests
         Assert.Equal(60, (await ProfileRowAsync(host, owner.Sub))?.EndsAfterMinutes);
     }
 
+    // ---- T62-07: the start naming an original (T62b) ---------------------------------------------
+
+    /// <summary>A start naming <paramref name="strategy"/>, its end time given and saved to the caller's profile.</summary>
+    private static object StartBody(Guid listing, Guid strategy)
+        => new { artifactId = listing, callerIntent = "buy", strategyId = strategy, strategyParameters = new { endsAfterMinutes = 45, noLimit = new[] { "lowestValue", "highestValue" } }, saveAsMyDefaults = true };
+
+    [Fact]
+    public async Task T62_07_TheStartWithStrategyId_AnAssistantKeyAndItsToken403_NothingStored_AFullBotAndASignedPassStartAsTheOwner()
+    {
+        await using var host = new PlatformTestHost();
+        var seller = await PlatformPartyAsync(host);
+        var buyer = await PlatformPartyAsync(host);
+        var strategy = await CreateIdAsync(buyer.Client, """{"name":"TEST buyer's","guardrails":{"maxRounds":3}}""");
+        var listings = new List<Guid>();
+        for (var i = 0; i < 3; i++)
+            listings.Add(await ListingTestHarness.CreateIdAsync(seller.Client));
+
+        // An assistant key and its token: T20's gate, 403; no negotiation, no copy, no profile row.
+        var assistant = await CreateBotAsync(host, buyer.Sub, "assistant");
+        var token = await SpeedTestSupport.TokenAsync(host, assistant.ApiKey);
+        foreach (var client in new[] { KeyClient(host, assistant.ApiKey), SpeedTestSupport.Bearer(host, token) })
+        {
+            using (client)
+            {
+                using var response = await SendAsync(client, HttpMethod.Post, "/negotiations", System.Text.Json.JsonSerializer.Serialize(StartBody(listings[0], strategy), Web));
+                Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+                Assert.Equal(GateRefusal, await response.Content.ReadAsStringAsync());
+            }
+        }
+
+        Assert.Equal(0, await host.ReadAsync(db => db.Negotiations.CountAsync(n => n.PartyAParticipantId == buyer.Sub)));
+        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
+        Assert.Null(await ProfileRowAsync(host, buyer.Sub));
+
+        // A full bot key (the buyer's client) and a signed pass: each start is the buyer's, with
+        // the buyer's copy, and the save goes to the buyer's own profile.
+        var pass = await IssuePassAsync(host, buyer.Sub, NewSession());
+        using (var byBot = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", System.Text.Json.JsonSerializer.Serialize(StartBody(listings[1], strategy), Web)))
+            Assert.True(byBot.StatusCode == HttpStatusCode.Created, await byBot.Content.ReadAsStringAsync());
+        using (var byPass = await WithPassAsync(host, pass, HttpMethod.Post, "/negotiations", StartBody(listings[2], strategy)))
+            Assert.True(byPass.StatusCode == HttpStatusCode.Created, await byPass.Content.ReadAsStringAsync());
+
+        var negotiations = await host.ReadAsync(db => db.Negotiations.AsNoTracking().Where(n => n.PartyAParticipantId == buyer.Sub).Select(n => n.Id).ToListAsync());
+        Assert.Equal(2, negotiations.Count);
+        var copies = await CopyRowsAsync(host, buyer.Sub);
+        Assert.Equal(negotiations.Order(), copies.Select(c => c.TargetId).Order());
+        Assert.All(copies, c => Assert.Equal(strategy, c.SourceStrategyId));
+        Assert.Empty(await CopyRowsAsync(host, seller.Sub));
+        Assert.Equal(45, (await ProfileRowAsync(host, buyer.Sub))?.EndsAfterMinutes);
+    }
+
     [Fact]
     public async Task T21_17_ThePlatformAlone_HasNoStrategyRoute_401_NothingChanged()
     {

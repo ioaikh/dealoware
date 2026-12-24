@@ -2,6 +2,7 @@ using System.Text.Json;
 using Dealoware.Api.Auth;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
+using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
@@ -39,6 +40,14 @@ namespace Dealoware.Api.Endpoints;
 /// T62 (task document 2.2): in the start's transaction, after the negotiation is added, the
 /// seller's live copy on the listing is copied onto it for the seller's side (the start copy),
 /// and the negotiation is marked; its answer does not change.
+/// T62b (task document 2.4, 2.14, 3.3, 3.4): the start may name one of the caller's own originals
+/// (<c>strategyId</c>), with the assignment's <c>strategyParameters</c> and <c>saveAsMyDefaults</c>.
+/// The body's faults first; then the policy's Write on StrategyAttachment (404
+/// <c>Strategy not found.</c>) before the listing check; in the transaction, the original held
+/// after the daily start limit and before the listing's claim (404 <c>Strategy not found.</c>),
+/// and the parameters found there (400); the caller's copy made after the negotiation, in the same
+/// transaction, and the save to the profile last. The 201 carries <c>defaultsNotSaved</c> only
+/// when a save asked for was skipped.
 /// </summary>
 public static class NegotiationEndpoints
 {
@@ -82,6 +91,15 @@ public static class NegotiationEndpoints
     /// <summary>T20 (E3.1, task document 3.4): under the verified-email rule, a caller with no mark.</summary>
     public const string VerifiedEmailNeededToStart = "A verified contact email is needed to start a negotiation.";
 
+    /// <summary>T62 (task document 3.3): the key of <c>strategyId</c>'s faults.</summary>
+    public const string StrategyIdField = "strategyId";
+
+    /// <summary>T62 (task document 3.3): the key of the start's parameter faults, of form and not found.</summary>
+    public const string StrategyParametersField = "strategyParameters";
+
+    /// <summary>T62 (task document 3.3): <c>strategyParameters</c> or <c>saveAsMyDefaults</c> sent without <c>strategyId</c>.</summary>
+    public const string StrategyMembersNeedId = "strategyParameters and saveAsMyDefaults need strategyId.";
+
     public static void MapNegotiationEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/negotiations");
@@ -94,7 +112,7 @@ public static class NegotiationEndpoints
 
         group.MapPost("/", CreateNegotiation)
             .WithName("CreateNegotiation")
-            .Produces<NegotiationResponse>(StatusCodes.Status201Created)
+            .Produces<StartNegotiationResponse>(StatusCodes.Status201Created)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound)
@@ -178,6 +196,8 @@ public static class NegotiationEndpoints
         IRequestReceiptRepository receipts,
         IEngineEventLog eventLog,
         IStrategyCopyRepository strategyCopies,
+        IStrategyDefaultsRepository strategyDefaults,
+        IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
@@ -195,8 +215,8 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, speedSettings,
-            platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, strategyDefaults,
+            fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -209,6 +229,8 @@ public static class NegotiationEndpoints
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
         IStrategyCopyRepository strategyCopies,
+        IStrategyDefaultsRepository strategyDefaults,
+        IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         bool verifiedEmailRule,
         CancellationToken cancellationToken)
@@ -222,9 +244,29 @@ public static class NegotiationEndpoints
             return Results.ValidationProblem(retired);
 
         // Rows 3 to 6: the body, every failing check in one answer. No database statement.
-        var bodyErrors = BodyErrors(request);
+        // T62 (task document 3.3): with them, strategyId's fault and the parameters' faults of form.
+        var requestedAt = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
+        var (bodyErrors, given) = BodyErrors(request, requestedAt);
         if (bodyErrors.Count > 0)
             return Results.ValidationProblem(bodyErrors);
+
+        // T62 (task document 2.4, 3.4): with strategyId, the policy's Write on StrategyAttachment
+        // for the caller's principal, after the body and before the listing check; with
+        // saveAsMyDefaults true, also Write and Read on StrategyDefaults, as an attach asks them
+        // (with Read denied the profile would be taken as empty). Denied: 404, nothing stored. On
+        // the API routes the caller is always User, so it is always allowed.
+        Guid? strategyId = request.StrategyId is null ? null : Guid.Parse(request.StrategyId);
+        var save = strategyId is not null && request.SaveAsMyDefaults == true;
+        var readsProfile = false;
+        if (strategyId is not null)
+        {
+            var principal = FieldPrincipal.User(sub);
+            var self = FieldResourceContext.ForSelfProfile(sub);
+            readsProfile = fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, self);
+            if (!fieldPolicy.Evaluate(principal, FieldClass.StrategyAttachment, FieldAction.Write, self)
+                || (save && (!fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Write, self) || !readsProfile)))
+                return Results.NotFound(new { error = StrategyCopyEndpoints.StrategyNotFound });
+        }
 
         // Row 7: only whether the listing is there; its status is the claim's below.
         if (!await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken))
@@ -235,7 +277,7 @@ public static class NegotiationEndpoints
         // writer of the owner or the intent claims it first, so what is read after it cannot
         // change before the commit. A refusal rolls back; nothing is stored.
         Negotiation? negotiation = null;
-        NegotiationResponse? response = null;
+        StartNegotiationResponse? response = null;
         IResult? refusal = null;
         var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
         var stored = await unitOfWork.ExecuteAsync(
@@ -270,6 +312,44 @@ public static class NegotiationEndpoints
                     return false;
                 }
 
+                // T62 (task document 2.4, 2.8, 2.14): the named original's row held where it is the
+                // caller's and not deleted, and read after the hold, before the listing's claim
+                // (T21's lock order: participant, strategy, listing); the caller's profile defaults
+                // read with it (no lock); then each parameter found, before the listing's claim, so
+                // a parameter not found is 400 before the listing's own refusals. Each refusal rolls
+                // back: no negotiation, copy, event or receipt.
+                Strategy? original = null;
+                ResolvedParameters? parameters = null;
+                ParameterDefaults? profile = null;
+                var profileVersion = 0u;
+                if (strategyId is { } chosen)
+                {
+                    original = await strategyCopies.HoldOriginalAsync(chosen, sub, ct);
+                    if (original is null)
+                    {
+                        refusal = Results.NotFound(new { error = StrategyCopyEndpoints.StrategyNotFound });
+                        return false;
+                    }
+
+                    var profileRow = readsProfile ? await strategyDefaults.GetAsync(sub, ct) : null;
+                    profile = profileRow?.Defaults;
+                    profileVersion = profileRow?.Version ?? 0u;
+
+                    // Found as for a listing, so a duration stays a duration until the negotiation's
+                    // start time is known (task document 2.14, "The end time on the copy").
+                    var (found, missing) = StrategyParameters.Resolve(given!, original.Defaults, profile ?? ParameterDefaults.None, StrategyTargetKind.Listing, requestedAt);
+                    if (found is null)
+                    {
+                        refusal = Results.ValidationProblem(new Dictionary<string, string[]>
+                        {
+                            { StrategyParametersField, missing.ToArray() }
+                        });
+                        return false;
+                    }
+
+                    parameters = found;
+                }
+
                 if (await artifactRepository.ClaimForNewNegotiationAsync(request.ArtifactId, ct) != 1)
                     return false;
 
@@ -287,6 +367,7 @@ public static class NegotiationEndpoints
                     return false;
 
                 await negotiationRepository.AddAsync(negotiation!, ct);
+                var startedAt = StrategyRules.ToStoredInstant(negotiation!.CreatedAt);
 
                 // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
                 // one, is copied onto the new negotiation for the seller's side, as stored, by the
@@ -295,14 +376,35 @@ public static class NegotiationEndpoints
                 // holds, so it is one committed state. Made after every check, so the start's
                 // answer and refusals never depend on it (4.3).
                 if (await strategyCopies.GetLiveCopyAsync(listing.OwnerParticipantId, StrategyTargetKind.Listing, request.ArtifactId, ct) is { } listingCopy)
-                {
-                    var startedAt = StrategyRules.ToStoredInstant(negotiation!.CreatedAt);
                     await strategyCopies.AddAsync(AttachedStrategy.CopyAtStart(listingCopy, negotiation.Id, 0u, startedAt, startedAt), ct);
+
+                // T62 (task document 2.4, 2.14): the caller's copy of the named original on the new
+                // negotiation, version 0, attached at the negotiation's start time, its end time as a
+                // duration being that time plus it; then the save to the profile asked for, last.
+                string? defaultsNotSaved = null;
+                if (original is not null)
+                {
+                    var onNegotiation = parameters!.EndsAfterMinutes is { } minutes
+                        ? parameters with { LatestEndAt = StrategyRules.EndOf(startedAt, minutes), EndsAfterMinutes = null }
+                        : parameters;
+                    await strategyCopies.AddAsync(AttachedStrategy.CopyOf(original, StrategyTargetKind.Negotiation, negotiation.Id, 0u, startedAt, onNegotiation), ct);
+
+                    var (outcome, notSaved) = await StrategyCopyEndpoints.SaveToProfileAsync(
+                        strategyDefaults, sub, save, profile, profileVersion, parameters, startedAt, ct);
+                    if (outcome == StrategyCopyEndpoints.ProfileSave.ParticipantInactive)
+                    {
+                        // Not reached while the participant row is held above; as an attach does.
+                        refusal = Results.Unauthorized();
+                        return false;
+                    }
+
+                    defaultsNotSaved = notSaved;
                 }
 
                 eventLog.Stage(EngineEvent.Record(
                     EngineEvent.NegotiationStarted, DateTimeOffset.UtcNow, sub, negotiationId: negotiation!.Id));
-                response = NegotiationMapper.ToResponse(negotiation!, includeOffers: false);
+                response = NegotiationMapper.ToResponse<StartNegotiationResponse>(negotiation!, includeOffers: false);
+                response.DefaultsNotSaved = defaultsNotSaved;
                 DealIdempotency.Fill(key, StatusCodes.Status201Created, response, $"/negotiations/{negotiation!.Id}", negotiation.Id, null);
                 return true;
             },
@@ -427,9 +529,13 @@ public static class NegotiationEndpoints
     /// <summary>
     /// Rows 3 to 6 (spec §3.5, §4.1): the caller's own intent and the times. Every check that
     /// fails is reported together. The intent is checked for nothing else in T12 (spec §4.3):
-    /// the field-check step beside T23 adds its check here.
+    /// the field-check step beside T23 adds its check here. T62 (task document 3.3): with them,
+    /// <c>strategyId</c> a string that is not a GUID, and <c>strategyParameters</c> or
+    /// <c>saveAsMyDefaults</c> sent without it (under <c>strategyId</c>); the parameters' faults
+    /// of form (under <c>strategyParameters</c>), a date checked against
+    /// <paramref name="requestedAt"/>. On success, the parameters given.
     /// </summary>
-    private static Dictionary<string, string[]> BodyErrors(CreateNegotiationRequest request)
+    private static (Dictionary<string, string[]> Errors, GivenParameters? Given) BodyErrors(CreateNegotiationRequest request, DateTimeOffset requestedAt)
     {
         var errors = new Dictionary<string, string[]>();
 
@@ -453,7 +559,21 @@ public static class NegotiationEndpoints
         if (request.StartsAt.HasValue && request.EndsAt.HasValue && request.StartsAt.Value >= request.EndsAt.Value)
             errors["errors"] = new[] { EndsNotAfterStarts };
 
-        return errors;
+        if (request.StrategyId is { } strategyId)
+        {
+            if (!Guid.TryParse(strategyId, out _))
+                errors[StrategyIdField] = new[] { StrategyCopyEndpoints.StrategyIdFault };
+        }
+        else if (request.StrategyParameters is not null || request.SaveAsMyDefaults is not null)
+        {
+            errors[StrategyIdField] = new[] { StrategyMembersNeedId };
+        }
+
+        var (given, parameterErrors) = StrategyParameters.CheckForm(StrategyMapper.ToInput(request.StrategyParameters), requestedAt);
+        if (parameterErrors.Count > 0)
+            errors[StrategyParametersField] = parameterErrors.ToArray();
+
+        return (errors, given);
     }
 
     /// <summary>

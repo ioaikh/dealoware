@@ -63,3 +63,16 @@ public class NegotiationResponse
     /// </summary>
     public List<OfferResponse>? Offers { get; set; }
 }
+
+/// <summary>
+/// T62 (task document 2.4, 2.14, 3.2, 3.5): the start's 201 answer, the negotiation as built, plus
+/// <c>defaultsNotSaved</c> only when the start named an original with <c>saveAsMyDefaults</c> true
+/// and that save was skipped (a fixed text, no value named); left out otherwise. Only the start
+/// answers in this shape (and T16 stores it for a repeat): no other answer of a negotiation, which
+/// both parties read, gains a member.
+/// </summary>
+public class StartNegotiationResponse : NegotiationResponse
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultsNotSaved { get; set; }
+}

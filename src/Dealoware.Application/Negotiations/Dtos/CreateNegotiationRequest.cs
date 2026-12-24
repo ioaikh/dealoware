@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Dealoware.Application.Strategies.Dtos;
 
 namespace Dealoware.Application.Negotiations.Dtos;
 
@@ -51,4 +53,28 @@ public class CreateNegotiationRequest
     /// both are given. Stored in UTC.
     /// </summary>
     public DateTimeOffset? EndsAt { get; set; }
+
+    /// <summary>
+    /// T62 (task document 2.4, 3.3): optional, one of the caller's own originals, copied onto the
+    /// new negotiation for the caller's side. Read as text, as on <c>PUT .../strategy</c>, so a
+    /// string that is not a GUID is a listed fault; a value that is not a string is refused by
+    /// the web framework. Left out of T16's hash when null, so a start without it hashes as
+    /// before T62.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StrategyId { get; set; }
+
+    /// <summary>
+    /// T62 (task document 2.4, 2.14): the parameters of this assignment, as <c>parameters</c> on
+    /// <c>PUT .../strategy</c>; only with <see cref="StrategyId"/>. Left out of T16's hash when null.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public StrategyParametersDto? StrategyParameters { get; set; }
+
+    /// <summary>
+    /// T62 (task document 2.4, 2.14): save the parameters given that had no default as the
+    /// caller's profile defaults; only with <see cref="StrategyId"/>. Left out of T16's hash when null.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SaveAsMyDefaults { get; set; }
 }
