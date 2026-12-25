@@ -21,7 +21,7 @@ public sealed record PlatformDefaultSeedResult(int Inserted)
 /// ignored, not a fault. No audit row: no operator acts.
 /// <para>
 /// Its callers: the migrate step, right after the migrations (a fault fails the step);
-/// <see cref="DatabaseSchemaBootstrap.ApplyStartupSchemaAsync"/> once the schema is made
+/// <see cref="DatabaseSchemaBootstrap.ApplyStartupSchemaAsync"/> once the schema is made, if it holds the table
 /// (Development, where the test hosts run); and the head of the engine's fill run, every 5 minutes.
 /// It needs only the application login's rights (insert on <c>PlatformDefaultStrategies</c>).
 /// </para>

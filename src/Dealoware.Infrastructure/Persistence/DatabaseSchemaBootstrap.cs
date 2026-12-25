@@ -1,4 +1,5 @@
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -24,7 +25,9 @@ public static class DatabaseSchemaBootstrap
     /// On PostgreSQL it then adds what the model does not hold (<see cref="ApplyRawSchemaAsync"/>).
     /// T63c (task document 2.5): then the seed of the built-in platform default strategies
     /// (<see cref="PlatformDefaultSeed"/>), as the migrate step runs it, so every Development
-    /// database, the test hosts' included, holds them before any console write.
+    /// database, the test hosts' included, holds them before any console write. Only when the
+    /// table is there: EnsureCreated makes nothing on a database that already has tables, so one
+    /// made before migration 27 has no such table and starts as it did before.
     /// </summary>
     public static async Task ApplyStartupSchemaAsync(
         DealowareDbContext db,
@@ -40,7 +43,9 @@ public static class DatabaseSchemaBootstrap
 
         await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await ApplyRawSchemaAsync(db, cancellationToken).ConfigureAwait(false);
-        await PlatformDefaultSeed.RunAsync(db, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+        var tables = await DatabaseMigrationBaseline.ListUserTablesAsync(db, cancellationToken).ConfigureAwait(false);
+        if (tables.Contains(PlatformDefaultStrategy.TableName, StringComparer.Ordinal))
+            await PlatformDefaultSeed.RunAsync(db, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
