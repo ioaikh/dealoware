@@ -152,8 +152,4 @@ public static class PlatformDefaultBuiltIns
         new(ExchangeId, NegotiationTypes.Exchange, ExchangeName, ExchangeBody),
         new(OtherId, NegotiationTypes.Other, OtherName, OtherBody),
     ];
-
-    /// <summary>The built-in of a type; for a code that is not one of the five, the general one (<see cref="NegotiationTypes.Other"/>).</summary>
-    public static PlatformDefaultBuiltIn For(string negotiationType)
-        => All.FirstOrDefault(b => string.Equals(b.NegotiationType, negotiationType, StringComparison.Ordinal)) ?? All[^1];
 }
