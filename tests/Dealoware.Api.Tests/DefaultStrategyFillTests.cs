@@ -25,8 +25,9 @@ public sealed class DefaultStrategyFillHost : PlatformTestHost
 /// start from T63 made. The engine's run (after T62's fill and the seed) gives each side with no
 /// copy of an Open or Paused negotiation whose new marker is false its default copy, and the
 /// marker; the migrate step's full pass does so for every Open or Paused negotiation, marked or
-/// not, and clears a not-set bit beside a value. Such a negotiation is made here as the previous
-/// release left it: started, its default copies removed and its marker set false in the store.
+/// not, and clears a not-set bit beside a value (the copy's UpdatedAt set to its clock, its
+/// Version kept). Such a negotiation is made here as the previous release left it: started, its
+/// default copies removed and its marker set false in the store.
 /// T63-12. On both databases (the PostgreSQL CI job runs this class by name).
 /// <para>
 /// The class's tests run one at a time on the host's own store; each first runs both fills, the
@@ -192,12 +193,12 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
 
         // A default copy whose lowest the previous release's edit wrote: its bit no longer in force.
         var edited = await NegotiationStartHelper.StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(seller.Client));
-        var copy = Assert.Single(await SideRowsAsync(_host, buyer.Sub, edited));
-        await ReadAsync(_host, db => db.AttachedStrategies.Where(a => a.Id == copy.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LowestValue, 5m).SetProperty(a => a.Currency, "USD")));
+        var copy = await PreviousReleasesEditAsync(buyer.Sub, edited, lowest: 5m);
 
+        var before = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
         var output = new StringWriter(CultureInfo.InvariantCulture);
         Assert.Equal(0, await WithDbAsync(db => DatabaseMigrateCommand.GiveStrategyDefaultsAsync(db, output)));
+        var ran = DateTimeOffset.UtcNow;
 
         var line = output.ToString();
         Assert.Matches(new Regex("^Strategy defaults given: Negotiations=[0-9]+, Copies=2" + Regex.Escape(Environment.NewLine) + "$"), line);
@@ -208,9 +209,13 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
             Assert.Equal((StrategyDefaultKind.Platform, 0u), (row.DefaultKind, row.Version));
         }
 
+        // The bit cleared, the copy's Version kept, its UpdatedAt the pass's time (the owner's
+        // answer of 25 December 2026, 17:48 ET).
         var cleared = Assert.Single(await SideRowsAsync(_host, buyer.Sub, edited));
-        Assert.Equal((StrategyParameters.HighestValueBit, 5m, copy.Version, copy.UpdatedAt), (cleared.NotSet, cleared.LowestValue!.Value, cleared.Version, cleared.UpdatedAt));
-        Assert.Equal(["highestValue"], StrategyParameters.NamesOf(cleared.NotSet));
+        Assert.Equal((StrategyParameters.HighestValueBit, 5m, copy.Version), (cleared.NotSet, cleared.LowestValue!.Value, cleared.Version));
+        Assert.Equal(["highestValue"], StrategyParameters.NotSetNamesOf(cleared.NotSet));
+        Assert.NotNull(cleared.UpdatedAt);
+        Assert.InRange(cleared.UpdatedAt.Value, before, ran);
 
         // Run again: nothing more is made.
         var again = new StringWriter(CultureInfo.InvariantCulture);
@@ -220,7 +225,66 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
         var third = await FillAsync(full: true);
         Assert.Equal((0, 0), (third.Copies, third.Cleared));
         var after = Assert.Single(await SideRowsAsync(_host, buyer.Sub, edited));
-        Assert.Equal((StrategyParameters.HighestValueBit, copy.Version, copy.UpdatedAt), (after.NotSet, after.Version, after.UpdatedAt));
+        Assert.Equal((cleared.NotSet, RowOf(cleared)), (after.NotSet, RowOf(after)));
+    }
+
+    [Fact]
+    public async Task T63_12_TheFullPassesBitClear_SetsTheCopysUpdatedAtToItsClock_NotItsVersion_ACopyWithNothingToClearKeepsItsUpdatedAt()
+    {
+        await DrainAsync();
+        var seller = await PartyAsync();
+        var buyer = await PartyAsync();
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(seller.Client));
+
+        // The previous release's edits: the buyer's gives the highest value beside its bit; the
+        // seller's changes the name only, so both its prices stay not set (nothing to clear).
+        var buyers = await PreviousReleasesEditAsync(buyer.Sub, negotiation, highest: 80m);
+        var sellers = await PreviousReleasesEditAsync(seller.Sub, negotiation);
+        var at = StrategyRules.ToStoredInstant(new DateTimeOffset(2030, 7, 1, 9, 30, 0, TimeSpan.Zero).AddTicks(7654321));
+
+        var result = await FillAsync(full: true, clock: new FixedClock(at));
+        Assert.Equal((0, 1), (result.Copies, result.Cleared));
+
+        // The cleared copy: its bit gone, its Version kept, its UpdatedAt the pass's clock.
+        var cleared = Assert.Single(await SideRowsAsync(_host, buyer.Sub, negotiation));
+        Assert.Equal((StrategyParameters.LowestValueBit, 80m, buyers.Version, (DateTimeOffset?)at),
+            (cleared.NotSet, cleared.HighestValue!.Value, cleared.Version, cleared.UpdatedAt));
+        Assert.NotEqual(buyers.UpdatedAt, cleared.UpdatedAt);
+
+        // The copy with nothing to clear: not written, its UpdatedAt the edit's.
+        var kept = Assert.Single(await SideRowsAsync(_host, seller.Sub, negotiation));
+        Assert.Equal((Prices, RowOf(sellers)), (kept.NotSet, RowOf(kept)));
+
+        // A pass again clears nothing and writes neither copy.
+        var again = await FillAsync(full: true, clock: new FixedClock(at.AddHours(1)));
+        Assert.Equal((0, 0), (again.Copies, again.Cleared));
+        var buyersAfter = Assert.Single(await SideRowsAsync(_host, buyer.Sub, negotiation));
+        Assert.Equal((cleared.NotSet, RowOf(cleared)), (buyersAfter.NotSet, RowOf(buyersAfter)));
+        var sellersAfter = Assert.Single(await SideRowsAsync(_host, seller.Sub, negotiation));
+        Assert.Equal((Prices, RowOf(sellers)), (sellersAfter.NotSet, RowOf(sellersAfter)));
+    }
+
+    /// <summary>
+    /// The party's default copy on the negotiation as the previous release's edit leaves it: the
+    /// prices given written (the currency with them), the bits untouched (it knows none), its
+    /// Version one more and its UpdatedAt the edit's time. Returns the copy as stored after it.
+    /// </summary>
+    private async Task<AttachedStrategy> PreviousReleasesEditAsync(string sub, Guid negotiation, decimal? lowest = null, decimal? highest = null)
+    {
+        var copy = Assert.Single(await SideRowsAsync(_host, sub, negotiation));
+        Assert.Equal(Prices, copy.NotSet);
+        var editedAt = StrategyRules.ToStoredInstant(new DateTimeOffset(2029, 3, 1, 8, 0, 0, TimeSpan.Zero));
+        await ReadAsync(_host, db => db.AttachedStrategies.Where(a => a.Id == copy.Id)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(a => a.Name, "TEST edited by the previous release")
+                .SetProperty(a => a.LowestValue, lowest)
+                .SetProperty(a => a.HighestValue, highest)
+                .SetProperty(a => a.Currency, lowest is null && highest is null ? null : "USD")
+                .SetProperty(a => a.Version, a => a.Version + 1)
+                .SetProperty(a => a.UpdatedAt, (DateTimeOffset?)editedAt)));
+        var stored = Assert.Single(await SideRowsAsync(_host, sub, negotiation));
+        Assert.Equal((copy.Version + 1, (DateTimeOffset?)editedAt), (stored.Version, stored.UpdatedAt));
+        return stored;
     }
 
     [Fact]

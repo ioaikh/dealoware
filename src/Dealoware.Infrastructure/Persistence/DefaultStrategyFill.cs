@@ -47,9 +47,13 @@ public sealed record DefaultStrategyFillResult(int Negotiations, int Copies)
 /// <c>NotSet</c> bit whose value column holds a value cleared (task document 2.8: a value can
 /// only be the person's, written by the previous release's edit). A fault fails the pass.</item>
 /// </list>
-/// Neither update moves <c>Version</c> or <c>UpdatedAt</c>: no party changed anything. So the
-/// database check leaves the new marker and a copy's <c>NotSet</c> out of its hash
-/// (<see cref="DatabaseCheck.UnhashedColumns"/>). Safe to run again: a side with a copy gets none.
+/// The marker update moves neither <c>Version</c> nor <c>UpdatedAt</c>: no party changed
+/// anything, so the database check leaves the new marker out of its hash
+/// (<see cref="DatabaseCheck.UnhashedColumns"/>). The bit clear sets the cleared copy's
+/// <c>UpdatedAt</c> to the pass's clock, not its <c>Version</c>, so a copy's <c>NotSet</c> stays in
+/// the database check's hash: a copy cleared after the cutoff is left out of the live side's known
+/// records (the owner's answer of 25 December 2026, 17:48 ET). Safe to run again: a side with a
+/// copy gets none, and a copy with no bit to clear is not written.
 /// </summary>
 public static class DefaultStrategyFill
 {
@@ -136,7 +140,8 @@ public static class DefaultStrategyFill
         await using var tx = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
 
         // The negotiation's row: the engine's run sets the marker only while it is false; the full
-        // pass holds the row whatever the marker, and sets it. Neither moves Version or UpdatedAt.
+        // pass holds the row whatever the marker, and sets it. Neither moves the negotiation's
+        // Version or UpdatedAt.
         var target = Live(db.Negotiations.Where(n => n.Id == negotiationId));
         if (!full)
             target = target.Where(n => n.StrategyDefaultsGiven == false);
@@ -161,8 +166,14 @@ public static class DefaultStrategyFill
             .ConfigureAwait(false);
         var parties = new[] { negotiation.PartyAParticipantId, negotiation.PartyBParticipantId };
 
+        // The pass's clock: a default copy's AttachedAt, and a cleared copy's UpdatedAt.
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
+
         // The full pass: a not-set bit beside a value the person wrote is no longer in force
-        // (task document 2.8), so it is cleared, on the parties' copies on this negotiation.
+        // (task document 2.8), so it is cleared, on the parties' copies on this negotiation. Only
+        // a copy with a bit to clear is written: its UpdatedAt set to the pass's clock, its
+        // Version kept, so NotSet stays in the database check's hash (the owner's answer of
+        // 25 December 2026, 17:48 ET).
         var cleared = 0;
         if (full)
         {
@@ -174,12 +185,14 @@ public static class DefaultStrategyFill
                                 || ((a.NotSet & StrategyParameters.LowestValueBit) != 0 && a.LowestValue != null)
                                 || ((a.NotSet & StrategyParameters.HighestValueBit) != 0 && a.HighestValue != null)))
                 .ExecuteUpdateAsync(
-                    s => s.SetProperty(
-                        a => a.NotSet,
-                        a => a.NotSet
-                             & ~((a.LatestEndAt != null || a.EndsAfterMinutes != null ? StrategyParameters.EndTimeBit : 0)
-                                 | (a.LowestValue != null ? StrategyParameters.LowestValueBit : 0)
-                                 | (a.HighestValue != null ? StrategyParameters.HighestValueBit : 0))),
+                    s => s
+                        .SetProperty(
+                            a => a.NotSet,
+                            a => a.NotSet
+                                 & ~((a.LatestEndAt != null || a.EndsAfterMinutes != null ? StrategyParameters.EndTimeBit : 0)
+                                     | (a.LowestValue != null ? StrategyParameters.LowestValueBit : 0)
+                                     | (a.HighestValue != null ? StrategyParameters.HighestValueBit : 0)))
+                        .SetProperty(a => a.UpdatedAt, (DateTimeOffset?)now),
                     cancellationToken)
                 .ConfigureAwait(false);
         }
@@ -199,7 +212,6 @@ public static class DefaultStrategyFill
         if (withoutCopy.Count > 0)
         {
             var defaults = new DefaultStrategyCopies(db);
-            var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
             var copies = await defaults.GiveAsync(negotiationId, NegotiationTypes.Of(negotiation.PartyBIntent), withoutCopy, now, cancellationToken).ConfigureAwait(false);
             await defaults.StageParametersNeededAsync(copies, cancellationToken).ConfigureAwait(false);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
