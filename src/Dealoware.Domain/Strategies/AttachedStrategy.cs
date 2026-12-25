@@ -271,7 +271,8 @@ public sealed class AttachedStrategy
     /// guidance and fixed guardrails, its ID and version as the source, <see cref="DefaultType"/>
     /// the type of the platform default copied, and <see cref="AcceptNeedsOwner"/> always true,
     /// 2.9). The parameters as 2.8 finds them (<paramref name="parameters"/>), with their
-    /// <see cref="NotSet"/> bits; a not-set parameter's value is null. <paramref name="version"/>:
+    /// <see cref="NotSet"/> bits; a not-set parameter's value is null, and a platform default
+    /// copy's two prices and its currency are not set whatever is passed. <paramref name="version"/>:
     /// one more than the highest of that side's copies there (0 at the start). Never edited yet
     /// (<see cref="UpdatedAt"/> null); never a start copy (<see cref="SourceCopyId"/> null).
     /// </summary>
@@ -287,8 +288,11 @@ public sealed class AttachedStrategy
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerParticipantId);
         ArgumentNullException.ThrowIfNull(parameters);
 
-        var notSet = parameters.NotSet & StrategyParameters.AllBits;
         const int bothPrices = StrategyParameters.LowestValueBit | StrategyParameters.HighestValueBit;
+        var notSet = parameters.NotSet & StrategyParameters.AllBits;
+        // A platform default copy's prices are always not set, whatever parameters are passed (2.8, point I).
+        if (source.Kind == StrategyDefaultKind.Platform)
+            notSet |= bothPrices;
         var copy = new AttachedStrategy
         {
             Id = Guid.NewGuid(),

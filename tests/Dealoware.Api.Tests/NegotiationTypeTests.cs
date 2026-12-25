@@ -19,6 +19,43 @@ public class NegotiationTypeTests
             Assert.Contains(type, new[] { NegotiationTypes.Sale, NegotiationTypes.Rental, NegotiationTypes.Service, NegotiationTypes.Exchange });
     }
 
+    /// <summary>The table of 2.4 as the document gives it, pair for pair, typed out here and not read from the code.</summary>
+    private static readonly (string First, string Second, string Type)[] TheDocumentsTable =
+    [
+        ("buy", "sell", "sale"),
+        ("order", "fulfill", "sale"),
+        ("acquire", "dispose", "sale"),
+        ("import", "export", "sale"),
+        ("provide", "consume", "service"),
+        ("deliver", "receive", "service"),
+        ("perform", "commission", "service"),
+        ("rent", "rent out", "rental"),
+        ("lease", "lease out", "rental"),
+        ("borrow", "lend", "rental"),
+        ("hire", "hire out", "rental"),
+        ("visit", "host", "service"),
+        ("stay", "accommodate", "rental"),
+        ("book", "list", "rental"),
+        ("see", "show", "service"),
+        ("watch", "stream", "service"),
+        ("attend", "present", "service"),
+        ("access", "grant", "service"),
+        ("subscribe", "publish", "service"),
+        ("seek", "offer", "sale"),
+        ("rent in", "rent out", "rental"),
+        ("lease in", "lease out", "rental"),
+        ("exchange", "exchange", "exchange"),
+        ("swap", "swap", "exchange"),
+    ];
+
+    [Fact]
+    public void T63_01_EachPairsType_IsTheDocumentsTable_AndEachWordOfIt()
+    {
+        Assert.Equal(TheDocumentsTable, NegotiationTypes.Pairs);
+        foreach (var (first, second, type) in TheDocumentsTable)
+            Assert.Equal((type, type), (NegotiationTypes.Of(first), NegotiationTypes.Of(second)));
+    }
+
     [Fact]
     public void T63_01_EachOfThe44Words_HasExactlyOneType_BothWordsOfEachPairTheSame()
     {

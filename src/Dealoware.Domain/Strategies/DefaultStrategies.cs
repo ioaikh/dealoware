@@ -172,7 +172,8 @@ public sealed record DefaultCopyParameters(
     /// a price is found with a value, from the source that gave that price. Both prices and the
     /// currency are left not set when the set found fails T21's checks (the lowest above the
     /// highest, a price with no currency) or when the prices come from sources whose currencies
-    /// differ: a profile price is never read in the original's currency (point S).
+    /// differ, a "no limit" price's source included (one price from the original, the other from
+    /// the profile): a profile price is never read in the original's currency (point S).
     /// </summary>
     public static DefaultCopyParameters ForOwn(ParameterDefaults original, ParameterDefaults profile, DateTimeOffset at)
     {
@@ -204,6 +205,13 @@ public sealed record DefaultCopyParameters(
         var fault = currencies.Count > 0
                     && (currency is null || currencies.Any(c => !string.Equals(c, currency, StringComparison.Ordinal)));
         if (lowest is { } low && highest is { } high && low > high)
+            fault = true;
+
+        // Prices from two sources whose currencies differ (one from the original, the other from
+        // the profile), a "no limit" price included: its source's currency is compared too (2.8).
+        // Two prices from one source share its currency, so only two sources can differ.
+        if (lowestFrom?.Currency is not null && highestFrom?.Currency is not null
+            && !string.Equals(lowestFrom.Currency, highestFrom.Currency, StringComparison.Ordinal))
             fault = true;
 
         if (fault)

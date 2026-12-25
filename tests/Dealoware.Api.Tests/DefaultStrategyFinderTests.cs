@@ -198,6 +198,17 @@ public class DefaultStrategyFinderTests
         // The same currency: both taken.
         var same = DefaultCopyParameters.ForOwn(Original(lowest: 40, currency: "USD").Defaults, Profile(highest: 100, currency: "USD"), At);
         Assert.Equal(new DefaultCopyParameters(null, 40, 100, "USD", StrategyParameters.EndTimeBit), same);
+
+        // A "no limit" lowest from an original in USD, a highest from the profile in EUR: the
+        // sources' currencies differ, so both prices and the currency are not set (2.8, point S).
+        var noLimitFromUsd = DefaultCopyParameters.ForOwn(
+            Original(currency: "USD", noLimit: StrategyParameters.LowestValueBit).Defaults, Profile(highest: 70, currency: "EUR"), At);
+        Assert.Equal(new DefaultCopyParameters(null, null, null, null, StrategyParameters.AllBits), noLimitFromUsd);
+
+        // The same with one currency: the "no limit" lowest and the profile's highest both taken.
+        var noLimitSame = DefaultCopyParameters.ForOwn(
+            Original(currency: "EUR", noLimit: StrategyParameters.LowestValueBit).Defaults, Profile(highest: 70, currency: "EUR"), At);
+        Assert.Equal(new DefaultCopyParameters(null, null, 70, "EUR", StrategyParameters.EndTimeBit), noLimitSame);
     }
 
     [Fact]
@@ -266,6 +277,17 @@ public class DefaultStrategyFinderTests
         var source = DefaultStrategySource.OfPlatform(Platform(NegotiationTypes.Other));
         var copy = AttachedStrategy.DefaultCopy(source, Owner, Guid.NewGuid(), 0, At, new DefaultCopyParameters(At.AddDays(1), 5, 50, "USD", StrategyParameters.AllBits | 8));
         Assert.Equal(((decimal?)null, (decimal?)null, (string?)null, (DateTimeOffset?)null, StrategyParameters.AllBits),
+            (copy.LowestValue, copy.HighestValue, copy.Currency, copy.LatestEndAt, copy.NotSet));
+    }
+
+    [Fact]
+    public void DefaultCopy_OfAPlatformDefault_HoldsNoPrice_EvenWhenPricesArePassed()
+    {
+        // Parameters with no bit and prices (a caller's mistake, such as an own copy's): the copy
+        // still holds no price and no currency, both price bits set, the end time kept (point I).
+        var source = DefaultStrategySource.OfPlatform(Platform(NegotiationTypes.Sale));
+        var copy = AttachedStrategy.DefaultCopy(source, Owner, Guid.NewGuid(), 0, At, new DefaultCopyParameters(At.AddDays(1), 5, 50, "USD", 0));
+        Assert.Equal(((decimal?)null, (decimal?)null, (string?)null, (DateTimeOffset?)At.AddDays(1), StrategyParameters.LowestValueBit | StrategyParameters.HighestValueBit),
             (copy.LowestValue, copy.HighestValue, copy.Currency, copy.LatestEndAt, copy.NotSet));
     }
 
