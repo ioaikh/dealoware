@@ -247,7 +247,7 @@ public class StrategyPrivacyTests
         var buyer = await BuyerAsync(_factory);
         var listing = await ListingTestHarness.CreateIdAsync(seller.Party.Client);
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Party.Client, listing);
-        var empty = """{"negotiationId":"$","attached":null,"applies":null}""".Replace("$", negotiation.ToString());
+        var empty = """{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true}""".Replace("$", negotiation.ToString());
 
         var buyersEmpty = (await ReadTargetAsync(buyer.Party.Client, OnNegotiation(negotiation))).GetRawText();
         await AttachMarkedAsync(seller, OnListing(listing), "listing");
@@ -304,7 +304,7 @@ public class StrategyPrivacyTests
         Assert.Empty(await SideRowsAsync(_factory, seller.Party.Sub, twinNegotiation));
 
         // Where only the seller has a copy, the buyer reads none.
-        var empty = """{"negotiationId":"$","attached":null,"applies":null}""".Replace("$", negotiation.ToString());
+        var empty = """{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true}""".Replace("$", negotiation.ToString());
         Assert.Equal(empty, (await ReadTargetAsync(buyer.Party.Client, OnNegotiation(negotiation))).GetRawText());
 
         var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(seller.Party.Client, negotiation, 500m));
@@ -382,7 +382,7 @@ public class StrategyPrivacyTests
         // The seller has no copy on either: they read none, and nothing of the buyer's.
         foreach (var n in new[] { negotiation, twinNegotiation })
         {
-            var empty = """{"negotiationId":"$","attached":null,"applies":null}""".Replace("$", n.ToString());
+            var empty = """{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true}""".Replace("$", n.ToString());
             Assert.Equal(empty, (await ReadTargetAsync(seller.Party.Client, OnNegotiation(n))).GetRawText());
         }
 
@@ -405,7 +405,7 @@ public class StrategyPrivacyTests
             }
 
             // The seller's strategy read is still empty; the buyer's names its own copy.
-            Assert.Equal("""{"negotiationId":"$","attached":null,"applies":null}""".Replace("$", negotiation.ToString()),
+            Assert.Equal("""{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true}""".Replace("$", negotiation.ToString()),
                 (await ReadTargetAsync(seller.Party.Client, OnNegotiation(negotiation))).GetRawText());
             var buyers = await ReadTargetAsync(buyer.Party.Client, OnNegotiation(negotiation));
             Assert.Equal(chosen.Id, buyers.GetProperty("attached").GetProperty("copyId").GetGuid());
