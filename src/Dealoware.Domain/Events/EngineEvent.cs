@@ -68,13 +68,27 @@ public sealed class EngineEvent
     /// </summary>
     public const string DoorwayStopped = "doorway-stopped";
 
+    /// <summary>
+    /// T22f (E5.5, E7.1, T22 task document 2.6, 2.10): an assistant's doorway accept waits for its
+    /// owner. Its actor the owner, to the owner only; it names the negotiation, the offer and the
+    /// offer's amount and currency.
+    /// </summary>
+    public const string ApprovalNeeded = "approval-needed";
+
+    /// <summary>
+    /// T22f (E5.5, E7.1, T22 task document 2.6, 2.10): the owner approved (<see cref="ReasonApproved"/>)
+    /// or rejected (<see cref="ReasonRejected"/>) a waiting accept. Its actor the owner, to the owner
+    /// only; it names the negotiation and the offer. An approval's accept sends its own events too.
+    /// </summary>
+    public const string ApprovalAnswered = "approval-answered";
+
     /// <summary>Every type the engine writes: T17's seventeen, and T22's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered
     ];
 
     // ---- Reasons ----
@@ -114,6 +128,12 @@ public sealed class EngineEvent
 
     /// <summary>T22e2: <c>doorway-stopped</c>: a participant's safety limit (T22 2.7; question 16 (a)).</summary>
     public const string ReasonSafetyLimit = "safety-limit";
+
+    /// <summary>T22f: <c>approval-answered</c>: the owner approved the waiting accept (T22 2.6).</summary>
+    public const string ReasonApproved = "approved";
+
+    /// <summary>T22f: <c>approval-answered</c>: the owner rejected the waiting accept (T22 2.6).</summary>
+    public const string ReasonRejected = "rejected";
 
     /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";
@@ -287,9 +307,11 @@ public sealed class EngineEvent
     /// <summary>
     /// T22e2 (2.10, "One owner only, failing closed"): an event told to its actor alone, and to
     /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
-    /// participant's safety limit (T22f adds the two approval events). Every other event goes to
-    /// both parties of its negotiation, or to its listing's owner, as built. By type and reason, in
-    /// this one place.
+    /// participant's safety limit; T22f: <c>approval-needed</c> and <c>approval-answered</c>, to the
+    /// waiting accept's owner. Every other event goes to both parties of its negotiation, or to its
+    /// listing's owner, as built. By type and reason, in this one place.
     /// </summary>
-    public bool IsToItsActorOnly => Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit;
+    public bool IsToItsActorOnly
+        => Type is ApprovalNeeded or ApprovalAnswered
+           || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
 }

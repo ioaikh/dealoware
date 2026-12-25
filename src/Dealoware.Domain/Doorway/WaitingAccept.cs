@@ -47,6 +47,28 @@ public sealed class WaitingAccept
 
     public const string Rejected = "rejected";
 
+    /// <summary>
+    /// T22f (task document 2.6, point K): the status read, never stored, of a row still
+    /// <see cref="Waiting"/> whose offer is no longer Open or whose negotiation is Agreed, Closed or
+    /// Expired. The end is read, not written.
+    /// </summary>
+    public const string Ended = "ended";
+
+    /// <summary>T22f (task document 3.2): each reason's word, in the order the answers list them.</summary>
+    public static readonly IReadOnlyList<(WaitingAcceptReasons Reason, string Word)> ReasonWords =
+    [
+        (WaitingAcceptReasons.EveryAcceptWaits, "everyAcceptWaits"),
+        (WaitingAcceptReasons.StrategyAsksOwner, "strategyAsksOwner"),
+        (WaitingAcceptReasons.TermsNotListed, "termsNotListed"),
+        (WaitingAcceptReasons.NoStrategy, "noStrategy"),
+        (WaitingAcceptReasons.NoAmount, "noAmount"),
+        (WaitingAcceptReasons.AfterStop, "afterStop")
+    ];
+
+    /// <summary>The words of <paramref name="reasons"/>, in the order of <see cref="ReasonWords"/>.</summary>
+    public static IReadOnlyList<string> WordsOf(WaitingAcceptReasons reasons)
+        => ReasonWords.Where(r => reasons.HasFlag(r.Reason)).Select(r => r.Word).ToList();
+
     /// <summary>The longest status stored.</summary>
     public const int StatusMax = 20;
 
@@ -101,4 +123,34 @@ public sealed class WaitingAccept
     public uint Version { get; private set; }
 
     private WaitingAccept() { }
+
+    /// <summary>
+    /// T22f (task document 2.6, 2.12): a new waiting accept of <paramref name="offerId"/>, asked by
+    /// the assistant bot <paramref name="botId"/> of the owner <paramref name="participantId"/>,
+    /// for at least one reason.
+    /// </summary>
+    public static WaitingAccept Record(
+        Guid offerId,
+        Guid negotiationId,
+        Guid participantId,
+        Guid botId,
+        WaitingAcceptReasons reasons,
+        DateTimeOffset now)
+    {
+        if (reasons == WaitingAcceptReasons.None)
+            throw new ArgumentException("A waiting accept waits for at least one reason.", nameof(reasons));
+        if (botId == Guid.Empty)
+            throw new ArgumentException("A waiting accept names the assistant bot that asked.", nameof(botId));
+        return new WaitingAccept
+        {
+            Id = Guid.NewGuid(),
+            OfferId = offerId,
+            NegotiationId = negotiationId,
+            ParticipantId = participantId,
+            BotId = botId,
+            Reasons = reasons,
+            Status = Waiting,
+            CreatedAt = now
+        };
+    }
 }
