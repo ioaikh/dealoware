@@ -152,4 +152,11 @@ public static class PlatformDefaultBuiltIns
         new(ExchangeId, NegotiationTypes.Exchange, ExchangeName, ExchangeBody),
         new(OtherId, NegotiationTypes.Other, OtherName, OtherBody),
     ];
+
+    /// <summary>
+    /// T63b (task document 2.3, item 4): the built-in of a type, the default finder's last source;
+    /// for a code that is not one of the five, the general one (<see cref="NegotiationTypes.Other"/>).
+    /// </summary>
+    public static PlatformDefaultBuiltIn For(string negotiationType)
+        => All.FirstOrDefault(b => string.Equals(b.NegotiationType, negotiationType, StringComparison.Ordinal)) ?? All[^1];
 }

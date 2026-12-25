@@ -28,6 +28,13 @@ namespace Dealoware.Api.Endpoints;
 /// StrategyGuardrails (T21): User R/W; OwnAgent Read; everyone else Deny. Every write asks the
 /// policy for Write on it, for the caller's principal, before it writes.
 ///
+/// T63b (E5.8, answer Q4, task document 2.6, 3.1 to 3.4): the mark. <c>PUT /strategies/{id}/default</c>
+/// marks one of the caller's own originals, not deleted, as the caller's default (one per person,
+/// the mark it replaces goes); <c>DELETE /strategies/{id}/default</c> removes the mark when it
+/// names that original (204 also when it names another or none). Both ask the policy for Write on
+/// StrategyDefaults (404 with no body when denied). Every answer of an original carries
+/// <c>isDefault</c>; deleting the marked original removes the mark in the delete's transaction.
+///
 /// OUT: Free-form condition engine (V1); Strategy sandbox A5 (V4);
 ///      Assistant runtime (Stage C/X1).
 /// </summary>
@@ -83,6 +90,19 @@ public static class StrategyEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
+
+        // T63b (task document 2.6, 3.1): the mark of the caller's own default.
+        group.MapPut("/{id:guid}/default", MarkDefault)
+            .WithName("MarkDefaultStrategy")
+            .Produces<StrategyResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
+
+        group.MapDelete("/{id:guid}/default", UnmarkDefault)
+            .WithName("UnmarkDefaultStrategy")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
     }
 
     /// <summary>
@@ -94,6 +114,7 @@ public static class StrategyEndpoints
         HttpContext context,
         IStrategyRepository strategyRepository,
         IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -110,9 +131,10 @@ public static class StrategyEndpoints
         var principal = FieldPrincipal.User(sub);
         var copies = (await copyRepository.GetLiveCopiesOfAsync(sub, strategies.Select(s => s.Id).ToList(), cancellationToken))
             .ToLookup(c => c.SourceStrategyId);
+        var marked = await MarkOfAsync(choices, sub, cancellationToken);
 
         var response = strategies
-            .Select(s => StrategyMapper.ToResponse(s, principal, fieldPolicy, LinksOf(copies[s.Id])))
+            .Select(s => StrategyMapper.ToResponse(s, principal, fieldPolicy, LinksOf(copies[s.Id]), marked))
             .ToList();
 
         return Results.Ok(response);
@@ -202,6 +224,7 @@ public static class StrategyEndpoints
         Guid id,
         IStrategyRepository strategyRepository,
         IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -219,7 +242,8 @@ public static class StrategyEndpoints
             return Results.NotFound();
 
         var principal = FieldPrincipal.User(sub);
-        var response = StrategyMapper.ToResponse(strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken));
+        var response = StrategyMapper.ToResponse(
+            strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken), await MarkOfAsync(choices, sub, cancellationToken));
 
         return Results.Ok(response);
     }
@@ -234,6 +258,7 @@ public static class StrategyEndpoints
         UpdateStrategyRequest request,
         IStrategyRepository strategyRepository,
         IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -243,7 +268,7 @@ public static class StrategyEndpoints
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: true,
-            strategyRepository, copyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
+            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// Patches a strategy (partial update).
@@ -257,6 +282,7 @@ public static class StrategyEndpoints
         UpdateStrategyRequest request,
         IStrategyRepository strategyRepository,
         IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -266,7 +292,7 @@ public static class StrategyEndpoints
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: false,
-            strategyRepository, copyRepository, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
+            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// T21 (question 7 (a), task document 2.8, 3.1, 3.3, 3.4): the edit of an original. The checks,
@@ -286,6 +312,7 @@ public static class StrategyEndpoints
         bool replace,
         IStrategyRepository strategyRepository,
         IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -355,7 +382,8 @@ public static class StrategyEndpoints
                 : Results.Conflict(new { error = ChangedByAnother, version = again.Version });
         }
 
-        return Results.Ok(StrategyMapper.ToResponse(strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken)));
+        return Results.Ok(StrategyMapper.ToResponse(
+            strategy, principal, fieldPolicy, await CopiesOfAsync(copyRepository, strategy, cancellationToken), await MarkOfAsync(choices, sub, cancellationToken)));
     }
 
     /// <summary>
@@ -364,12 +392,15 @@ public static class StrategyEndpoints
     /// T21 (task document 2.8, question 3): the policy's Write on the guardrails (404 when
     /// denied); then one conditional update where the strategy is the caller's and not deleted,
     /// whatever its version (a delete is never refused for one), which hides it and moves its
-    /// version and change time. Matching nothing is 404. No copy changes.
+    /// version and change time. Matching nothing is 404. No copy changes. T63b (task document
+    /// 2.6, point C): in the same transaction, after that update, the caller's mark is cleared
+    /// where it names this original; copies already made from it stay.
     /// </summary>
     private static async Task<IResult> DeleteStrategy(
         HttpContext context,
         Guid id,
         IStrategyRepository strategyRepository,
+        IDefaultChoicesRepository choices,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -389,11 +420,117 @@ public static class StrategyEndpoints
 
         var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
         var deleted = await unitOfWork.ExecuteAsync(
-            async ct => await strategyRepository.DeleteAsync(id, sub, now, ct) == 1,
+            async ct =>
+            {
+                if (await strategyRepository.DeleteAsync(id, sub, now, ct) != 1)
+                    return false;
+                await choices.UnmarkAsync(sub, id, now, ct);
+                return true;
+            },
             cancellationToken);
 
         return deleted ? Results.NoContent() : Results.NotFound();
     }
+
+    /// <summary>
+    /// T63b (E5.8, task document 2.6, 2.15, 3.1, 3.4): marks one of the caller's own originals as
+    /// the caller's default. The checks, in this order: sign-in (401); the policy's Write on
+    /// StrategyDefaults (404, no body, when denied). Then one transaction: the original held where
+    /// it is the caller's and not deleted (404, no body, when that matches nothing: unknown,
+    /// another participant's or deleted), then the choices row's one insert-or-update, which sets
+    /// the mark in place of any other and keeps the goal (401 when the participant is no longer
+    /// active). The hold changes no column of the original, so its version does not move. The
+    /// answer: the original in T21's shape with <c>isDefault</c> true.
+    /// </summary>
+    private static async Task<IResult> MarkDefault(
+        HttpContext context,
+        Guid id,
+        IStrategyCopyRepository copyRepository,
+        IDefaultChoicesRepository choices,
+        IFieldPolicy fieldPolicy,
+        IEngineUnitOfWork unitOfWork,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        var sub = (await AuthHelper.GetCallerAsync(context, cancellationToken))?.Sub;
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        if (!MayWriteDefaults(fieldPolicy, sub))
+            return Results.NotFound();
+
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
+        Strategy? held = null;
+        var signedOut = false;
+        var marked = await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                held = await copyRepository.HoldOriginalAsync(id, sub, ct);
+                if (held is null)
+                    return false;
+                if (await choices.MarkAsync(sub, id, now, ct) != 1)
+                {
+                    // Suspended or deleted since sign-in.
+                    signedOut = true;
+                    return false;
+                }
+
+                return true;
+            },
+            cancellationToken);
+
+        if (!marked)
+            return signedOut ? Results.Unauthorized() : Results.NotFound();
+
+        return Results.Ok(StrategyMapper.ToResponse(
+            held!, FieldPrincipal.User(sub), fieldPolicy, await CopiesOfAsync(copyRepository, held!, cancellationToken), held!.Id));
+    }
+
+    /// <summary>
+    /// T63b (E5.8, task document 2.6, 2.15, 3.1, 3.4): removes the caller's mark where it names
+    /// this original: the choices row only, by one conditional update. 204 also when the mark
+    /// names another original or none, and for an ID that is not the caller's. Sign-in (401); the
+    /// policy's Write on StrategyDefaults (404, no body, when denied).
+    /// </summary>
+    private static async Task<IResult> UnmarkDefault(
+        HttpContext context,
+        Guid id,
+        IDefaultChoicesRepository choices,
+        IFieldPolicy fieldPolicy,
+        IEngineUnitOfWork unitOfWork,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        var sub = (await AuthHelper.GetCallerAsync(context, cancellationToken))?.Sub;
+        if (string.IsNullOrWhiteSpace(sub))
+            return Results.Unauthorized();
+
+        if (!MayWriteDefaults(fieldPolicy, sub))
+            return Results.NotFound();
+
+        var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
+        await unitOfWork.ExecuteAsync(
+            async ct =>
+            {
+                await choices.UnmarkAsync(sub, id, now, ct);
+                return true;
+            },
+            cancellationToken);
+
+        return Results.NoContent();
+    }
+
+    /// <summary>T63b: the original the caller marked as their default, read with no lock; null when none.</summary>
+    private static async Task<Guid?> MarkOfAsync(IDefaultChoicesRepository choices, string sub, CancellationToken cancellationToken)
+        => (await choices.GetAsync(sub, cancellationToken))?.DefaultStrategyId;
+
+    /// <summary>
+    /// T63b (task document 2.6): the mark is the person's own choice of defaults, read and written
+    /// by them alone: the policy is asked for Write on StrategyDefaults, for the caller as
+    /// <c>User</c> with the caller as the resource's owner.
+    /// </summary>
+    private static bool MayWriteDefaults(IFieldPolicy fieldPolicy, string sub)
+        => fieldPolicy.Evaluate(FieldPrincipal.User(sub), FieldClass.StrategyDefaults, FieldAction.Write, FieldResourceContext.ForSelfProfile(sub));
 
     /// <summary>T21b (task document 3.2): the live copies made from one original, as its answer lists them.</summary>
     private static async Task<IReadOnlyList<StrategyCopyLinkResponse>> CopiesOfAsync(

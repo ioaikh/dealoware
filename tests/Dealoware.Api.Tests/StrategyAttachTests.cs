@@ -19,7 +19,7 @@ namespace Dealoware.Api.Tests;
 /// T21b (E5.2, question 3, task document 2.4, 2.7, 2.8, 3.1 to 3.4): attaching a copy of an
 /// original to a listing or to one side of a negotiation, and detaching it, on both databases
 /// (the PostgreSQL CI job runs this class by name). T21-10 to T21-13, the attach and detach part
-/// of T21-18, and T21-29.
+/// of T21-18, and T21-29. T63b: T63-23's attach rule (a default copy is never an unchanged copy).
 /// </summary>
 [Collection("WebAppTests")]
 public class StrategyAttachTests
@@ -776,6 +776,55 @@ public class StrategyAttachTests
         await Task.Delay(5);
         var twice = await AttachOkAsync(owner.Client, OnNegotiation(negotiation), id, timed);
         Assert.NotEqual(once.GetProperty("copyId").GetGuid(), twice.GetProperty("copyId").GetGuid());
+    }
+
+    // ---- T63-23 -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// T63-23 (task document 2.17, the attach rule; T63b): attaching the original that is the
+    /// side's own default, over its default copy, makes a new copy, the old one <c>replaced</c>,
+    /// even when its content and parameters are the default copy's: a default copy is never the
+    /// unchanged copy of its original. The new copy is a plain attach (no default kind, nothing
+    /// not set), and attaching it again changes nothing, as T21's rule says. The default copy is
+    /// written to the store as T63f's start will make it.
+    /// </summary>
+    [Fact]
+    public async Task T63_23_AttachingTheOwnDefaultOverItsDefaultCopy_ANewCopy_TheDefaultCopyReplaced()
+    {
+        var (_, buyer, _, negotiation) = await NegotiationAsync();
+        var id = await CreateIdAsync(buyer.Client, """{"name":"TEST own default","guardrails":{"lowestValue":40,"highestValue":90,"currency":"USD","noLimit":["endTime"]}}""");
+        using (var mark = await SendAsync(buyer.Client, HttpMethod.Put, $"/strategies/{id}/default"))
+            Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+        Assert.Empty(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+
+        var original = (await StoredAsync(_factory, id))!;
+        var now = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
+        var source = DefaultStrategySource.Own(original);
+        var byDefault = AttachedStrategy.DefaultCopy(source, buyer.Sub, negotiation, 0, now, DefaultCopyParameters.Of(source, ParameterDefaults.None, now));
+        Assert.Equal(0, byDefault.NotSet);
+        await ReadAsync(_factory, db =>
+        {
+            db.AttachedStrategies.Add(byDefault);
+            return db.SaveChangesAsync();
+        });
+
+        var attached = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), id);
+
+        Assert.NotEqual(byDefault.Id, attached.GetProperty("copyId").GetGuid());
+        Assert.Equal(1u, attached.GetProperty("version").GetUInt32());
+        var rows = await SideRowsAsync(_factory, buyer.Sub, negotiation);
+        Assert.Equal(2, rows.Count);
+        var old = rows.Single(r => r.Id == byDefault.Id);
+        Assert.Equal((AttachedStrategy.ReasonReplaced, StrategyDefaultKind.Own), (old.DetachReason, old.DefaultKind));
+        Assert.NotNull(old.DetachedAt);
+        var fresh = rows.Single(r => r.Id != byDefault.Id);
+        Assert.Equal((StrategyDefaultKind.None, (string?)null, 0, (DateTimeOffset?)null), (fresh.DefaultKind, fresh.DefaultType, fresh.NotSet, fresh.DetachedAt));
+        Assert.Equal((old.LowestValue, old.HighestValue, old.Currency, old.LatestEndAt), (fresh.LowestValue, fresh.HighestValue, fresh.Currency, fresh.LatestEndAt));
+
+        // The new copy is a plain attach: the same original again changes nothing.
+        var again = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), id);
+        Assert.Equal(attached.GetRawText(), again.GetRawText());
+        Assert.Equal(2, (await SideRowsAsync(_factory, buyer.Sub, negotiation)).Count);
     }
 
     private async Task<JsonElement> OneOfListAsync(HttpClient client, Guid id)
