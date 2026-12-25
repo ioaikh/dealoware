@@ -139,6 +139,21 @@ public sealed class FieldClass
     /// other caller type is denied.
     /// </summary>
     public static readonly FieldClass DoorwayFacts = new("DoorwayFacts");
+
+    /// <summary>
+    /// T63 (E5.9, A8, task document 2.5, 3.6): a platform default strategy as such: its type, its
+    /// name, whether it is in use, and its guardrails. CoreOwner R/W/List; User Read/List (the one
+    /// in use for each type, asked with the caller as the resource's owner, as a platform default
+    /// belongs to no participant); every other caller type denied.
+    /// </summary>
+    public static readonly FieldClass PlatformDefaultStrategy = new("PlatformDefaultStrategy");
+
+    /// <summary>
+    /// T63 (E5.9, A8, task document 2.5, 3.6): a platform default strategy's guidance (its
+    /// <c>strategyBody</c>). CoreOwner R/W/List; every other caller type denied: a person reads
+    /// the guidance only in the copy made from it.
+    /// </summary>
+    public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

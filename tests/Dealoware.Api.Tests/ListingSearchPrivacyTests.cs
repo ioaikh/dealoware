@@ -342,6 +342,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "StrategyDefaults",
                 // T22 (task document 3.6, question 11 (a)): the doorway's facts.
                 "DoorwayFacts",
+                // T63 (task document 3.6): a platform default strategy and its guidance.
+                "PlatformDefaultStrategy", "PlatformDefaultGuidance",
             },
             classes);
     }

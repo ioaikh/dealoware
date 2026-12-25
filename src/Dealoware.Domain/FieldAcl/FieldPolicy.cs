@@ -15,6 +15,8 @@ namespace Dealoware.Domain.FieldAcl;
 /// | StrategyDefaults (T62) | R/W | Deny        | Deny                  | Deny     | Deny                       |
 /// | DoorwayFacts (T22) | Read | Read           | Deny                  | Deny     | Deny                       |
 /// | The deal classes (T22) | no rule | Read    | Deny                  | Deny     | Deny                       |
+/// | PlatformDefaultStrategy (T63) | Read/List | Deny | Deny             | Deny     | Deny                       |
+/// | PlatformDefaultGuidance (T63) | Deny | Deny   | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -55,7 +57,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.StrategyGuardrails.Name,
         FieldClass.StrategyAttachment.Name,
         FieldClass.StrategyDefaults.Name,
-        FieldClass.DoorwayFacts.Name
+        FieldClass.DoorwayFacts.Name,
+        FieldClass.PlatformDefaultStrategy.Name,
+        FieldClass.PlatformDefaultGuidance.Name
     };
 
     /// <summary>
@@ -188,6 +192,13 @@ public sealed class FieldPolicy : IFieldPolicy
             || fieldClass == FieldClass.BotScope)
             return action is FieldAction.Read or FieldAction.List;
 
+        // T63 (task document 2.5, 3.6): the platform's default strategies are the operator's to
+        // keep, in the console: their type, name, use and guardrails, and their guidance. No
+        // strategy class of a participant changes: StrategyBody is denied above, and
+        // StrategyGuardrails, StrategyAttachment and StrategyDefaults have no rule here.
+        if (fieldClass == FieldClass.PlatformDefaultStrategy || fieldClass == FieldClass.PlatformDefaultGuidance)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
         return false;
     }
     
@@ -249,6 +260,13 @@ public sealed class FieldPolicy : IFieldPolicy
         // else of it is allowed to anyone.
         if (fieldClass == FieldClass.DoorwayFacts)
             return (principalType is PrincipalType.User or PrincipalType.OwnAgent) && action == FieldAction.Read;
+
+        // T63 (task document 2.5, 3.6): a person reads and lists the platform default in use for
+        // each type, but not its guidance, asked with the caller as the resource's owner (a
+        // platform default belongs to no participant). No assistant reads either, and no
+        // participant caller writes either; PlatformDefaultGuidance has no rule here at all.
+        if (fieldClass == FieldClass.PlatformDefaultStrategy)
+            return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.List;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

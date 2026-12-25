@@ -36,6 +36,36 @@ public class CoreOwnerFieldPolicyTests
         Assert.False(_policy.Evaluate(_owner, FieldClass.StrategyBody, FieldAction.Write, _ctx));
     }
 
+    /// <summary>
+    /// T63-31 (task document 3.6): the operator keeps the platform's default strategies, both
+    /// classes, and gains nothing of a participant's strategy: <c>StrategyBody</c>,
+    /// <c>StrategyGuardrails</c>, <c>StrategyAttachment</c> and <c>StrategyDefaults</c> stay denied
+    /// on every action, in every context.
+    /// </summary>
+    [Fact]
+    public void T63_31_CoreOwner_KeepsThePlatformDefaults_AndIsStillDeniedEveryStrategyClassOfAParticipant()
+    {
+        foreach (var fieldClass in new[] { FieldClass.PlatformDefaultStrategy, FieldClass.PlatformDefaultGuidance })
+        {
+            Assert.True(_policy.Evaluate(_owner, fieldClass, FieldAction.Read, _ctx), fieldClass.Name);
+            Assert.True(_policy.Evaluate(_owner, fieldClass, FieldAction.Write, _ctx), fieldClass.Name);
+            Assert.True(_policy.Evaluate(_owner, fieldClass, FieldAction.List, _ctx), fieldClass.Name);
+            Assert.False(_policy.Evaluate(_owner, fieldClass, FieldAction.ShareOutbound, _ctx), fieldClass.Name);
+        }
+
+        var contexts = new[]
+        {
+            _ctx,
+            FieldResourceContext.ForSelfProfile(string.Empty),
+            FieldResourceContext.ForNegotiation("participant:a", "participant:b"),
+            FieldResourceContext.ForAcceptedNegotiation("participant:a", "participant:b"),
+        };
+        foreach (var fieldClass in new[] { FieldClass.StrategyBody, FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment, FieldClass.StrategyDefaults })
+            foreach (var context in contexts)
+                foreach (var action in new[] { FieldAction.Read, FieldAction.Write, FieldAction.List, FieldAction.ShareOutbound })
+                    Assert.False(_policy.Evaluate(_owner, fieldClass, action, context), $"{fieldClass.Name} {action}");
+    }
+
     [Fact]
     public void TdAdm005_LoginEmail_ReadOnly_NoGenericWrite()
     {
