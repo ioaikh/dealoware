@@ -363,8 +363,18 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
             var line = Assert.Single(_host.LogCollector.Lines, l => l.StartsWith(LogCategory, StringComparison.Ordinal)
                 && l.Contains("tool accept_offer", StringComparison.Ordinal) && l.Contains(deal.Buyer.BotId.ToString(), StringComparison.Ordinal));
             Assert.Contains($"Doorway call: tool accept_offer, assistant bot {deal.Buyer.BotId}, target {offer}, outcome {outcome}, ", line, StringComparison.Ordinal);
-            foreach (var never in new[] { "4321", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, deal.Owner.ContactEmail, deal.Buyer.ContactEmail })
+
+            // The amount with its decimals, in the line as written: "321.77" and "321,77" catch
+            // 4321.77 and 4321,77, and the grouped forms 4,321.77 (the console's N2), 4.321,77 and
+            // 4 321,77. No GUID and no whole number of milliseconds holds a point or a comma, and
+            // each comma of the line is followed by a space.
+            foreach (var never in new[] { "321.77", "321,77", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, deal.Owner.ContactEmail, deal.Buyer.ContactEmail })
                 Assert.DoesNotContain(never, line, StringComparison.Ordinal);
+
+            // The amount as a whole number, in the line with its GUIDs taken out: the bot and offer
+            // IDs held "4321" by chance about once in 350 runs (CI run 51824548427). What is left
+            // holds no other digits but the milliseconds.
+            Assert.DoesNotContain("4321", TestIds.WithoutGuids(line), StringComparison.Ordinal);
         }
     }
 }

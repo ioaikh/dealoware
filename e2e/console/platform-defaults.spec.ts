@@ -257,7 +257,13 @@ test('S-E2: Add a service default; its end time refused under the field, then a 
     await expect(recordNamed(page, name).locator('.badges')).toHaveText('In use');
     const builtIn = recordNamed(page, 'Platform default: a service');
     await expect(builtIn.locator('.badges')).toContainText('Not in use');
+    // The live region still says CHOSEN from the first Use, so that sentence alone does not show
+    // that this Use's page has come. Wait for the page's load, then for its own note: the script
+    // says it 50 ms after it runs, and its banner pushes every row down. A click in between can
+    // press on the Delete button and let go on the row's details, and nothing opens.
+    const loaded = page.waitForEvent('load');
     await builtIn.getByRole('button', { name: 'Use for its type Platform default: a service', exact: true }).click();
+    await loaded;
     await expect(live(page)).toHaveText(CHOSEN);
     await expect(recordNamed(page, 'Platform default: a service').locator('.badges')).toContainText('In use');
 
