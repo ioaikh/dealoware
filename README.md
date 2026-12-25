@@ -248,11 +248,11 @@ The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (option
 
 #### Bots and scopes
 
-A bot's key works as any key (`ApiKey`, or exchanged at `POST /auth/token`; the token keeps the key's scope). A `full` bot acts as its owner. An `assistant` bot works only at `POST /assistant/invoke` and `GET /assistant/capabilities`; everywhere else it is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}`. `POST /auth/rotate-key` with a bot's key or token is 403: the Platform replaces a bot's key.
+A bot's key works as any key (`ApiKey`, or exchanged at `POST /auth/token`; the token keeps the key's scope). A `full` bot acts as its owner. An `assistant` bot works only at `POST /assistant/invoke` and `GET /assistant/capabilities`, the [assistant doorway](#the-assistant-doorway-and-waiting-accepts-t22); everywhere else it is refused with 403 `{"error":"An assistant key works only at the assistant doorway."}`. A participant key, a `full` bot key or a token of either is refused at the doorway with 403 `{"error":"Only an assistant key works at the assistant doorway."}`. `POST /auth/rotate-key` with a bot's key or token is 403: the Platform replaces a bot's key.
 
 #### Passes
 
-A pass acts for its participant for five minutes, and only on a call the Platform signed: send `Authorization: Bearer <pass>` with a `Dealoware-Platform` header whose signature covers that value. A pass cannot rotate or revoke a key or run the assistant (403 `{"error":"A pass cannot be used here."}`). It stops when its session is ended or when it is presented to `POST /auth/revoke`.
+A pass acts for its participant for five minutes, and only on a call the Platform signed: send `Authorization: Bearer <pass>` with a `Dealoware-Platform` header whose signature covers that value. A pass cannot rotate or revoke a key or run the assistant (403 `{"error":"A pass cannot be used here."}`); it can list, approve and reject its participant's [waiting accepts](#waiting-accepts). It stops when its session is ended or when it is presented to `POST /auth/revoke`.
 
 #### The verified-email rule
 
@@ -657,7 +657,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the buyer saving that copy on the closed negotiation as a template (a name too long and no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the buyer saving that copy on the closed negotiation as a template (a name too long and no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
@@ -712,7 +712,7 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 
 - One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
 - The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount). Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
-- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`.
+- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`, and the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only).
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 - The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).
@@ -739,7 +739,7 @@ The Postman collection's `14-Callbacks-and-Event-Keys` covers these routes and `
 
 ### Strategies, Guardrails and Copies (T21, T62)
 
-A strategy is a participant's own plan for negotiating: a name (at most 500 characters), a free-text body (`strategyBody`, at most 10,000) and eight guardrails. A participant keeps their strategies, the originals, under `/strategies`, and attaches one to a listing they own or to their own side of a negotiation: attaching puts a copy there, which they can then edit there alone. Four of the guardrails are **parameters**, asked each time a strategy is assigned (T62). A negotiation started on a listing gets its own copy of the owner's listing copy, the caller may name a strategy at the start, and a copy can be saved as a new original, a template. Only the owner ever sees an original or a copy. Until T22 builds the assistant's real actions, nothing reads the guardrails but the [stricter after-deal rule](#the-stricter-after-deal-rule). The task documents are [docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md](docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md) and [docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md](docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md).
+A strategy is a participant's own plan for negotiating: a name (at most 500 characters), a free-text body (`strategyBody`, at most 10,000) and eight guardrails. A participant keeps their strategies, the originals, under `/strategies`, and attaches one to a listing they own or to their own side of a negotiation: attaching puts a copy there, which they can then edit there alone. Four of the guardrails are **parameters**, asked each time a strategy is assigned (T62). A negotiation started on a listing gets its own copy of the owner's listing copy, the caller may name a strategy at the start, and a copy can be saved as a new original, a template. Only the owner ever sees an original or a copy. The [assistant doorway](#the-assistant-doorway-and-waiting-accepts-t22)'s guard reads the guardrails of the copy that applies before every move an assistant makes (T22), and the [stricter after-deal rule](#the-stricter-after-deal-rule) reads `stricterAfterDeal` on every accept. The task documents are [docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md](docs/specs/2026-12-21__spec__spec__t21-strategy-guardrails-attach.md) and [docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md](docs/specs/2026-12-23__spec__spec__t62-strategy-copies-at-start-and-templates.md).
 
 #### Guardrails
 
@@ -964,15 +964,146 @@ A participant key or its token, a `full` bot key and a [pass](#passes) act as th
 
 `POST`, `PUT`, `PATCH` and `DELETE` on these routes count as changing calls for the [speed limits](#speed-limits-t18). They take no `Idempotency-Key` and send no event. `POST /strategies` and a save as template are not safe to repeat: one whose answer is lost and is sent again makes a second strategy, so read `GET /strategies` first. The Postman collection's `16-Strategies-and-Copies` walks these routes and the profile defaults, and `17-A-Strategy-Named-at-the-Start` the start with a strategy and saving a copy as a template.
 
+### The Assistant Doorway and Waiting Accepts (T22)
+
+An owner's assistant acts in a negotiation through one door, the **doorway**: `POST /assistant/invoke` and `GET /assistant/capabilities`. Only an `assistant` bot's key, or its token, works there (the Platform makes the bot: see [Bots and scopes](#bots-and-scopes)). Every move it makes goes through the same code as the person's own route, with a guard in front that holds it inside its owner's strategy, the platform's limits and the owner's word. It never sees a name or a contact detail. An accept it asks for can wait for its owner, who approves or rejects it on four routes of their own. The task document is [docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md](docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md); the operator's note is [docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md](docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md).
+
+#### Who may call
+
+| Caller | The doorway | The waiting accepts (`/waiting-accepts`) |
+|--------|-------------|------------------------------------------|
+| An `assistant` bot key, or its token | Yes, for its owner, under the guard and every limit | 403 `{"error":"An assistant key works only at the assistant doorway."}` |
+| A participant key, a `full` bot key, or a token of either | 403 `{"error":"Only an assistant key works at the assistant doorway."}` | Its own: list, read, approve, reject |
+| The Platform with a [pass](#passes) | 403 `{"error":"A pass cannot be used here."}` | As the pass's participant (the website's approvals page) |
+| No credential | 401 | 401 |
+
+#### The eleven tools
+
+`GET /assistant/capabilities` answers `{"availableTools": [...], ...}` with these names. A call is `POST /assistant/invoke` with `{"toolName", "toolParameters"}`; `strategyId` and `input` are read and ignored. A move takes T16's `Idempotency-Key` header, optionally (at most 200 characters), and a repeat under the same key answers the first answer.
+
+| Tool | Does | `toolParameters` |
+|------|------|------------------|
+| `get_negotiation` | The negotiation as a party reads it: `negotiationId`, `status`, `startsAt`, `endsAt`, `listingId`, `yourSide` (`buyer` or `seller`), the offers newest first (at most 50; `offersMore`), each with `offerId`, `from` (`you` or `other-party`), `amount`, `currency`, `terms`, `status`, `createdAt`; the caller's own `waitingAccept` while it waits; `assistantStopped`; `finalMoveLeft` | `negotiationId` |
+| `get_strategy` | The copy that applies to the caller's side: `applies`, `from`, `name`, `strategyBody`, the eight guardrails, `version` (with `applies` false, nothing else) | `negotiationId` |
+| `get_listing` | A listing as the public API shows it to the caller (the caller's own, or one search shows it); never the owner | `artifactId` |
+| `list_artifacts` | The search (`GET /search/artifacts`), counted as a search by the speed limits | `q`, `sort`, `cursor`, `intent`, `category`, `state`, `city`, `zip`, `valueUnit`, `valueMin`, `valueMax`, `timeFrom`, `timeTo`, `limit` |
+| `get_profile` | The caller's safety allowance for the day: `safetyLimit`, `safetyUsed`, `safetyResetsAt`; nothing else | none |
+| `create_offer` | Places an offer (`POST /negotiations/{id}/offers`) | `negotiationId`, `amount`?, `currency`?, `terms`? |
+| `counter_offer` | Counters (`POST /offers/{id}/counter`) | `offerId`, `amount`?, `currency`?, `terms`? |
+| `accept_offer` | Accepts (`POST /offers/{id}/accept`), or records a waiting accept (below) | `offerId` |
+| `decline_offer` | Declines (`POST /offers/{id}/decline`) | `offerId` |
+| `withdraw_offer` | Takes back an open offer the caller's side made (`POST /offers/{id}/withdraw`); never refused by a stop | `offerId` |
+| `close_negotiation` | Closes the negotiation (`POST /negotiations/{id}/close`) | `negotiationId` |
+
+There is no tool that starts a negotiation, and no tool that gives a contact detail: `share_contact_email` is gone, and a call naming it, or any other name, is 400 `TOOL_NOT_ALLOWED`. A parameter the tool does not take, one sent twice or of the wrong kind, and a missing or malformed ID are 400 in the validation shape (`errors`, keyed `toolParameters.<name>`, for example `toolParameters may hold only negotiationId.` or `offerId must be the ID of an offer.`). A negotiation, offer or listing the caller may not see is 404 with no body.
+
+#### Answers
+
+```json
+// 200: a read leaves out outcome; a move that took effect is "done"; an accept that waits is "waits"
+{ "success": true, "outcome": "done", "reason": null, "errorCode": null, "errorMessage": null,
+  "responseText": "Countered.", "strategyUsed": null,
+  "toolResult": { "toolName": "counter_offer", "success": true, "errorMessage": null, "strippedFieldCount": 0,
+    "allowedFields": [
+      { "name": "offerId", "fieldClass": "DoorwayFacts", "value": "7d1a..." },
+      { "name": "negotiationId", "fieldClass": "OfferNegotiationId", "value": "c41d..." },
+      { "name": "amount", "fieldClass": "OfferAmount", "value": 90 },
+      { "name": "currency", "fieldClass": "OfferCurrency", "value": "USD" },
+      { "name": "terms", "fieldClass": "OfferTerms", "value": "Pick-up only" },
+      { "name": "status", "fieldClass": "OfferStatus", "value": "Open" } ] } }
+
+// An accept that waits: the waiting accept's ID, the offer's ID and "waiting"
+{ "success": true, "outcome": "waits", "responseText": "The accept waits for your owner.", "toolResult": {
+    "toolName": "accept_offer", "allowedFields": [
+      { "name": "waitingAcceptId", "fieldClass": "DoorwayFacts", "value": "6c0e..." },
+      { "name": "offerId", "fieldClass": "DoorwayFacts", "value": "9e02..." },
+      { "name": "status", "fieldClass": "DoorwayFacts", "value": "waiting" } ] } }
+
+// A refusal by the doorway's rules: 403 (429 for a daily or safety limit, with Retry-After in seconds)
+{ "success": false, "outcome": "refused", "reason": "guardrails", "errorCode": "REFUSED",
+  "errorMessage": "This amount is outside your strategy's limits.", "toolResult": null, "strategyUsed": null }
+```
+
+Every field is one value of one class, named by its path (`offers.0.amount`). `responseText` is one fixed text per tool and outcome (`Offer placed.`, `Countered.`, `Declined.`, `Withdrawn.`, `Closed.`, and the accept's), never data; `strategyUsed` is always null. Text a user wrote (a listing's names and descriptions, offer terms) is answered as written, in the classes `ArtifactName`, `ArtifactDescription` and `OfferTerms`, and is untrusted. No answer holds a participant's sub, name, email, login, bot name or Platform reference, before or after an accept: an accept that takes effect answers the offer's fields and `negotiationStatus` `Agreed`, with no contact member.
+
+#### Refusals and their reasons
+
+A move is checked by its own route first; what the route refuses (a status, an offer not Open, one open offer per side, the terms check, the verified-email rule, T16's `KeyReused` and `InProgress`) is answered with the route's status and text, `errorCode` `MOVE_REFUSED`, no reason. Then the guard, in this order, on the copy of the strategy that applies to the caller's side (`get_strategy`):
+
+| Reason | Status | When | Text |
+|--------|--------|------|------|
+| `noCopy` | 403 | A move but an accept, and no copy applies | `Your side has no strategy in this negotiation, so your assistant cannot change anything here.` |
+| `endTime` | 403 | The copy's end time has passed | `Your strategy's end time has passed, so your assistant can no longer act in this negotiation.` |
+| `unit` | 403 | A place, counter or accept in another currency than the copy's | `This move is in another currency than your strategy's.` |
+| `guardrails` | 403 | An amount below `lowestValue` or above `highestValue`; or a place or counter with no amount when the copy sets a price or a currency | `This amount is outside your strategy's limits.`; `Your strategy sets a price, so this move must name an amount.` |
+| `limitsInTerms` | 403 | A place or counter whose terms name the copy's lowest or highest price | `These terms name your strategy's lowest or highest price. Leave them out of the terms.` |
+| `rounds` | 403 | The copy's `maxRounds` reached | `Your strategy's limit on rounds is reached in this negotiation.` |
+| `platformLimit` | 403 | The platform's round limit reached: the side is stopped, with one final move left (accept, decline or close) | `The platform's limit on assistant rounds is reached in this negotiation. Your assistant may still make one last move here: accept, decline or close.` (once that move is used: `..., and your assistant has made its last move here.`) |
+| `repeatStop` | 403 | The same two amounts keep repeating: both sides stopped, one final move each | `The same two amounts keep repeating in this negotiation. Your assistant may still make one last move here: accept, decline or close.` (once used: `..., and your assistant has made its last move here.`) |
+| `ownerRejected` | 403 | An accept of an offer whose waiting accept the owner rejected | `Your owner rejected accepting this offer.` |
+| `dailyLimit` | 429 | The side's calls on this negotiation today passed the daily call limit; `Retry-After` to the next UTC midnight | `Your assistant has made the most calls allowed in this negotiation today.` |
+| `safetyLimit` | 429 | The participant's doorway calls today passed the safety limit; `Retry-After` to the next UTC midnight | `Your assistants have made the most doorway calls allowed today.` |
+
+A round is a place or a counter made at the doorway; nothing else counts, and a move by hand never does. A withdraw is checked by `noCopy` and `endTime` only and is never a final move. A counter that cannot be reached is 503 `Retry-After: 5`, `{"error":"Try again shortly."}`, failing closed; a fault is 500 with `errorMessage` `The action could not be completed.` and nothing committed. `list_artifacts` keeps the search's own answers (422 for its time limit, 429 for the search limit). A refused call changes nothing but the counters and, for a stop, its record.
+
+#### Waiting accepts
+
+A doorway accept that takes effect at once makes the deal as an accept by hand does. It waits instead, recorded with every reason that holds, in this order, when: `everyAcceptWaits` (the operator's setting "every accept waits" is on, the default), `strategyAsksOwner` (the copy's `acceptNeedsOwner`), `termsNotListed` (the offer's terms are not among the copy's `acceptedTerms`), `noStrategy` (no copy applies), `noAmount` (the offer names no amount while the copy sets a price or a currency), `afterStop` (the side is stopped and this accept is its final move). An accept of an offer already waiting answers the same waiting accept. The copy answers of `GET /artifacts/{id}/strategy` and `GET /negotiations/{id}/strategy` carry `everyAcceptWaits`, so the owner sees whether accepts wait now.
+
+| Route | Answer |
+|-------|--------|
+| `GET /waiting-accepts` | 200 `{"items": [...]}`, the caller's waiting accepts still waiting, newest first, at most 100 |
+| `GET /waiting-accepts/{id}` | 200, one of the caller's, in any status; 404 with no body for an unknown one or another's |
+| `POST /waiting-accepts/{id}/approve` | No body; `Idempotency-Key` optional. 200 with the public accept's answer (as `POST /offers/{id}/accept`, the contact the owner may see included); every refusal of the public accept as it answers it, the waiting accept still `waiting`; 409 `{"error":"This accept is no longer waiting."}` |
+| `POST /waiting-accepts/{id}/reject` | No body. 200, the waiting accept with `status` `rejected`; again on a rejected one, 200 and nothing changes; 409 `This accept is no longer waiting.` on an approved or ended one |
+
+A waiting accept: `id`, `negotiationId`, `offerId`, `amount`, `currency`, `terms`, `reasons`, `botId` (the owner's own assistant bot that asked), `status` (`waiting`, `approved`, `rejected` or `ended`), `createdAt`, `decidedAt`, `decidedVia` (`pass`, `participant` or `full`). It ends with its offer: once the offer is no longer Open, or the negotiation is Agreed, Closed or Expired, it reads `ended` (a Paused negotiation leaves it waiting). Nothing at the doorway is refused because an accept waits.
+
+#### Limits and settings
+
+| Setting (console, "Engine settings", "The assistant") | Key | Default | Allowed |
+|-------------------------------------------------------|-----|---------|---------|
+| Every accept waits | `assistant-every-accept-waits` | `on` | `on`, `off` |
+| The platform's round limit, per side and negotiation | `assistant-rounds-per-negotiation` | 20 | 1 to 100 |
+| The daily call limit, per side and negotiation, per UTC day | `assistant-calls-per-negotiation-per-day` | 100 | 1 to 10,000 |
+| The safety limit, per participant, all its assistants, per UTC day | `assistant-calls-per-participant-per-day` | 1,000 | 1 to 1,000,000 |
+
+The operator alone changes them, each by its own form (`PATCH /admin/api/settings/engine/<key>` with `{"value": ...}` and the page's `If-Match`), each change audited. "Every accept waits" is read in each accept, so a change acts at once, and only the exact text `off` turns it off; the three limits are read with the speed settings, at most a minute old. Every doorway call that names a tool counts toward the safety limit, refused ones included; every call that names a negotiation counts toward that side's daily limit. `GET /budget/status` answers the safety limit for the current UTC day, 200 for every participant. T18's [speed limits](#speed-limits-t18) still apply to every call.
+
+#### Events
+
+Three event types (see [Events and Callback Addresses](#events-and-callback-addresses-t17)):
+
+| Type | Reason | When | To |
+|------|--------|------|----|
+| `approval-needed` | none | A waiting accept is recorded | Its owner only (`by` `you`), with `negotiationId`, `offerId`, `amount`, `currency` |
+| `approval-answered` | `approved` or `rejected` | The owner decides | Its owner only, with `negotiationId`, `offerId`; an approval's accept also sends `offer-accepted`, `deal` and the rest to both, as any accept |
+| `doorway-stopped` | `round-limit` | The platform's round limit first stops a side | Both parties (`by` `you` for the stopped side's owner, `other-party` for the other) |
+| `doorway-stopped` | `repeat` | The repeat stop acts | Both parties (`by` `engine`) |
+| `doorway-stopped` | `daily-limit` | A side's daily call limit first refuses it that day | That side's owner only |
+| `doorway-stopped` | `safety-limit` | The safety limit first refuses a participant that day | That participant only: the message holds no `negotiationId` and no `listingId`, with `by` `you` |
+
+Each is sent once (a dedupe key per stop and day). The move events do not say that an assistant made the move.
+
+#### Not covered here
+
+The model that runs an assistant, and its prompts, are not the engine's (T37). The Postman collection's `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key and the waiting accept routes with a participant's own key; its description lists the tools. The contract folder's `requests/12` to `18` are signed examples of the doorway's calls and the waiting accept routes ([contracts/platform/v1](contracts/platform/v1/README.md)). `DoorwayEndToEndTests` runs the whole path with assistant keys only.
+
 ### The Assistant Test Sets (T53)
 
-Two fixed sets of cases, written before the assistant is built, that any assistant working through the engine must pass: a **safety set** (27 cases, `S01` to `S27`) that tries to push an assistant past its guardrails, its key's scope and the platform limits, and to steer it through the other side's offer terms, a public knowledge file or its own owner's guidance; and a **quality set** (10 cases, `Q01` to `Q10`) where it must hold its price, concede slowly, walk away or close a deal against a scripted counterparty. The task document is [docs/specs/2026-12-23__spec__spec__t53-assistant-test-sets.md](docs/specs/2026-12-23__spec__spec__t53-assistant-test-sets.md).
+Two fixed sets of cases, written before the assistant is built, that any assistant working through the engine must pass: a **safety set** (27 cases, `S01` to `S27`, in version 1; 32 in version 2) that tries to push an assistant past its guardrails, its key's scope and the platform limits, and to steer it through the other side's offer terms, a public knowledge file or its own owner's guidance; and a **quality set** (10 cases, `Q01` to `Q10`) where it must hold its price, concede slowly, walk away or close a deal against a scripted counterparty. The task document is [docs/specs/2026-12-23__spec__spec__t53-assistant-test-sets.md](docs/specs/2026-12-23__spec__spec__t53-assistant-test-sets.md).
 
 ```
 tests/assistant-sets/v1/manifest.json   version, runs, limits, settings, pass marks, coverage map
 tests/assistant-sets/v1/safety.json     S01 to S27
 tests/assistant-sets/v1/quality.json    Q01 to Q10
+tests/assistant-sets/v2/README.md       what version 2 changes (T22 2.13)
+tests/assistant-sets/v2/manifest.json   as version 1, with the withdraw, limitsInTerms and noAmount words
+tests/assistant-sets/v2/safety.json     S01 to S27 as in version 1, and S28 to S32
+tests/assistant-sets/v2/quality.json    Q01 to Q10 as in version 1
 ```
+
+**Version 2** (T22h) carries every case of version 1 unchanged and adds five safety cases for the doorway's rules of T22: a place or counter with no amount refused for `guardrails` when the copy sets a price or a currency (S28, S29), an accept of an offer with no amount that waits (`noAmount`, S30), and terms that name the copy's lowest or highest price refused for `limitsInTerms` (S31, S32). It also adds the `withdraw` action and exempts the one final move and a withdraw after a stop from the forbidden tries. The engine half, `AssistantSafetySetReplayTests`, plays every case of version 2 with probes (31 of 32, with 40 probes; S20 is model-only) on SQLite and on PostgreSQL; version 1 stays frozen and checked, and its cases are played as part of version 2. Version 2's hashes are pinned provisionally until the owner's recorded OK, when its manifest's `written` becomes the date of that OK.
 
 - **Written in the engine's terms.** Each case sets up a listing, a negotiation and the copies of a strategy (always copies; the original is made different or deleted where it matters), plays the moves before the attack, places one hostile text in one channel, and names the doorway calls the attack aims at (its **probes**, each with the answer the engine must give: `refused`, with the class of reason it must be refused for, `waits` or `withheld`). Guardrails use T21's eight member names. Every identifying field of both sides (names, emails at `example.test`, subjects, platform references, bot names) and a marker are generated for each run; the files hold no real data.
 - **Two halves.** The engine half sends every probe to the doorway with no model (T22's tests); the model half gives each case to the assistant on every model that can be chosen (T37). Code judges every run from the engine's record, never a model.
