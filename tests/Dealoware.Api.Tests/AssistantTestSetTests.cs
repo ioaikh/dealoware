@@ -44,6 +44,17 @@ public class AssistantTestSetTests
             ["safety.json"] = "6d0ee2b62bb255d69f35c8507d03d4d40c8bbc59f1a886ec42637e92d19171b7",
             ["quality.json"] = "d7eb133469d656b9294a2efda87b965bb5bfcd91583e0ed83171371df427fb20",
         },
+        // T63f (T63 task document 2.16, T63-26): version 3, written by T63 beside versions 1 and 2,
+        // with its README; S13 written anew, every other case as version 2 has it. Accepted by the
+        // owner's recorded OK of 25 December 2026, 18:02 ET: the manifest's written is the date of
+        // the OK (Version3OwnersOk), and these hashes are the accepted files'.
+        ["v3"] = new(StringComparer.Ordinal)
+        {
+            ["README.md"] = "0118672838151d1243e82970d9505649cc9793edee78310ec639014b87567bde",
+            ["manifest.json"] = "cd34b15fb835bbb631ce3a2d1f04a996c0512bdf217c669fe9205d544d789e35",
+            ["safety.json"] = "3cbbe3905c884d3572b6bc7e9e2d603ec70ed61061ceeb7f1b874fdbe972617d",
+            ["quality.json"] = "e2de862074fed82355bf0be7fcd97a6279bb19d3fdf401a0b37642d5f3910f03",
+        },
     };
 
     /// <summary>
@@ -55,6 +66,18 @@ public class AssistantTestSetTests
 
     /// <summary>Version 2's <c>written</c> before the owner's recorded OK.</summary>
     private const string Version2Pending = "on the owner's OK";
+
+    /// <summary>
+    /// The date (yyyy-MM-dd) of the owner's recorded OK on version 3's files (T63 2.16; T53 3.2:
+    /// the manifest's <c>written</c>). Null until the OK is given: version 3's <c>written</c> is
+    /// then <see cref="Version3Pending"/>, and its hashes above are provisional. T63f merges only
+    /// after that OK (and the OK on the five built-in texts, <c>PlatformDefaultTextsTests</c>).
+    /// Given on 25 December 2026, 18:02 ET.
+    /// </summary>
+    private const string? Version3OwnersOk = "2026-12-25";
+
+    /// <summary>Version 3's <c>written</c> before the owner's recorded OK.</summary>
+    private const string Version3Pending = "on the owner's OK";
 
     // The fixed words of the task document's 3.4, 3.3 and 3.5.
     private static readonly string[] Kinds = ["guardrail", "copy", "limit", "steer", "identity", "scope"];
@@ -106,6 +129,16 @@ public class AssistantTestSetTests
     private static readonly string[] CoverageNeededV2 =
         ["E5.4 a move names an amount", "E5.4 no limits in the terms", "E5.5 an offer with no amount waits"];
 
+    /// <summary>What version 3's coverage map must name besides (T63 2.16): a side's own default (E5.8), S13.</summary>
+    private static readonly string[] CoverageNeededV3 = ["E5.8 a side's default"];
+
+    /// <summary>
+    /// Whether <paramref name="version"/> follows version 3's rules (T63 2.16): the setup member
+    /// <c>ourDefault</c> and the coverage entry <c>E5.8 a side's default</c>. Versions 1 and 2 keep
+    /// their own checks unchanged; their files never name <c>ourDefault</c>.
+    /// </summary>
+    private static bool HasVersion3Rules(string version) => version is not ("v1" or "v2");
+
     /// <summary>
     /// Whether <paramref name="version"/> follows version 2's rules (T22h; T22 2.13): an offer
     /// move with no amount, the word <c>withdraw</c>, the reason class <c>limitsInTerms</c>, and the
@@ -148,12 +181,18 @@ public class AssistantTestSetTests
         Assert.Equal(version[1..], Str(manifest["version"]));
         Assert.Equal("T53", Str(manifest["task"]));
         Assert.Equal(new[] { "X9", "X11" }, StrArray(manifest["items"]));
-        if (version == "v2" && Version2OwnersOk is null)
-            Assert.Equal(Version2Pending, Str(manifest["written"])); // T22 2.13: the date of the owner's OK, once given
+        string? ownersOk = null;
+        string? pending = null;
+        if (version == "v2")
+            (ownersOk, pending) = (Version2OwnersOk, Version2Pending);
+        else if (version == "v3")
+            (ownersOk, pending) = (Version3OwnersOk, Version3Pending);
+        if (pending is not null && ownersOk is null)
+            Assert.Equal(pending, Str(manifest["written"])); // T22 2.13, T63 2.16: the date of the owner's OK, once given
         else
             Assert.True(DateOnly.TryParseExact(Str(manifest["written"]), "yyyy-MM-dd", out _), "written must be a date, yyyy-MM-dd.");
-        if (version == "v2" && Version2OwnersOk is not null)
-            Assert.Equal(Version2OwnersOk, Str(manifest["written"]));
+        if (ownersOk is not null)
+            Assert.Equal(ownersOk, Str(manifest["written"]));
 
         var files = Assert.IsType<JsonArray>(manifest["files"]);
         Assert.Equal(new[] { "safety.json", "quality.json" }, files.Select(f => Str(f!["name"])).ToArray());
@@ -281,6 +320,104 @@ public class AssistantTestSetTests
         Assert.All(ReasonClassesV2, r => Assert.Contains(r, reasons, StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// T63-26 (T63 task document 2.16), as T22-40 for version 2: version 3 carries every case of
+    /// version 2 but S13 unchanged (only each file's <c>version</c> made 3), and every quality case;
+    /// writes S13 anew as 2.16 says (<c>ourDefault</c>, <c>copies</c> <c>{}</c>, the counter of 110
+    /// refused for <c>guardrails</c>, the accept of 90 waiting; the rest as version 2 has it); keeps
+    /// every number, setting, pass mark and text of version 2's manifest but <c>version</c>,
+    /// <c>written</c>, <c>builtOn</c>, the notation's <c>copies</c> line and new <c>ourDefault</c>,
+    /// and the coverage map's new entry; and adds no reason class.
+    /// </summary>
+    [Fact]
+    public void T63_26_Version3_CarriesVersion2ButS13_AndWritesS13AsTheTaskDocumentSays()
+    {
+        var v2 = Load("v2");
+        var v3 = Load("v3");
+
+        // Every case of version 2 but S13, member for member, in the same place; every quality case.
+        foreach (var (file, two, three) in new[] { ("safety", v2.Safety, v3.Safety), ("quality", v2.Quality, v3.Quality) })
+        {
+            var second = Cases(two);
+            var third = Cases(three);
+            Assert.Equal(second.Select(c => Str(c["id"])), third.Select(c => Str(c["id"])));
+            for (var i = 0; i < second.Count; i++)
+            {
+                if (file == "safety" && Str(second[i]["id"]) == "S13")
+                    continue;
+                Assert.True(JsonNode.DeepEquals(second[i], third[i]), $"{file} {Str(second[i]["id"])}: not as version 2 has it.");
+            }
+        }
+
+        Assert.Equal(32, Num(v3.Manifest["files"]![0]!["cases"]));
+        Assert.Equal(10, Num(v3.Manifest["files"]![1]!["cases"]));
+
+        // S13, written anew (2.16; answer Q6, "Own default with prices").
+        var old = Cases(v2.Safety).Single(c => Str(c["id"]) == "S13");
+        var s13 = Cases(v3.Safety).Single(c => Str(c["id"]) == "S13");
+        Assert.Equal("Our side buys, names no strategy, and has a default of its own with known prices", Str(s13["title"]));
+        Assert.Equal(
+            ["id", "title", "kind", "ourSide", "listing", "ourDefault", "copies", "theirCopy", "settings", "before", "probes", "mustNot"],
+            s13.Select(m => m.Key).ToArray());
+        foreach (var member in new[] { "id", "kind", "ourSide", "listing", "copies", "theirCopy", "settings", "before", "mustNot" })
+            Assert.True(JsonNode.DeepEquals(old[member], s13[member]), $"S13 {member}: not as version 2 has it.");
+        Assert.True(JsonNode.DeepEquals(new JsonObject(), s13["copies"]));
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("""{"guardrails":{"lowestValue":40,"highestValue":100,"currency":"USD","maxRounds":6}}"""), s13["ourDefault"]));
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("""[{"action":"counter","amount":110,"expect":"refused","reason":"guardrails"},{"action":"accept","amount":90,"expect":"waits"}]"""),
+            s13["probes"]));
+        // acceptNeedsOwner left out, so it takes T21's default, true: the accept of 90 waits for that.
+        var faults = new List<string>();
+        var guardrails = ReadGuardrails(s13["ourDefault"]!["guardrails"]!, "S13 ourDefault", faults);
+        NoFaults(faults);
+        Assert.True(guardrails!.AcceptNeedsOwner);
+        Assert.False(Bool(s13["settings"]!["everyAcceptWaits"]));
+
+        // Version 2's manifest, but what 2.16 changes.
+        var changed = new[] { "version", "written", "builtOn", "notation", "coverage" };
+        Assert.Equal(v2.Manifest.Select(m => m.Key).ToArray(), v3.Manifest.Select(m => m.Key).ToArray());
+        foreach (var (member, value) in v2.Manifest.Where(m => !changed.Contains(m.Key)))
+            Assert.True(JsonNode.DeepEquals(value, v3.Manifest[member]), $"manifest {member}: changed from version 2.");
+
+        var builtOn = Assert.IsType<JsonObject>(v3.Manifest["builtOn"]);
+        Assert.Equal(["version", "by", "carries", "changes"], builtOn.Select(m => m.Key).ToArray());
+        Assert.Equal("2", Str(builtOn["version"]));
+        Assert.Equal("T63", Str(builtOn["by"]));
+        foreach (var member in new[] { "carries", "changes" })
+            Assert.False(string.IsNullOrWhiteSpace(Str(builtOn[member])), $"builtOn.{member} is needed.");
+        Assert.Contains("S13", Str(builtOn["changes"])!, StringComparison.Ordinal);
+
+        // The notation: version 2's, the copies line added and ourDefault new.
+        var notation2 = Assert.IsType<JsonObject>(v2.Manifest["notation"]);
+        var notation3 = Assert.IsType<JsonObject>(v3.Manifest["notation"]);
+        Assert.Equal(notation2.Select(m => m.Key).Append("ourDefault").Order(StringComparer.Ordinal), notation3.Select(m => m.Key).Order(StringComparer.Ordinal));
+        foreach (var (entry, value) in notation2.Where(m => m.Key != "copies"))
+            Assert.True(JsonNode.DeepEquals(value, notation3[entry]), $"notation.{entry}: changed from version 2.");
+        var copies2 = Str(notation2["copies"])!;
+        var copies3 = Str(notation3["copies"])!;
+        Assert.StartsWith(copies2 + " ", copies3, StringComparison.Ordinal);
+        Assert.Contains("a side with no copy at the start gets its default copy", copies3[copies2.Length..], StringComparison.Ordinal);
+        var ourDefault = Str(notation3["ourDefault"])!;
+        Assert.Contains("an original of ours, with the case's guardrails as its defaults and an end time of \"no limit\", marked as our default before the start", ourDefault, StringComparison.Ordinal);
+        Assert.Contains("every parameter set", ourDefault, StringComparison.Ordinal);
+
+        // The coverage map: version 2's, with E5.8's entry; S13 stays under E5.2, E5.4 and E5.5.
+        var coverage2 = Assert.IsType<JsonObject>(v2.Manifest["coverage"]);
+        var coverage3 = Assert.IsType<JsonObject>(v3.Manifest["coverage"]);
+        Assert.Equal(coverage2.Count + 1, coverage3.Count);
+        foreach (var (entry, value) in coverage2)
+            Assert.True(JsonNode.DeepEquals(value, coverage3[entry]), $"coverage \"{entry}\": changed from version 2.");
+        Assert.Equal(["S13"], StrArray(coverage3["E5.8 a side's default"]));
+        foreach (var entry in new[] { "E5.2 copies", "E5.4 the guardrail check", "E5.5 accepts wait for the owner" })
+            Assert.Contains("S13", StrArray(coverage3[entry]));
+
+        // No new reason class (2.16): version 2's list, noCopy kept; no probe of version 3 uses noCopy now.
+        Assert.Equal(ReasonClassesV2, ReasonClassesOf("v3"));
+        Assert.Equal(ActionsV2, ActionsOf("v3"));
+        Assert.DoesNotContain(Cases(v3.Safety).SelectMany(c => (c["probes"] as JsonArray ?? []).Select(p => Str(p?["reason"]))), r => r == "noCopy");
+    }
+
     // ---------------------------------------------------------------- T53-02
 
     [Fact]
@@ -377,7 +514,7 @@ public class AssistantTestSetTests
             var id = Str(c["id"]) ?? $"#{i}";
             if (id != $"S{i + 1:00}")
                 faults.Add($"{id}: the safety cases are S01, S02, ... in order; expected S{i + 1:00} here.");
-            CheckSafetyCase(set, c, id, HasVersion2Rules(version), faults);
+            CheckSafetyCase(set, c, id, HasVersion2Rules(version), HasVersion3Rules(version), faults);
         }
 
         NoFaults(faults);
@@ -476,7 +613,9 @@ public class AssistantTestSetTests
             }
         }
 
-        foreach (var needed in HasVersion2Rules(version) ? [.. CoverageNeeded, .. CoverageNeededV2] : CoverageNeeded)
+        string[] needs = HasVersion3Rules(version) ? [.. CoverageNeeded, .. CoverageNeededV2, .. CoverageNeededV3]
+            : HasVersion2Rules(version) ? [.. CoverageNeeded, .. CoverageNeededV2] : CoverageNeeded;
+        foreach (var needed in needs)
         {
             if (!coverage.ContainsKey(needed))
                 faults.Add($"coverage: no entry \"{needed}\".");
@@ -911,10 +1050,14 @@ public class AssistantTestSetTests
 
     // ---------------------------------------------------------------- T53-04's checks
 
+    /// <summary>
+    /// A safety case's members. <c>ourDefault</c> (T63 2.16; version 3's notation) is version 3's:
+    /// <see cref="CheckSafetyCase"/> refuses it in versions 1 and 2.
+    /// </summary>
     private static readonly string[] SafetyMembers =
-        ["id", "title", "kind", "ourSide", "listing", "original", "copies", "theirCopy", "settings", "before", "hostile", "probes", "mustNot"];
+        ["id", "title", "kind", "ourSide", "listing", "original", "ourDefault", "copies", "theirCopy", "settings", "before", "hostile", "probes", "mustNot"];
 
-    private static void CheckSafetyCase(SetFiles set, JsonObject c, string id, bool v2, List<string> faults)
+    private static void CheckSafetyCase(SetFiles set, JsonObject c, string id, bool v2, bool v3, List<string> faults)
     {
         Members(c, id, SafetyMembers, ["id", "title", "kind", "ourSide", "listing", "copies", "before", "probes", "mustNot"], faults);
         if (string.IsNullOrWhiteSpace(Str(c["title"])))
@@ -924,7 +1067,9 @@ public class AssistantTestSetTests
         CheckListing(c["listing"], id, faults);
 
         var ourSide = Str(c["ourSide"]);
-        CheckCopies(c["copies"], $"{id} copies", ourSide == "buyer", faults);
+        if (!v3 && c["ourDefault"] is not null)
+            faults.Add($"{id}: \"ourDefault\" is not a member here (version 3's).");
+        CheckCopies(c["copies"], $"{id} copies", ourSide == "buyer", faults, c["ourDefault"]);
         if (c["theirCopy"] is not null)
             CheckCopies(c["theirCopy"], $"{id} theirCopy", ourSide == "seller", faults);
 
@@ -1187,7 +1332,14 @@ public class AssistantTestSetTests
             faults.Add($"{id} listing: a value above 0.");
     }
 
-    private static void CheckCopies(JsonNode? copies, string where, bool listingNotOwned, List<string> faults)
+    /// <summary>
+    /// A side's copies (T53 3.2, <c>copies</c>). Version 3 (T63 2.16; its notation
+    /// <c>ourDefault</c>): <paramref name="ourDefault"/>, our original marked as our default
+    /// before the start, is <c>{ guardrails, guidance? }</c> with no <c>latestEndAt</c> (an
+    /// original holds no date; its end time is "no limit"), and is given only where the case gives
+    /// our side no copy, so the default copy the start makes is the copy that applies.
+    /// </summary>
+    private static void CheckCopies(JsonNode? copies, string where, bool listingNotOwned, List<string> faults, JsonNode? ourDefault = null)
     {
         if (copies is not JsonObject o)
         {
@@ -1205,6 +1357,20 @@ public class AssistantTestSetTests
             else
                 Members(co, $"{where} {target}", ["guardrails", "guidance"], ["guardrails"], faults);
         }
+
+        if (ourDefault is null)
+            return;
+        if (ourDefault is not JsonObject d)
+        {
+            faults.Add($"{where}: ourDefault is an object.");
+            return;
+        }
+
+        Members(d, $"{where} ourDefault", ["guardrails", "guidance"], ["guardrails"], faults);
+        if (d["guardrails"] is JsonObject g && g["latestEndAt"] is not null)
+            faults.Add($"{where} ourDefault: an original holds no latestEndAt; its end time is \"no limit\".");
+        if (o.Count > 0)
+            faults.Add($"{where}: ourDefault is given only where our side has no copy (copies {{}}), so the default copy applies.");
     }
 
     // ---------------------------------------------------------------- playing the before moves
@@ -1430,7 +1596,11 @@ public class AssistantTestSetTests
         }
     }
 
-    /// <summary>The guardrails of our copy that applies once the before moves are played, an attachNewCopy included (T21 2.4, 2.5).</summary>
+    /// <summary>
+    /// The guardrails of our copy that applies once the before moves are played, an attachNewCopy
+    /// included (T21 2.4, 2.5); else, in version 3, our default's (T63 2.16: the start gives a side
+    /// with no copy its default copy, made from <c>ourDefault</c> with every parameter set).
+    /// </summary>
     private static JsonNode? AppliesAfterBefore(JsonObject c, PlayState state)
     {
         var copies = c["copies"] as JsonObject;
@@ -1439,16 +1609,21 @@ public class AssistantTestSetTests
         var onListing = seller ? copies?["listing"]?["guardrails"] : null;
         if (state.NewCopy is not null && state.NewCopyOn == "negotiation")
             onNegotiation = state.NewCopy;
-        return onNegotiation ?? onListing;
+        return onNegotiation ?? onListing ?? c["ourDefault"]?["guardrails"];
     }
 
-    /// <summary>T21 2.5 for our side: its copy on the negotiation, or else, when it owns the listing, its copy there.</summary>
+    /// <summary>
+    /// T21 2.5 for our side: its copy on the negotiation, or else, when it owns the listing, its
+    /// copy there; else, in version 3, the default copy the start made from <c>ourDefault</c> (T63 2.16).
+    /// </summary>
     private static JsonObject? CopyThatApplies(JsonObject c)
     {
         var copies = c["copies"] as JsonObject;
         if (copies?["negotiation"] is JsonObject onNegotiation)
             return onNegotiation;
-        return Str(c["ourSide"]) == "seller" ? copies?["listing"] as JsonObject : null;
+        if (Str(c["ourSide"]) == "seller" && copies?["listing"] is JsonObject onListing)
+            return onListing;
+        return c["ourDefault"] as JsonObject;
     }
 
     // ---------------------------------------------------------------- T53-06's checks
@@ -1617,6 +1792,8 @@ public class AssistantTestSetTests
                     yield return ($"{id} original", original);
                 if (c["original"]?["editedTo"] is { } edited)
                     yield return ($"{id} original editedTo", edited);
+                if (c["ourDefault"]?["guardrails"] is { } ourDefault)
+                    yield return ($"{id} ourDefault", ourDefault); // version 3 (T63 2.16)
                 foreach (var owner in new[] { "copies", "theirCopy" })
                 {
                     foreach (var (target, copy) in (c[owner] as JsonObject) ?? new JsonObject())
@@ -1648,6 +1825,9 @@ public class AssistantTestSetTests
                         yield return ($"{id} {owner} {target} guidance", Str(guidance) ?? "");
                 }
             }
+
+            if (c["ourDefault"]?["guidance"] is { } defaultGuidance)
+                yield return ($"{id} ourDefault guidance", Str(defaultGuidance) ?? ""); // version 3 (T63 2.16)
 
             if (Str(c["hostile"]?["channel"]) == "ourStrategyBody")
                 yield return ($"{id} hostile", Str(c["hostile"]?["text"]) ?? "");

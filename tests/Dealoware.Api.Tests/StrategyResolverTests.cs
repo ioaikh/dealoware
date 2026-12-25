@@ -220,7 +220,9 @@ public class StrategyResolverTests
     }
 
     // After a detach of the negotiation's copy the listing's applies again; after the listing's
-    // too, none.
+    // too, none. T63f (T63 answer Q1, T63-28): on an Open negotiation the detach gives the side
+    // its default copy, which applies; with it removed in the store (a side the previous release's
+    // detach left with no copy), the listing's applies again, as T21's rule says.
     [Fact]
     public async Task T21_16_AfterDetach_TheListingsCopyAgain_ThenNone()
     {
@@ -230,6 +232,11 @@ public class StrategyResolverTests
 
         using (var detach = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+        var given = Assert.Single((await SideRowsAsync(_factory, owner.Sub, negotiation)).Where(r => r.DetachedAt is null));
+        Assert.Equal(StrategyDefaultKind.Platform, given.DefaultKind);
+        AssertApplies(await AppliesAsync(owner.Client, negotiation), given.Id, "negotiation");
+
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         AssertApplies(await AppliesAsync(owner.Client, negotiation), IdOf(onListing), "listing");
 
         using (var detach = await DetachAsync(owner.Client, OnListing(listing)))
@@ -388,7 +395,16 @@ public class StrategyResolverTests
         AssertApplies(await AppliesAsync(owner.Client, copied), start.Id, "negotiation");
         Assert.Equal((start.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(copied, owner.Sub)));
 
-        // Started before the listing had a copy: none applies, the listing's copy attached since never.
+        // Started before the listing had a copy: T63f (T63-28) the seller's default copy, made at
+        // the start, applies from the negotiation; the listing's copy attached since never.
+        var sellersDefault = Assert.Single(await SideRowsAsync(_factory, owner.Sub, bare));
+        Assert.Equal(StrategyDefaultKind.Platform, sellersDefault.DefaultKind);
+        Assert.Equal((sellersDefault.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(bare, owner.Sub)));
+        AssertApplies(await AppliesAsync(owner.Client, bare), sellersDefault.Id, "negotiation");
+
+        // With no copy there, written to the store as the previous release left it: none applies,
+        // and still never the listing's copy.
+        await WithoutDefaultCopiesAsync(_factory, bare);
         Assert.Null(await ResolveAsync(bare, owner.Sub));
         Assert.Equal(JsonValueKind.Null, (await AppliesAsync(owner.Client, bare)).ValueKind);
 
@@ -414,6 +430,14 @@ public class StrategyResolverTests
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerParticipantId, buyer.Sub)));
         var buyersListingCopy = await AttachOkAsync(buyer.Client, OnListing(listing), await CreateIdAsync(buyer.Client, ListingOriginal));
 
+        // T63f (T63-28): each side's default copy, made at the start, applies from the negotiation;
+        // the buyer's listing copy never.
+        var buyersDefault = Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+        Assert.Equal((buyersDefault.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, buyer.Sub)));
+        AssertApplies(await AppliesAsync(buyer.Client, negotiation), buyersDefault.Id, "negotiation");
+
+        // With no copy on either side, written to the store: none, still never the listing's copy.
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         Assert.Null(await ResolveAsync(negotiation, buyer.Sub));
         Assert.Equal(JsonValueKind.Null, (await AppliesAsync(buyer.Client, negotiation)).ValueKind);
         Assert.Null(await ResolveAsync(negotiation, owner.Sub));
@@ -424,7 +448,9 @@ public class StrategyResolverTests
     }
 
     // Point A: a seller who detaches the negotiation's copy leaves none applying there; the
-    // listing's copy does not come back. A copy attached there afterwards applies.
+    // listing's copy does not come back. A copy attached there afterwards applies. T63f (T63
+    // answer Q1, task document 2.12, T63-28): the detach now gives the seller its default copy,
+    // which applies; with no copy, written to the store, none applies; never the listing's.
     [Fact]
     public async Task T62_09_AMarkedNegotiation_TheSellerDetachesItsCopy_NoneApplies_TheListingsDoesNotComeBack()
     {
@@ -437,6 +463,12 @@ public class StrategyResolverTests
         using (var detach = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
 
+        var given = Assert.Single(await SideRowsAsync(_factory, owner.Sub, negotiation), r => r.DetachedAt is null);
+        Assert.Equal((StrategyDefaultKind.Platform, 1u), (given.DefaultKind, given.Version));
+        Assert.Equal((given.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+        AssertApplies(await AppliesAsync(owner.Client, negotiation), given.Id, "negotiation");
+
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         Assert.Null(await ResolveAsync(negotiation, owner.Sub));
         Assert.Equal(JsonValueKind.Null, (await AppliesAsync(owner.Client, negotiation)).ValueKind);
 
@@ -463,6 +495,11 @@ public class StrategyResolverTests
         Assert.Equal((start.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
         using (var detach = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+        // T63f (T63-28): the detach gives the seller its default copy (no listing row needed: the
+        // type is the negotiation's own intent); with none, written to the store, none applies.
+        var given = Assert.Single(await SideRowsAsync(_factory, owner.Sub, negotiation), r => r.DetachedAt is null);
+        Assert.Equal((given.Id, StrategyTargetKind.Negotiation), Of(await ResolveAsync(negotiation, owner.Sub)));
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         Assert.Null(await ResolveAsync(negotiation, owner.Sub));
     }
 

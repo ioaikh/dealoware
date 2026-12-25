@@ -51,6 +51,7 @@ public class EventDeliveryPlatformTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
 
@@ -121,6 +122,7 @@ public class EventDeliveryPlatformTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         // The switch-on has not happened: no copy with the address set has run a pass.
         await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
@@ -195,6 +197,7 @@ public class EventDeliveryPlatformTests
         var owner = await RegisterAsync(env.Host, "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         Assert.True((await PassAsync(env.Host)).Held);
         await ReadAsync(_factory, FreeLeaseAsync);
@@ -247,6 +250,7 @@ public class EventDeliveryPlatformTests
         var (owner, slowAddress) = await WithAddressAsync(env, "owner", "slow");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var slowDestination = EventDelivery.CallbackDestination(slowAddress);
         var justUnder = EventDelivery.SlowAnswer - TimeSpan.FromMilliseconds(100);
@@ -297,6 +301,7 @@ public class EventDeliveryPlatformTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var now = DateTimeOffset.UtcNow;
         var ownerDestination = EventDelivery.CallbackDestination(ownerAddress);
@@ -334,6 +339,7 @@ public class EventDeliveryPlatformTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = r => r.Host == PlatformHost ? Down : ReceiverAnswer.Ok;
         var sender = new ScriptedSender(RealSender(env));
@@ -369,6 +375,7 @@ public class EventDeliveryPlatformTests
         await ProvedAsync(env, owner.Client, UrlFor("slow-3"));
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         // Every callback address answers in 3 seconds: under the slow threshold, so none is
         // struck, and more than the time after which the Platform's place comes again.
@@ -416,6 +423,7 @@ public class EventDeliveryPlatformTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         // The Platform answers in 3 seconds: under the slow threshold, so it is never struck.
         var hooks = new EventDeliveryPassTestHooks(
@@ -453,6 +461,7 @@ public class EventDeliveryPlatformTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner-private-path");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var logs = new CollectingLoggerProvider();
         await using var host = HostWithSender(env, RealSender(env), logs);
@@ -499,6 +508,7 @@ public class EventDeliveryPlatformTests
         var owner = await RegisterAsync(env.Host, "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         var negotiation = await StartIdAsync(buyer.Client, listing);

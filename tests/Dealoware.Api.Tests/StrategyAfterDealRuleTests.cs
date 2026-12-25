@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Net;
 using System.Text.RegularExpressions;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -110,7 +111,9 @@ public class StrategyAfterDealRuleTests
         await AssertNotReservedAsync(_factory, deal, other, mark);
     }
 
-    // A stricter copy detached before the accept: nothing applies, not reserved.
+    // A stricter copy detached before the accept: on the listing nothing applies; on the
+    // negotiation the detach gives the side its default copy (T63 task document 2.12), the
+    // platform's, whose flag is false. Not reserved either way.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -198,8 +201,11 @@ public class StrategyAfterDealRuleTests
         var (deal, other) = await RepeatableAsync();
         await AttachNewAsync(deal.Owner, TargetOf(deal, onNegotiation), Stricter);
         DateTimeOffset? past = DateTimeOffset.UtcNow.AddDays(-1);
+        // T63f (T63-28): on the copy's target only; the owner's default copy on the other
+        // negotiation (the start gave it one) is not this copy.
+        var target = onNegotiation ? deal.Negotiation : deal.Listing;
         Assert.Equal(1, await ReadAsync(_factory, db => db.AttachedStrategies
-            .Where(a => a.OwnerParticipantId == deal.Owner.Sub && a.DetachedAt == null)
+            .Where(a => a.OwnerParticipantId == deal.Owner.Sub && a.DetachedAt == null && a.TargetId == target)
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.LatestEndAt, past))));
 
         var mark = await BuyerAcceptsAsync(deal);
@@ -515,7 +521,11 @@ public class StrategyAfterDealRuleTests
     {
         var deal = await DealAsync(_factory, repeatable: true);
         var other = await AnotherSideAsync(_factory, deal);
-        Assert.Empty(await SideRowsAsync(_factory, deal.Owner.Sub, deal.Negotiation));
+        // T63f (T63-22, T63-28): no listing copy at the start, so the owner got its default copy,
+        // the platform default's, whose stricterAfterDeal is false; unmarked, as a release before
+        // T62 (and T63) started it, the owner has no copy there.
+        var given = Assert.Single(await SideRowsAsync(_factory, deal.Owner.Sub, deal.Negotiation));
+        Assert.Equal((StrategyDefaultKind.Platform, false), (given.DefaultKind, given.StricterAfterDeal));
         if (unmarked)
             await UnmarkAsync(_factory, deal.Negotiation);
         await AttachNewAsync(deal.Owner, OnListing(deal.Listing), Stricter);
@@ -523,6 +533,40 @@ public class StrategyAfterDealRuleTests
         var mark = await BuyerAcceptsAsync(deal);
 
         if (unmarked)
+            await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
+        else
+            await AssertNotReservedAsync(_factory, deal, other, mark);
+    }
+
+    // ---- T63-22: the rule reads a default copy (T63f) ---------------------------------------------
+
+    // The owner's own default says stricterAfterDeal: the start gives the owner its own default
+    // copy (no listing copy), which reserves the repeatable listing at the accept; the platform
+    // default's flag is false: not reserved.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T63_22_AnOwnDefaultStricter_Reserves_APlatformDefault_DoesNot(bool ownDefault)
+    {
+        var owner = await ListingTestHarness.RegisterAsync(_factory, "owner");
+        if (ownDefault)
+        {
+            var stricter = await CreateIdAsync(owner.Client, Stricter);
+            using var marked = await SendAsync(owner.Client, HttpMethod.Put, $"/strategies/{stricter}/default");
+            Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
+        }
+
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+        var deal = new Deal(owner, listing, await SideAsync(owner, await ListingTestHarness.RegisterAsync(_factory, "buyer"), listing));
+        var other = await AnotherSideAsync(_factory, deal);
+        var given = Assert.Single(await SideRowsAsync(_factory, owner.Sub, deal.Negotiation));
+        Assert.Equal(
+            ownDefault ? (StrategyDefaultKind.Own, true) : (StrategyDefaultKind.Platform, false),
+            (given.DefaultKind, given.StricterAfterDeal));
+
+        var mark = await BuyerAcceptsAsync(deal);
+
+        if (ownDefault)
             await AssertReservedByTheRuleAsync(_factory, deal, other, mark);
         else
             await AssertNotReservedAsync(_factory, deal, other, mark);
@@ -552,7 +596,8 @@ public class StrategyAfterDealRuleTests
     private static string Marker(string prefix)
         => prefix + new string(Guid.NewGuid().ToString("N").Select(c => char.IsDigit(c) ? (char)('g' + (c - '0')) : c).ToArray());
 
-    private static readonly Regex AnyId = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
+    /// <summary>An ID with or without its hyphens (T63f: <c>parameters-needed</c>'s dedupe key names its copy without them).</summary>
+    private static readonly Regex AnyId = new("[0-9a-fA-F]{8}(-?)[0-9a-fA-F]{4}\\1[0-9a-fA-F]{4}\\1[0-9a-fA-F]{4}\\1[0-9a-fA-F]{12}", RegexOptions.Compiled);
 
     private static readonly Regex AnyTime = new("\\d{4}-\\d{2}-\\d{2}T[0-9:.]+(Z|[+-]\\d{2}:\\d{2})?", RegexOptions.Compiled);
 

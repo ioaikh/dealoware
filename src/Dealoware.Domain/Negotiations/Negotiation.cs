@@ -102,9 +102,10 @@ public sealed class Negotiation
 
     /// <summary>
     /// T63 (task document 2.13, 3.6): the new marker. True once every side of the negotiation has
-    /// been given its default copy where it had none: by a start from T63 (set with T63f's
-    /// switch) or by the fill. False on every row the previous release writes (the database
-    /// default), so the fill finds a negotiation it started during a release or after a rollback.
+    /// been given its default copy where it had none: by a start from T63 (set by
+    /// <see cref="StartFromListing"/>) or by the fill. False on every row the previous release
+    /// writes (the database default), so the fill finds a negotiation it started during a release
+    /// or after a rollback.
     /// T62's marker cannot serve: every open negotiation holds it already. Never shown.
     /// </summary>
     public bool StrategyDefaultsGiven { get; private set; }
@@ -253,7 +254,10 @@ public sealed class Negotiation
             CreatedAt = DateTimeOffset.UtcNow,
             // T62 (task document 2.2): every start from T62 runs the copy step, in the start's
             // own transaction, with or without a listing copy to copy.
-            StrategyCopiedAtStart = true
+            StrategyCopiedAtStart = true,
+            // T63f (task document 2.2, 2.13): every start from T63 gives each side without a copy
+            // its default copy, in the start's own transaction.
+            StrategyDefaultsGiven = true
         };
 
         return (negotiation, null);

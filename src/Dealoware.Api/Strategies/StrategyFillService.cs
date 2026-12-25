@@ -18,6 +18,11 @@ namespace Dealoware.Api.Strategies;
 /// <item>T63c (task document 2.5): the run starts with the seed of the built-in platform default
 /// strategies (<see cref="PlatformDefaultSeed"/>); a fault there is one more line at Error, with
 /// its type only, so a run writes at most three; the fill goes on.</item>
+/// <item>T63f (task document 2.13): after T62's fill, the default fill
+/// (<see cref="DefaultStrategyFill"/>): each Open or Paused negotiation whose new marker is false
+/// gets the marker and, for each side without a copy, its default copy. Its line,
+/// <c>Strategy defaults given: Negotiations=n, Copies=m</c>, at Information when it marked a
+/// negotiation; its faults counted with the fill's, in the same two lines at Error.</item>
 /// <item>The setting <see cref="DisabledSetting"/> set to <c>true</c> turns it off. The test
 /// project sets it for its whole run, so that no test host fills by itself; tests call
 /// <see cref="StrategyFill"/> or <see cref="RunOnceAsync"/> directly. The migrate step's fill is
@@ -95,8 +100,6 @@ public sealed class StrategyFillService : BackgroundService
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
             await SeedAsync(db, cancellationToken).ConfigureAwait(false);
             var result = await StrategyFill.RunAsync(db, _clock, NegotiationFault, cancellationToken).ConfigureAwait(false);
-            if (faults != 0)
-                LogSummary(faults, types);
             if (result.Negotiations != 0)
                 _logger.LogInformation(
                     "Strategy copies filled: Negotiations={Negotiations}, Copies={Copies}",
@@ -105,6 +108,15 @@ public sealed class StrategyFillService : BackgroundService
                 _logger.LogInformation(
                     "Strategy end times converted: Originals={Originals}, Clamped={Clamped}",
                     result.Originals, result.Clamped);
+
+            // T63f (task document 2.13): after T62's fill, so an unmarked negotiation gets its listing copy first.
+            var given = await DefaultStrategyFill.RunAsync(db, full: false, _clock, NegotiationFault, cancellationToken).ConfigureAwait(false);
+            if (given.Negotiations != 0)
+                _logger.LogInformation(
+                    "Strategy defaults given: Negotiations={Negotiations}, Copies={Copies}",
+                    given.Negotiations, given.Copies);
+            if (faults != 0)
+                LogSummary(faults, types);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

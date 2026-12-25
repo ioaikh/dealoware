@@ -150,6 +150,12 @@ public static class DatabaseMigrateCommand
             return 1;
         }
 
+        // T63f (task document 2.13): then every open negotiation's side without a copy gets its default.
+        if (await GiveStrategyDefaultsAsync(db, output).ConfigureAwait(false) != 0)
+        {
+            return 1;
+        }
+
         if (db.Database.IsNpgsql()
             && !await DatabaseRoles.ApplyAppGrantsAsync(
                 (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(), output).ConfigureAwait(false))
@@ -242,6 +248,37 @@ public static class DatabaseMigrateCommand
 
         await output.WriteLineAsync(result.Line).ConfigureAwait(false);
         await output.WriteLineAsync(result.ConversionLine).ConfigureAwait(false);
+        return 0;
+    }
+
+    /// <summary>
+    /// T63f (E5.8, task document 2.13): the default fill's full pass, as the migrate step runs it
+    /// (<see cref="DefaultStrategyFill"/>), after T62's fill and the seed: every Open or Paused
+    /// negotiation, marked or not, each side without a copy given its default copy, and a not-set
+    /// bit beside a value cleared. It prints <c>Strategy defaults given: Negotiations=n, Copies=m</c>
+    /// (counts only, never an ID) and returns 0; on a fault it prints
+    /// <c>Strategy defaults fill failed: </c> and the fault's type only, never its text, and
+    /// returns 1. A run again gives nothing to a side that has a copy.
+    /// <c>DEALOWARE_STRATEGY_FILL_DISABLED</c> turns off only the engine's background run, never
+    /// this one.
+    /// </summary>
+    public static async Task<int> GiveStrategyDefaultsAsync(DealowareDbContext db, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(output);
+
+        DefaultStrategyFillResult result;
+        try
+        {
+            result = await DefaultStrategyFill.RunAsync(db, full: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await output.WriteLineAsync($"Strategy defaults fill failed: {ex.GetType().Name}").ConfigureAwait(false);
+            return 1;
+        }
+
+        await output.WriteLineAsync(result.Line).ConfigureAwait(false);
         return 0;
     }
 }

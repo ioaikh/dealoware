@@ -126,6 +126,8 @@ public static class DependencyInjection
         services.AddScoped<IDefaultChoicesRepository, DefaultChoicesRepository>();
         // T63d: the platform defaults in use, as a person and the default finder read them
         services.AddScoped<IPlatformDefaultStrategyRepository, PlatformDefaultStrategyRepository>();
+        // T63f: the default copies of the start, the detach and the fill (task document 2.2, 2.3)
+        services.AddScoped<DefaultStrategyCopies>();
         // T21c: the copy that applies to one side of one negotiation (task document 2.5)
         services.AddScoped<IStrategyResolver, StrategyResolver>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();

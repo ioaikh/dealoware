@@ -301,6 +301,8 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
             using var assistant = PlatformTestSupport.KeyClient(open, await PlatformTestSupport.StoredBotKeyAsync(open, buyer.Sub, "assistant"));
             var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
             var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+            // T63f (T63-13): the buyer's side with no copy, written to the store.
+            await StrategyTestSupport.WithoutDefaultCopiesAsync(open, negotiation);
             var offer = await ListingTestHarness.CreatedIdAsync(owner.Client.PostAsJsonAsync($"/negotiations/{negotiation}/offers", new { amount = 100m, currency = "USD" }));
 
             // No copy, the setting's row missing: it waits (noStrategy, everyAcceptWaits).

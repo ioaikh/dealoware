@@ -98,7 +98,11 @@ public sealed class AttachedStrategy
 
     public DateTimeOffset AttachedAt { get; private set; }
 
-    /// <summary>Set by each edit of the copy; null while it was never edited.</summary>
+    /// <summary>
+    /// Set by each edit of the copy; null while it was never edited. T63f: also set by the migrate
+    /// step's full pass when it clears a <see cref="NotSet"/> bit beside a value (task document
+    /// 2.8, 2.13). Only an edit writes such a value, so that copy was edited already.
+    /// </summary>
     public DateTimeOffset? UpdatedAt { get; private set; }
 
     public DateTimeOffset? DetachedAt { get; private set; }

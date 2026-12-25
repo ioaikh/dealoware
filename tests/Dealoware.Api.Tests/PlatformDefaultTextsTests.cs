@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
@@ -10,11 +12,28 @@ namespace Dealoware.Api.Tests;
 /// strategies as the code holds them. Each name and guidance fits an original's sizes and holds
 /// no contact details; no guidance names an amount (no digit) or a currency (no code, no sign);
 /// each built-in seeds as in use and built in, with its fixed ID, 8 rounds, 20,160 minutes, no
-/// accepted terms, not stricter after a deal, and accepts that wait for the person. The texts'
-/// SHA-256 is pinned by T63f after the owner's OK, not here.
+/// accepted terms, not stricter after a deal, and accepts that wait for the person. T63f pins the
+/// texts' SHA-256 (<see cref="TextsSha256"/>), accepted by the owner's recorded OK
+/// (<see cref="TextsOwnersOk"/>) as the sets' version 3 is.
 /// </summary>
 public class PlatformDefaultTextsTests
 {
+    /// <summary>
+    /// T63-20's last item (T63f; answer Q7, Appendix A): the SHA-256 of the five built-in texts, as
+    /// <see cref="TextsOf"/> lays them out. Accepted by the owner's recorded OK of 25 December 2026,
+    /// 18:09 ET (<see cref="TextsOwnersOk"/>): the texts as Appendix A gives them, unchanged. A
+    /// change to a name or a guidance fails here: a new text is merged only with the owner's
+    /// recorded OK.
+    /// </summary>
+    private const string TextsSha256 = "9d1537de91381092552ba38318ca687b1947e775f157dfb68911fb5baf69af8b";
+
+    /// <summary>
+    /// The date (yyyy-MM-dd) of the owner's recorded OK on the five texts of Appendix A (answer Q7;
+    /// T63 2.16: T63f merges only after it, with the OK on the sets' version 3). Null until the OK
+    /// is given: <see cref="TextsSha256"/> is then provisional. Given on 25 December 2026, 18:09 ET.
+    /// </summary>
+    private static readonly string? TextsOwnersOk = "2026-12-25";
+
     public static TheoryData<string> Types
     {
         get
@@ -24,6 +43,36 @@ public class PlatformDefaultTextsTests
                 types.Add(type);
             return types;
         }
+    }
+
+    /// <summary>
+    /// The five texts as one run of UTF-8 bytes: for each built-in, in the order of
+    /// <see cref="NegotiationTypes.All"/>, its type, its name and its guidance, each followed by LF.
+    /// </summary>
+    internal static byte[] TextsOf(IEnumerable<PlatformDefaultBuiltIn> builtIns)
+    {
+        var text = new StringBuilder();
+        foreach (var builtIn in builtIns)
+            text.Append(builtIn.NegotiationType).Append('\n').Append(builtIn.Name).Append('\n').Append(builtIn.StrategyBody).Append('\n');
+        return Encoding.UTF8.GetBytes(text.ToString());
+    }
+
+    [Fact]
+    public void T63_20_TheFiveTexts_HaveTheirPinnedSha256()
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(TextsOf(PlatformDefaultBuiltIns.All)));
+        Assert.True(hash == TextsSha256,
+            $"The five built-in texts' SHA-256 is {hash}, not the pinned {TextsSha256}{(TextsOwnersOk is null ? " (provisional, awaiting the owner's OK)" : $" (the owner's OK of {TextsOwnersOk})")}. "
+            + "A built-in's name or guidance changes only with the owner's recorded OK (answer Q7).");
+        if (TextsOwnersOk is not null)
+            Assert.True(DateOnly.TryParseExact(TextsOwnersOk, "yyyy-MM-dd", out _), "TextsOwnersOk is a date, yyyy-MM-dd.");
+
+        // The layout reads every part: a changed word in any name or guidance, or a swap of two, moves the hash.
+        var changed = PlatformDefaultBuiltIns.All.Select(b => b.NegotiationType == NegotiationTypes.Other ? b with { StrategyBody = b.StrategyBody + " " } : b);
+        Assert.NotEqual(hash, Convert.ToHexStringLower(SHA256.HashData(TextsOf(changed))));
+        var renamed = PlatformDefaultBuiltIns.All.Select(b => b.NegotiationType == NegotiationTypes.Sale ? b with { Name = b.Name + "." } : b);
+        Assert.NotEqual(hash, Convert.ToHexStringLower(SHA256.HashData(TextsOf(renamed))));
+        Assert.NotEqual(hash, Convert.ToHexStringLower(SHA256.HashData(TextsOf(PlatformDefaultBuiltIns.All.Reverse()))));
     }
 
     [Fact]

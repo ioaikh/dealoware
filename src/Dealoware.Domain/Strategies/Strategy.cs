@@ -182,6 +182,9 @@ public sealed class Strategy
     /// a date converted from when the copy was attached (<see cref="StrategyRules.DurationFrom"/>:
     /// at or before it, no default); no end time, a "no limit" default. <c>EndsAfterClamped</c>
     /// says the duration was cut to the most allowed. Nothing links the original to the copy.
+    /// T63f (task document 2.17, 5.4 item 10): a parameter not set on a default copy
+    /// (<see cref="AttachedStrategy.NotSetInForce"/>) gives the new original no default at all,
+    /// neither a value nor "no limit", so it is asked at the next assignment.
     /// </summary>
     public static (Strategy Strategy, bool EndsAfterClamped) SavedFrom(AttachedStrategy copy, string? name, DateTimeOffset now)
     {
@@ -190,6 +193,7 @@ public sealed class Strategy
         int? minutes = null;
         var clamped = false;
         var noLimit = 0;
+        var notSet = copy.NotSetInForce;
         if (copy.EndsAfterMinutes is { } kept)
         {
             minutes = Math.Clamp(kept, StrategyRules.EndsAfterMinutesLowest, StrategyRules.EndsAfterMinutesHighest);
@@ -208,6 +212,9 @@ public sealed class Strategy
             noLimit |= StrategyParameters.LowestValueBit;
         if (copy.HighestValue is null)
             noLimit |= StrategyParameters.HighestValueBit;
+
+        // A not-set parameter is no "no limit": the person never chose one (decision 120).
+        noLimit &= ~notSet;
 
         var strategy = new Strategy
         {

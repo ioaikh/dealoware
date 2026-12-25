@@ -81,6 +81,18 @@ public class StrategyStartCopyTests
         return attached;
     }
 
+    /// <summary>
+    /// T63f (T63-04, T63-28): with no live listing copy at the start, the seller's side gets no
+    /// start copy but its default copy (the platform default's, none marked), which is attached
+    /// and applies, from the negotiation; a listing copy never applies there.
+    /// </summary>
+    private async Task AssertOnlyTheDefaultCopyAsync(ListingParty seller, Guid negotiation)
+    {
+        var row = Assert.Single(await SideRowsAsync(_factory, seller.Sub, negotiation));
+        Assert.Equal((StrategyDefaultKind.Platform, (Guid?)null, (DateTimeOffset?)null), (row.DefaultKind, row.SourceCopyId, row.DetachedAt));
+        Assert.Equal(row.Id, IdOf(await AssertAttachedAndAppliesAsync(seller.Client, negotiation)));
+    }
+
     private static async Task AssertNothingOnAsync(HttpClient seller, Guid negotiation)
     {
         var answer = await ReadTargetAsync(seller, OnNegotiation(negotiation));
@@ -179,12 +191,12 @@ public class StrategyStartCopyTests
             Assert.Equal(HttpStatusCode.OK, move.StatusCode);
         Assert.Equal(AttachedStrategy.ReasonOwnerMoved, Assert.Single(await SideRowsAsync(_factory, oldOwner.Sub, listing)).DetachReason);
 
-        // The new owner has no listing copy: no start copy for anyone.
+        // The new owner has no listing copy: no start copy for anyone (T63f: the new owner gets
+        // its default copy instead; the old owner, no party, nothing).
         var none = await StartAsync(listing);
         Assert.True(await MarkedAsync(_factory, none));
         Assert.Empty(await SideRowsAsync(_factory, oldOwner.Sub, none));
-        Assert.Empty(await SideRowsAsync(_factory, newOwner.Sub, none));
-        await AssertNothingOnAsync(newOwner.Client, none);
+        await AssertOnlyTheDefaultCopyAsync(newOwner, none);
         using (var close = await newOwner.Client.PostAsync($"/negotiations/{none}/close", null))
             Assert.Equal(HttpStatusCode.OK, close.StatusCode);
 
@@ -206,13 +218,19 @@ public class StrategyStartCopyTests
         var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
         var negotiation = await StartAsync(listing);
 
+        // T63f (T63-28): no start copy, but the seller's default copy, which applies; a listing
+        // copy attached afterwards never applies, and the default copy stays as it was.
         Assert.True(await MarkedAsync(_factory, negotiation));
-        Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
-        await AssertNothingOnAsync(seller.Client, negotiation);
+        await AssertOnlyTheDefaultCopyAsync(seller, negotiation);
+        var given = RowOf(Assert.Single(await SideRowsAsync(_factory, seller.Sub, negotiation)));
 
         await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal), ListingEnd);
+        await AssertOnlyTheDefaultCopyAsync(seller, negotiation);
+        Assert.Equal(given, RowOf(Assert.Single(await SideRowsAsync(_factory, seller.Sub, negotiation))));
+
+        // With no copy there, written to the store as the previous release left it: nothing applies.
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         await AssertNothingOnAsync(seller.Client, negotiation);
-        Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
     }
 
     [Fact]
@@ -242,10 +260,9 @@ public class StrategyStartCopyTests
         Assert.Equal(read, (await ReadTargetAsync(seller.Client, OnNegotiation(negotiation))).GetProperty("attached").GetRawText());
         await AssertAttachedAndAppliesAsync(seller.Client, negotiation);
 
-        // And a start after the detach gets none.
+        // And a start after the detach gets no start copy: T63f (T63-28), the seller's default copy.
         var third = await StartAsync(listing);
-        Assert.Empty(await SideRowsAsync(_factory, seller.Sub, third));
-        await AssertNothingOnAsync(seller.Client, third);
+        await AssertOnlyTheDefaultCopyAsync(seller, third);
     }
 
     // ---- T62-03 -------------------------------------------------------------------------------
@@ -265,10 +282,15 @@ public class StrategyStartCopyTests
         Assert.Equal(listingRow, RowOf(Assert.Single(await SideRowsAsync(_factory, seller.Sub, listing))));
         Assert.Equal(secondRow, RowOf((await LiveOnAsync(seller.Sub, second))!));
 
-        // Point A: a detach of the negotiation's copy leaves none applying; the listing's does not come back.
+        // Point A: a detach of the negotiation's copy leaves none applying; the listing's does not
+        // come back. T63f (T63 answer Q1, T63-28): the detach gives the seller its default copy,
+        // the next version (the edit made the start copy version 1, so 2), which applies; never
+        // the listing's.
         using (var detach = await DetachAsync(seller.Client, OnNegotiation(first)))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
-        await AssertNothingOnAsync(seller.Client, first);
+        var given = (await LiveOnAsync(seller.Sub, first))!;
+        Assert.Equal((StrategyDefaultKind.Platform, 2u), (given.DefaultKind, given.Version));
+        Assert.Equal(given.Id, IdOf(await AssertAttachedAndAppliesAsync(seller.Client, first)));
         Assert.Equal(listingRow, RowOf(Assert.Single(await SideRowsAsync(_factory, seller.Sub, listing))));
         Assert.Equal(secondRow, RowOf((await LiveOnAsync(seller.Sub, second))!));
     }
@@ -364,7 +386,11 @@ public class StrategyStartCopyTests
 
         Assert.Equal(answers[without], answers[with]);
         Assert.DoesNotContain(answers[with], a => a.StartsWith("201", StringComparison.Ordinal) && a.Contains("strateg", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(1, (await CopyRowsAsync(_factory, seller.Sub)).Count(r => r.TargetKind == StrategyTargetKind.Negotiation));
+        // One start copy (with the listing copy); T63f (T63-05): and one default copy (without it).
+        var onNegotiations = (await CopyRowsAsync(_factory, seller.Sub)).Where(r => r.TargetKind == StrategyTargetKind.Negotiation).ToList();
+        Assert.Equal(2, onNegotiations.Count);
+        Assert.Single(onNegotiations, r => r.SourceCopyId is not null && r.DefaultKind == StrategyDefaultKind.None);
+        Assert.Single(onNegotiations, r => r.SourceCopyId is null && r.DefaultKind == StrategyDefaultKind.Platform);
     }
 
     /// <summary>A policy that denies every action on <c>StrategyAttachment</c> for every principal.</summary>
@@ -463,9 +489,9 @@ public class StrategyStartCopyTests
 
         var negotiation = (await NegotiationStartHelper.StartWithStrategyOkAsync(buyer.Client, listing, original)).GetProperty("id").GetGuid();
 
-        Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation));
-        Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
-        await AssertNothingOnAsync(seller.Client, negotiation);
+        Assert.Equal(StrategyDefaultKind.None, Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation)).DefaultKind);
+        // T63f (T63-04, T63-28): the seller's side has no start copy, but its default copy.
+        await AssertOnlyTheDefaultCopyAsync(seller, negotiation);
     }
 
     /// <summary>A policy that denies Write on <c>StrategyAttachment</c> for every principal, and nothing else.</summary>
@@ -500,7 +526,10 @@ public class StrategyStartCopyTests
 
         var negotiation = await NegotiationStartHelper.StartIdAsync(client, listing);
         Assert.NotNull(await LiveOnAsync(seller.Sub, negotiation));
-        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        // T63f (T63-28, task document 2.2): the buyer's default copy, made by the engine without
+        // asking the policy, as the start copy is; no copy of the named original.
+        var buyers = Assert.Single(await CopyRowsAsync(_factory, buyer.Sub));
+        Assert.Equal((StrategyDefaultKind.Platform, negotiation), (buyers.DefaultKind, buyers.TargetId));
     }
 
     // T62-07 (T62b's review): with saveAsMyDefaults true, the start also asks Read and Write on

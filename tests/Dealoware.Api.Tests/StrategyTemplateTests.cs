@@ -335,6 +335,9 @@ public class StrategyTemplateTests
         var detached = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
         using (var detach = await DetachAsync(seller.Client, OnNegotiation(detached)))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+        // T63f (T63-28): the detach gives the seller its default copy; with no copy there, written
+        // to the store as the previous release's detach left it, there is nothing to save.
+        await WithoutDefaultCopiesAsync(_factory, detached);
 
         var unmarked = await NegotiationStartHelper.StartIdAsync((await PartyAsync("strategy-buyer")).Client, listing);
         await ReadAsync(_factory, db => db.AttachedStrategies.Where(a => a.TargetId == unmarked).ExecuteDeleteAsync());
@@ -396,6 +399,8 @@ public class StrategyTemplateTests
         var (seller, listing, _, _) = await ListingCopyAsync();
         var buyer = await PartyAsync("strategy-buyer");
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
+        // T63f (T63-28): the buyer's side with no copy, written to the store (the start gives it its default).
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
 
         // The buyer has no copy there; the seller's start copy is not theirs to save.
         using (var none = await SaveAsync(buyer.Client, OnNegotiationTemplate(negotiation)))

@@ -163,7 +163,9 @@ internal static class DoorwayMoveSupport
     /// <summary>
     /// An owner's listing and a buyer's negotiation on it, each side with a copy of
     /// <paramref name="ownersOriginal"/> and <paramref name="buyersOriginal"/> attached to the
-    /// negotiation (none for a null one).
+    /// negotiation (none for a null one). T63f (T63-13): the start gives each side its default
+    /// copy, so for a null one the side's no copy is written to the store, as the previous
+    /// release left it (<see cref="StrategyTestSupport.WithoutDefaultCopiesAsync"/>).
     /// </summary>
     public static async Task<Deal> DealAsync(
         PlatformTestHost host,
@@ -174,6 +176,8 @@ internal static class DoorwayMoveSupport
         var buyer = await PartyAsync(host, "buyer");
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
         var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        if (ownersOriginal is null || buyersOriginal is null)
+            await StrategyTestSupport.WithoutDefaultCopiesAsync(host, negotiation);
         if (ownersOriginal is not null)
             await CopyAsync(owner, negotiation, ownersOriginal);
         if (buyersOriginal is not null)

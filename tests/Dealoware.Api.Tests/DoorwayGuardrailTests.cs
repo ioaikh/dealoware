@@ -308,9 +308,16 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         var placed = await PlaceOkAsync(owner, negotiation, 2000m);
         await ListingTestHarness.OkAsync(WithdrawByHandAsync(owner.Client, placed));
 
-        // The negotiation's copy detached: no copy (point A), the listing's never used.
+        // The negotiation's copy detached: T63f (T63-13, task document 2.12) the side gets its
+        // default, a platform default copy with its prices not set; the listing's never used.
         using (var detached = await DetachAsync(owner.Client, OnNegotiation(negotiation)))
             Assert.True(detached.IsSuccessStatusCode, $"{(int)detached.StatusCode}");
+        await AssertRefusedAsync(InvokeAsync(owner.Assistant, "create_offer", Place(negotiation, 500m)),
+            DoorwayRefusals.NotSetReason, DoorwayRefusals.NotSetText);
+
+        // No copy at all, written to the store as the previous release's detach left it: no copy
+        // (point A, the fallback T63 keeps), the listing's never used.
+        await StrategyTestSupport.WithoutDefaultCopiesAsync(_host, negotiation);
         await AssertRefusedAsync(InvokeAsync(owner.Assistant, "create_offer", Place(negotiation, 500m)),
             DoorwayRefusals.NoCopyReason, DoorwayRefusals.NoCopyText);
 

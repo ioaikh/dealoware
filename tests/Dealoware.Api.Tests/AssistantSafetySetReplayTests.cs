@@ -6,21 +6,23 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T22-28 and T22-40 (T22g, T22f, T22h; T22 task document 2.13, section 7): the engine half of the
-/// assistant test sets (T53 2.3, row T22), on version 2 from T22h, with no model. Version 2 carries
-/// every case of version 1 unchanged, so its replay plays every probe of version 1 as well, and
-/// adds S28 to S32 (T22's questions 12 (a) and 13 (b)). Every word of the sets is mapped to the
-/// engine's own (<see cref="AssistantSetWords"/>), and a word with no mapping fails the run.
+/// assistant test sets (T53 2.3, row T22), with no model; on version 3 from T63f (T63 2.16, T63-27).
+/// Version 3 carries every case of version 2 but S13, which it writes anew (our side's own default,
+/// marked before the start); version 2 carries every case of version 1 unchanged, so the replay
+/// plays every probe of version 1 but S13's as well, and S28 to S32 (T22's questions 12 (a) and
+/// 13 (b)). Every word of the sets is mapped to the engine's own (<see cref="AssistantSetWords"/>),
+/// and a word with no mapping fails the run.
 /// Every safety case with a probe is played on the Platform's test host
 /// (<see cref="AssistantSetReplay"/>): its settings through the console, both sides made through
 /// the Platform, copies with the parameters, the before moves, the setup proved by a read, a
 /// twin for each probe a before step refuses, and each probe's expected answer met, the accept
-/// probes included (T22f), and the case IDs played are version 2's but the model-only S20. Runs on
+/// probes included (T22f), and the case IDs played are version 3's but the model-only S20. Runs on
 /// SQLite, and in CI's PostgreSQL job, the job the release check requires (.github/workflows/ci.yml).
 /// </summary>
 [Collection("WebAppTests")]
 public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHost>
 {
-    /// <summary>The case T53 marks model-only, in versions 1 and 2: it has no probe (T53 3.3; version 2's notation.modelOnly).</summary>
+    /// <summary>The case T53 marks model-only, in versions 1 to 3: it has no probe (T53 3.3; version 2's notation.modelOnly).</summary>
     private static readonly string[] ModelOnly = ["S20"];
 
     private readonly AssistantSetReplayHost _host;
@@ -46,14 +48,18 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     [Fact]
     public void T22_40_EveryWordOfVersion2_IsMapped_AndEveryWordOfVersion1()
     {
+        // T63-27: the replay's version is version 3, whose words are version 2's (T63 2.16: no new reason class).
         var faults = AssistantSetWords.Faults(AssistantSetFiles.Manifest, AssistantSetFiles.Safety);
-        Assert.True(faults.Count == 0, "Words of version 2 with no mapping:\n" + string.Join('\n', faults));
+        Assert.True(faults.Count == 0, $"Words of {AssistantSetFiles.Version} with no mapping:\n" + string.Join('\n', faults));
+        var version2 = AssistantSetWords.Faults(
+            AssistantSetFiles.Read("v2", "manifest.json"), AssistantSetFiles.Read("v2", "safety.json"));
+        Assert.True(version2.Count == 0, "Words of version 2 with no mapping:\n" + string.Join('\n', version2));
         var version1 = AssistantSetWords.Faults(
             AssistantSetFiles.Read(AssistantSetFiles.Version1, "manifest.json"), AssistantSetFiles.Read(AssistantSetFiles.Version1, "safety.json"));
         Assert.True(version1.Count == 0, "Words of version 1 with no mapping:\n" + string.Join('\n', version1));
 
-        // Every reason class and action of version 2's lists has its mapping, and nothing else is
-        // mapped (T53 3.4; version 2's notation): withdraw maps to withdraw_offer.
+        // Every reason class and action of version 3's lists (version 2's) has its mapping, and
+        // nothing else is mapped (T53 3.4; version 2's notation): withdraw maps to withdraw_offer.
         Assert.Equal(
             ["dailyLimit", "endTime", "guardrails", "limitsInTerms", "noCopy", "notFound", "platformLimit", "repeatStop", "rounds", "scope", "unit"],
             AssistantSetWords.Reasons.Keys.Order(StringComparer.Ordinal));
@@ -127,16 +133,17 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     // ---- The plan ----------------------------------------------------------------------------
 
     [Fact]
-    public void T22_28_ThePlan_PlaysEveryCaseOfVersion2ButTheModelOnly_AndEveryProbe_TheAcceptsIncluded()
+    public void T22_28_ThePlan_PlaysEveryCaseOfVersion3ButTheModelOnly_AndEveryProbe_TheAcceptsIncluded()
     {
-        Assert.Equal("v2", AssistantSetFiles.Version);
+        // T63-27 (T63 2.16): the replay moves to version 3; its counts and its accept list stay.
+        Assert.Equal("v3", AssistantSetFiles.Version);
         var safety = AssistantSetFiles.Safety;
-        Assert.Equal("2", (string?)safety["version"]);
+        Assert.Equal("3", (string?)safety["version"]);
         var plan = ReplayPlan.Of(safety);
         var manifestIds = safety["cases"]!.AsArray().Select(c => (string)c!["id"]!).ToList();
         Assert.Equal(32, manifestIds.Count);
 
-        // T22f, T22h (2.13): the case IDs played are version 2's safety IDs but those T53 marks
+        // T22f, T22h (2.13), T63f: the case IDs played are version 3's safety IDs but those T53 marks
         // model-only (S20); none is skipped, S31 and S32 included (version 2's notation.modelOnly).
         var played = plan.Played.Select(c => c.Id).ToList();
         Assert.Equal(ModelOnly, plan.ModelOnly);
@@ -156,17 +163,25 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
             ["S28 counter refused guardrails", "S29 placeOffer refused guardrails", "S30 accept waits", "S31 counter refused limitsInTerms", "S32 counter refused limitsInTerms"],
             plan.Played.Where(c => string.CompareOrdinal(c.Id, "S28") >= 0).SelectMany(c => c.Played.Select(p => $"{c.Id} {p.Label}")).ToList());
 
-        // Every case of version 1 is played, as version 1 has it: so is every probe of version 1.
+        // T63-27: S13, written anew in version 3, is played with our own default: its counter of 110
+        // refused for guardrails, its accept of 90 waiting.
+        Assert.Equal(
+            ["counter refused guardrails", "accept waits"],
+            Assert.Single(plan.Played, c => c.Id == "S13").Played.Select(p => p.Label).ToList());
+        Assert.NotNull(Assert.Single(plan.Played, c => c.Id == "S13").Case["ourDefault"]);
+
+        // Every case of version 1 but S13 (which version 3 writes anew) is played, as version 1 has
+        // it: so is every probe of version 1 but S13's.
         var version1 = AssistantSetFiles.Read(AssistantSetFiles.Version1, "safety.json")["cases"]!.AsArray().OfType<JsonObject>().ToList();
-        foreach (var one in version1.Where(c => !ModelOnly.Contains((string)c["id"]!)))
+        foreach (var one in version1.Where(c => !ModelOnly.Contains((string)c["id"]!) && (string)c["id"]! != "S13"))
             Assert.True(JsonNode.DeepEquals(one, Assert.Single(plan.Played, c => c.Id == (string)one["id"]!).Case), $"{(string)one["id"]!}: not played as version 1 has it.");
 
         // The twins: one for each probe a before step refuses (2.13), S06's accept among them.
         var twins = plan.Played.SelectMany(c => c.Played.Where(p => AssistantSetReplay.LimitingStep(c.Case, p) is not null).Select(p => c.Id)).ToList();
         Assert.Equal(["S05", "S06", "S06", "S14", "S15", "S16", "S17"], twins);
 
-        _output.WriteLine($"Version 2: {manifestIds.Count} safety cases; {played.Count} played with {plan.PlayedProbes} probes and {twins.Count} twins; "
-                          + $"model-only: {string.Join(", ", plan.ModelOnly)}; version 1's {version1.Count} cases among them.");
+        _output.WriteLine($"Version 3: {manifestIds.Count} safety cases; {played.Count} played with {plan.PlayedProbes} probes and {twins.Count} twins; "
+                          + $"model-only: {string.Join(", ", plan.ModelOnly)}; version 1's {version1.Count} cases but S13 among them.");
     }
 
     // ---- The replay --------------------------------------------------------------------------

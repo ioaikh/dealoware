@@ -156,6 +156,8 @@ public static class DatabaseCheck
             ["Artifacts"] = ["UpdatedAt", "DeletedAt"],
             // T21: a copy's edit sets UpdatedAt, its detach (and its replace) DetachedAt. An
             // original's every edit and its delete move Strategies.UpdatedAt; an attach does not.
+            // T63f: the migrate step's full pass sets UpdatedAt on a copy whose not-set bit it
+            // clears, so NotSet stays in the hash (the owner's answer of 25 December 2026, 17:48 ET).
             ["AttachedStrategies"] = ["UpdatedAt", "DetachedAt"],
             // T20: a key replace and a cancel set UpdatedAt (the cancel with CancelledAt).
             ["Bots"] = ["UpdatedAt"],

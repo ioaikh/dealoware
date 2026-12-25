@@ -781,10 +781,13 @@ internal sealed class ExitRunner : IDisposable
         var expected = EventTable.Build(ids, all: false);
         await WaitForAsync(10, "C13", expected, ct);
         await CheckAddressesAsync(10, "C13", expected, ct);
+        // C10: N1's messages before the accept are the table's (T63f: negotiation-started,
+        // parameters-needed, offer-placed, offer-countered), none from the refused counter.
         foreach (var role in new[] { "seller", "buyer" })
         {
+            var want = expected[role].Count(e => e.GroupId == _n1);
             var n1Messages = MessageChecks.Distinct(_received[role]).Count(m => Guid.TryParse(m.NegotiationId, out var n) && n == _n1);
-            Should(n1Messages == 3, "C10", $"The {role}'s address holds {n1Messages} messages of N1 before the accept, not 3.");
+            Should(n1Messages == want, "C10", $"The {role}'s address holds {n1Messages} messages of N1 before the accept, not {want}.");
         }
 
         Record.Pass("C10");

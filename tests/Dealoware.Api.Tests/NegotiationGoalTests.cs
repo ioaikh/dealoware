@@ -250,6 +250,94 @@ public class NegotiationGoalTests
         Assert.Equal(before + 2, await CountedAsync());
     }
 
+    // ---- T63-06: the goal at the start (T63f) ---------------------------------------------------
+
+    private static Task<HttpResponseMessage> StartAsync(HttpClient buyer, Guid listing, string? goalMember)
+        => ListingTestHarness.PostJsonAsync(buyer, "/negotiations",
+            $$"""{"artifactId":"{{listing}}","callerIntent":"buy"{{(goalMember is null ? "" : "," + goalMember)}}}""");
+
+    private static async Task<Guid> StartIdAsync(HttpClient buyer, Guid listing, string? goalMember)
+    {
+        using var response = await StartAsync(buyer, listing, goalMember);
+        return (await JsonOfAsync(response, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+    }
+
+    private static async Task<string> GoalReadAsync(HttpClient client, Guid negotiation)
+        => (await ReadTargetAsync(client, OnNegotiation(negotiation))).GetProperty("goal").GetRawText();
+
+    private Task<List<NegotiationSideGoal>> GoalRowsAsync(Guid negotiation)
+        => ReadAsync(_factory, db => db.NegotiationSideGoals.AsNoTracking().Where(g => g.NegotiationId == negotiation).OrderBy(g => g.Side).ToListAsync());
+
+    // Given: stored for the buyer's side and answered in the buyer's read only; the seller's from
+    // its profile. Neither profile is changed by the start.
+    [Fact]
+    public async Task T63_06_GivenAtTheStart_TheBuyersSide_ItsReadOnly_TheSellersFromItsProfile_NoProfileChanged()
+    {
+        var seller = await PartyAsync("goal-seller");
+        var buyer = await PartyAsync("goal-buyer");
+        await PutOkAsync(seller.Client, """{"goal":"few-offers"}""");
+        await PutOkAsync(buyer.Client, """{"goal":"max-value"}""");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+
+        var negotiation = await StartIdAsync(buyer.Client, listing, "\"goal\":\"express\"");
+
+        Assert.Equal("""{"goal":"express","picked":true}""", await GoalReadAsync(buyer.Client, negotiation));
+        Assert.Equal("""{"goal":"few-offers","picked":true}""", await GoalReadAsync(seller.Client, negotiation));
+        Assert.DoesNotContain("express", (await ReadTargetAsync(seller.Client, OnNegotiation(negotiation))).GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("few-offers", (await ReadTargetAsync(buyer.Client, OnNegotiation(negotiation))).GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(
+            [(NegotiationSideGoal.SideA, "express", true), (NegotiationSideGoal.SideB, "few-offers", true)],
+            (await GoalRowsAsync(negotiation)).Select(g => (g.Side, g.Goal, g.Picked)).ToArray());
+        AssertGoal(await GetOkAsync(buyer.Client), "max-value", true);
+        AssertGoal(await GetOkAsync(seller.Client), "few-offers", true);
+    }
+
+    // Not given (or null): the buyer's profile goal; never picked: fair-value, not picked.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("\"goal\":null")]
+    public async Task T63_06_NotGiven_TheBuyersProfileGoal_NeverPicked_FairValueNotPicked(string? goalMember)
+    {
+        var seller = await PartyAsync("goal-seller");
+        var buyer = await PartyAsync("goal-buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+
+        var never = await StartIdAsync(buyer.Client, listing, goalMember);
+        Assert.Equal("""{"goal":"fair-value","picked":false}""", await GoalReadAsync(buyer.Client, never));
+        Assert.Equal("""{"goal":"fair-value","picked":false}""", await GoalReadAsync(seller.Client, never));
+        Assert.Equal(
+            [(NegotiationSideGoal.SideA, NegotiationGoals.FairValue, false), (NegotiationSideGoal.SideB, NegotiationGoals.FairValue, false)],
+            (await GoalRowsAsync(never)).Select(g => (g.Side, g.Goal, g.Picked)).ToArray());
+
+        await PutOkAsync(buyer.Client, """{"goal":"limited-time"}""");
+        var picked = await StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(seller.Client), goalMember);
+        Assert.Equal("""{"goal":"limited-time","picked":true}""", await GoalReadAsync(buyer.Client, picked));
+    }
+
+    // An unknown code: 400 with the start's other body faults, nothing stored.
+    [Fact]
+    public async Task T63_06_AnUnknownCode_400WithTheOtherBodyFaults_NothingStored()
+    {
+        var seller = await PartyAsync("goal-seller");
+        var buyer = await PartyAsync("goal-buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var before = await ReadAsync(_factory, db => db.Negotiations.CountAsync(n => n.ArtifactId == listing));
+
+        foreach (var code in new[] { "cheapest", "Express", "", " express" })
+        {
+            using var response = await StartAsync(buyer.Client, listing, $$"""
+                "goal":"{{code}}","saveAsMyDefaults":true
+                """);
+            await NegotiationStartHelper.AssertValidationAsync(response,
+                (NegotiationEndpoints.GoalField, [NegotiationGoalEndpoints.GoalNotInList]),
+                (NegotiationEndpoints.StrategyIdField, [NegotiationEndpoints.StrategyMembersNeedId]));
+        }
+
+        Assert.Equal(before, await ReadAsync(_factory, db => db.Negotiations.CountAsync(n => n.ArtifactId == listing)));
+        Assert.Empty(await ReadAsync(_factory, db => db.NegotiationSideGoals.AsNoTracking()
+            .Where(g => db.Negotiations.Any(n => n.Id == g.NegotiationId && n.ArtifactId == listing)).ToListAsync()));
+    }
+
     private WebApplicationFactory<Program> WithPolicy(IFieldPolicy policy)
         => _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {

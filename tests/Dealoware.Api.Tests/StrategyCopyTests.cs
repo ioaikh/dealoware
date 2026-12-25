@@ -221,13 +221,18 @@ public class StrategyCopyTests
         var paths = new[] { OnListing(first), OnListing(second), OnNegotiation(side.Negotiation) };
         foreach (var path in paths)
             await AttachOkAsync(owner.Client, path, id, FullEnd);
-        var rows = (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList();
+        // T63f (T63-28): the start gave the owner's side its default copy, which the attach
+        // replaced; the three copies of the original are the side's other rows.
+        async Task<List<AttachedStrategy>> OwnRowsAsync()
+            => (await CopyRowsAsync(_factory, owner.Sub)).Where(r => r.DefaultKind == StrategyDefaultKind.None).ToList();
+        var startDefault = RowOf(Assert.Single((await CopyRowsAsync(_factory, owner.Sub)).Where(r => r.DefaultKind != StrategyDefaultKind.None)));
+        var rows = (await OwnRowsAsync()).Select(RowOf).ToList();
         Assert.Equal(3, rows.Count);
 
         // Editing the original changes none of the three; each says its original changed.
         using (var patch = await PatchAsync(owner.Client, id, """{"name":"Original edited","guardrails":{"maxRounds":1}}"""))
             Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
-        Assert.Equal(rows, (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList());
+        Assert.Equal(rows, (await OwnRowsAsync()).Select(RowOf).ToList());
         foreach (var path in paths)
         {
             var copy = CopyIn(await ReadTargetAsync(owner.Client, path));
@@ -245,7 +250,7 @@ public class StrategyCopyTests
         var originalAfter = await StoredAsync(_factory, id);
         Assert.Equal((originalBefore!.Name, originalBefore.StrategyBody, originalBefore.Guardrails, originalBefore.Version, originalBefore.UpdatedAt),
             (originalAfter!.Name, originalAfter.StrategyBody, originalAfter.Guardrails, originalAfter.Version, originalAfter.UpdatedAt));
-        var afterEdit = (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList();
+        var afterEdit = (await OwnRowsAsync()).Select(RowOf).ToList();
         Assert.NotEqual(rows[0], afterEdit[0]);
         Assert.Equal(rows.Skip(1), afterEdit.Skip(1));
 
@@ -261,7 +266,7 @@ public class StrategyCopyTests
         var events = await ReadAsync(_factory, db => db.EngineEvents.CountAsync());
         using (var delete = await owner.Client.DeleteAsync($"/strategies/{id}"))
             Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
-        Assert.Equal(afterEdit, (await CopyRowsAsync(_factory, owner.Sub)).Select(RowOf).ToList());
+        Assert.Equal(afterEdit, (await OwnRowsAsync()).Select(RowOf).ToList());
         Assert.Equal(snapshot, await NegotiationDealHelper.SnapshotAsync(_factory, first));
         Assert.Equal(events, await ReadAsync(_factory, db => db.EngineEvents.CountAsync()));
         Assert.Equal("open", (await NegotiationDealHelper.StatusReadAsync(buyer.Client, side.Negotiation)).ToLowerInvariant());
@@ -276,7 +281,13 @@ public class StrategyCopyTests
         Assert.Equal("Kept", (await EditCopyOkAsync(owner.Client, paths[1], """{"name":"Kept"}""")).GetProperty("name").GetString());
         using (var detach = await DetachAsync(owner.Client, paths[2]))
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
-        Assert.Equal([null, null, AttachedStrategy.ReasonDetached], (await CopyRowsAsync(_factory, owner.Sub)).Select(r => r.DetachReason).ToArray());
+        Assert.Equal([null, null, AttachedStrategy.ReasonDetached], (await OwnRowsAsync()).Select(r => r.DetachReason).ToArray());
+        // T63f (2.12): the detach on the Open negotiation gave the side its default copy again;
+        // the start's one stays as the attach left it.
+        var defaults = (await CopyRowsAsync(_factory, owner.Sub)).Where(r => r.DefaultKind != StrategyDefaultKind.None).ToList();
+        Assert.Equal(2, defaults.Count);
+        Assert.Equal(startDefault, RowOf(defaults[0]));
+        Assert.Equal((side.Negotiation, (string?)null), (defaults[1].TargetId, defaults[1].DetachReason));
     }
 
     // ---- T21-15 -------------------------------------------------------------------------------
@@ -311,12 +322,15 @@ public class StrategyCopyTests
             Assert.Equal(copy.GetProperty("guardrails").GetRawText(), edited.GetProperty("guardrails").GetRawText());
             Assert.Equal(copy.GetProperty("copiedFrom").GetRawText(), edited.GetProperty("copiedFrom").GetRawText());
             Assert.Equal(copy.GetProperty("attachedAt").GetDateTimeOffset(), edited.GetProperty("attachedAt").GetDateTimeOffset());
-            Assert.Equal(1u, edited.GetProperty("version").GetUInt32());
+            // T63f (T63-28): on the negotiation the attach followed the start's default copy (version
+            // 0, replaced), so the attach is version 1 and the edit 2.
+            var version = target == listing ? 1u : 2u;
+            Assert.Equal(version, edited.GetProperty("version").GetUInt32());
             Assert.NotEqual(JsonValueKind.Null, edited.GetProperty("updatedAt").ValueKind);
             Assert.Equal(edited.GetRawText(), CopyIn(await ReadTargetAsync(owner.Client, path)).GetRawText());
 
-            var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, target));
-            Assert.Equal(("Renamed here", 1u, edited.GetProperty("updatedAt").GetDateTimeOffset()), (row.Name, row.Version, row.UpdatedAt!.Value));
+            var row = Assert.Single((await SideRowsAsync(_factory, owner.Sub, target)).Where(r => r.DefaultKind == StrategyDefaultKind.None));
+            Assert.Equal(("Renamed here", version, edited.GetProperty("updatedAt").GetDateTimeOffset()), (row.Name, row.Version, row.UpdatedAt!.Value));
         }
 
         // The original is untouched by either edit.
@@ -411,8 +425,9 @@ public class StrategyCopyTests
 
         using (var late = await EditCopyAsync(buyer.Client, OnNegotiation(negotiation), """{"name":"Too late"}"""))
             await AssertErrorAsync(late, HttpStatusCode.Conflict, StrategyCopyEndpoints.NegotiationEnded);
-        var row = Assert.Single(await SideRowsAsync(host, buyer.Sub, negotiation));
-        Assert.Equal((0u, (DateTimeOffset?)null), (row.Version, row.UpdatedAt));
+        // T63f (T63-28): the attach followed the start's default copy (version 0), so it is version 1.
+        var row = Assert.Single((await SideRowsAsync(host, buyer.Sub, negotiation)).Where(r => r.DetachedAt is null));
+        Assert.Equal((1u, (DateTimeOffset?)null, StrategyDefaultKind.None), (row.Version, row.UpdatedAt, row.DefaultKind));
         Assert.Equal(NegotiationStatus.Open, (await host.ReadAsync(db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == negotiation))).Status);
     }
 

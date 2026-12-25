@@ -39,6 +39,7 @@ public class EventExpansionTests
             Assert.Equal(HttpStatusCode.NoContent, gone.StatusCode);
         var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer-1");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
 
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -136,6 +137,7 @@ public class EventExpansionTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
 
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -192,6 +194,7 @@ public class EventExpansionTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
 
@@ -225,6 +228,7 @@ public class EventExpansionTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         await ReadAsync(_factory, db => SetPlatformFromAsync(db, null));
 
@@ -284,6 +288,7 @@ public class EventExpansionTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner");
         var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var negotiation = await StartIdAsync(buyer.Client, listing);
         await SuspendParticipantAsync(_factory, owner.Sub);
@@ -318,20 +323,22 @@ public class EventExpansionTests
 
         var first = await PassAsync(host);
 
-        // The started event is not expanded; the offer's is, but waits behind it; the other
-        // negotiation's goes out.
+        // The started event is not expanded; the later ones of its group are (T63f: its two
+        // parameters-needed and the offer's), but wait behind it; the other negotiation's three
+        // (its start and its two parameters-needed) are expanded, and the two to the owner go out.
         Assert.False(first.LeaseLost);
-        Assert.Equal(2, first.Expanded);
+        Assert.Equal(6, first.Expanded);
         Assert.Null((await ReadAsync(_factory, db => db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == started.Id))).ExpandedAt);
         var sent = MessagesOf(env.Receiver);
-        Assert.Equal([elsewhere], sent.Select(m => m.Negotiation!.Value));
+        Assert.Equal([elsewhere, elsewhere], sent.Select(m => m.Negotiation!.Value));
+        Assert.Equal([EngineEvent.NegotiationStarted, EngineEvent.ParametersNeeded], sent.Select(m => m.Type));
 
         fail = false;
         await PassAsync(host);
 
         var ours = MessagesOf(env.Receiver).Where(m => m.Negotiation == negotiation).ToList();
-        Assert.Equal([EngineEvent.NegotiationStarted, EngineEvent.OfferPlaced], ours.Select(m => m.Type));
-        Assert.Equal(offer, ours[1].Body.GetProperty("offerId").GetGuid());
+        Assert.Equal([EngineEvent.NegotiationStarted, EngineEvent.ParametersNeeded, EngineEvent.OfferPlaced], ours.Select(m => m.Type));
+        Assert.Equal(offer, ours[2].Body.GetProperty("offerId").GetGuid());
         Assert.All(await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress)), d => Assert.NotNull(d.DeliveredAt));
     }
 
@@ -343,6 +350,7 @@ public class EventExpansionTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(owner.Client, negotiation, 500m));

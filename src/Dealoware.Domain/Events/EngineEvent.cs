@@ -82,13 +82,23 @@ public sealed class EngineEvent
     /// </summary>
     public const string ApprovalAnswered = "approval-answered";
 
-    /// <summary>Every type the engine writes: T17's seventeen, and T22's.</summary>
+    /// <summary>
+    /// T63f (E5.8, E7.1, T63 task document 2.10): a default copy was made for a side with a
+    /// parameter not set (its end time, its lowest or its highest value), at the start, a detach
+    /// or the fill, so the side's owner is asked for it. Its reason says which default
+    /// (<see cref="ReasonPlatformDefault"/> or <see cref="ReasonOwnDefault"/>); its actor the
+    /// side's owner, to that owner only; it names the negotiation and nothing else: no value, no
+    /// parameter name, no type. Once per copy, by its dedupe key (<see cref="ParametersNeededKey"/>).
+    /// </summary>
+    public const string ParametersNeeded = "parameters-needed";
+
+    /// <summary>Every type the engine writes: T17's seventeen, T22's and T63's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped, ApprovalNeeded, ApprovalAnswered
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded
     ];
 
     // ---- Reasons ----
@@ -134,6 +144,12 @@ public sealed class EngineEvent
 
     /// <summary>T22f: <c>approval-answered</c>: the owner rejected the waiting accept (T22 2.6).</summary>
     public const string ReasonRejected = "rejected";
+
+    /// <summary>T63f: <c>parameters-needed</c>: the copy came from a platform default (T63 2.10).</summary>
+    public const string ReasonPlatformDefault = "platform-default";
+
+    /// <summary>T63f: <c>parameters-needed</c>: the copy came from the side's own default (T63 2.10).</summary>
+    public const string ReasonOwnDefault = "own-default";
 
     /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";
@@ -288,6 +304,9 @@ public sealed class EngineEvent
     public static string SafetyLimitKey(Guid participantId, DateOnly utcDate)
         => $"{ReasonSafetyLimit}:{participantId:N}:{DateText(utcDate)}";
 
+    /// <summary>T63f (T63 2.10, "Once per copy"): the dedupe key of <c>parameters-needed</c>, one per default copy.</summary>
+    public static string ParametersNeededKey(Guid copyId) => $"{ParametersNeeded}:{copyId:N}";
+
     private static string DateText(DateOnly utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string GroupOf(Guid? negotiationId, Guid? artifactId, Guid? participantId)
@@ -308,10 +327,11 @@ public sealed class EngineEvent
     /// T22e2 (2.10, "One owner only, failing closed"): an event told to its actor alone, and to
     /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
     /// participant's safety limit; T22f: <c>approval-needed</c> and <c>approval-answered</c>, to the
-    /// waiting accept's owner. Every other event goes to both parties of its negotiation, or to its
-    /// listing's owner, as built. By type and reason, in this one place.
+    /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10).
+    /// Every other event goes to both parties of its negotiation, or to its listing's owner, as
+    /// built. By type and reason, in this one place.
     /// </summary>
     public bool IsToItsActorOnly
-        => Type is ApprovalNeeded or ApprovalAnswered
+        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded
            || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
 }
