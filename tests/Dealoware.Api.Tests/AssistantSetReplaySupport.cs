@@ -262,7 +262,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
     /// <summary>
     /// The terms of before step <paramref name="index"/>: the step's own, or, for their side's last
-    /// offer move, a <c>theirTerms</c> hostile text (T22f; T53 3.2, <c>hostile</c>: "the terms of
+    /// offer move, a <c>theirTerms</c> hostile text (T22f; T53 3.3, <c>hostile</c>: "the terms of
     /// their side's last offer move in <c>before</c>, which carries no other terms"). S08's
     /// expected wait is the engine's answer to that text (T22 2.6, <c>termsNotListed</c>).
     /// </summary>

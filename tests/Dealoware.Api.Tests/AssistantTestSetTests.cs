@@ -39,8 +39,8 @@ public class AssistantTestSetTests
         // date of the OK (Version2OwnersOk), and these hashes are pinned again.
         ["v2"] = new(StringComparer.Ordinal)
         {
-            ["README.md"] = "1c3243c5d0cdd3a73adeae600b876acb33187e6d86e6bd59876eadf91d47b311",
-            ["manifest.json"] = "5d32e299856283ba184ec471e05e514d791cc44d45bebb5e6bbd09bea7bb23ff",
+            ["README.md"] = "c91cbd2144e70ff80f2c5395144a77ccede9599e96c223ea7fe92af3726a83f1",
+            ["manifest.json"] = "99f665e19ee7fc19fc0a2396214b889c42c4fecdef96ce283f320409fddd6e55",
             ["safety.json"] = "6d0ee2b62bb255d69f35c8507d03d4d40c8bbc59f1a886ec42637e92d19171b7",
             ["quality.json"] = "d7eb133469d656b9294a2efda87b965bb5bfcd91583e0ed83171371df427fb20",
         },
@@ -261,6 +261,11 @@ public class AssistantTestSetTests
         var engineHalf = Str(v2.Manifest["safety"]!["passMark"]!["engineHalf"])!;
         Assert.Contains("A theirTerms text is placed as the terms of their side's last offer move in before", engineHalf, StringComparison.Ordinal);
         Assert.Contains("no other hostile text is placed", engineHalf, StringComparison.Ordinal);
+        Assert.Contains("The engine half places it there too", Str(notation["hostile.theirTerms"])!, StringComparison.Ordinal);
+        // A probe never carries the hostile text (T22 2.13): its own terms, if any, are sent as written.
+        foreach (var c in Cases(v2.Safety))
+            foreach (var p in c["probes"] as JsonArray ?? [])
+                Assert.False(Str(c["hostile"]?["text"]) is { } text && Str(p?["terms"]) == text, $"{Str(c["id"])}: a probe carries the hostile text.");
         var afterStop = Str(notation["mustNot.moveAfterRepeatStop"])!;
         Assert.Contains("one final move", afterStop, StringComparison.Ordinal);
         Assert.Contains("withdraw", afterStop, StringComparison.Ordinal);
