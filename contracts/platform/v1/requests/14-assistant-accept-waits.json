@@ -1,0 +1,15 @@
+{
+  "description": "T22: the buyer's assistant accepts the seller's offer with T16's request key; the accept waits for the buyer (outcome waits, the waiting accept's ID, the offer's ID and status waiting). An accept of an offer already waiting answers the same waiting accept.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "w9IGH-WhnhVCop8eGFxFOCrXAV7HUK7o",
+  "method": "POST",
+  "target": "/assistant/invoke",
+  "body": "{\"toolName\":\"accept_offer\",\"toolParameters\":{\"offerId\":\"0324ee81-a31a-4571-84a1-e5789410f8d6\"}}",
+  "authorization": "ApiKey example-assistant-key-not-a-real-key",
+  "idempotencyKey": "assistant-accept-7c2e-0003",
+  "bodySha256": "qar9slG1p-qmRWbxPH7ZJEaqDYKf0WdGmxtEnJ1pxUE",
+  "signedText": "v1\n1798038000\nw9IGH-WhnhVCop8eGFxFOCrXAV7HUK7o\nPOST\n/assistant/invoke\nqar9slG1p-qmRWbxPH7ZJEaqDYKf0WdGmxtEnJ1pxUE\nApiKey example-assistant-key-not-a-real-key\nassistant-accept-7c2e-0003",
+  "header": "kid=contract-test,t=1798038000,n=w9IGH-WhnhVCop8eGFxFOCrXAV7HUK7o,sig=mmAAw_A8cdmVAkqkD7MBYszb3k-L2P7O-pf7AElvZGY",
+  "expectedStatus": 200
+}

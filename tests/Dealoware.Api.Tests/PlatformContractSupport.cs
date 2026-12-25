@@ -240,6 +240,9 @@ internal static class PlatformContractExamples
     public static readonly Guid DealOffer = Id("offer:deal");
     public static readonly Guid WaitingOffer = Id("offer:waiting");
 
+    /// <summary>T22h: the buyer's waiting accept, made by its assistant's accept of the seller's offer.</summary>
+    public static readonly Guid WaitingAccept = Id("waiting-accept");
+
     /// <summary>When the example deal was agreed: the time of its accept.</summary>
     public static readonly DateTimeOffset AgreedAt = At.AddMinutes(6);
 
@@ -248,6 +251,12 @@ internal static class PlatformContractExamples
 
     /// <summary>A placeholder pass: the signature covers the <c>Authorization</c> value, whatever it holds.</summary>
     public const string Pass = "Bearer example-pass-not-a-real-token";
+
+    /// <summary>
+    /// T22h: a placeholder assistant key, as the doorway's caller sends it. An assistant bot's key
+    /// works unsigned too; when the Platform signs the call, the signature covers this value.
+    /// </summary>
+    public const string AssistantKey = "ApiKey example-assistant-key-not-a-real-key";
 
     /// <summary>The Platform's own reference of the example participant it makes.</summary>
     public const string ParticipantRef = "acct-1001";
@@ -347,6 +356,29 @@ internal static class PlatformContractExamples
         new("11-search-encoded-target",
             "A user's search with a pass, on a route with a query. The target is signed exactly as sent: path and query, percent-encoding and all, never decoded.",
             "GET", "/search/artifacts?q=caf%C3%A9%20racer&category=vehicles&state=TX", "", Pass, null, 200),
+        new("12-assistant-capabilities",
+            "T22: the assistant doorway's tool list, with the buyer's assistant bot's key. Only an assistant key works at the doorway (a participant key, a full bot's key or a pass is 403); the call may be sent unsigned, and signed it is verified like any other.",
+            "GET", "/assistant/capabilities", "", AssistantKey, null, 200),
+        new("13-assistant-read",
+            "T22: a read through the doorway: the tool's name and its parameters. The answer is the doorway's (success, toolResult with its allowed fields, strategyUsed null), never a name, contact or sub.",
+            "POST", "/assistant/invoke",
+            $$$"""{"toolName":"get_negotiation","toolParameters":{"negotiationId":"{{{Negotiation}}}"}}""", AssistantKey, null, 200),
+        new("14-assistant-accept-waits",
+            "T22: the buyer's assistant accepts the seller's offer with T16's request key; the accept waits for the buyer (outcome waits, the waiting accept's ID, the offer's ID and status waiting). An accept of an offer already waiting answers the same waiting accept.",
+            "POST", "/assistant/invoke",
+            $$$"""{"toolName":"accept_offer","toolParameters":{"offerId":"{{{DealOffer}}}"}}""", AssistantKey, "assistant-accept-7c2e-0003", 200),
+        new("15-pass-waiting-accepts",
+            "T22: the website's approvals page: the user's waiting accepts still waiting, newest first, with a pass.",
+            "GET", "/waiting-accepts", "", Pass, null, 200),
+        new("16-pass-waiting-accept",
+            "T22: one of the user's waiting accepts, in any status (waiting, approved, rejected or ended), with a pass; another participant's is 404.",
+            "GET", $"/waiting-accepts/{WaitingAccept}", "", Pass, null, 200),
+        new("17-pass-approve",
+            "T22: the user approves the waiting accept with a pass and T16's request key; the accept is made as by hand, the deal with it, and the answer is the accept's.",
+            "POST", $"/waiting-accepts/{WaitingAccept}/approve", "", Pass, "approve-7c2e-0004", 200),
+        new("18-pass-reject",
+            "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
+            "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
     ];
 
     /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
@@ -508,7 +540,8 @@ internal static class PlatformContractExamples
 /// What the request examples name, made through the engine's real calls on one host: two
 /// participants the Platform made (a seller with the example listing, and a buyer who started a
 /// negotiation on it), an assistant bot of the seller's, the seller's open offer in that
-/// negotiation, and a pass of the buyer's for a session, with fresh references for the
+/// negotiation, a pass of the buyer's for a session, and (T22h) an assistant bot of the buyer's
+/// whose accept of that offer waits for the buyer, with fresh references for the
 /// Platform's creates. <see cref="Map"/> puts these in place of the example's fixed values: the
 /// reverse of <see cref="PlatformContractExamples.RealDeal.AsExample"/>.
 /// </summary>
@@ -522,7 +555,9 @@ internal sealed record ContractWorld(
     string Session,
     string Pass,
     string ParticipantRef,
-    string BotRef)
+    string BotRef,
+    string BuyerAssistantKey,
+    Guid WaitingAccept)
 {
     public static async Task<ContractWorld> MakeAsync(PlatformTestHost host)
     {
@@ -535,7 +570,13 @@ internal sealed record ContractWorld(
             seller.Client.PostAsJsonAsync($"/negotiations/{negotiation}/offers", PlatformContractExamples.DealOfferBody));
         var session = NewSession();
         var pass = await IssuePassAsync(host, buyer.Sub, session);
-        return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"));
+
+        // T22h: the buyer's assistant accepts the seller's offer; the accept waits for the buyer
+        // ("every accept waits" is on, and the buyer's side has no copy).
+        var assistant = await CreateBotAsync(host, buyer.Sub, Dealoware.Domain.Participants.Bot.ScopeAssistant);
+        using var assistantClient = KeyClient(host, assistant.ApiKey);
+        var waiting = await DoorwayMoveSupport.WaitsOkAsync(assistantClient, offer);
+        return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"), assistant.ApiKey, waiting);
     }
 
     /// <summary>Each fixed value of the examples, with this world's in its place.</summary>
@@ -551,6 +592,8 @@ internal sealed record ContractWorld(
         (PlatformContractExamples.ParticipantRef, ParticipantRef),
         (PlatformContractExamples.BotRef, BotRef),
         (PlatformContractExamples.Session, Session),
+        (PlatformContractExamples.AssistantKey, $"ApiKey {BuyerAssistantKey}"),
+        (PlatformContractExamples.WaitingAccept.ToString("D"), WaitingAccept.ToString("D")),
     ];
 
     public string Map(string text)

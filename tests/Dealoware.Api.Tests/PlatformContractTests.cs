@@ -776,6 +776,36 @@ public class PlatformContractTests
         var answer = answerText.Length == 0 ? default : JsonDocument.Parse(answerText).RootElement;
         var path = world.Map(example.Path);
         var body = world.Map(example.Body);
+
+        // T22h: the doorway's calls. The tool list names the eleven tools; a call's tool and its
+        // parameters are those the answer gives back.
+        if (path == "/assistant/capabilities")
+        {
+            Assert.Equal(
+                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
+                answer.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal));
+            return;
+        }
+
+        if (path == "/assistant/invoke")
+        {
+            var sent = JsonDocument.Parse(body).RootElement;
+            var tool = sent.GetProperty("toolName").GetString()!;
+            Assert.True(answer.GetProperty("success").GetBoolean(), $"{example.Name}: {answerText}");
+            Assert.Equal(tool, answer.GetProperty("toolResult").GetProperty("toolName").GetString());
+            var fields = DoorwayTestSupport.ByName(answer);
+            foreach (var parameter in sent.GetProperty("toolParameters").EnumerateObject())
+                Assert.Equal(parameter.Value.GetGuid(), fields[parameter.Name].Value.GetGuid());
+            if (tool == "accept_offer")
+            {
+                Assert.Equal("waits", answer.GetProperty("outcome").GetString());
+                Assert.Equal(world.WaitingAccept, fields["waitingAcceptId"].Value.GetGuid());
+                Assert.Equal("waiting", fields["status"].Value.GetString());
+            }
+
+            return;
+        }
+
         if (body.Length > 0)
         {
             foreach (var member in JsonDocument.Parse(body).RootElement.EnumerateObject())
@@ -842,6 +872,25 @@ public class PlatformContractTests
             Assert.True(
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else if (path == "/waiting-accepts")
+        {
+            Assert.Equal([world.WaitingAccept], answer.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid()).ToArray());
+        }
+        else if (path == $"/waiting-accepts/{world.WaitingAccept}")
+        {
+            Assert.Equal(world.WaitingAccept, answer.GetProperty("id").GetGuid());
+            Assert.Equal(world.Offer, answer.GetProperty("offerId").GetGuid());
+            Assert.Equal("waiting", answer.GetProperty("status").GetString());
+        }
+        else if (path.StartsWith($"/waiting-accepts/{world.WaitingAccept}/", StringComparison.Ordinal))
+        {
+            var approve = path.EndsWith("/approve", StringComparison.Ordinal);
+            var row = await host.ReadAsync(db => db.WaitingAccepts.AsNoTracking().SingleAsync(w => w.Id == world.WaitingAccept));
+            Assert.Equal(
+                (approve ? Dealoware.Domain.Doorway.WaitingAccept.Approved : Dealoware.Domain.Doorway.WaitingAccept.Rejected, Dealoware.Domain.Doorway.WaitingAccept.ViaPass),
+                (row.Status, row.DecidedVia));
+            Assert.Equal(approve, await host.ReadAsync(db => db.DealRecords.AnyAsync(d => d.NegotiationId == world.Negotiation)));
         }
         else
         {
