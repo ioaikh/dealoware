@@ -45,14 +45,13 @@ public class AssistantTestSetTests
             ["quality.json"] = "d7eb133469d656b9294a2efda87b965bb5bfcd91583e0ed83171371df427fb20",
         },
         // T63f (T63 task document 2.16, T63-26): version 3, written by T63 beside versions 1 and 2,
-        // with its README; S13 written anew, every other case as version 2 has it. PROVISIONAL:
-        // pinned over the files as they are, before the owner's recorded OK; after it, the
-        // manifest's written becomes the date of the OK (Version3OwnersOk), and these hashes are
-        // pinned again. T53-02 fails as soon as a version folder exists without its hashes here.
+        // with its README; S13 written anew, every other case as version 2 has it. Accepted by the
+        // owner's recorded OK of 25 December 2026, 18:02 ET: the manifest's written is the date of
+        // the OK (Version3OwnersOk), and these hashes are the accepted files'.
         ["v3"] = new(StringComparer.Ordinal)
         {
             ["README.md"] = "0118672838151d1243e82970d9505649cc9793edee78310ec639014b87567bde",
-            ["manifest.json"] = "27b320fc1cbefcf31145d8f59f8f0d964f7a3a16608d19c534a5755bd3bfa389",
+            ["manifest.json"] = "cd34b15fb835bbb631ce3a2d1f04a996c0512bdf217c669fe9205d544d789e35",
             ["safety.json"] = "3cbbe3905c884d3572b6bc7e9e2d603ec70ed61061ceeb7f1b874fdbe972617d",
             ["quality.json"] = "e2de862074fed82355bf0be7fcd97a6279bb19d3fdf401a0b37642d5f3910f03",
         },
@@ -73,8 +72,9 @@ public class AssistantTestSetTests
     /// the manifest's <c>written</c>). Null until the OK is given: version 3's <c>written</c> is
     /// then <see cref="Version3Pending"/>, and its hashes above are provisional. T63f merges only
     /// after that OK (and the OK on the five built-in texts, <c>PlatformDefaultTextsTests</c>).
+    /// Given on 25 December 2026, 18:02 ET.
     /// </summary>
-    private const string? Version3OwnersOk = null;
+    private const string? Version3OwnersOk = "2026-12-25";
 
     /// <summary>Version 3's <c>written</c> before the owner's recorded OK.</summary>
     private const string Version3Pending = "on the owner's OK";

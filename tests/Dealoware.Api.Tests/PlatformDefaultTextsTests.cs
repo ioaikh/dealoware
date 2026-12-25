@@ -13,26 +13,26 @@ namespace Dealoware.Api.Tests;
 /// no contact details; no guidance names an amount (no digit) or a currency (no code, no sign);
 /// each built-in seeds as in use and built in, with its fixed ID, 8 rounds, 20,160 minutes, no
 /// accepted terms, not stricter after a deal, and accepts that wait for the person. T63f pins the
-/// texts' SHA-256 (<see cref="TextsSha256"/>), awaiting the owner's recorded OK
-/// (<see cref="TextsOwnersOk"/>) as the sets' version 3 does.
+/// texts' SHA-256 (<see cref="TextsSha256"/>), accepted by the owner's recorded OK
+/// (<see cref="TextsOwnersOk"/>) as the sets' version 3 is.
 /// </summary>
 public class PlatformDefaultTextsTests
 {
     /// <summary>
     /// T63-20's last item (T63f; answer Q7, Appendix A): the SHA-256 of the five built-in texts, as
-    /// <see cref="TextsOf"/> lays them out. PROVISIONAL: pinned over the texts as Appendix A drafts
-    /// them, before the owner's recorded OK; after it, <see cref="TextsOwnersOk"/> becomes the date
-    /// of the OK and the hash is pinned again over the texts accepted. A change to a name or a
-    /// guidance fails here: a new text is merged only with the owner's recorded OK.
+    /// <see cref="TextsOf"/> lays them out. Accepted by the owner's recorded OK of 25 December 2026,
+    /// 18:09 ET (<see cref="TextsOwnersOk"/>): the texts as Appendix A gives them, unchanged. A
+    /// change to a name or a guidance fails here: a new text is merged only with the owner's
+    /// recorded OK.
     /// </summary>
     private const string TextsSha256 = "9d1537de91381092552ba38318ca687b1947e775f157dfb68911fb5baf69af8b";
 
     /// <summary>
     /// The date (yyyy-MM-dd) of the owner's recorded OK on the five texts of Appendix A (answer Q7;
     /// T63 2.16: T63f merges only after it, with the OK on the sets' version 3). Null until the OK
-    /// is given: <see cref="TextsSha256"/> is then provisional.
+    /// is given: <see cref="TextsSha256"/> is then provisional. Given on 25 December 2026, 18:09 ET.
     /// </summary>
-    private static readonly string? TextsOwnersOk = null;
+    private static readonly string? TextsOwnersOk = "2026-12-25";
 
     public static TheoryData<string> Types
     {
