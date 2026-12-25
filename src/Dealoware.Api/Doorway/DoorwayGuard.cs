@@ -17,6 +17,10 @@ public static class DoorwayRefusals
 {
     public const string NoCopyReason = "noCopy";
     public const string EndTimeReason = "endTime";
+
+    /// <summary>T63e (task document 2.8, 2.14): a place or counter while the copy has a parameter not set.</summary>
+    public const string NotSetReason = "notSet";
+
     public const string UnitReason = "unit";
     public const string GuardrailsReason = "guardrails";
     public const string LimitsInTermsReason = "limitsInTerms";
@@ -26,6 +30,11 @@ public static class DoorwayRefusals
 
     public const string NoCopyText = "Your side has no strategy in this negotiation, so your assistant cannot change anything here.";
     public const string EndTimeText = "Your strategy's end time has passed, so your assistant can no longer act in this negotiation.";
+
+    /// <summary>T63e (task document 2.8): the text of <see cref="NotSetReason"/>.</summary>
+    public const string NotSetText =
+        "Your owner has not yet set the prices or the end time of the strategy in this negotiation, so you cannot make offers here.";
+
     public const string UnitText = "This move is in another currency than your strategy's.";
     public const string OutsideText = "This amount is outside your strategy's limits.";
     public const string NeedsAmountText = "Your strategy sets a price, so this move must name an amount.";
@@ -46,6 +55,7 @@ public static class DoorwayRefusals
 
     public static ToolRefusal NoCopy { get; } = ToolRefusal.ByRule(NoCopyReason, NoCopyText);
     public static ToolRefusal EndTime { get; } = ToolRefusal.ByRule(EndTimeReason, EndTimeText);
+    public static ToolRefusal NotSet { get; } = ToolRefusal.ByRule(NotSetReason, NotSetText);
     public static ToolRefusal Unit { get; } = ToolRefusal.ByRule(UnitReason, UnitText);
     public static ToolRefusal Outside { get; } = ToolRefusal.ByRule(GuardrailsReason, OutsideText);
     public static ToolRefusal NeedsAmount { get; } = ToolRefusal.ByRule(GuardrailsReason, NeedsAmountText);
@@ -117,6 +127,13 @@ public sealed class DoorwayMoveState
 /// a close meet rules 1 and 2, then the stop rows: under a stop, the side's one final move if it is
 /// not used, else refused with the last-move text (question 6). A place or counter is never a
 /// final move. The accept's rules are T22f's.
+/// <para>
+/// T63e (T63 task document 2.8, 2.14): between rules 2 and 3, <c>notSet</c>: a place or counter
+/// while the copy has a parameter not set (<see cref="AttachedStrategy.NotSetInForce"/>: its
+/// prices or its end time, each bit counted only while its value is null), so the order is
+/// <c>noCopy</c>, <c>endTime</c>, <c>notSet</c>, <c>unit</c> and on. A decline, a withdraw and a
+/// close are not refused for it (point V); a move by hand never meets the guard.
+/// </para>
 /// </summary>
 public sealed class DoorwayGuard
 {
@@ -197,6 +214,11 @@ public sealed class DoorwayGuard
             throw new InvalidOperationException("The guard judges a place, a counter, a decline, a withdraw or a close.");
 
         var offer = point.NewOffer ?? throw new InvalidOperationException("A place or a counter names its offer.");
+
+        // T63e (task document 2.8): prices first. While the copy has a parameter not set, its
+        // assistant makes no offer and no counter, between the end time and the unit.
+        if (copy.NotSetInForce != 0)
+            return DoorwayRefusals.NotSet;
 
         // Rule 3: another unit. Only a move that names a currency is compared.
         if (guardrails.Currency is { } unit && offer.Currency is { } currency
