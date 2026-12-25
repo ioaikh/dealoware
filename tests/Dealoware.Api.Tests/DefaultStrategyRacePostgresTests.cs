@@ -2,6 +2,7 @@ using System.Net;
 using Dealoware.Api.Doorway;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -24,10 +25,11 @@ public sealed class DefaultStrategyRaceHost : DoorwayHost
 /// form with the order forced (the first request's transaction holds the negotiation's row when
 /// the second starts, and the second is seen to wait on it); a race of reads made in one
 /// statement is sent together several times over, and each outcome is one committed state. The
-/// class has a PostgreSQL database of its own; the PostgreSQL CI job runs it by its name.
+/// console's races on the platform defaults are in <c>DefaultStrategyRacePostgresTests.Console.cs</c>.
+/// The class has a PostgreSQL database of its own; the PostgreSQL CI job runs it by its name.
 /// </summary>
 [Collection("WebAppTests")]
-public class DefaultStrategyRacePostgresTests : IClassFixture<DefaultStrategyRaceHost>
+public partial class DefaultStrategyRacePostgresTests : IClassFixture<DefaultStrategyRaceHost>
 {
     private const int Rounds = 5;
 
@@ -292,7 +294,7 @@ public class DefaultStrategyRacePostgresTests : IClassFixture<DefaultStrategyRac
     }
 
     // A mark against a delete of the same original: both take the original's row first; never a
-    // mark on a deleted original.
+    // mark on a deleted original. Together, several times; the two orders forced are below.
     [PostgresOnlyFact]
     public async Task T63_24_AMarkAgainstTheDeleteOfTheSameOriginal_NeverAMarkOnADeletedOne()
     {
@@ -315,5 +317,145 @@ public class DefaultStrategyRacePostgresTests : IClassFixture<DefaultStrategyRac
                 .SingleOrDefaultAsync());
             Assert.Null(marked);
         }
+    }
+
+    // ---- The mark, the delete and the start: the orders forced --------------------------------------
+
+    /// <summary>How long a write that takes no row the other holds may take: past it, a lock taken by mistake fails the test.</summary>
+    private static readonly TimeSpan NoWaitLimit = TimeSpan.FromSeconds(30);
+
+    private static Func<HttpContext, bool> IsMark(Guid original)
+        => context => HttpMethods.IsPut(context.Request.Method) && context.Request.Path.Value == $"/strategies/{original}/default";
+
+    private static Func<HttpContext, bool> IsDelete(Guid original)
+        => context => HttpMethods.IsDelete(context.Request.Method) && context.Request.Path.Value == $"/strategies/{original}";
+
+    private static Func<HttpContext, bool> IsStart
+        => context => HttpMethods.IsPost(context.Request.Method) && context.Request.Path.Value == "/negotiations";
+
+    private Task<Guid?> MarkOfAsync(string sub)
+        => StrategyTestSupport.ReadAsync(_host, db => (
+                from c in db.ParticipantDefaultChoices.AsNoTracking()
+                join p in db.Participants on c.ParticipantId equals p.Id
+                where p.Sub == sub
+                select c.DefaultStrategyId)
+            .SingleOrDefaultAsync());
+
+    // The mark first: it holds the original's row when the delete starts; the delete waits on it,
+    // then deletes the original and clears the mark. No mark on a deleted original.
+    [PostgresOnlyFact]
+    public async Task T63_24_AMarkFirst_TheDeleteOfTheSameOriginalWaits_ThenDeletesIt_AndClearsTheMark()
+    {
+        var person = await PartyAsync(_host, "person");
+        var original = await CreateIdAsync(person.Client, """{"name":"TEST marked, then deleted"}""");
+        Task<(HttpStatusCode, string)>? delete = null;
+        await using var hooked = NegotiationDealHelper.WithEngineWriteHooks(_host, IsMark(original), afterWrite: async () =>
+        {
+            delete = AnswerOf(person.Client.DeleteAsync($"/strategies/{original}"));
+            await WaitsOnTheRowAsync();
+            Assert.False(delete.IsCompleted);
+        });
+
+        using (var client = ListingTestHarness.ClientOf(hooked, person.Person))
+        using (var mark = await SendAsync(client, HttpMethod.Put, $"/strategies/{original}/default"))
+            Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+        Assert.NotNull(delete);
+        var (deleteStatus, deleteBody) = await delete;
+
+        Assert.True(deleteStatus == HttpStatusCode.NoContent, deleteBody);
+        Assert.Null(await MarkOfAsync(person.Sub));
+    }
+
+    // The delete first: it holds the original's row when the mark starts; the mark waits on it,
+    // then finds the original deleted: 404, no mark.
+    [PostgresOnlyFact]
+    public async Task T63_24_ADeleteFirst_TheMarkOfTheSameOriginalWaits_Then404_NoMark()
+    {
+        var person = await PartyAsync(_host, "person");
+        var original = await CreateIdAsync(person.Client, """{"name":"TEST deleted, then marked"}""");
+        Task<(HttpStatusCode, string)>? mark = null;
+        await using var hooked = NegotiationDealHelper.WithEngineWriteHooks(_host, IsDelete(original), afterWrite: async () =>
+        {
+            mark = AnswerOf(SendAsync(person.Client, HttpMethod.Put, $"/strategies/{original}/default"));
+            await WaitsOnTheRowAsync();
+            Assert.False(mark.IsCompleted);
+        });
+
+        using (var client = ListingTestHarness.ClientOf(hooked, person.Person))
+        using (var delete = await client.DeleteAsync($"/strategies/{original}"))
+            Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
+        Assert.NotNull(mark);
+        var (markStatus, markBody) = await mark;
+
+        Assert.True(markStatus == HttpStatusCode.NotFound, markBody);
+        Assert.Null(await MarkOfAsync(person.Sub));
+    }
+
+    // The mark committed before the start's transaction: the start, stopped once its checks are
+    // done, reads the new mark: the seller's own default.
+    [PostgresOnlyFact]
+    public async Task T63_24_AMarkCommittedBeforeTheStartReads_TheStartCopiesTheOwnDefault()
+    {
+        var seller = await PartyAsync(_host, "seller");
+        var buyer = await PartyAsync(_host, "buyer");
+        var original = await CreateIdAsync(seller.Client, """{"name":"TEST own default","strategyBody":"Hold firm."}""");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        await using var hooked = NegotiationDealHelper.WithEngineWriteHooks(_host, IsStart, beforeWrite: async () =>
+        {
+            using var mark = await SendAsync(seller.Client, HttpMethod.Put, $"/strategies/{original}/default").WaitAsync(NoWaitLimit);
+            Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+        });
+
+        using var client = ListingTestHarness.ClientOf(hooked, buyer.Person);
+        var negotiation = await NegotiationStartHelper.StartIdAsync(client, listing);
+
+        var copy = Assert.Single(await LiveAsync(seller.Sub, negotiation));
+        Assert.Equal((StrategyDefaultKind.Own, original, "TEST own default"), (copy.DefaultKind, copy.SourceStrategyId, copy.Name));
+    }
+
+    // The start first: its copies made, its transaction open, when the mark is sent. The start
+    // read the mark with no lock and holds no row the mark takes, so the mark runs to its end
+    // meanwhile; the start's copy is the state it read: the platform's. The mark stands.
+    [PostgresOnlyFact]
+    public async Task T63_24_AStartFirst_TheMarkMeanwhile_DoesNotWait_TheStartCopiesThePlatformsDefault()
+    {
+        var seller = await PartyAsync(_host, "seller");
+        var buyer = await PartyAsync(_host, "buyer");
+        var original = await CreateIdAsync(seller.Client, """{"name":"TEST own default","strategyBody":"Hold firm."}""");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        await using var hooked = NegotiationDealHelper.WithEngineWriteHooks(_host, IsStart, afterWrite: async () =>
+        {
+            using var mark = await SendAsync(seller.Client, HttpMethod.Put, $"/strategies/{original}/default").WaitAsync(NoWaitLimit);
+            Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+        });
+
+        using var client = ListingTestHarness.ClientOf(hooked, buyer.Person);
+        var negotiation = await NegotiationStartHelper.StartIdAsync(client, listing);
+
+        Assert.Equal(StrategyDefaultKind.Platform, Assert.Single(await LiveAsync(seller.Sub, negotiation)).DefaultKind);
+        Assert.Equal(original, await MarkOfAsync(seller.Sub));
+    }
+
+    // The mark held (its transaction open) when the start runs: the start takes no row the mark
+    // holds, so it runs to its end meanwhile and reads the mark as committed before: none, the
+    // platform's default. The mark then commits.
+    [PostgresOnlyFact]
+    public async Task T63_24_AMarkHeld_TheStartMeanwhile_DoesNotWait_CopiesThePlatformsDefault_ThenTheMarkCommits()
+    {
+        var seller = await PartyAsync(_host, "seller");
+        var buyer = await PartyAsync(_host, "buyer");
+        var original = await CreateIdAsync(seller.Client, """{"name":"TEST own default","strategyBody":"Hold firm."}""");
+        var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
+        var negotiation = Guid.Empty;
+        await using var hooked = NegotiationDealHelper.WithEngineWriteHooks(_host, IsMark(original), afterWrite: async () =>
+            negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing).WaitAsync(NoWaitLimit));
+
+        using (var client = ListingTestHarness.ClientOf(hooked, seller.Person))
+        using (var mark = await SendAsync(client, HttpMethod.Put, $"/strategies/{original}/default"))
+            Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
+
+        Assert.NotEqual(Guid.Empty, negotiation);
+        Assert.Equal(StrategyDefaultKind.Platform, Assert.Single(await LiveAsync(seller.Sub, negotiation)).DefaultKind);
+        Assert.Equal(original, await MarkOfAsync(seller.Sub));
     }
 }
