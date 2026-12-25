@@ -239,7 +239,8 @@ public class StrategyRacePostgresTests
     }
 
     // The same, on the owner's side of a negotiation: the second waits on the negotiation's row,
-    // then replaces the first's copy at version 1.
+    // then replaces the first's copy. T63 (task document 2.2, T63-28): the start gave the side its
+    // default copy at version 0, so the first attach replaces it at version 1, the second at 2.
     [PostgresOnlyFact]
     public async Task T21_23_PostgresOrdered_OnASideOfANegotiation_TheSecondAttachWaits_ThenReplacesIt()
     {
@@ -257,13 +258,16 @@ public class StrategyRacePostgresTests
         using var client = ListingTestHarness.ClientOf(host, owner);
 
         using (var first = await AttachAsync(client, path, ids[0]))
-            Assert.Equal(0u, CopyIn(await JsonOfAsync(first, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+            Assert.Equal(1u, CopyIn(await JsonOfAsync(first, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
         Assert.NotNull(second);
         using (var waited = await second)
-            Assert.Equal(1u, CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+            Assert.Equal(2u, CopyIn(await JsonOfAsync(waited, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
 
         var rows = await SideRowsAsync(_factory, owner.Sub, negotiation);
-        Assert.Equal([(ids[0], AttachedStrategy.ReasonReplaced), (ids[1], (string?)null)], rows.Select(r => (r.SourceStrategyId, r.DetachReason)).ToArray());
+        Assert.Equal(
+            [(StrategyDefaultKind.Platform, AttachedStrategy.ReasonReplaced), (StrategyDefaultKind.None, AttachedStrategy.ReasonReplaced), (StrategyDefaultKind.None, (string?)null)],
+            rows.Select(r => (r.DefaultKind, r.DetachReason)).ToArray());
+        Assert.Equal([ids[0], ids[1]], rows.Skip(1).Select(r => r.SourceStrategyId).ToArray());
         Assert.Single(rows, r => r.DetachedAt is null);
     }
 
@@ -310,11 +314,25 @@ public class StrategyRacePostgresTests
             {
                 Assert.All(answers, a => Assert.Equal(HttpStatusCode.OK, a.StatusCode));
                 var rows = await SideRowsAsync(_factory, owner.Sub, target);
-                Assert.Equal(10, rows.Count);
+                // T63 (task document 2.2, T63-28): on the side of the negotiation the start gave
+                // the default copy at version 0; the first attach replaced it, so the ten attaches
+                // are versions 1 to 10.
+                var given = target == negotiation ? 1 : 0;
+                Assert.Equal(10 + given, rows.Count);
+                if (given == 1)
+                {
+                    Assert.Equal(
+                        (StrategyDefaultKind.Platform, 0u, AttachedStrategy.ReasonReplaced),
+                        (rows[0].DefaultKind, rows[0].Version, rows[0].DetachReason));
+                }
+
+                var attached = rows.Skip(given).ToList();
+                Assert.All(attached, r => Assert.Equal(StrategyDefaultKind.None, r.DefaultKind));
                 Assert.Single(rows, r => r.DetachedAt is null);
-                Assert.Equal(9, rows.Count(r => r.DetachReason == AttachedStrategy.ReasonReplaced));
-                Assert.Equal(Enumerable.Range(0, 10).Select(v => (uint)v), rows.Select(r => r.Version));
-                Assert.Equal(ids.Order(), rows.Select(r => r.SourceStrategyId).Order());
+                Assert.Null(attached[^1].DetachedAt);
+                Assert.Equal(9, attached.Count(r => r.DetachReason == AttachedStrategy.ReasonReplaced));
+                Assert.Equal(Enumerable.Range(given, 10).Select(v => (uint)v), attached.Select(r => r.Version));
+                Assert.Equal(ids.Order(), attached.Select(r => r.SourceStrategyId).Order());
                 // The live copy is the one made last.
                 Assert.Equal(rows[^1].Id, CopyIn(await ReadTargetAsync(owner.Client, path)).GetProperty("copyId").GetGuid());
             }

@@ -99,21 +99,28 @@ public partial class StrategyStartRacePostgresTests
     /// The start copy, given whether the change committed before the start read the listing copy:
     /// the "before" content from the listing copy of that time, the "after" content from the copy
     /// the change left, or none (no copy before an attach, none after a detach). After a replace
-    /// first, the new listing copy; before it, the old one.
+    /// first, the new listing copy; before it, the old one. T63 (task document 2.2, T63-28): where
+    /// the start finds no listing copy it gives the seller's side its default copy, the platform's
+    /// (the seller marked none), so with <paramref name="byTheStart"/> "none" is that default copy
+    /// alone. T62's fill (<paramref name="byTheStart"/> false) gives no default: none is no row.
     /// </summary>
-    private async Task AssertStartCopyAsync(Setup setup, Guid negotiation, Change change, bool changeFirst)
+    private async Task AssertStartCopyAsync(Setup setup, Guid negotiation, Change change, bool changeFirst, bool byTheStart = true)
     {
         var listingRows = await ListingRowsAsync(setup);
         var startRows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
         var expectNone = change == Change.Attach ? !changeFirst : change == Change.Detach && changeFirst;
         if (expectNone)
         {
-            Assert.Empty(startRows);
+            if (byTheStart)
+                AssertOnlyThePlatformDefault(startRows);
+            else
+                Assert.Empty(startRows);
             return;
         }
 
         var start = Assert.Single(startRows);
         Assert.Null(start.DetachedAt);
+        Assert.Equal(StrategyDefaultKind.None, start.DefaultKind);
         var name = changeFirst && change != Change.Detach ? "TEST after" : "TEST before";
         Assert.Equal(name, start.Name);
         // The listing copy it came from held that very content when it was read.
@@ -128,6 +135,32 @@ public partial class StrategyStartRacePostgresTests
         {
             Assert.Equal(Content(source), Content(start));
         }
+    }
+
+    /// <summary>
+    /// T63 (task document 2.2, 2.12): the side's only copy row is a live default copy, the
+    /// platform's (its source the platform default's row, its type named), made from no listing
+    /// copy.
+    /// </summary>
+    private static void AssertOnlyThePlatformDefault(List<AttachedStrategy> rows)
+    {
+        var given = Assert.Single(rows);
+        Assert.Equal(
+            (StrategyDefaultKind.Platform, (Guid?)null, (DateTimeOffset?)null),
+            (given.DefaultKind, given.SourceCopyId, given.DetachedAt));
+        Assert.NotNull(given.DefaultType);
+    }
+
+    /// <summary>
+    /// T63 (task document 2.12): the seller's copy on the negotiation detached, then the default
+    /// copy the detach gave, at the next version. (The start's own default copy, replaced by the
+    /// set-up's attach, was taken out of the store with the marker, so the versions start at 1.)
+    /// </summary>
+    private static void AssertDetachedThenTheDefault(List<AttachedStrategy> rows)
+    {
+        Assert.Equal([AttachedStrategy.ReasonDetached, null], rows.Select(r => r.DetachReason).ToArray());
+        Assert.Equal((StrategyDefaultKind.None, rows[0].Version + 1), (rows[0].DefaultKind, rows[1].Version));
+        AssertOnlyThePlatformDefault([rows[1]]);
     }
 
     private static Func<HttpContext, bool> IsStart
@@ -227,12 +260,14 @@ public partial class StrategyStartRacePostgresTests
                 {
                     await AssertChangeDoneAsync(answers[0], change);
                     var negotiation = await CreatedIdAsync(answers[1]);
-                    var start = (await SideRowsAsync(_factory, setup.Seller.Sub, negotiation)).SingleOrDefault();
+                    // T63: where the start found no listing copy, the seller's side holds its
+                    // default copy instead (task document 2.2).
+                    var start = Assert.Single(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
                     var changeFirst = change switch
                     {
-                        Change.Attach => start is not null,
-                        Change.Detach => start is null,
-                        _ => start!.Name == "TEST after"
+                        Change.Attach => start.DefaultKind == StrategyDefaultKind.None,
+                        Change.Detach => start.DefaultKind != StrategyDefaultKind.None,
+                        _ => start.Name == "TEST after"
                     };
                     await AssertStartCopyAsync(setup, negotiation, change, changeFirst);
                 }
@@ -249,7 +284,8 @@ public partial class StrategyStartRacePostgresTests
 
     // The move first: it holds the listing row when the start begins; the start waits at its claim,
     // then reads the new owner, who has no listing copy yet: no start copy, and never the old
-    // owner's (detached by the move).
+    // owner's (detached by the move). T63 (task document 2.2): the new owner's side gets its
+    // default copy, the platform's, instead.
     [PostgresOnlyFact]
     public async Task T62_17_PostgresOrdered_TheOwnerMoveFirst_TheStartWaits_ThenCopiesNothingOfTheOldOwners()
     {
@@ -274,7 +310,7 @@ public partial class StrategyStartRacePostgresTests
         Assert.Contains(newOwner.Sub, new[] { stored.PartyAParticipantId, stored.PartyBParticipantId });
         Assert.True(stored.StrategyCopiedAtStart);
         Assert.Empty(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
-        Assert.Empty(await SideRowsAsync(_factory, newOwner.Sub, negotiation));
+        AssertOnlyThePlatformDefault(await SideRowsAsync(_factory, newOwner.Sub, negotiation));
         Assert.Equal(AttachedStrategy.ReasonOwnerMoved, Assert.Single(await ListingRowsAsync(setup)).DetachReason);
     }
 
@@ -416,7 +452,10 @@ public partial class StrategyStartRacePostgresTests
 
     // A detach on the negotiation first: the fill waits, then copies the listing copy at the next
     // version. The fill first: it finds the live copy and makes none; the detach waits, then
-    // detaches it, leaving none.
+    // detaches it, leaving none. T63 (task document 2.12, 2.15, T63-28): a detach on the Open
+    // negotiation gives the side its default copy, so there is a live copy after it either way:
+    // the detach first, the fill then finds the default copy and makes none; the fill first, the
+    // detach then leaves the default copy.
     [PostgresOnlyFact]
     public async Task T62_17_PostgresOrdered_TheFillAgainstADetachOnTheNegotiation_BothOrders_ACopyAfterADetachFirst()
     {
@@ -432,10 +471,10 @@ public partial class StrategyStartRacePostgresTests
             }
 
             Assert.NotNull(fill);
-            Assert.Equal(new StrategyFillResult(1, 1), await fill);
+            Assert.Equal(new StrategyFillResult(1, 0), await fill);
             var rows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
-            Assert.Equal([(0u, AttachedStrategy.ReasonDetached), (1u, (string?)null)], rows.Select(r => (r.Version, r.DetachReason)).ToArray());
-            Assert.Equal(Assert.Single(await ListingRowsAsync(setup)).Id, rows[1].SourceCopyId);
+            AssertDetachedThenTheDefault(rows);
+            Assert.True(await MarkedAsync(_factory, negotiation));
         }
 
         // The fill first.
@@ -448,8 +487,8 @@ public partial class StrategyStartRacePostgresTests
             Assert.NotNull(detach);
             using (var detached = await detach)
                 Assert.Equal(HttpStatusCode.NoContent, detached.StatusCode);
-            var row = Assert.Single(await SideRowsAsync(_factory, setup.Seller.Sub, negotiation));
-            Assert.Equal(AttachedStrategy.ReasonDetached, row.DetachReason);
+            var rows = await SideRowsAsync(_factory, setup.Seller.Sub, negotiation);
+            AssertDetachedThenTheDefault(rows);
             Assert.True(await MarkedAsync(_factory, negotiation));
         }
     }
@@ -475,7 +514,7 @@ public partial class StrategyStartRacePostgresTests
 
                 Assert.NotNull(fill);
                 Assert.Equal(new StrategyFillResult(1, change == Change.Detach ? 0 : 1), await fill);
-                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: true);
+                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: true, byTheStart: false);
             }
 
             // The fill first.
@@ -488,7 +527,7 @@ public partial class StrategyStartRacePostgresTests
                 Assert.NotNull(changing);
                 using (var changed = await changing)
                     await AssertChangeDoneAsync(changed, change);
-                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: false);
+                await AssertStartCopyAsync(setup, negotiation, change, changeFirst: false, byTheStart: false);
             }
         }
     }

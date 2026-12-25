@@ -139,7 +139,26 @@ public class StrategyAfterDealRacePostgresTests
                 break;
             case Change.Detach:
                 Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
-                Assert.Equal(AttachedStrategy.ReasonDetached, Assert.Single(rows).DetachReason);
+                var detached = Assert.Single(rows, r => r.DetachedAt is not null);
+                Assert.Equal((AttachedStrategy.ReasonDetached, true), (detached.DetachReason, detached.StricterAfterDeal));
+                // T63 (task document 2.12, T63-28): a detach on the negotiation while it is Open,
+                // so the detach first, gives the side its default copy: the platform's here, its
+                // flag false, so the accept that reads it reserves nothing. On the listing, or
+                // after the accept (the negotiation Agreed), none is given.
+                if (race.OnNegotiation && !reserved)
+                {
+                    var given = Assert.Single(live);
+                    Assert.Equal(
+                        (StrategyDefaultKind.Platform, (Guid?)null, false),
+                        (given.DefaultKind, given.SourceCopyId, given.StricterAfterDeal));
+                    Assert.NotNull(given.DefaultType);
+                    Assert.Equal(2, rows.Count);
+                }
+                else
+                {
+                    Assert.Single(rows);
+                }
+
                 break;
             case Change.FlagEdit when change.StatusCode == HttpStatusCode.Conflict:
                 Assert.True(race.OnNegotiation, "only an edit on the negotiation can lose its row to the accept");
