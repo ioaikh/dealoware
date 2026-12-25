@@ -13,13 +13,16 @@ public static class StrategyMapper
     /// Maps a Strategy to a StrategyResponse with field ACL projection.
     /// StrategyBody is only included if the principal has Read access; T21: the guardrails only
     /// with Read on StrategyGuardrails, and the copies only with Read on StrategyAttachment.
+    /// T63b: <c>isDefault</c> (whether <paramref name="markedDefault"/>, the owner's mark, names
+    /// it) only with Read on StrategyDefaults.
     /// </summary>
     public static StrategyResponse ToResponse(
         Strategy strategy,
         FieldPrincipal principal,
         IFieldPolicy fieldPolicy,
-        IReadOnlyList<StrategyCopyLinkResponse>? copies = null)
-        => Fill(new StrategyResponse(), strategy, principal, fieldPolicy, copies);
+        IReadOnlyList<StrategyCopyLinkResponse>? copies = null,
+        Guid? markedDefault = null)
+        => Fill(new StrategyResponse(), strategy, principal, fieldPolicy, copies, markedDefault);
 
     /// <summary>
     /// T62c (task document 2.5, 3.2): a new original saved from a copy, as its save answers it:
@@ -32,7 +35,8 @@ public static class StrategyMapper
         Guid copyId,
         bool endsAfterClamped)
     {
-        var response = Fill(new StrategyTemplateResponse(), strategy, principal, fieldPolicy, null);
+        // A new original: never the one marked.
+        var response = Fill(new StrategyTemplateResponse(), strategy, principal, fieldPolicy, null, null);
         response.SavedFrom = new StrategySavedFromResponse { CopyId = copyId, EndsAfterClamped = endsAfterClamped };
         return response;
     }
@@ -42,7 +46,8 @@ public static class StrategyMapper
         Strategy strategy,
         FieldPrincipal principal,
         IFieldPolicy fieldPolicy,
-        IReadOnlyList<StrategyCopyLinkResponse>? copies)
+        IReadOnlyList<StrategyCopyLinkResponse>? copies,
+        Guid? markedDefault)
         where T : StrategyResponse
     {
         var resourceContext = FieldResourceContext.ForSelfProfile(strategy.OwnerParticipantId);
@@ -53,6 +58,8 @@ public static class StrategyMapper
             principal, FieldClass.StrategyGuardrails, FieldAction.Read, resourceContext);
         var canReadCopies = fieldPolicy.Evaluate(
             principal, FieldClass.StrategyAttachment, FieldAction.Read, resourceContext);
+        var canReadMark = fieldPolicy.Evaluate(
+            principal, FieldClass.StrategyDefaults, FieldAction.Read, resourceContext);
 
         response.Id = strategy.Id;
         response.OwnerParticipantId = strategy.OwnerParticipantId;
@@ -64,6 +71,7 @@ public static class StrategyMapper
         response.Version = strategy.Version;
         response.Guardrails = canReadGuardrails ? ToOriginalDto(strategy) : null;
         response.Copies = canReadCopies ? (copies ?? []).ToList() : null;
+        response.IsDefault = canReadMark ? markedDefault == strategy.Id : null;
         return response;
     }
 

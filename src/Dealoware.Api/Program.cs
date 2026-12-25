@@ -552,6 +552,8 @@ app.MapStrategyCopyEndpoints();
 app.MapStrategyTemplateEndpoints();
 // T62e: a person's own default strategy parameters
 app.MapStrategyDefaultsEndpoints();
+// T63b: a person's usual negotiation goal
+app.MapNegotiationGoalEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

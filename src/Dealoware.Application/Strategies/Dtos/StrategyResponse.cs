@@ -60,6 +60,12 @@ public class StrategyResponse
     /// the caller may not read them.
     /// </summary>
     public List<StrategyCopyLinkResponse>? Copies { get; set; }
+
+    /// <summary>
+    /// T63b (E5.8, task document 2.6, 3.2): whether this original is the one its owner marked as
+    /// their default (FieldClass StrategyDefaults); null where the caller may not read the mark.
+    /// </summary>
+    public bool? IsDefault { get; set; }
 }
 
 /// <summary>

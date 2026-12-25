@@ -41,10 +41,11 @@ public class StrategyTemplateTests
         }
         """;
 
+    // T63b (task document 2.6): an original's answers carry isDefault; a template is never marked.
     private static readonly string[] Members =
     [
         "id", "ownerParticipantId", "name", "strategyBody", "includesStrategyBody", "createdAt", "updatedAt",
-        "version", "guardrails", "copies", "savedFrom"
+        "version", "guardrails", "copies", "isDefault", "savedFrom"
     ];
 
     private static readonly string GateRefusal = $"{{\"error\":\"{CallerScopeGate.AssistantOnlyAtDoorway}\"}}";
@@ -71,6 +72,7 @@ public class StrategyTemplateTests
         using var response = await SaveAsync(client, path, body);
         var saved = await JsonOfAsync(response, HttpStatusCode.Created);
         Assert.Equal(Members, saved.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.False(saved.GetProperty("isDefault").GetBoolean());
         Assert.Equal($"/strategies/{saved.GetProperty("id").GetGuid()}", response.Headers.Location?.OriginalString);
         Assert.Equal(["copyId", "endsAfterClamped"], saved.GetProperty("savedFrom").EnumerateObject().Select(p => p.Name).ToArray());
         return saved;
