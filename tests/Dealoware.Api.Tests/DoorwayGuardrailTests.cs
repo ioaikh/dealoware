@@ -234,8 +234,9 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"{boldSeven}{boldZero}{boldZero}", 70m, null));
         Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"{boldSeven} {boldZero}", 70m, null));
 
-        // A lone surrogate is no digit: it splits a run, and nothing throws.
-        foreach (var lone in new[] { "\uD835", "\uDFD5", "\uD835\uD835", "\uDFCE\uDFD5" })
+        // A lone surrogate is no digit: it splits a run, and nothing throws. The cases: a high
+        // alone, a low alone, two highs, two lows, and a reversed pair (a low before a high).
+        foreach (var lone in new[] { "\uD835", "\uDFD5", "\uD835\uD835", "\uDFCE\uDFD5", "\uDFD5\uD835" })
         {
             Assert.Empty(Dealoware.Domain.Doorway.LimitsInTerms.Tokens(lone));
             Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names(lone, 70m, 1250.5m));
