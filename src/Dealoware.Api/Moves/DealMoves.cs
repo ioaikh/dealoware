@@ -408,17 +408,13 @@ public sealed class DealMoves
         if (offer.Status != OfferStatus.Open)
             return MoveResult.Conflict($"Offer is {offer.Status}, cannot accept");
 
-        // T20 (question 2 (a), PRD CON-5, task document 2.7): under the verified-email rule, an
-        // accept that would otherwise pass is refused while either party has no verified mark,
-        // before anything is stored (T16 stores no refusal). A mark is never removed, so what
-        // is read here holds to the commit.
-        if (verifiedEmailRule)
-        {
-            if (!await _participants.HasVerifiedContactEmailAsync(sub, cancellationToken))
-                return MoveResult.Forbidden(OfferEndpoints.VerifiedEmailNeededToAccept);
-            if (!await _participants.HasVerifiedContactEmailAsync(offer.FromParticipantId, cancellationToken))
-                return MoveResult.Conflict(OfferEndpoints.CannotBeAcceptedNow);
-        }
+        // T22f: the accept's first read, after the route's checks and before the verified-email
+        // rule (task document 2.6, 3.4). No-op by hand.
+        if (await origin.AcceptFirstRead(point, cancellationToken) is { } firstRead)
+            return firstRead;
+
+        if (await VerifiedEmailRefusalAsync(sub, offer.FromParticipantId, cancellationToken) is { } unverified)
+            return unverified;
 
         var negotiationId = negotiation.Id;
         var negotiationVersion = negotiation.Version;
@@ -538,8 +534,13 @@ public sealed class DealMoves
                     }
 
                     // The answer, built before the commit so a key's receipt holds it; the stored
-                    // copy without the other party's contact email.
-                    var routeAnswer = await AcceptAnswerAsync(offer, verifiedEmailRule, ct);
+                    // copy without the other party's contact email. T22f (T22b's hand-off): at the
+                    // doorway, whose answer builder keeps only the offer's own fields, the other
+                    // party is not read: the offer's answer, shown Accepted (2.3: no contact to an
+                    // assistant).
+                    var routeAnswer = origin.IsDoorway
+                        ? AcceptedOffer(offer)
+                        : await AcceptAnswerAsync(offer, verifiedEmailRule, ct);
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, routeAnswer, null, negotiationId, id), OfferEndpoints.WithoutContactEmail);
                     return true;
                 },
@@ -561,6 +562,33 @@ public sealed class DealMoves
     }
 
     /// <summary>
+    /// T20 (question 2 (a), PRD CON-5, task document 2.7): under the verified-email rule, an accept
+    /// that would otherwise pass is refused while either party has no verified mark, before anything
+    /// is stored (T16 stores no refusal): 403 when the accepting caller has none, 409 when the
+    /// offer's maker has none. A mark is never removed, so what is read here holds to the commit.
+    /// T22f (task document 2.6): also asked before a waiting accept is recorded. Null when the rule
+    /// does not apply or both are marked.
+    /// </summary>
+    public async Task<MoveResult?> VerifiedEmailRefusalAsync(string sub, string offeror, CancellationToken cancellationToken)
+    {
+        if (!_platform.VerifiedEmailRuleApplies)
+            return null;
+        if (!await _participants.HasVerifiedContactEmailAsync(sub, cancellationToken))
+            return MoveResult.Forbidden(OfferEndpoints.VerifiedEmailNeededToAccept);
+        if (!await _participants.HasVerifiedContactEmailAsync(offeror, cancellationToken))
+            return MoveResult.Conflict(OfferEndpoints.CannotBeAcceptedNow);
+        return null;
+    }
+
+    /// <summary>The read copy of the offer shown Accepted: the accept's answer when the other party is not read.</summary>
+    private static OfferResponse AcceptedOffer(Offer offer)
+    {
+        var accepted = NegotiationMapper.ToOfferResponse(offer);
+        accepted.Status = nameof(OfferStatus.Accepted);
+        return accepted;
+    }
+
+    /// <summary>
     /// The accept's answer, as built: the read copy shown Accepted (the copy itself is not changed,
     /// so nothing saves it again), with the other party's contact as the field policy allows. A
     /// deleted other party gives the offer's own answer, sealed.
@@ -569,11 +597,7 @@ public sealed class DealMoves
     {
         var counterparty = await _participants.GetBySubAsync(offer.FromParticipantId, cancellationToken);
         if (counterparty is null)
-        {
-            var fallback = NegotiationMapper.ToOfferResponse(offer);
-            fallback.Status = nameof(OfferStatus.Accepted);
-            return fallback;
-        }
+            return AcceptedOffer(offer);
 
         var response = NegotiationMapper.ToAcceptOfferResponse(offer, counterparty, _fieldPolicy, hasAcceptGrant: true);
         response.Status = nameof(OfferStatus.Accepted);

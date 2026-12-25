@@ -103,7 +103,11 @@ public sealed class DoorwayMoveRunner
     private readonly IEngineEventLog _eventLog;
     private readonly DealowareDbContext _db;
     private readonly DoorwayLimits _limits;
+    private readonly DoorwayAccepts _accepts;
     private readonly ILogger _logger;
+
+    /// <summary>T22f: what an accept's hook answers when the accept takes the wait path (never sent).</summary>
+    private static readonly object WaitPath = new();
 
     public DoorwayMoveRunner(
         DealMoves moves,
@@ -113,6 +117,7 @@ public sealed class DoorwayMoveRunner
         IEngineEventLog eventLog,
         DealowareDbContext db,
         DoorwayLimits limits,
+        DoorwayAccepts accepts,
         ILoggerFactory loggerFactory)
     {
         _moves = moves;
@@ -122,6 +127,7 @@ public sealed class DoorwayMoveRunner
         _eventLog = eventLog;
         _db = db;
         _limits = limits;
+        _accepts = accepts;
         _logger = loggerFactory.CreateLogger(AssistantEndpoints.DoorwayLogCategory);
     }
 
@@ -155,10 +161,19 @@ public sealed class DoorwayMoveRunner
     }
 
     /// <summary>The move's fixed text, one per tool and outcome, never data (3.2).</summary>
+    public static string ResponseTextOf(string toolName, string outcome)
+        => outcome == DoorwayAccepts.Waits && toolName == DoorwayTools.AcceptOffer
+            ? DoorwayAccepts.WaitsText
+            : outcome == Done
+                ? ResponseTextOf(toolName)
+                : throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Not an outcome of the move.");
+
+    /// <summary>The fixed text of a move that took effect (<c>done</c>; 3.2).</summary>
     public static string ResponseTextOf(string toolName) => toolName switch
     {
         DoorwayTools.CreateOffer => "Offer placed.",
         DoorwayTools.CounterOffer => "Countered.",
+        DoorwayTools.AcceptOffer => DoorwayAccepts.AcceptedText,
         DoorwayTools.DeclineOffer => "Declined.",
         DoorwayTools.WithdrawOffer => "Withdrawn.",
         DoorwayTools.CloseNegotiation => "Closed.",
@@ -205,8 +220,33 @@ public sealed class DoorwayMoveRunner
 
         var state = new DoorwayMoveState();
         DoorwayLimits.DailyStop? dailyStop = null;
+
+        // T22f (2.6): the accept's first read and its decision inside the transaction. A refusal
+        // answers there; a wait answers the wait path's marker, and the wait path runs after the
+        // accept's transaction rolled back (or before any, from the first read).
+        AcceptVerdict? waitVerdict = null;
+        MoveResult? Decided(MovePoint point, AcceptVerdict verdict)
+        {
+            state.NegotiationId = point.Negotiation.Id;
+            state.Side = DoorwayGuard.SideOf(point.Negotiation, point.CallerSub);
+            if (verdict.Refusal is { } refusal)
+            {
+                state.Refusal = refusal;
+                return MoveResult.Refused(refusal.Status, refusal);
+            }
+
+            if (!verdict.Waits)
+                return null;
+            waitVerdict = verdict;
+            return MoveResult.Refused(StatusCodes.Status409Conflict, WaitPath);
+        }
+
         var origin = MoveOrigin.Doorway(key, caller.BotId, answer => Answer(tool, answer)) with
         {
+            AcceptFirstRead = async (point, ct)
+                => Decided(point, await _accepts.DecideAsync(point.Negotiation, point.Offer!, point.CallerSub, ct)),
+            AcceptDecision = async (point, ct)
+                => Decided(point, await _accepts.DecideAsync(point.Negotiation, point.Offer!, point.CallerSub, ct)),
             // T22e2 (2.7): the side's daily counter, after T16's replay (a repeat answered from its
             // receipt is not counted there) and before the route's own checks.
             AfterReplay = async (point, ct) =>
@@ -245,6 +285,8 @@ public sealed class DoorwayMoveRunner
                     => await _moves.PlaceAsync(origin, caller.Sub, p.NegotiationId, p.Amount, p.Currency, p.Terms, cancellationToken),
                 CounterParameters p when tool.Name == DoorwayTools.CounterOffer
                     => await _moves.CounterAsync(origin, caller.Sub, p.OfferId, p.Amount, p.Currency, p.Terms, cancellationToken),
+                OfferTarget p when tool.Name == DoorwayTools.AcceptOffer
+                    => await AcceptAsync(origin, caller, p.OfferId, key, state, () => waitVerdict, cancellationToken),
                 OfferTarget p when tool.Name == DoorwayTools.DeclineOffer
                     => await _moves.DeclineAsync(origin, caller.Sub, p.OfferId, cancellationToken),
                 OfferTarget p when tool.Name == DoorwayTools.WithdrawOffer
@@ -308,6 +350,37 @@ public sealed class DoorwayMoveRunner
         return ToolResponse.Refused(tool.Name, refused);
     }
 
+    /// <summary>
+    /// T22f (2.6): the doorway accept. T13's accept through <see cref="DealMoves.AcceptAsync"/>,
+    /// with the first read and the decision hook; when either chose the wait, the wait path, after
+    /// the verified-email rule for a new wait (2.6: no owner is asked to approve what the engine
+    /// would refuse). A waiting row already there needs no new check: it is answered.
+    /// </summary>
+    private async Task<MoveResult> AcceptAsync(
+        MoveOrigin origin,
+        DoorwayCaller caller,
+        Guid offerId,
+        DealKey? key,
+        DoorwayMoveState state,
+        Func<AcceptVerdict?> waitVerdict,
+        CancellationToken cancellationToken)
+    {
+        var result = await _moves.AcceptAsync(origin, caller.Sub, offerId, cancellationToken);
+        if (!ReferenceEquals(result.Answer, WaitPath))
+            return result;
+
+        var verdict = waitVerdict() ?? throw new InvalidOperationException("The wait path follows a decision to wait.");
+        var offer = await _db.Offers.AsNoTracking()
+            .Where(o => o.Id == offerId)
+            .Select(o => new { o.NegotiationId, o.FromParticipantId })
+            .SingleAsync(cancellationToken);
+        if (verdict.WaitingId is null
+            && await _moves.VerifiedEmailRefusalAsync(caller.Sub, offer.FromParticipantId, cancellationToken) is { } unverified)
+            return unverified;
+
+        return await _accepts.WaitAsync(key, caller, offerId, offer.NegotiationId, verdict, state, cancellationToken);
+    }
+
     /// <summary>The refusal a move answered: the guard's, or its route's (<c>MOVE_REFUSED</c>), or 404.</summary>
     private static ToolRefusal RefusalOf(MoveResult result)
     {
@@ -348,6 +421,10 @@ public sealed class DoorwayMoveRunner
             _ => throw new InvalidOperationException("A doorway move answers an offer or a negotiation.")
         };
 
+        // T22f (3.2): an accept that took effect also answers the negotiation's status, Agreed.
+        if (routeAnswer.Point.Move == DealMove.Accept)
+            fields.Add(AgentContextField.Create("negotiationStatus", FieldClass.NegotiationStatus, nameof(NegotiationStatus.Agreed)));
+
         foreach (var field in fields)
         {
             if (!tool.DeclaresAccess(field.FieldClass, FieldAction.Read))
@@ -366,7 +443,7 @@ public sealed class DoorwayMoveRunner
         => ToolResponse.Moved(
             tool.Name,
             receipt.Outcome,
-            ResponseTextOf(tool.Name),
+            ResponseTextOf(tool.Name, receipt.Outcome),
             receipt.Fields.Select(f => AgentContextField.Create(f.Name, ClassOf(f.FieldClass), f.Value)));
 
     /// <summary>
@@ -386,7 +463,8 @@ public sealed class DoorwayMoveRunner
                     ClassOf(f.GetProperty("fieldClass").GetString()!),
                     ValueOf(f.GetProperty("value"))))
                 .ToList();
-            return ToolResponse.Moved(tool.Name, root.GetProperty("outcome").GetString()!, ResponseTextOf(tool.Name), fields);
+            var outcome = root.GetProperty("outcome").GetString()!;
+            return ToolResponse.Moved(tool.Name, outcome, ResponseTextOf(tool.Name, outcome), fields);
         }
 
         if (stored.Status == StatusCodes.Status404NotFound)

@@ -50,7 +50,7 @@ public static class DoorwayParameterReader
         // T22e1 (2.2, the tool table): the moves but the accept.
         DoorwayTools.CreateOffer => [NegotiationId, Amount, Currency, Terms],
         DoorwayTools.CounterOffer => [OfferId, Amount, Currency, Terms],
-        DoorwayTools.DeclineOffer or DoorwayTools.WithdrawOffer => [OfferId],
+        DoorwayTools.AcceptOffer or DoorwayTools.DeclineOffer or DoorwayTools.WithdrawOffer => [OfferId],
         DoorwayTools.CloseNegotiation => [NegotiationId],
         _ => []
     };
@@ -152,6 +152,7 @@ public static class DoorwayParameterReader
                     parameters = new CounterParameters(id, amount, currency, terms);
                 break;
             }
+            case DoorwayTools.AcceptOffer:
             case DoorwayTools.DeclineOffer:
             case DoorwayTools.WithdrawOffer:
                 if (Id(values, OfferId, "offer", faults) is { } target)
