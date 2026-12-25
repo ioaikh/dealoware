@@ -138,6 +138,12 @@ public static class DatabaseMigrateCommand
             return 1;
         }
 
+        // T63c (task document 2.5): the built-in platform default strategies, before anything reads them.
+        if (await SeedPlatformDefaultsAsync(db, output).ConfigureAwait(false) != 0)
+        {
+            return 1;
+        }
+
         // T62 (task document 2.9): every open negotiation gets its own copy before the release serves.
         if (await FillStrategyCopiesAsync(db, output).ConfigureAwait(false) != 0)
         {
@@ -180,6 +186,33 @@ public static class DatabaseMigrateCommand
 
         await output.WriteLineAsync(result.Line).ConfigureAwait(false);
         return result.StaleLeft == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// T63c (task document 2.5): the seed of the built-in platform default strategies, as the
+    /// migrate step runs it (<see cref="PlatformDefaultSeed"/>). It prints the seed's line,
+    /// <c>Platform default strategies seeded: Inserted=n</c> (a count only), and returns 0; on a
+    /// fault it prints <c>Platform default seed failed: </c> and the fault's type only, never its
+    /// text, and returns 1. A run again inserts nothing.
+    /// </summary>
+    public static async Task<int> SeedPlatformDefaultsAsync(DealowareDbContext db, TextWriter output, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(output);
+
+        PlatformDefaultSeedResult result;
+        try
+        {
+            result = await PlatformDefaultSeed.RunAsync(db, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await output.WriteLineAsync($"Platform default seed failed: {ex.GetType().Name}").ConfigureAwait(false);
+            return 1;
+        }
+
+        await output.WriteLineAsync(result.Line).ConfigureAwait(false);
+        return 0;
     }
 
     /// <summary>
