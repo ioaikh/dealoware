@@ -219,11 +219,9 @@ public sealed class DoorwayGuard
         if (LimitsInTerms.Names(offer.Terms, guardrails.LowestValue, guardrails.HighestValue))
             return DoorwayRefusals.LimitsInTerms;
 
-        // The negotiation's offer moves, by hand and through the doorway, of both sides: the
-        // side's assistant rounds and the last moves for the repeat (2.5, 2.8). No lock: every
-        // writer of them holds the negotiation's row first.
-        var moves = await OfferMovesAsync(negotiation.Id, cancellationToken);
-        var rounds = moves.Count(m => m.DoorwayBotId is not null && string.Equals(m.Actor, sub, StringComparison.Ordinal));
+        // The side's assistant rounds, counted from the history (2.5, 2.12). No lock: every writer
+        // of the history holds the negotiation's row first.
+        var rounds = await RoundsAsync(negotiation.Id, sub, cancellationToken);
 
         // Rule 6: the strategy's own limit on rounds; it tells no one but the caller.
         if (guardrails.MaxRounds is { } maxRounds && rounds >= maxRounds)
@@ -236,12 +234,16 @@ public sealed class DoorwayGuard
         if (rounds >= limits.RoundLimit)
         {
             state.StopToRecord = DoorwayStop.RoundLimit;
-            return DoorwayRefusals.Stopped(DoorwayStop.RoundLimit, finalMoveUsed: false);
+            // The side's one final move may already be used under the repeat stop (2.5, rule 8:
+            // one per side, whichever stop gave it).
+            return DoorwayRefusals.Stopped(DoorwayStop.RoundLimit, finalMoveUsed);
         }
 
-        // Rule 8: the repeat stop, for either side's assistant.
+        // Rule 8: the repeat stop, for either side's assistant. The last offer moves of the
+        // negotiation, by hand and through the doorway, of both sides (2.8, 2.12).
         if (repeatStop)
             return DoorwayRefusals.Stopped(DoorwayStop.Repeat, finalMoveUsed);
+        var moves = await LastOfferMovesAsync(negotiation.Id, 2 * RepeatEach - 1, cancellationToken);
         if (WouldRepeat(moves, sub, offer.Amount, offer.Currency))
         {
             state.StopToRecord = DoorwayStop.Repeat;
@@ -258,30 +260,52 @@ public sealed class DoorwayGuard
     /// <summary>One offer move of the history: a <c>placed</c> or <c>countered</c> row.</summary>
     public sealed record OfferMove(string Actor, decimal? Amount, string? Currency, DateTimeOffset CreatedAt, Guid? DoorwayBotId);
 
-    /// <summary>The negotiation's offer moves, newest first.</summary>
-    public async Task<List<OfferMove>> OfferMovesAsync(Guid negotiationId, CancellationToken cancellationToken)
-    {
-        var rows = await _db.OfferHistory.AsNoTracking()
+    /// <summary>
+    /// The decimals an offer's amount is stored with: the offer's and the history's
+    /// <c>Amount</c> columns are <c>decimal(18,2)</c>, which PostgreSQL rounds half away from zero.
+    /// </summary>
+    public const int AmountDecimals = 2;
+
+    /// <summary>An offer's amount as it is stored, so the repeat compares alike on both databases.</summary>
+    public static decimal? AsStored(decimal? amount)
+        => amount is { } value ? decimal.Round(value, AmountDecimals, MidpointRounding.AwayFromZero) : null;
+
+    /// <summary>The side's assistant rounds in the negotiation: its places and counters through the doorway (2.5), counted in SQL.</summary>
+    public Task<int> RoundsAsync(Guid negotiationId, string sub, CancellationToken cancellationToken)
+        => _db.OfferHistory.AsNoTracking()
+            .CountAsync(h => h.NegotiationId == negotiationId
+                             && (h.Action == OfferHistoryEntry.Placed || h.Action == OfferHistoryEntry.Countered)
+                             && h.Actor == sub
+                             && h.DoorwayBotId != null,
+                cancellationToken);
+
+    /// <summary>The negotiation's last <paramref name="count"/> offer moves, newest first, read in SQL (2.8: no more than the repeat needs).</summary>
+    public async Task<List<OfferMove>> LastOfferMovesAsync(Guid negotiationId, int count, CancellationToken cancellationToken)
+        => await _db.OfferHistory.AsNoTracking()
             .Where(h => h.NegotiationId == negotiationId
                         && (h.Action == OfferHistoryEntry.Placed || h.Action == OfferHistoryEntry.Countered))
+            .OrderByDescending(h => h.CreatedAt)
+            .ThenByDescending(h => h.Id)
+            .Take(count)
             .Select(h => new OfferMove(h.Actor, h.Amount, h.Currency, h.CreatedAt, h.DoorwayBotId))
             .ToListAsync(cancellationToken);
-        return rows.OrderByDescending(m => m.CreatedAt).ToList();
-    }
 
     /// <summary>
     /// The repeat (2.8; question 5 (a)): the last 2N offer moves, counting this one, alternate
     /// between the two sides, every move of one side naming the same amount in the same currency
     /// and every move of the other side one other amount in that currency. A move with no amount
-    /// breaks the run, and so does another currency.
+    /// breaks the run, and so does another currency. Every amount, the new move's and the stored
+    /// ones, is compared as stored (<see cref="AsStored"/>): on SQLite a stored amount keeps its
+    /// sent decimals, on PostgreSQL it is rounded to two.
     /// </summary>
     public static bool WouldRepeat(IReadOnlyList<OfferMove> newestFirst, string sub, decimal? amount, string? currency)
     {
+        amount = AsStored(amount);
         if (amount is null || currency is null)
             return false;
 
         var run = new List<(string Actor, decimal? Amount, string? Currency)> { (sub, amount, currency) };
-        run.AddRange(newestFirst.Take(2 * RepeatEach - 1).Select(m => (m.Actor, m.Amount, m.Currency)));
+        run.AddRange(newestFirst.Take(2 * RepeatEach - 1).Select(m => (m.Actor, AsStored(m.Amount), m.Currency)));
         if (run.Count < 2 * RepeatEach)
             return false;
 

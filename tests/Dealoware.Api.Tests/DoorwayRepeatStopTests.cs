@@ -154,6 +154,34 @@ public class DoorwayRepeatStopTests : IClassFixture<DoorwayRepeatHost>
     }
 
     [Fact]
+    public async Task T22_17_AmountsAreComparedAsStored_TwoDecimals_OnBothDatabases()
+    {
+        // 90.001, 90.004 and 90 are each stored as 90.00 on PostgreSQL (decimal(18,2)); SQLite keeps
+        // the decimals as sent. The repeat compares every amount as stored, so it acts on both.
+        var deal = await DealAsync(_host);
+        var theirs = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 85m);
+        foreach (var amount in new[] { 90.001m, 90.004m })
+        {
+            var ours = await CounterOkAsync(deal.Buyer, theirs, amount);
+            theirs = await CounterByHandAsync(deal.Owner, ours, 85m);
+        }
+
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(theirs, 90m)),
+            DoorwayRefusals.RepeatStopReason, DoorwayRefusals.RepeatOneLeftText);
+        var stop = Assert.Single(await StopsAsync(_host, deal.Negotiation));
+        Assert.Equal((DoorwaySide.Both, DoorwayStop.Repeat), (stop.Side, stop.Reason));
+
+        // Half a cent rounds away from zero, as PostgreSQL rounds it: 90.005 is 90.01, not 90.00.
+        Assert.False(DoorwayGuard.WouldRepeat(
+            [
+                new("them", 85m, "USD", DateTimeOffset.UnixEpoch, null), new("us", 90m, "USD", DateTimeOffset.UnixEpoch, null),
+                new("them", 85m, "USD", DateTimeOffset.UnixEpoch, null), new("us", 90m, "USD", DateTimeOffset.UnixEpoch, null),
+                new("them", 85m, "USD", DateTimeOffset.UnixEpoch, null)
+            ],
+            "us", 90.005m, "USD"));
+    }
+
+    [Fact]
     public async Task T22_17_TheRunIsBroken_ByTheOtherSideMoving_AnotherCurrency_OrAMoveWithNoAmount()
     {
         // One side repeating while the other moves never stops.
