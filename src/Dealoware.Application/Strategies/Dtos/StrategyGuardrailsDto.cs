@@ -54,6 +54,18 @@ public class StrategyGuardrailsDto
 }
 
 /// <summary>
+/// T63d (task document 2.8, 3.2): a copy's guardrails as its answers carry them: T21's eight (and
+/// a listing copy's duration), then <c>notSet</c>, the parameters no default gave, by name in
+/// ordinal order as <c>noLimit</c> lists them; empty on every copy that is not a default copy.
+/// Read with FieldClass StrategyGuardrails. Never in a request.
+/// </summary>
+public class StrategyCopyGuardrailsDto : StrategyGuardrailsDto
+{
+    [JsonPropertyOrder(1)]
+    public List<string> NotSet { get; set; } = [];
+}
+
+/// <summary>
 /// T62 (task document 3.2): an original's guardrails as its answers carry them: T21's eight with
 /// the end time's default as a duration and the "no limit" defaults in place of
 /// <c>latestEndAt</c>. A parameter with neither a value nor "no limit" has no default and is

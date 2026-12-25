@@ -2,6 +2,7 @@ using Dealoware.Api.Endpoints;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Search;
+using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Doorway;
@@ -217,7 +218,18 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         var fields = new List<AgentContextField>
         {
             Field("applies", FieldClass.DoorwayFacts, true),
-            Field("from", FieldClass.StrategyAttachment, applied.From == StrategyTargetKind.Negotiation ? "negotiation" : "listing"),
+            Field("from", FieldClass.StrategyAttachment, applied.From == StrategyTargetKind.Negotiation ? "negotiation" : "listing")
+        };
+        // T63d (task document 2.11, 2.14, 3.2): on a default copy, which default it was made from
+        // (own or platform) and the type a platform default was chosen for (null for an own one).
+        if (StrategyMapper.DefaultKindName(copy.DefaultKind) is { } kind)
+        {
+            fields.Add(Field("default", FieldClass.StrategyAttachment, kind));
+            fields.Add(Field("defaultType", FieldClass.StrategyAttachment, copy.DefaultType));
+        }
+
+        fields.AddRange(
+        [
             Field("name", FieldClass.StrategyBody, copy.Name),
             Field("strategyBody", FieldClass.StrategyBody, copy.StrategyBody),
             Field("guardrails.lowestValue", FieldClass.StrategyGuardrails, guardrails.LowestValue),
@@ -226,11 +238,16 @@ public sealed class DoorwayToolExecutor : IToolExecutor
             Field("guardrails.maxRounds", FieldClass.StrategyGuardrails, guardrails.MaxRounds),
             Field("guardrails.latestEndAt", FieldClass.StrategyGuardrails, latestEndAt),
             Field("guardrails.acceptNeedsOwner", FieldClass.StrategyGuardrails, guardrails.AcceptNeedsOwner)
-        };
+        ]);
         var terms = guardrails.AcceptedTerms.Entries;
         for (var i = 0; i < terms.Count; i++)
             fields.Add(Field($"guardrails.acceptedTerms.{i}", FieldClass.StrategyGuardrails, terms[i]));
         fields.Add(Field("guardrails.stricterAfterDeal", FieldClass.StrategyGuardrails, guardrails.StricterAfterDeal));
+        // T63d (task document 2.8, 2.14): the parameters the side's owner has not set yet, by name,
+        // as the copy's answer names them; none on every other copy.
+        var notSet = StrategyParameters.NotSetNamesOf(StrategyMapper.NotSetInForce(copy));
+        for (var i = 0; i < notSet.Count; i++)
+            fields.Add(Field($"guardrails.notSet.{i}", FieldClass.StrategyGuardrails, notSet[i]));
         fields.Add(Field("version", FieldClass.StrategyAttachment, copy.Version));
         return ToolResponse.Ok(toolName, fields);
     }

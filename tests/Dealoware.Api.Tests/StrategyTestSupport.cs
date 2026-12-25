@@ -16,11 +16,15 @@ namespace Dealoware.Api.Tests;
 /// </summary>
 internal static class StrategyTestSupport
 {
-    /// <summary>The eight guardrail members, in the order every copy's answer carries them (task document 3.2).</summary>
+    /// <summary>
+    /// The eight guardrail members, in the order every copy's answer carries them (task document
+    /// 3.2); T63d (T63 task document 3.2, T63-28): then <c>notSet</c>, empty on every copy that
+    /// is not a default copy.
+    /// </summary>
     public static readonly string[] GuardrailMembers =
     [
         "lowestValue", "highestValue", "currency", "maxRounds", "latestEndAt",
-        "acceptNeedsOwner", "acceptedTerms", "stricterAfterDeal"
+        "acceptNeedsOwner", "acceptedTerms", "stricterAfterDeal", "notSet"
     ];
 
     /// <summary>
@@ -153,6 +157,7 @@ internal static class StrategyTestSupport
         {
             Assert.Equal(GuardrailMembers, guardrails.EnumerateObject().Select(p => p.Name).ToArray());
             Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("latestEndAt").ValueKind);
+            Assert.Equal(0, guardrails.GetProperty("notSet").GetArrayLength());
         }
 
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("lowestValue").ValueKind);
@@ -278,7 +283,7 @@ internal static class StrategyTestSupport
     /// The name, body and guardrails of an answer (an original or a copy), as one JSON text. T62:
     /// an original's guardrails in a copy's shape, as a copy made from it with "no limit" for each
     /// parameter it has no default for holds them (the end time none; an original with an
-    /// end-time default is not compared this way).
+    /// end-time default is not compared this way). T63d: with a copy's <c>notSet</c>, empty.
     /// </summary>
     public static string ContentOf(JsonElement strategyOrCopy)
     {
@@ -296,6 +301,8 @@ internal static class StrategyTestSupport
                 ["acceptNeedsOwner"] = guardrails.GetProperty("acceptNeedsOwner"),
                 ["acceptedTerms"] = guardrails.GetProperty("acceptedTerms"),
                 ["stricterAfterDeal"] = guardrails.GetProperty("stricterAfterDeal"),
+                // T63d: a copy made from it by attaching has nothing not set.
+                ["notSet"] = JsonSerializer.SerializeToElement(Array.Empty<string>()),
             });
         }
 

@@ -554,6 +554,8 @@ app.MapStrategyTemplateEndpoints();
 app.MapStrategyDefaultsEndpoints();
 // T63b: a person's usual negotiation goal
 app.MapNegotiationGoalEndpoints();
+// T63d: which default a person's side would get, and a person's reads of the platform defaults
+app.MapDefaultStrategyReadEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

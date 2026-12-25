@@ -112,19 +112,69 @@ public static class StrategyMapper
                 StrategyId = copy.SourceStrategyId,
                 Version = copy.SourceVersion,
                 State = StateName(view.State),
-                ListingCopyId = copy.SourceCopyId
+                ListingCopyId = copy.SourceCopyId,
+                Default = ToDefaultResponse(copy)
             },
             Guardrails = canReadGuardrails ? ToCopyDto(copy) : null
         };
     }
 
-    /// <summary>T62 (task document 3.2): a copy's guardrails, with a listing copy's duration when it has one.</summary>
-    public static StrategyGuardrailsDto ToCopyDto(AttachedStrategy copy)
+    /// <summary>
+    /// T62 (task document 3.2): a copy's guardrails, with a listing copy's duration when it has one.
+    /// T63d (task document 2.8, 3.2): and <c>notSet</c>, the parameters not set that count
+    /// (<see cref="NotSetInForce"/>).
+    /// </summary>
+    public static StrategyCopyGuardrailsDto ToCopyDto(AttachedStrategy copy)
     {
         ArgumentNullException.ThrowIfNull(copy);
-        var dto = ToDto(copy.Guardrails);
+        var dto = Fill(new StrategyCopyGuardrailsDto(), copy.Guardrails);
         dto.EndsAfterMinutes = copy.EndsAfterMinutes;
+        dto.NotSet = StrategyParameters.NotSetNamesOf(NotSetInForce(copy));
         return dto;
+    }
+
+    /// <summary>
+    /// T63d (task document 2.11, 3.2): <c>copiedFrom.default</c>: <c>own</c>, or <c>platform</c>
+    /// with the type it was chosen for; null for a copy that is not a default copy.
+    /// </summary>
+    public static StrategyCopyDefaultResponse? ToDefaultResponse(AttachedStrategy copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        return copy.DefaultKind switch
+        {
+            StrategyDefaultKind.Own => new StrategyCopyDefaultResponse { Kind = OwnDefault },
+            StrategyDefaultKind.Platform => new StrategyCopyDefaultResponse { Kind = PlatformDefault, Type = copy.DefaultType },
+            _ => null
+        };
+    }
+
+    /// <summary>T63d (task document 2.11, 3.2): the word of a copy of the side's own default.</summary>
+    public const string OwnDefault = "own";
+
+    /// <summary>T63d (task document 2.11, 3.2): the word of a copy of a platform default.</summary>
+    public const string PlatformDefault = "platform";
+
+    /// <summary>T63d (task document 2.11, 3.2): <c>own</c> or <c>platform</c>; null for a copy that is not a default copy.</summary>
+    public static string? DefaultKindName(StrategyDefaultKind kind) => kind switch
+    {
+        StrategyDefaultKind.Own => OwnDefault,
+        StrategyDefaultKind.Platform => PlatformDefault,
+        _ => null
+    };
+
+    /// <summary>
+    /// T63d (task document 2.8): the bits of the copy's <see cref="AttachedStrategy.NotSet"/> that
+    /// count, each only while its value column is null (the end time's: the date and a listing
+    /// copy's duration): a value present is set, whatever the bit. What the copy's answers and
+    /// <c>get_strategy</c> name as not set.
+    /// </summary>
+    public static int NotSetInForce(AttachedStrategy copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        return copy.NotSet
+               & ((copy.LatestEndAt is null && copy.EndsAfterMinutes is null ? StrategyParameters.EndTimeBit : 0)
+                  | (copy.LowestValue is null ? StrategyParameters.LowestValueBit : 0)
+                  | (copy.HighestValue is null ? StrategyParameters.HighestValueBit : 0));
     }
 
     /// <summary>
@@ -233,21 +283,47 @@ public static class StrategyMapper
         };
     }
 
+    /// <summary>
+    /// T63d (E5.9, task document 2.5, 3.2): a platform default as a person reads it: its ID, type,
+    /// name and fixed guardrails, never its guidance. The caller has been allowed Read on
+    /// FieldClass PlatformDefaultStrategy.
+    /// </summary>
+    public static PlatformDefaultStrategyResponse ToPersonResponse(PlatformDefaultStrategy row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return new PlatformDefaultStrategyResponse
+        {
+            Id = row.Id,
+            Type = row.NegotiationType,
+            Name = row.Name,
+            Guardrails = new PlatformDefaultGuardrailsDto
+            {
+                MaxRounds = row.MaxRounds,
+                EndsAfterMinutes = row.EndsAfterMinutes,
+                AcceptNeedsOwner = PlatformDefaultBuiltIns.AcceptNeedsOwner,
+                AcceptedTerms = AcceptedTerms.FromStored(row.AcceptedTermsJson).Entries.ToList(),
+                StricterAfterDeal = row.StricterAfterDeal
+            }
+        };
+    }
+
     /// <summary>T21: the guardrails as an answer carries them, all eight members set.</summary>
     public static StrategyGuardrailsDto ToDto(StrategyGuardrails guardrails)
+        => Fill(new StrategyGuardrailsDto(), guardrails);
+
+    private static T Fill<T>(T dto, StrategyGuardrails guardrails)
+        where T : StrategyGuardrailsDto
     {
         ArgumentNullException.ThrowIfNull(guardrails);
-        return new StrategyGuardrailsDto
-        {
-            LowestValue = guardrails.LowestValue is { } lowest ? StrategyRules.TwoPlaces(lowest) : null,
-            HighestValue = guardrails.HighestValue is { } highest ? StrategyRules.TwoPlaces(highest) : null,
-            Currency = guardrails.Currency,
-            MaxRounds = guardrails.MaxRounds,
-            LatestEndAt = guardrails.LatestEndAt,
-            AcceptNeedsOwner = guardrails.AcceptNeedsOwner,
-            AcceptedTerms = guardrails.AcceptedTerms.Entries.Select(t => (string?)t).ToList(),
-            StricterAfterDeal = guardrails.StricterAfterDeal
-        };
+        dto.LowestValue = guardrails.LowestValue is { } lowest ? StrategyRules.TwoPlaces(lowest) : null;
+        dto.HighestValue = guardrails.HighestValue is { } highest ? StrategyRules.TwoPlaces(highest) : null;
+        dto.Currency = guardrails.Currency;
+        dto.MaxRounds = guardrails.MaxRounds;
+        dto.LatestEndAt = guardrails.LatestEndAt;
+        dto.AcceptNeedsOwner = guardrails.AcceptNeedsOwner;
+        dto.AcceptedTerms = guardrails.AcceptedTerms.Entries.Select(t => (string?)t).ToList();
+        dto.StricterAfterDeal = guardrails.StricterAfterDeal;
+        return dto;
     }
 
     /// <summary>T21: a request's guardrails as the validator takes them; null when the member was left out.</summary>

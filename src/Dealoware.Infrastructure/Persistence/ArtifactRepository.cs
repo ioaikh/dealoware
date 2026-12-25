@@ -304,6 +304,14 @@ public class ArtifactRepository : IArtifactRepository
         CancellationToken cancellationToken = default)
         => _search.LoadPageAsync(ids, callerParticipantId, cancellationToken);
 
+    public Task<ListingIntent?> GetShownIntentAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id)
+            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Select(a => new ListingIntent(a.Intent))
+            .FirstOrDefaultAsync(cancellationToken);
+
     public async Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
         IReadOnlyList<Guid> ids,
         CancellationToken cancellationToken = default)

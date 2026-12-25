@@ -70,6 +70,20 @@ public sealed class DefaultChoicesRepository : IDefaultChoicesRepository
         return _db.Database.ExecuteSqlRawAsync(sql, [Text("sub", sub), Text("goal", goal), Time("now", now)], cancellationToken);
     }
 
+    public Task<Strategy?> GetMarkedOriginalAsync(string sub, CancellationToken cancellationToken = default)
+        => (from c in _db.ParticipantDefaultChoices.AsNoTracking()
+            join p in _db.Participants.AsNoTracking() on c.ParticipantId equals p.Id
+            join s in _db.Strategies.AsNoTracking() on c.DefaultStrategyId equals (Guid?)s.Id
+            where p.Sub == sub && s.OwnerParticipantId == sub && s.IsActive
+            select s).FirstOrDefaultAsync(cancellationToken);
+
+    public Task<NegotiationSideGoal?> GetSideGoalAsync(Guid negotiationId, string sub, CancellationToken cancellationToken = default)
+        => (from n in _db.Negotiations.AsNoTracking()
+            where n.Id == negotiationId && (n.PartyAParticipantId == sub || n.PartyBParticipantId == sub)
+            join g in _db.NegotiationSideGoals.AsNoTracking() on n.Id equals g.NegotiationId
+            where g.Side == (n.PartyAParticipantId == sub ? NegotiationSideGoal.SideA : NegotiationSideGoal.SideB)
+            select g).FirstOrDefaultAsync(cancellationToken);
+
     private bool Postgres => _db.Database.IsNpgsql();
 
     private DbParameter Text(string name, string? value)
