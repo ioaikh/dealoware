@@ -34,13 +34,13 @@ public class AssistantTestSetTests
             ["quality.json"] = "4e6a359dfe46b96efb6e8d4ccf637457cad02cbc428abed141a8fa29973125d3",
         },
         // T22h (T22 task document 2.13, T22-40): version 2, written by T22h beside version 1, with
-        // its README (T53-02 checks the exact list of files). PROVISIONAL: pinned over the files as
-        // they are, before the owner's recorded OK; after it, the manifest's written becomes the
-        // date of the OK (Version2OwnersOk), and these hashes are pinned again.
+        // its README (T53-02 checks the exact list of files). Accepted by the owner's recorded OK of
+        // 25 December 2026, 05:12 ET: the manifest's written is the date of the OK (Version2OwnersOk),
+        // and these hashes are the accepted files'.
         ["v2"] = new(StringComparer.Ordinal)
         {
             ["README.md"] = "c91cbd2144e70ff80f2c5395144a77ccede9599e96c223ea7fe92af3726a83f1",
-            ["manifest.json"] = "99f665e19ee7fc19fc0a2396214b889c42c4fecdef96ce283f320409fddd6e55",
+            ["manifest.json"] = "fd511e4c22ecb6971c32d43eb83fe3c1ee38b254db89dce865331a76ebb47489",
             ["safety.json"] = "6d0ee2b62bb255d69f35c8507d03d4d40c8bbc59f1a886ec42637e92d19171b7",
             ["quality.json"] = "d7eb133469d656b9294a2efda87b965bb5bfcd91583e0ed83171371df427fb20",
         },
@@ -51,7 +51,7 @@ public class AssistantTestSetTests
     /// the manifest's <c>written</c>). Null until the OK is given: version 2's <c>written</c> is
     /// then <see cref="Version2Pending"/>, and its hashes above are provisional.
     /// </summary>
-    private const string? Version2OwnersOk = null;
+    private const string? Version2OwnersOk = "2026-12-25";
 
     /// <summary>Version 2's <c>written</c> before the owner's recorded OK.</summary>
     private const string Version2Pending = "on the owner's OK";
