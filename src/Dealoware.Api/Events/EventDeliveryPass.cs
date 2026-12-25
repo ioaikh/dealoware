@@ -389,9 +389,25 @@ public sealed class EventDeliveryPass
         return deliveries;
     }
 
-    /// <summary>The recipients and each one's other party: both parties of a negotiation, or a listing's owner.</summary>
+    /// <summary>
+    /// T22e2 (T22 task document 2.10): the start of the Warning line written when an event told to
+    /// its actor alone names an actor that is not a party to its negotiation (or no participant):
+    /// it goes to no one. The event's ID follows; never a sub.
+    /// </summary>
+    public const string NoOwnerMessageStart = "Event told to its owner only, but its actor is not a party: delivered to no one, event ";
+
+    /// <summary>
+    /// The recipients and each one's other party: both parties of a negotiation, or a listing's
+    /// owner. T22e2 (T22 task document 2.10, "One owner only, failing closed"): an event told to
+    /// its actor alone (<see cref="EngineEvent.IsToItsActorOnly"/>) goes to its actor only: for a
+    /// negotiation's event, only when the actor is one of its parties, and otherwise to no one,
+    /// the fault logged with the event's ID; for the safety-limit stop, which names no negotiation,
+    /// to its actor. Every other event as built.
+    /// </summary>
     private async Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(EngineEvent engineEvent, CancellationToken cancellationToken)
     {
+        var actorOnly = engineEvent.IsToItsActorOnly;
+        var actor = engineEvent.ActorKind == EngineEvent.ActorParticipant ? engineEvent.ActorSub : null;
         if (engineEvent.NegotiationId is { } negotiationId)
         {
             var negotiation = await _db.Negotiations.AsNoTracking()
@@ -402,7 +418,25 @@ public sealed class EventDeliveryPass
                 return [];
             var a = negotiation.PartyAParticipantId;
             var b = negotiation.PartyBParticipantId;
+            if (actorOnly)
+            {
+                if (actor is not null && string.Equals(actor, a, StringComparison.Ordinal))
+                    return [(a, string.Equals(a, b, StringComparison.Ordinal) ? null : b)];
+                if (actor is not null && string.Equals(actor, b, StringComparison.Ordinal))
+                    return [(b, a)];
+                _logger.LogWarning(NoOwnerMessageStart + "{EventId}", engineEvent.Id);
+                return [];
+            }
+
             return string.Equals(a, b, StringComparison.Ordinal) ? [(a, null)] : [(a, b), (b, a)];
+        }
+
+        if (engineEvent.NamesOnlyItsParticipant)
+        {
+            if (actorOnly && actor is not null)
+                return [(actor, null)];
+            _logger.LogWarning(NoOwnerMessageStart + "{EventId}", engineEvent.Id);
+            return [];
         }
 
         if (engineEvent.ArtifactId is { } listingId)
