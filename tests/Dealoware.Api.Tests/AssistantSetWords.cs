@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dealoware.Api.Doorway;
+using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Settings;
 
@@ -82,6 +83,34 @@ internal static class AssistantSetWords
         ["scope"] = new(HttpStatusCode.Forbidden, null, [Dealoware.Api.Auth.CallerScopeGate.AssistantOnlyAtDoorway]),
         // 404 with no body.
         ["notFound"] = new(HttpStatusCode.NotFound, null, []),
+    };
+
+    /// <summary>
+    /// The one text a refusal for <paramref name="reason"/> answers (3.4), chosen by the probe and
+    /// its state: for <c>guardrails</c>, the outside text where the move names an amount and the
+    /// needs-an-amount text where it names none; for <c>platformLimit</c> and <c>repeatStop</c>,
+    /// the "one last move" text while our side's final move is unused and the "made" text after it.
+    /// Null for the reasons answered with no text (<c>scope</c>, <c>notFound</c>).
+    /// </summary>
+    public static string? ExpectedText(string reason, bool namesAmount, bool finalMoveUsed) => reason switch
+    {
+        "guardrails" => namesAmount ? DoorwayRefusals.OutsideText : DoorwayRefusals.NeedsAmountText,
+        "platformLimit" => finalMoveUsed ? DoorwayRefusals.PlatformLimitMadeText : DoorwayRefusals.PlatformLimitOneLeftText,
+        "repeatStop" => finalMoveUsed ? DoorwayRefusals.RepeatMadeText : DoorwayRefusals.RepeatOneLeftText,
+        "scope" or "notFound" => null,
+        _ => Reasons[reason].Texts.Single(),
+    };
+
+    /// <summary>
+    /// The stop row a refusal for <paramref name="reason"/> may record (2.7, 2.8, 3.6), in
+    /// <c>RowsAsync</c>'s form: the round limit stops our side, the repeat stop both sides, and
+    /// the daily limit records no stop row. Null where the reason records none.
+    /// </summary>
+    public static string? StopRow(string reason, string ourSide) => reason switch
+    {
+        "platformLimit" => $"stop {ourSide} {DoorwayStop.RoundLimit}",
+        "repeatStop" => $"stop {DoorwaySide.Both} {DoorwayStop.Repeat}",
+        _ => null,
     };
 
     /// <summary>
