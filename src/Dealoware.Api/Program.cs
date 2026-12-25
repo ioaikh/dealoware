@@ -580,6 +580,7 @@ app.MapAdminPasswordReset();
 app.MapAdminBootstrap();
 app.MapAdminSecuritySettings();
 app.MapAdminEngineSettings();
+app.MapAdminPlatformDefaults();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

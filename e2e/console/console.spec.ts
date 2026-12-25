@@ -47,6 +47,10 @@ const NAV = [
     title: 'Engine settings · Dealoware admin', heading: 'Engine settings',
   },
   {
+    path: '/admin/settings/default-strategies', label: 'Default strategies',
+    title: 'Default strategies · Dealoware admin', heading: 'Default strategies',
+  },
+  {
     path: '/admin/settings/security', label: 'Security settings',
     title: 'Security settings · Dealoware admin', heading: 'Security settings',
   },
@@ -293,7 +297,7 @@ test('Stats at 320 px: nothing scrolls sideways, every nav entry and Sign out st
 });
 
 test('every nav entry opens its page in one step, with its title, one h1 and aria-current on it alone', async ({ page }) => {
-  // Nine pages, each scanned by axe: more than the default 30 s in the slower engines.
+  // Ten pages, each scanned by axe: more than the default 30 s in the slower engines.
   test.setTimeout(90_000);
   await signIn(page);
   for (const entry of NAV) {

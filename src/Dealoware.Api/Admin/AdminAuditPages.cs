@@ -192,6 +192,7 @@ public static class AdminAuditPages
     /// <summary>
     /// The entity types an entry can name, with the list each one's record page is under.
     /// An engine setting (T10) has no page of its own: its entries link to S-E1, which holds it.
+    /// T63c: nor has a platform default strategy: its entries link to S-E2, which lists them all.
     /// </summary>
     public static readonly IReadOnlyList<(string Type, string RecordPath)> EntityTypes =
     [
@@ -199,7 +200,8 @@ public static class AdminAuditPages
         ("Artifact", AdminSignedInPage.Artifacts),
         ("Negotiation", AdminSignedInPage.Negotiations),
         ("Offer", AdminSignedInPage.Offers),
-        (AdminEngineSettingsEndpoints.AuditEntityType, AdminSignedInPage.EngineSettings)
+        (AdminEngineSettingsEndpoints.AuditEntityType, AdminSignedInPage.EngineSettings),
+        (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies)
     ];
 
     public static readonly IReadOnlyList<string> EntityTypeNames = EntityTypes.Select(t => t.Type).ToArray();
@@ -319,6 +321,9 @@ public static class AdminAuditPages
                 // A setting is never deleted.
                 AdminEngineSettingsEndpoints.AuditEntityType => await db.EngineSettings.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                // T63c: a platform default is soft-deleted, as the four records are.
+                AdminPlatformDefaultsEndpoints.AuditEntityType => await db.PlatformDefaultStrategies.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct),
                 _ => await db.Offers.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct)
             };
@@ -463,11 +468,15 @@ public static class AdminAuditPages
             return E(AdminConsoleCopy.NoValue);
         var type = row.EntityType ?? string.Empty;
         var path = EntityTypes.FirstOrDefault(t => t.Type == type).RecordPath;
-        // A setting's entries open the settings page, which holds every setting.
+        // A setting's entries open the settings page, which holds every setting; T63c: a platform
+        // default's open the default strategies page at its row.
         if (path is not null && records.Live.Contains((type, id)))
-            return type == AdminEngineSettingsEndpoints.AuditEntityType
-                ? $"<a class=\"id\" href=\"{path}\">{id:D}</a>"
-                : $"<a class=\"id\" href=\"{path}/{id:D}\">{id:D}</a>";
+            return type switch
+            {
+                AdminEngineSettingsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}\">{id:D}</a>",
+                AdminPlatformDefaultsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}#{AdminPlatformDefaultsPage.RowId(id)}\">{id:D}</a>",
+                _ => $"<a class=\"id\" href=\"{path}/{id:D}\">{id:D}</a>"
+            };
         var text = $"<span class=\"id\">{id:D}</span>";
         return records.Deleted.Contains((type, id)) ? text + " " + Badge(AdminConsoleCopy.Deleted, "deleted") : text;
     }

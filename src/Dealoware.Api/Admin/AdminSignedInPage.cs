@@ -13,6 +13,9 @@ public enum AdminConsoleSection
     Offers,
     AuditLog,
     EngineSettings,
+
+    /// <summary>T63c (A8): the platform default strategies.</summary>
+    DefaultStrategies,
     SecuritySettings
 }
 
@@ -66,7 +69,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Audit log, Engine settings, Security settings, and Sign out (a POST form, driven by
+/// Audit log, Engine settings, Default strategies, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -107,6 +110,9 @@ public static class AdminSignedInPage
     /// <summary>Screen S-E1 (T10 spec §8.3).</summary>
     public const string EngineSettings = "/admin/settings/engine";
 
+    /// <summary>T63c (A8, task document 2.5, 3.1): the platform default strategies, under the engine settings.</summary>
+    public const string DefaultStrategies = "/admin/settings/default-strategies";
+
     /// <summary>The nav, in order: path, label, the section it marks as current.</summary>
     public static readonly IReadOnlyList<(string Path, string Label, AdminConsoleSection Section)> Nav =
     [
@@ -117,6 +123,7 @@ public static class AdminSignedInPage
         (Offers, AdminConsoleCopy.NavOffers, AdminConsoleSection.Offers),
         (AuditLog, AdminConsoleCopy.NavAuditLog, AdminConsoleSection.AuditLog),
         (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
+        (DefaultStrategies, AdminConsoleCopy.NavDefaultStrategies, AdminConsoleSection.DefaultStrategies),
         (SecuritySettings, AdminConsoleCopy.NavSecuritySettings, AdminConsoleSection.SecuritySettings)
     ];
 

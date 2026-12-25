@@ -92,6 +92,22 @@ public static partial class AdminEditToken
     public static string For(EngineSetting setting)
         => Build("engine-setting", setting.Id, setting.Version, setting.UpdatedAt, deletedAt: null, [setting.Key, setting.Value]);
 
+    /// <summary>
+    /// T63c (task document 2.5): a platform default strategy: its row, version, times, whether in
+    /// use, and its type and texts. Only the console changes the row, and each change moves the
+    /// version; the rest is covered too, so a token can only match the state it was read in. The
+    /// texts enter the hash only, never the header.
+    /// </summary>
+    public static string For(Dealoware.Domain.Strategies.PlatformDefaultStrategy row)
+        => Build(
+            "platform-default",
+            row.Id,
+            row.Version,
+            row.UpdatedAt,
+            row.DeletedAt,
+            [row.NegotiationType, row.InUse ? "1" : "0", row.Name, row.StrategyBody, row.AcceptedTermsJson,
+                row.MaxRounds is { } rounds ? Number(rounds) : null, Number(row.EndsAfterMinutes), row.StricterAfterDeal ? "1" : "0"]);
+
     /// <summary>The token as an <c>ETag</c> header value: a strong validator, in quotes.</summary>
     public static string ToHeader(string token) => $"\"{token}\"";
 
