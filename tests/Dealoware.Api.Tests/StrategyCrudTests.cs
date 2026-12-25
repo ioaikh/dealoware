@@ -416,7 +416,8 @@ public class StrategyCrudTests
         var canList = fieldPolicy.Evaluate(principal, FieldClass.StrategyBody, FieldAction.List, context);
 
         Assert.True(canRead, "OwnAgent should be allowed StrategyBody Read");
-        Assert.True(canWrite, "OwnAgent should be allowed StrategyBody Write");
+        // T22 (question 11 (a)): an assistant never writes its own guidance.
+        Assert.False(canWrite, "OwnAgent should be denied StrategyBody Write");
         Assert.True(canList, "OwnAgent should be allowed StrategyBody List");
     }
 

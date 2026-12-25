@@ -118,6 +118,9 @@ builder.Services.AddSingleton(provider => new Dealoware.Api.Auth.CallerCheck(pro
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);
 builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
 
+// T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
+builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
+
 // T22b (task document 2.2): the six deal moves, which the public routes call and, from T22e1, the
 // assistant doorway too.
 builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();

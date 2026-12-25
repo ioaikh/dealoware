@@ -25,6 +25,9 @@ public class AssistantScopeTests
 {
     private static readonly string GateRefusal = $"{{\"error\":\"{CallerScopeGate.AssistantOnlyAtDoorway}\"}}";
 
+    /// <summary>T22 (question 1 (c)): the gate's refusal of every other caller at the doorway.</summary>
+    private static readonly string DoorwayRefusal = $"{{\"error\":\"{CallerScopeGate.OnlyAssistantKeyAtDoorway}\"}}";
+
     /// <summary>The two doorway routes: the only ones marked <see cref="AllowAssistantScopeMetadata"/>.</summary>
     private static readonly string[] Doorway = ["POST /assistant/invoke", "GET /assistant/capabilities"];
 
@@ -49,8 +52,8 @@ public class AssistantScopeTests
         var assistant = await CreateBotAsync(host, sub, "assistant");
         var token = await SpeedTestSupport.TokenAsync(host, assistant.ApiKey);
 
-        // The owner's strategy, made with the owner's full bot, and a stranger's: the assistant uses
-        // the owner's (it acts as the owner's OwnAgent) and never the stranger's.
+        // The owner's strategy, made with the owner's full bot, and a stranger's. T22 (point C): the
+        // strategy ID named is ignored, either way: 200, strategyUsed null, nothing of either.
         var full = await CreateBotAsync(host, sub);
         var own = await StrategyAsync(host, full.ApiKey, "Owner's strategy");
         var (strangerSub, _) = await CreateParticipantAsync(host);
@@ -67,9 +70,12 @@ public class AssistantScopeTests
                 Assert.True(invoke.StatusCode == HttpStatusCode.OK, $"invoke: {(int)invoke.StatusCode} {text}");
                 var used = JsonDocument.Parse(text).RootElement;
                 Assert.True(used.GetProperty("success").GetBoolean());
-                Assert.Equal(own, used.GetProperty("strategyUsed").GetProperty("strategyId").GetGuid());
+                Assert.Equal(JsonValueKind.Null, used.GetProperty("strategyUsed").ValueKind);
                 using var stranger = await client.PostAsync("/assistant/invoke", new StringContent($"{{\"strategyId\":\"{strangers}\"}}", Encoding.UTF8, "application/json"));
-                Assert.Equal(HttpStatusCode.NotFound, stranger.StatusCode);
+                var strangerText = await stranger.Content.ReadAsStringAsync();
+                Assert.Equal(HttpStatusCode.OK, stranger.StatusCode);
+                Assert.Equal(JsonValueKind.Null, JsonDocument.Parse(strangerText).RootElement.GetProperty("strategyUsed").ValueKind);
+                Assert.DoesNotContain("Stranger's strategy", strangerText, StringComparison.Ordinal);
             }
         }
 
@@ -78,6 +84,61 @@ public class AssistantScopeTests
         using var profile = await bearer.GetAsync("/profile");
         Assert.Equal(HttpStatusCode.Forbidden, profile.StatusCode);
         Assert.Equal(GateRefusal, await profile.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// T22-02 (question 1 (c)): the doorway takes only an assistant key or its token. A participant
+    /// key, its token, a full bot key and its token are each 403 with the gate's text on both
+    /// routes, on a host with a Platform identity and on one with open sign-up; no credential is
+    /// 401.
+    /// </summary>
+    [Fact]
+    public async Task T22_02_EveryKeyButAnAssistantKey_IsRefusedAtTheDoorway()
+    {
+        await using (var host = new PlatformTestHost())
+        {
+            var (sub, _) = await CreateParticipantAsync(host);
+            var full = await CreateBotAsync(host, sub);
+            var participant = await UnmarkedPartyAsync(host);
+            await AssertRefusedAsync(host, participant.ApiKey, full.ApiKey);
+        }
+
+        await using (var open = PlatformTestHost.WithoutIdentity())
+        {
+            var registered = await SpeedTestSupport.RegisterAsync(open);
+            var full = await StoredBotKeyAsync(open, registered.Sub, "full");
+            await AssertRefusedAsync(open, registered.ApiKey, full);
+
+            using var none = open.ClientFrom();
+            using var capabilities = await none.GetAsync("/assistant/capabilities");
+            Assert.Equal(HttpStatusCode.Unauthorized, capabilities.StatusCode);
+            using var invoke = await none.PostAsync("/assistant/invoke", new StringContent("{}", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.Unauthorized, invoke.StatusCode);
+        }
+
+        static async Task AssertRefusedAsync(PlatformTestHost host, string participantKey, string fullKey)
+        {
+            var callers = new List<HttpClient>();
+            foreach (var key in new[] { participantKey, fullKey })
+            {
+                callers.Add(KeyClient(host, key));
+                callers.Add(SpeedTestSupport.Bearer(host, await SpeedTestSupport.TokenAsync(host, key)));
+            }
+
+            foreach (var client in callers)
+            {
+                using (client)
+                {
+                    using var capabilities = await client.GetAsync("/assistant/capabilities");
+                    Assert.Equal(HttpStatusCode.Forbidden, capabilities.StatusCode);
+                    Assert.Equal(DoorwayRefusal, await capabilities.Content.ReadAsStringAsync());
+                    using var invoke = await client.PostAsync("/assistant/invoke",
+                        new StringContent("{\"toolName\":\"get_profile\"}", Encoding.UTF8, "application/json"));
+                    Assert.Equal(HttpStatusCode.Forbidden, invoke.StatusCode);
+                    Assert.Equal(DoorwayRefusal, await invoke.Content.ReadAsStringAsync());
+                }
+            }
+        }
     }
 
     [Fact]

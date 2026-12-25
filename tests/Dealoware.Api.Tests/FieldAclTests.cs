@@ -137,7 +137,8 @@ public class FieldAclTests
         var canWriteContactEmail = fieldPolicy.Evaluate(
             principal, FieldClass.ContactEmail, FieldAction.Write, context);
 
-        Assert.True(canReadContactEmail, "OwnAgent should be allowed ContactEmail Read");
+        // T22 (question 11 (a)): no assistant reads a contact email.
+        Assert.False(canReadContactEmail, "OwnAgent should be denied ContactEmail Read");
         Assert.False(canWriteContactEmail, "OwnAgent should be denied ContactEmail Write");
     }
 
@@ -378,7 +379,7 @@ public class FieldAclTests
 
     [Theory]
     [InlineData("User", true, true)]
-    [InlineData("OwnAgent", true, false)]
+    [InlineData("OwnAgent", false, false)] // T22 (question 11 (a))
     [InlineData("Counterparty", false, false)]
     [InlineData("Stranger", false, false)]
     public void FieldPolicy_ContactEmailMatrix(string principalType, bool expectedRead, bool expectedWrite)
@@ -418,8 +419,10 @@ public class FieldAclTests
 
         Assert.Null(response.LoginEmail);
         Assert.False(response.IncludesLoginEmail);
-        Assert.NotNull(response.ContactEmail);
-        Assert.True(response.IncludesContactEmail);
+        // T22 (question 11 (a)): OwnAgent reads neither the contact email nor the display name.
+        Assert.Null(response.ContactEmail);
+        Assert.False(response.IncludesContactEmail);
+        Assert.Null(response.DisplayName);
     }
 
     private static Dealoware.Domain.Participants.Participant CreateTestParticipant()

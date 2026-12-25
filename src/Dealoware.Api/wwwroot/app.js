@@ -6,7 +6,7 @@
  * - UI is NOT a security boundary
  * - All authorization enforced server-side via FieldPolicy (#31)
  * - No UI-only filtering as security control
- * - Assistant invocations bind #67 hard wall (server-side gateway)
+ * - No assistant section: the assistant doorway takes only an assistant key (T22, 3.5)
  * - Budget status is minimal cutoff display only (#68)
  * 
  * @see specs/2026-09-28__spec__spec__mvp-stage-c-basic-ui-first-party-bot-x2.md
@@ -204,7 +204,6 @@
             case 'search': break;
             case 'negotiations': loadNegotiations(); break;
             case 'strategies': loadStrategies(); break;
-            case 'assistant': loadAssistantCapabilities(); break;
             case 'budget': loadBudgetStatus(); break;
         }
     }
@@ -367,84 +366,8 @@
                     </div>
                 `).join('');
             }
-            populateStrategyDropdown(strategies);
         } catch (error) {
             list.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
-        }
-    }
-
-    function populateStrategyDropdown(strategies) {
-        const select = document.getElementById('assistant-strategy');
-        select.innerHTML = '<option value="">No Strategy</option>' +
-            strategies.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name || 'Unnamed')}</option>`).join('');
-    }
-
-    // Assistant (#66 - binds #67 hard wall server-side)
-    async function loadAssistantCapabilities() {
-        const display = document.getElementById('assistant-capabilities');
-        const toolSelect = document.getElementById('assistant-tool');
-
-        try {
-            const response = await apiCall('/assistant/capabilities');
-            if (!response.ok) {
-                throw new Error(`Failed to load capabilities: ${response.status}`);
-            }
-            const capabilities = await response.json();
-            display.innerHTML = `
-                <p><strong>Available Tools:</strong> ${capabilities.availableTools.length}</p>
-                <p><strong>Has Strategies:</strong> ${capabilities.hasStrategies ? 'Yes' : 'No'}</p>
-                ${capabilities.strategyCount > 0 ? `<p><strong>Strategy Count:</strong> ${capabilities.strategyCount}</p>` : ''}
-            `;
-
-            toolSelect.innerHTML = '<option value="">No Tool</option>' +
-                capabilities.availableTools.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
-
-            await loadStrategies();
-        } catch (error) {
-            display.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
-        }
-    }
-
-    async function handleAssistantInvoke(e) {
-        e.preventDefault();
-        const strategyId = document.getElementById('assistant-strategy').value || null;
-        const toolName = document.getElementById('assistant-tool').value || null;
-        const input = document.getElementById('assistant-input').value || null;
-        const resultBox = document.getElementById('assistant-result');
-
-        try {
-            const response = await apiCall('/assistant/invoke', {
-                method: 'POST',
-                body: JSON.stringify({
-                    strategyId: strategyId || undefined,
-                    toolName: toolName || undefined,
-                    input: input || undefined
-                })
-            });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                throw new Error(result.errorMessage || `Invoke failed: ${response.status}`);
-            }
-
-            resultBox.innerHTML = `
-                <p class="success">Invocation successful!</p>
-                ${result.responseText ? `<p><strong>Response:</strong> ${escapeHtml(result.responseText)}</p>` : ''}
-                ${result.strategyUsed ? `
-                    <p><strong>Strategy Used:</strong> ${escapeHtml(result.strategyUsed.strategyName)}</p>
-                ` : ''}
-                ${result.toolResult ? `
-                    <p><strong>Tool:</strong> ${escapeHtml(result.toolResult.toolName)}</p>
-                    <p><strong>Tool Success:</strong> ${result.toolResult.success ? 'Yes' : 'No'}</p>
-                ` : ''}
-            `;
-            resultBox.classList.remove('error');
-            resultBox.classList.add('success');
-        } catch (error) {
-            resultBox.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
-            resultBox.classList.remove('success');
-            resultBox.classList.add('error');
         }
     }
 
@@ -480,7 +403,6 @@
         document.getElementById('artifact-form').addEventListener('submit', handleArtifactCreate);
         document.getElementById('search-form').addEventListener('submit', handleSearch);
         document.getElementById('strategy-form').addEventListener('submit', handleStrategyCreate);
-        document.getElementById('assistant-form').addEventListener('submit', handleAssistantInvoke);
     }
 
     async function handleProfileUpdate(e) {

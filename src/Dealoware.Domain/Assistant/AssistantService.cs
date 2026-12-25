@@ -17,6 +17,11 @@ using Dealoware.Domain.Strategies;
 /// 4. No LoginEmail — agent principal never sees LoginEmail (policy enforced)
 /// 5. Authn fail-closed — requires validated ownerSub from #5 principal
 /// 6. #68 Hard cutoff — budget exhausted → deny server-side (not soft-warn-only)
+///
+/// T22 (task document 2.2, step 2; point C): the strategy ID a caller names is ignored. No
+/// original is loaded and <c>strategyUsed</c> is never set: the copy that applies to the caller's
+/// side is what <c>get_strategy</c> reads. The usage counter stays until the safety limit
+/// replaces it.
 /// 
 /// OUT: Fuller Assistant (V1); free-form engine (V1); A5 sandbox (V4); LLM provision.
 /// Soft OTel/audit touchpoints only — no 5th Story.
@@ -25,7 +30,6 @@ public sealed class AssistantService : IAssistantService
 {
     private readonly IAgentGateway _gateway;
     private readonly IStrategyRepository _strategyRepository;
-    private readonly IFieldPolicy _fieldPolicy;
     private readonly IBudgetService? _budgetService;
 
     public AssistantService(
@@ -36,7 +40,8 @@ public sealed class AssistantService : IAssistantService
     {
         _gateway = gateway ?? throw new ArgumentNullException(nameof(gateway));
         _strategyRepository = strategyRepository ?? throw new ArgumentNullException(nameof(strategyRepository));
-        _fieldPolicy = fieldPolicy ?? throw new ArgumentNullException(nameof(fieldPolicy));
+        // T22: the policy is the gateway's scrubber's to apply; the service no longer reads a strategy.
+        ArgumentNullException.ThrowIfNull(fieldPolicy);
         _budgetService = budgetService;
     }
 
@@ -49,32 +54,6 @@ public sealed class AssistantService : IAssistantService
 
         var agentPrincipal = FieldPrincipal.Agent(ownerSub);
         var resourceContext = FieldResourceContext.ForSelfProfile(ownerSub);
-
-        AssistantStrategyContext? strategyContext = null;
-        if (request.StrategyId.HasValue)
-        {
-            var strategy = await _strategyRepository.GetByIdForOwnerAsync(
-                request.StrategyId.Value, 
-                ownerSub);
-            
-            if (strategy is null)
-            {
-                return AssistantResult.StrategyNotFound();
-            }
-
-            var canReadStrategy = _fieldPolicy.Evaluate(
-                agentPrincipal,
-                FieldClass.StrategyBody,
-                FieldAction.Read,
-                resourceContext);
-
-            if (!canReadStrategy)
-            {
-                return AssistantResult.StrategyNotFound();
-            }
-
-            strategyContext = new AssistantStrategyContext(strategy.Id, strategy.Name ?? "Unnamed Strategy");
-        }
 
         if (!string.IsNullOrWhiteSpace(request.ToolName))
         {
@@ -104,7 +83,9 @@ public sealed class AssistantService : IAssistantService
                 request.ToolName,
                 agentPrincipal,
                 resourceContext,
-                request.ToolParameters);
+                request.Parameters,
+                request.Caller,
+                request.RequestKey);
 
             var gatewayResult = await _gateway.InvokeToolAsync(toolRequest);
 
@@ -119,24 +100,7 @@ public sealed class AssistantService : IAssistantService
                 await _budgetService.RecordUsageAsync(ownerSub, 1);
             }
 
-            if (strategyContext != null)
-            {
-                return AssistantResult.StrategyUsed(
-                    strategyContext.StrategyId,
-                    strategyContext.StrategyName,
-                    $"Tool '{request.ToolName}' invoked with strategy context.",
-                    gatewayResult.Response);
-            }
-
             return AssistantResult.ToolInvoked(gatewayResult.Response!);
-        }
-
-        if (strategyContext != null)
-        {
-            return AssistantResult.StrategyUsed(
-                strategyContext.StrategyId,
-                strategyContext.StrategyName,
-                "Strategy context loaded for OwnAgent assistant.");
         }
 
         return AssistantResult.Ok(
