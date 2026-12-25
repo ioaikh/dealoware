@@ -415,7 +415,7 @@ Console routes, behind the signed-in operator's session, and, for every `POST`, 
 
 ### 3.3 Validation
 
-A wrong body is 400 in the validation shape `main` uses (`ValidationProblem`, key `errors`), listing every fault.
+A wrong body is 400 in the validation shape `main` uses for the route, listing every fault: on a person's routes `ValidationProblem` with the key `errors`; on the console's routes (`/admin/api/platform-defaults`) the console's own shape, the generic 400 with a `fields` map, as 2.5 says and as every console route on `main` answers (the owner's answer of 25 December 2026, 14:29 ET).
 
 | Member | Refused when |
 |--------|--------------|
