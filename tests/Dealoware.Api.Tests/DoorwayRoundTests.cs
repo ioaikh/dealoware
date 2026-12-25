@@ -5,17 +5,21 @@ using Dealoware.Api.Events;
 using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
+using Waits = Dealoware.Api.Tests.WaitingAcceptSupport;
 
 namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T22e1 (task document 2.5, 3.4): the rounds. T22-13 (the strategy's <c>maxRounds</c>), T22-14
 /// (the platform's round limit, per side, with its stop row and <c>doorway-stopped</c>), T22-38
-/// (the final move after the round limit: a decline, a close; the accept T22f's), and T22-10's
-/// keyed <c>platformLimit</c> refusal that finds its committed twin. The platform's limit is set
+/// (the final move after the round limit: a decline, a close; the accept, T22f's tests below), and
+/// T22-10's keyed <c>platformLimit</c> refusal that finds its committed twin. T22f adds the accept
+/// under the round limit: never a round (T22-13), the final move that waits (T22-38), and refused
+/// with the last-move text once that move is used (T22-14). The platform's limit is set
 /// through the console at the start of each test, so the class has a PostgreSQL database of its
 /// own; runs on SQLite, and in the PostgreSQL CI job, which runs this class by its name.
 /// </summary>
@@ -309,6 +313,118 @@ public class DoorwayRoundTests : IClassFixture<DoorwayRoundHost>
             DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitOneLeftText);
         var stop = Assert.Single(await StopsAsync(_host, deal.Negotiation));
         Assert.Equal((DoorwaySide.A, DoorwayStop.RoundLimit), (stop.Side, stop.Reason));
+    }
+
+    // ---- T22f: the accept under the round limit (T22-13, T22-14, T22-38) ----------------------
+
+    [Fact]
+    public async Task T22_38_AfterTheRoundLimit_TheAccept_IsTheFinalMove_AndWaits_WithWaitingOff_ItsKeyedRetryAddsNothing_RefusedAcceptsLeaveItUnused_ThenOnlyAWithdrawActs()
+    {
+        await SetRoundLimitAsync(_host, 2);
+        await Waits.SetEveryAcceptWaitsAsync(_host, on: true);
+        var deal = await DealAsync(_host, buyersOriginal: Waits.PricedOriginal);
+
+        // Round 1, then the owner's 300 by hand. An accept of it waits ("every accept waits") and
+        // the owner rejects it. T22-13: an accept is never a round, so the counter after it is
+        // round 2 and acts at the limit of two.
+        var first = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 100m);
+        var owners = await CounterByHandAsync(deal.Owner, first, 300m);
+        var early = await WaitsOkAsync(deal.Buyer.Assistant, owners);
+        using (var reject = await Waits.RejectAsync(deal.Buyer.Client, early))
+            Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
+        var second = await CounterOkAsync(deal.Buyer, owners, 110m);
+        var ownersOpen = await CounterByHandAsync(deal.Owner, second, 290m);
+
+        // The owner's 290 waits too, and is rejected; then the third round is refused: the stop.
+        var rejected = await WaitsOkAsync(deal.Buyer.Assistant, ownersOpen);
+        using (var reject = await Waits.RejectAsync(deal.Buyer.Client, rejected))
+            Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(ownersOpen, 120m)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitOneLeftText);
+        Assert.Equal((true, true), await StopReadAsync(deal.Buyer, deal.Negotiation));
+        await Waits.SetEveryAcceptWaitsAsync(_host, on: false);
+
+        // Accepts refused after the stop leave the final move unused: the owner's rejection, and an
+        // offer outside the values.
+        await AssertRefusedAsync(Waits.AcceptAsync(deal.Buyer, ownersOpen), DoorwayAccepts.OwnerRejectedReason, DoorwayAccepts.OwnerRejectedText);
+        await ListingTestHarness.OkAsync(deal.Owner.Client.PostAsync($"/offers/{ownersOpen}/withdraw", null));
+        var outside = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 2000m);
+        await AssertRefusedAsync(Waits.AcceptAsync(deal.Buyer, outside), DoorwayRefusals.GuardrailsReason, DoorwayRefusals.OutsideText);
+        Assert.Empty(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Equal((true, true), await StopReadAsync(deal.Buyer, deal.Negotiation));
+        Assert.Equal(2, await ListingTestHarness.ReadAsync(_host, db => db.WaitingAccepts.CountAsync(w => w.NegotiationId == deal.Negotiation)));
+
+        // The final move: an accept of an offer with no terms waits for afterStop alone, the setting
+        // off and the copy asking no one. Its row, the side's final-move row; finalMoveLeft false.
+        await ListingTestHarness.OkAsync(deal.Owner.Client.PostAsync($"/offers/{outside}/withdraw", null));
+        var last = await Waits.OfferByHandAsync(deal.Owner, deal.Negotiation, 280m);
+        string firstText;
+        Guid waiting;
+        using (var waits = await KeyedAsync(deal.Buyer.Assistant, "final-accept", "accept_offer", Offer(last)))
+        {
+            waiting = await WaitsAsync(waits, last);
+            firstText = await waits.Content.ReadAsStringAsync();
+        }
+
+        Assert.Equal(["afterStop"], WaitingAccept.WordsOf((await Waits.RowAsync(_host, waiting)).Reasons));
+        var final = Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Equal((DoorwaySide.A, DoorwayFinalMove.Accept, (Guid?)last, deal.Buyer.BotId), (final.Side, final.Move, final.OfferId, final.BotId));
+        Assert.Equal((true, false), await StopReadAsync(deal.Buyer, deal.Negotiation));
+
+        // A retry with the same key answers from its receipt and adds no row.
+        var rows = await RowsAsync(_host, deal.Negotiation);
+        using (var again = await KeyedAsync(deal.Buyer.Assistant, "final-accept", "accept_offer", Offer(last)))
+        {
+            Assert.Equal(waiting, await WaitsAsync(again, last));
+            Assert.Equal(firstText, await again.Content.ReadAsStringAsync());
+        }
+
+        Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
+        Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Single(await Waits.RowsOfOfferAsync(_host, last));
+
+        // After it: place, counter, decline and close refused with the last-move text.
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 130m)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(last, 130m)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "decline_offer", Offer(last)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "close_negotiation", Target(deal.Negotiation)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
+
+        // A withdraw still acts (T22-19): the side's own offer, placed by hand, withdrawn by its
+        // assistant; the wait still waiting.
+        var byHand = await PlaceByHandAsync(deal.Buyer, deal.Negotiation, 140m);
+        await MoveOkAsync(deal.Buyer.Assistant, "withdraw_offer", Offer(byHand));
+        Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Equal("waiting", await Waits.StatusOfAsync(deal.Buyer.Client, waiting));
+
+        // The owner's approval makes the deal.
+        using (var approved = await Waits.ApproveAsync(deal.Buyer.Client, waiting))
+            Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        Assert.Equal(NegotiationStatus.Agreed, (await ListingTestHarness.NegotiationAsync(_host, deal.Negotiation)).Status);
+    }
+
+    [Fact]
+    public async Task T22_14_AfterTheAcceptsFinalMove_UnderTheRoundLimit_ItsWaitRejected_TheNextAcceptIsRefusedWithTheLastMoveText()
+    {
+        await Waits.SetEveryAcceptWaitsAsync(_host, on: false);
+        var (deal, ownersOpen) = await StoppedAsync();
+
+        // The buyer's copy asks its owner (the neutral original), the owner's counter by hand has
+        // terms the copy does not list; the wait is also the final move.
+        var waiting = await WaitsOkAsync(deal.Buyer.Assistant, ownersOpen);
+        Assert.Equal(["strategyAsksOwner", "termsNotListed", "afterStop"], WaitingAccept.WordsOf((await Waits.RowAsync(_host, waiting)).Reasons));
+        using (var reject = await Waits.RejectAsync(deal.Buyer.Client, waiting))
+            Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
+
+        var rows = await RowsAsync(_host, deal.Negotiation);
+        await AssertRefusedAsync(Waits.AcceptAsync(deal.Buyer, ownersOpen), DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
+        Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Equal((true, false), await StopReadAsync(deal.Buyer, deal.Negotiation));
     }
 
     // ---- T22-10: a keyed platformLimit refusal with a committed twin --------------------------

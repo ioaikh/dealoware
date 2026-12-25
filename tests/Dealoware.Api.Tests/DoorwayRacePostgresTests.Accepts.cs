@@ -93,26 +93,16 @@ public partial class DoorwayRacePostgresTests
 
     // ---- The owner's rejection against a doorway accept -------------------------------------------
 
+    /// <summary>
+    /// The rejection sent together with a repeat of the accept that waits: the repeat answers the
+    /// same wait (its first read finds the row) or, once the rejection committed, meets it.
+    /// </summary>
     [PostgresOnlyFact]
-    public Task T22_23_TheRejectionAgainstADoorwayAcceptThatWaits_NeverADealAfterTheRejection()
-        => RejectionAgainstAnAcceptAsync(wouldTakeEffect: false);
-
-    [PostgresOnlyFact]
-    public Task T22_23_TheRejectionAgainstADoorwayAcceptThatWouldTakeEffect_NeverADealAfterTheRejection()
-        => RejectionAgainstAnAcceptAsync(wouldTakeEffect: true);
-
-    private async Task RejectionAgainstAnAcceptAsync(bool wouldTakeEffect)
+    public async Task T22_23_TheRejectionAgainstADoorwayAcceptThatWaits_NeverADealAfterTheRejection()
     {
         for (var round = 0; round < Rounds; round++)
         {
             var (deal, offer, waiting) = await WaitingAsync();
-            if (wouldTakeEffect)
-            {
-                // The copy loosened: with no waiting row, the accept would take effect.
-                using var patch = await PatchCopyAsync(deal.Buyer, deal.Negotiation, false);
-                Assert.True(patch.IsSuccessStatusCode, await patch.Content.ReadAsStringAsync());
-            }
-
             var answers = await Task.WhenAll(
                 AnswerOf(RejectAsync(deal.Buyer.Client, waiting)),
                 AnswerOf(AcceptAsync(deal.Buyer, offer)));
@@ -134,6 +124,46 @@ public partial class DoorwayRacePostgresTests
             // After the rejection, the accept is refused.
             await AssertRefusedAsync(AcceptAsync(deal.Buyer, offer), DoorwayAccepts.OwnerRejectedReason, DoorwayAccepts.OwnerRejectedText);
         }
+    }
+
+    /// <summary>
+    /// 2.12: the owner's rejection against a doorway accept that would take effect. The order
+    /// forced: the accept's first read finds no waiting row, the setting off and a copy that asks no
+    /// one, so it takes T13's path; before its transaction reads, the copy is tightened, a second
+    /// accept waits and the owner rejects that wait. The decision read again inside the accept's
+    /// transaction (the hook after the move to Agreed) finds the rejection: 403
+    /// <c>ownerRejected</c>, the whole rolled back, no deal.
+    /// </summary>
+    [PostgresOnlyFact]
+    public async Task T22_23_TheRejectionAgainstADoorwayAcceptThatWouldTakeEffect_TheDecisionInItsTransactionReadsIt_NoDeal()
+    {
+        await SetRoundLimitAsync(_host, 20);
+        await SetEveryAcceptWaitsAsync(_host, false);
+        var (deal, offer) = await OfferToBuyerAsync(_host, FreeOriginal);
+
+        Guid? rejected = null;
+        await using var hooked = Hooked(async (call, written) =>
+        {
+            if (call == 1 && !written && rejected is null)
+            {
+                using (var patch = await PatchCopyAsync(deal.Buyer, deal.Negotiation, true))
+                    Assert.True(patch.IsSuccessStatusCode, await patch.Content.ReadAsStringAsync());
+                var waiting = await WaitsOkAsync(deal.Buyer.Assistant, offer);
+                using (var reject = await RejectAsync(deal.Buyer.Client, waiting))
+                    Assert.Equal(HttpStatusCode.OK, reject.StatusCode);
+                rejected = waiting;
+            }
+        });
+
+        using var client = Assistant(hooked, deal.Buyer);
+        await AssertRefusedAsync(InvokeAsync(client, "accept_offer", Offer(offer)), DoorwayAccepts.OwnerRejectedReason, DoorwayAccepts.OwnerRejectedText);
+        Assert.NotNull(rejected);
+        Assert.Equal(WaitingAccept.Rejected, (await RowAsync(_host, rejected.Value)).Status);
+        Assert.Single(await RowsOfOfferAsync(_host, offer));
+        Assert.Equal(OfferStatus.Open, await OfferStatusAsync(_host, offer));
+        Assert.Equal(NegotiationStatus.Open, await NegotiationStatusAsync(_host, deal.Negotiation));
+        Assert.Equal(0, await AcceptedEventsAsync(deal.Negotiation));
+        Assert.Empty(await ListingTestHarness.ReadAsync(_host, db => db.ListingReservations.AsNoTracking().Where(r => r.NegotiationId == deal.Negotiation).ToListAsync()));
     }
 
     [PostgresOnlyFact]
@@ -184,6 +214,7 @@ public partial class DoorwayRacePostgresTests
     public async Task T22_23_ACopyTightenedAgainstADoorwayAccept_TheDecisionReadAgainInsideTheTransaction_Waits()
     {
         await SetRoundLimitAsync(_host, 20);
+        await SetEveryAcceptWaitsAsync(_host, false);
         var (deal, offer) = await OfferToBuyerAsync(_host, FreeOriginal);
 
         // The order forced: the accept's first read sees the loose copy (it would take effect);
@@ -212,6 +243,7 @@ public partial class DoorwayRacePostgresTests
     public async Task T22_23_ACopyTightenedAgainstADoorwayAccept_Together_TheAcceptTakesEffectOrWaits_NeverBoth()
     {
         await SetRoundLimitAsync(_host, 20);
+        await SetEveryAcceptWaitsAsync(_host, false);
         for (var round = 0; round < Rounds; round++)
         {
             var (deal, offer) = await OfferToBuyerAsync(_host, FreeOriginal);
