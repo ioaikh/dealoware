@@ -208,6 +208,7 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         { "long guidance", NewBody(body: new string('a', 10_001)), "strategyBody", StrategyRules.BodyTooLong },
         { "guidance with an email", NewBody(body: "Write to trader@example.test for the rest."), "strategyBody", PlatformDefaultRules.BodyHasContactDetails },
         { "name with an email", NewBody(name: "Ask trader@example.test"), "name", PlatformDefaultRules.NameHasContactDetails },
+        { "term with an email", Guardrails(new() { ["acceptedTerms"] = new[] { "Mail trader@example.test" } }), "acceptedTerms", OfferTerms.ContactDetails },
     };
 
     [Theory]
@@ -332,6 +333,8 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
             Assert.Equal(PlatformDefaultRules.MustEnd, (await FieldsAsync(noLimit))["noLimit"]);
         using (var contact = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { strategyBody = "Call trader@example.test." }, session, read.ETag))
             Assert.Equal(PlatformDefaultRules.BodyHasContactDetails, (await FieldsAsync(contact))["strategyBody"]);
+        using (var term = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { guardrails = new { acceptedTerms = new[] { "Mail trader@example.test" } } }, session, read.ETag))
+            Assert.Contains(OfferTerms.ContactDetails, (await FieldsAsync(term))["acceptedTerms"], StringComparison.Ordinal);
         using (var same = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { name = PlatformDefaultBuiltIns.SaleName }, session, read.ETag))
             Assert.Equal(AdminEditCopy.NoChanges, (await FieldsAsync(same))[AdminEditCopy.FormKey]);
         using (var empty = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { }, session, read.ETag))
@@ -391,7 +394,7 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
     }
 
     [PostgresOnlyFact]
-    public async Task T63_17_TwoInUseChoicesOfOneType_AtOnce_LeaveExactlyOneInUse()
+    public async Task T63_17_TwoInUseChoicesOfOneType_AtOnce_BothSave_TheSecondSeesTheFirst_AndExactlyOneIsInUse()
     {
         await ResetAsync();
         var session = await NewSessionAsync();
@@ -405,8 +408,9 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
             Task.Run(() => PatchAsync(second, new { inUse = true }, session, secondTag)));
         try
         {
-            Assert.All(replies, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
-            Assert.Contains(replies, r => r.StatusCode == HttpStatusCode.OK);
+            // They queue on the type's built-in row (2.15): neither is refused.
+            foreach (var reply in replies)
+                await OkAsync(reply);
         }
         finally
         {
@@ -414,9 +418,14 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
                 reply.Dispose();
         }
 
-        var inUse = (await ReadAllAsync()).Where(r => r.NegotiationType == NegotiationTypes.Exchange && r.InUse && r.DeletedAt == null).ToList();
-        Assert.Single(inUse);
-        Assert.Contains(inUse[0].Id, new[] { first, second });
+        var rows = (await ReadAllAsync()).Where(r => r.NegotiationType == NegotiationTypes.Exchange && r.DeletedAt == null).ToList();
+        var inUse = Assert.Single(rows, r => r.InUse);
+        Assert.Contains(inUse.Id, new[] { first, second });
+        // The one that went first was chosen, then cleared by the second: two versions on.
+        var other = Assert.Single(rows, r => r.Id == (inUse.Id == first ? second : first));
+        Assert.Equal((false, 2u), (other.InUse, other.Version));
+        var builtIn = Assert.Single(rows, r => r.Id == PlatformDefaultBuiltIns.ExchangeId);
+        Assert.Equal((false, 1u), (builtIn.InUse, builtIn.Version));
     }
 
     // ---- T63-17: the delete -----------------------------------------------------------------
@@ -531,8 +540,8 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         // Each row carries its edit token; the row in use offers no Use and no Delete.
         var token = (await ReadAsync(own, session)).ETag;
         Assert.Contains($"data-id=\"{own:D}\" data-etag=\"{WebUtility.HtmlEncode(token)}\"", html, StringComparison.Ordinal);
-        Assert.Equal(1, Regex.Matches(html, "class=\"secondary pd-use\"").Count);
-        Assert.Equal(1, Regex.Matches(html, "class=\"secondary pd-delete\"").Count);
+        Assert.Single(Regex.Matches(html, "class=\"secondary pd-use\""));
+        Assert.Single(Regex.Matches(html, "class=\"secondary pd-delete\""));
 
         Assert.Contains("id=\"pd-new-form\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"pd-delete-dialog\"", html, StringComparison.Ordinal);
@@ -606,6 +615,42 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
     private FakeAdminClock Clock() => _factory.Services.GetRequiredService<FakeAdminClock>();
 
     /// <summary>The five built-ins as the seed writes them, and no other row.</summary>
+    [Fact]
+    public void T63_18_PlatformDefaultsScript_KeepsToTheHouseRules()
+    {
+        var script = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Dealoware.Api", AdminSignedInPage.AssetFolder, "console-platform-defaults.js"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal);
+        foreach (var banned in new[]
+                 {
+                     "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage", "sessionStorage",
+                     "indexedDB", "document.cookie", "mode:", "eval(", "new Function", "setInterval", "XMLHttpRequest",
+                     ".submit()", "confirm(", "alert(", "prompt(", "beforeunload"
+                 })
+        {
+            Assert.DoesNotContain(banned, script, StringComparison.Ordinal);
+        }
+
+        // One place sends: with the anti-forgery token, following no redirect.
+        Assert.Single(Regex.Matches(script, @"fetch\("));
+        Assert.Contains("\"X-CSRF-TOKEN\": csrfToken()", script, StringComparison.Ordinal);
+        Assert.Contains("redirect: \"error\"", script, StringComparison.Ordinal);
+        Assert.Contains("var SESSION_ENDED = \"" + AdminSignInPages.SessionEndedLocation + "\";", script, StringComparison.Ordinal);
+        // The confirm token goes in its header only, never in an address.
+        Assert.Contains("var TOKEN_HEADER = \"" + AdminDeleteEndpoints.ConfirmTokenHeader + "\";", script, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(script, @"pending\.token"));
+        Assert.Contains("headers[TOKEN_HEADER] = pending.token;", script, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"[?&]\w*[Tt]oken=", script);
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Dealoware.sln")))
+            dir = dir.Parent;
+        Assert.NotNull(dir);
+        return dir!.FullName;
+    }
+
     private async Task ResetAsync()
     {
         using var scope = _factory.Services.CreateScope();
