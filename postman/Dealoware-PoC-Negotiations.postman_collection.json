@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters, profile defaults, a strategy named at the start and templates (T62)\n\nThe endpoints as on branch claude/t62d-close at `902c7b0a89c517254534c01bee7d6dc7b02f0885` (main at T62c's merge, `a435e99`, with T62d): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `91ed1682ad826a84d87186a7a60844c3e09e4052`, `StrategyDefaultsEndpoints.cs` blob `610ae68722c497942364c1c353b43522aa5a17cd`, `NegotiationEndpoints.cs` blob `dfc895859b8e867a0235d380305a57e3db328a43`, `StrategyTemplateEndpoints.cs` blob `851beab7f70d74b83cffe146b2905887b971b322`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation, and a later change to it reaches only negotiations started afterwards. No listing copy at the start: no copy, and nothing applies to the owner's side.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt. A date given must still be after the time the copy is attached, which is checked again once the request holds its rows.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default, with the copy's currency when it saves a price and the profile has none. A save that would clash with the profile (a price in another currency, a lowest value above the highest, a set the PUT would refuse, or the profile changed since it was read) is skipped as a whole, the assignment made, and its answer says why (defaultsNotSaved).\n- **A strategy named at the start.** POST /negotiations takes strategyId (one of the caller's originals), strategyParameters and saveAsMyDefaults, as an attach takes them: the caller's side gets its copy in the same request. 400 for a parameter not found (errors.strategyParameters) or strategyParameters without strategyId (errors.strategyId); 404 { error: Strategy not found. } for another's, a deleted or an unknown original; nothing stored for any of them. The 201 is the negotiation, with defaultsNotSaved only when a save asked for was skipped. 17-A-Strategy-Named-at-the-Start walks it.\n- **Saving a copy as a template.** POST /artifacts/{id}/strategy/template and POST /negotiations/{id}/strategy/template, body { name? } or none: a new original of the caller's from the caller's own live copy there, in any status of the listing (but removed) or the negotiation, under the cap of 100. The parameters become its defaults, the end time as a duration (a date measured from the copy's attachedAt). 201, Location /strategies/{newId}, the original with savedFrom { copyId, endsAfterClamped }. 404 with no body for a target that is not the caller's; 404 { error: No strategy is attached here. } with no live copy; 400 for a name over 500 characters or holding U+0000; 409 at 100 originals; 403 for an assistant key; 429 over the speed limits. Not safe to repeat. 17-A-Strategy-Named-at-the-Start saves the buyer's copy.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), strategies, guardrails and copies (16-Strategies-and-Copies), and a strategy named at the start and saving a copy as a template (17-A-Strategy-Named-at-the-Start).\n",
+		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters, profile defaults, a strategy named at the start and templates (T62)\n\nThe endpoints as on branch claude/t62d-close at `902c7b0a89c517254534c01bee7d6dc7b02f0885` (main at T62c's merge, `a435e99`, with T62d): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `91ed1682ad826a84d87186a7a60844c3e09e4052`, `StrategyDefaultsEndpoints.cs` blob `610ae68722c497942364c1c353b43522aa5a17cd`, `NegotiationEndpoints.cs` blob `dfc895859b8e867a0235d380305a57e3db328a43`, `StrategyTemplateEndpoints.cs` blob `851beab7f70d74b83cffe146b2905887b971b322`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation, and a later change to it reaches only negotiations started afterwards. No listing copy at the start: no copy, and nothing applies to the owner's side.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt. A date given must still be after the time the copy is attached, which is checked again once the request holds its rows.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default, with the copy's currency when it saves a price and the profile has none. A save that would clash with the profile (a price in another currency, a lowest value above the highest, a set the PUT would refuse, or the profile changed since it was read) is skipped as a whole, the assignment made, and its answer says why (defaultsNotSaved).\n- **A strategy named at the start.** POST /negotiations takes strategyId (one of the caller's originals), strategyParameters and saveAsMyDefaults, as an attach takes them: the caller's side gets its copy in the same request. 400 for a parameter not found (errors.strategyParameters) or strategyParameters without strategyId (errors.strategyId); 404 { error: Strategy not found. } for another's, a deleted or an unknown original; nothing stored for any of them. The 201 is the negotiation, with defaultsNotSaved only when a save asked for was skipped. 17-A-Strategy-Named-at-the-Start walks it.\n- **Saving a copy as a template.** POST /artifacts/{id}/strategy/template and POST /negotiations/{id}/strategy/template, body { name? } or none: a new original of the caller's from the caller's own live copy there, in any status of the listing (but removed) or the negotiation, under the cap of 100. The parameters become its defaults, the end time as a duration (a date measured from the copy's attachedAt). 201, Location /strategies/{newId}, the original with savedFrom { copyId, endsAfterClamped }. 404 with no body for a target that is not the caller's; 404 { error: No strategy is attached here. } with no live copy; 400 for a name over 500 characters or holding U+0000; 409 at 100 originals; 403 for an assistant key; 429 over the speed limits. Not safe to repeat. 17-A-Strategy-Named-at-the-Start saves the buyer's copy.\n\n## The assistant doorway and the waiting accepts (T22)\n\nThe endpoints as on branch claude/t22f-accepts at `40ddfcb88b6d5fdf2f0dffab12668de6d38fd7bf` (T22b to T22f): `src/Dealoware.Api/Endpoints/AssistantEndpoints.cs` blob `6ede74eebba4bc2b834ddccc61c01494f6c48623`, `WaitingAcceptEndpoints.cs` blob `90f5952312c6c7e2a1bec149d4933aaa638d927b`, and for the tools and their answers `src/Dealoware.Api/Doorway/DoorwayToolExecutor.cs` blob `0a408f6ac3b498b5f5b5d7cfaeba38e5ed36507f`.\n\n- **The doorway.** `POST /assistant/invoke` and `GET /assistant/capabilities` take only an assistant bot's key or its token, which the Platform makes; this collection shows the 403 a participant key gets.\n- **The waiting accepts.** `GET /waiting-accepts`, `GET /waiting-accepts/{id}`, `POST /waiting-accepts/{id}/approve` and `/reject`, for the owner (a participant key, a full bot key or a pass). 18-Assistant-Doorway-and-Waiting-Accepts walks them; its description says what it does not reach.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), strategies, guardrails and copies (16-Strategies-and-Copies), a strategy named at the start and saving a copy as a template (17-A-Strategy-Named-at-the-Start), and the assistant doorway and the waiting accepts (18-Assistant-Doorway-and-Waiting-Accepts).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -7961,6 +7961,328 @@
 							]
 						},
 						"description": "POST /negotiations/{id}/close — leaves the listing with no open negotiation of the buyer's, as the folder found it."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "18-Assistant-Doorway-and-Waiting-Accepts",
+			"description": "The assistant doorway and the waiting accepts (T22; README \"The Assistant Doorway and Waiting Accepts (T22)\"). The doorway is POST /assistant/invoke ({ toolName, toolParameters }, T16's Idempotency-Key optional on a move) and GET /assistant/capabilities (availableTools). Only an assistant bot's key or its token works there; the Platform makes such a bot (T20), with a signature this collection does not send, so the folder shows only the 403 a participant key gets (Only an assistant key works at the assistant doorway.); a pass gets 403 A pass cannot be used here.\n\nThe eleven tools and their toolParameters: get_negotiation (negotiationId), get_strategy (negotiationId), get_listing (artifactId), list_artifacts (the members of GET /search/artifacts: q, sort, cursor, intent, category, state, city, zip, valueUnit, valueMin, valueMax, timeFrom, timeTo, limit), get_profile (none: the day's safetyLimit, safetyUsed, safetyResetsAt), create_offer (negotiationId, amount?, currency?, terms?), counter_offer (offerId, amount?, currency?, terms?), accept_offer (offerId), decline_offer (offerId), withdraw_offer (offerId), close_negotiation (negotiationId). No tool starts a negotiation or gives a contact detail; any other tool name is 400 TOOL_NOT_ALLOWED.\n\nThe answers: 200 { success, outcome (done or waits; left out on a read), responseText (a fixed text), strategyUsed (null), toolResult { toolName, allowedFields: [ { name, fieldClass, value } ] } }; an accept that waits gives waitingAcceptId, offerId and status waiting. A refusal by the guard is 403 { success: false, outcome: refused, reason, errorCode: REFUSED, errorMessage } with reason noCopy, endTime, unit, guardrails, limitsInTerms, rounds, platformLimit, repeatStop or ownerRejected; the daily call limit and the safety limit are 429 with Retry-After to the next UTC midnight (dailyLimit, safetyLimit); a refusal of the move's own route keeps its status and text with errorCode MOVE_REFUSED; an unknown or hidden target is 404 with no body. No answer holds a name, an email or a sub.\n\nThe waiting accepts: GET /waiting-accepts (the caller's still waiting, newest first, at most 100), GET /waiting-accepts/{id}, POST /waiting-accepts/{id}/approve (Idempotency-Key optional; the public accept's answer) and POST /waiting-accepts/{id}/reject; a participant key, a full bot key and a pass act as the owner, an assistant key is 403. On this engine no accept waits, so the folder shows only an empty list and 404s; 409 This accept is no longer waiting. answers a decided or ended one.\n\nNot covered here: every doorway answer but the 403, the settings (the operator's, on the console), and the events (approval-needed, approval-answered, doorway-stopped). Requires buyerApiKey from 01-Auth and negotiationId from 03-Negotiation.",
+			"item": [
+				{
+					"name": "Doorway Tool List With a Participant Key (403)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 403\", function () {",
+									"    pm.response.to.have.status(403);",
+									"});",
+									"",
+									"if (pm.response.code !== 403) { return; }",
+									"",
+									"pm.test(\"Only an assistant key works there\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql(\"Only an assistant key works at the assistant doorway.\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/assistant/capabilities",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"assistant",
+								"capabilities"
+							]
+						},
+						"description": "GET /assistant/capabilities (T22) with the buyer's own key: 403 { error: Only an assistant key works at the assistant doorway. }. Only an assistant bot's key, made by the Platform, gets the tool list."
+					},
+					"response": []
+				},
+				{
+					"name": "Doorway Read With a Participant Key (403)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 403\", function () {",
+									"    pm.response.to.have.status(403);",
+									"});",
+									"",
+									"if (pm.response.code !== 403) { return; }",
+									"",
+									"pm.test(\"Only an assistant key works there\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql(\"Only an assistant key works at the assistant doorway.\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/assistant/invoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"assistant",
+								"invoke"
+							]
+						},
+						"description": "POST /assistant/invoke (T22) with the buyer's own key, asking get_negotiation for the negotiation of 03-Negotiation: 403, the same text. Nothing is counted toward the safety limit.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"toolName\": \"get_negotiation\",\n  \"toolParameters\": {\n    \"negotiationId\": \"{{negotiationId}}\"\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Doorway Move With a Participant Key (403)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 403\", function () {",
+									"    pm.response.to.have.status(403);",
+									"});",
+									"",
+									"if (pm.response.code !== 403) { return; }",
+									"",
+									"pm.test(\"Only an assistant key works there\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.error).to.eql(\"Only an assistant key works at the assistant doorway.\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/assistant/invoke",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"assistant",
+								"invoke"
+							]
+						},
+						"description": "POST /assistant/invoke (T22) with the buyer's own key, asking create_offer: 403, the same text, before the body is read. No offer is placed.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"toolName\": \"create_offer\",\n  \"toolParameters\": {\n    \"negotiationId\": \"{{negotiationId}}\",\n    \"amount\": 90,\n    \"currency\": \"USD\",\n    \"terms\": \"Pick-up only\"\n  }\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Waiting Accepts (None)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"An empty list\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.items).to.eql([]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/waiting-accepts",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"waiting-accepts"
+							]
+						},
+						"description": "GET /waiting-accepts (T22) with the buyer's own key, which acts as the owner here: 200 { items: [] }. On this engine (open sign-up, so no assistant key) no accept ever waits."
+					},
+					"response": []
+				},
+				{
+					"name": "A Waiting Accept Not Found (404)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql(\"\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/waiting-accepts/00000000-0000-4000-8000-000000000000",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"waiting-accepts",
+								"00000000-0000-4000-8000-000000000000"
+							]
+						},
+						"description": "GET /waiting-accepts/{id} (T22) for an ID that is no waiting accept of the buyer's: 404 with no body, as for another participant's."
+					},
+					"response": []
+				},
+				{
+					"name": "Approve a Waiting Accept Not Found (404)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql(\"\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/waiting-accepts/00000000-0000-4000-8000-000000000000/approve",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"waiting-accepts",
+								"00000000-0000-4000-8000-000000000000",
+								"approve"
+							]
+						},
+						"description": "POST /waiting-accepts/{id}/approve (T22) with no body, for an ID that is no waiting accept of the buyer's: 404 with no body; nothing is accepted."
+					},
+					"response": []
+				},
+				{
+					"name": "Reject a Waiting Accept Not Found (404)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 404\", function () {",
+									"    pm.response.to.have.status(404);",
+									"});",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql(\"\");",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/waiting-accepts/00000000-0000-4000-8000-000000000000/reject",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"waiting-accepts",
+								"00000000-0000-4000-8000-000000000000",
+								"reject"
+							]
+						},
+						"description": "POST /waiting-accepts/{id}/reject (T22) with no body, for an ID that is no waiting accept of the buyer's: 404 with no body."
 					},
 					"response": []
 				}

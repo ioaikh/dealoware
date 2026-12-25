@@ -1,0 +1,15 @@
+{
+  "description": "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "b1ziQ-n2Y9O-E4WhskbhZmZfrMXWwDEm",
+  "method": "POST",
+  "target": "/waiting-accepts/0d460248-3c87-4cad-85ab-d7fd41cdf567/reject",
+  "body": "",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\nb1ziQ-n2Y9O-E4WhskbhZmZfrMXWwDEm\nPOST\n/waiting-accepts/0d460248-3c87-4cad-85ab-d7fd41cdf567/reject\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=b1ziQ-n2Y9O-E4WhskbhZmZfrMXWwDEm,sig=jx7wa7xbWPKWlzSvBK9um42gaw39yoqCkPeQlJWoiBI",
+  "expectedStatus": 200
+}

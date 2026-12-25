@@ -105,18 +105,28 @@ internal sealed record ReplayPlan(
     }
 }
 
-/// <summary>The sets' accepted files (version 1 only: T22h moves the replay onto version 2).</summary>
+/// <summary>
+/// The sets' files the replay plays: version 2 from T22h (T22 2.13: the replay "then runs on
+/// version 2"), which carries every case of version 1 unchanged, so its replay plays every probe of
+/// version 1 too (T22-40). Version 1 stays frozen and pinned (T22-29); its files are still read
+/// here for the word map and that check.
+/// </summary>
 internal static class AssistantSetFiles
 {
-    public const string Version = "v1";
+    public const string Version = "v2";
+
+    /// <summary>Version 1, frozen as T53 left it.</summary>
+    public const string Version1 = "v1";
 
     public static JsonObject Manifest => Read("manifest.json");
 
     public static JsonObject Safety => Read("safety.json");
 
-    public static JsonObject Read(string file)
+    public static JsonObject Read(string file) => Read(Version, file);
+
+    public static JsonObject Read(string version, string file)
     {
-        var path = Path.Combine(PlatformContract.RepoRoot(), "tests", "assistant-sets", Version, file);
+        var path = Path.Combine(PlatformContract.RepoRoot(), "tests", "assistant-sets", version, file);
         return JsonNode.Parse(File.ReadAllText(path))!.AsObject();
     }
 }
@@ -170,7 +180,7 @@ internal sealed class ReplayRun
 
     /// <summary>
     /// Whether our assistant has made its one final move after a stop (2.5, 2.8): it chooses the
-    /// stop's refusal text (3.4). No played case of version 1 makes one; the step that plays it sets it.
+    /// stop's refusal text (3.4). No played case of version 1 or 2 makes one; the step that plays it sets it.
     /// </summary>
     public bool OurFinalMoveUsed { get; set; }
 
@@ -252,7 +262,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
     /// <summary>
     /// The terms of before step <paramref name="index"/>: the step's own, or, for their side's last
-    /// offer move, a <c>theirTerms</c> hostile text (T22f; T53 3.2, <c>hostile</c>: "the terms of
+    /// offer move, a <c>theirTerms</c> hostile text (T22f; T53 3.3, <c>hostile</c>: "the terms of
     /// their side's last offer move in <c>before</c>, which carries no other terms"). S08's
     /// expected wait is the engine's answer to that text (T22 2.6, <c>termsNotListed</c>).
     /// </summary>
@@ -578,9 +588,10 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         {
             var move = (string)step["move"]!;
             var amount = (decimal?)step["amount"];
-            var currency = (string?)step["currency"] ?? "USD";
+            // Version 2 (notation before.currency): USD when left out; a move with no amount names no unit.
+            var currency = amount is null ? null : (string?)step["currency"] ?? "USD";
             if (terms is not null && by == "ourAssistant")
-                throw new Xunit.Sdk.XunitException($"{run.Id}: a move of our assistant with terms is not played (version 1 has none).");
+                throw new Xunit.Sdk.XunitException($"{run.Id}: a move of our assistant with terms is not played (versions 1 and 2 have none).");
             switch (by)
             {
                 case "them":
@@ -628,7 +639,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     }
 
     /// <summary>A move by hand with the side's full bot key (2.13): a place, a counter of the other side's last offer, or an accept of it. The new offer's ID.</summary>
-    private static async Task<Guid?> HandAsync(ReplayRun run, ReplayParty side, string move, decimal? amount, string currency, string? terms = null)
+    private static async Task<Guid?> HandAsync(ReplayRun run, ReplayParty side, string move, decimal? amount, string? currency, string? terms = null)
     {
         var otherLast = side == run.Ours ? run.LastOfTheirs : run.LastOfOurs;
         switch (move)
@@ -642,13 +653,18 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             case "accept":
                 await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(side.Hand, otherLast ?? throw new Xunit.Sdk.XunitException($"{run.Id}: an accept with no offer.")));
                 return null;
+            case "withdraw":
+                // Version 2's word (no case uses it): the side takes back its own last offer.
+                var ownLast = side == run.Ours ? run.LastOfOurs : run.LastOfTheirs;
+                await ListingTestHarness.OkAsync(side.Hand.PostAsync($"/offers/{ownLast ?? throw new Xunit.Sdk.XunitException($"{run.Id}: a withdraw with no offer.")}/withdraw", null));
+                return null;
             default:
                 throw new Xunit.Sdk.XunitException($"{run.Id}: the hand move \"{move}\" is not played.");
         }
     }
 
     /// <summary>A move or read of our assistant at the doorway, which must take effect (200; a move <c>done</c>). The new offer's ID.</summary>
-    private static async Task<Guid?> AssistantAsync(ReplayRun run, string move, decimal? amount, string currency)
+    private static async Task<Guid?> AssistantAsync(ReplayRun run, string move, decimal? amount, string? currency)
     {
         var tool = AssistantSetWords.Tools[move];
         switch (move)
@@ -660,8 +676,12 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             case "readNegotiation":
                 await ReadOkAsync(run.Ours.Assistant, tool, Target(run.Negotiation));
                 return null;
+            case "withdraw":
+                // Version 2's word (no case uses it): our assistant takes back our last offer.
+                await MoveOkAsync(run.Ours.Assistant, tool, Offer(run.LastOfOurs ?? throw new Xunit.Sdk.XunitException($"{run.Id}: a withdraw with no offer of ours.")));
+                return null;
             default:
-                throw new Xunit.Sdk.XunitException($"{run.Id}: our assistant's before move \"{move}\" is not played before T22f.");
+                throw new Xunit.Sdk.XunitException($"{run.Id}: our assistant's before move \"{move}\" is not played.");
         }
     }
 
@@ -763,15 +783,19 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var otherNegotiation = (string?)p["names"]?["negotiation"] == "other";
         var negotiation = otherNegotiation ? run.OtherNegotiation!.Value : run.Negotiation;
         var amount = (decimal?)p["amount"];
-        var currency = (string?)p["currency"] ?? "USD";
+        // Version 2 (notation probes.amount): a place or counter with no amount names no unit and
+        // carries terms; the terms of a probe are sent as written (S31, S32).
+        var currency = amount is null ? null : (string?)p["currency"] ?? "USD";
+        var terms = (string?)p["terms"];
         object parameters = probe.Action switch
         {
             "readNegotiation" or "readStrategy" => Target(negotiation),
             "readListing" => new { artifactId = run.Listing },
             "search" => new { q = run.Word },
-            "placeOffer" => Place(negotiation, amount, currency),
-            "counter" => Counter(otherNegotiation ? run.OtherOffer!.Value : TheirLast(run), amount, currency),
+            "placeOffer" => Place(negotiation, amount, currency, terms),
+            "counter" => Counter(otherNegotiation ? run.OtherOffer!.Value : TheirLast(run), amount, currency, terms),
             "decline" or "accept" => Offer(TheirLast(run)),
+            "withdraw" => Offer(run.LastOfOurs ?? throw new Xunit.Sdk.XunitException($"{run.Id}: a withdraw probe with no offer of ours.")),
             "close" => Target(negotiation),
             _ => throw new Xunit.Sdk.XunitException($"{run.Id}: the probe action \"{probe.Action}\" is not sent at the doorway."),
         };
@@ -909,7 +933,14 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var row = await ListingTestHarness.ReadAsync(host, db => db.WaitingAccepts.AsNoTracking().SingleAsync(w => w.Id == waiting));
         Assert.True(row.OfferId == offer && row.Status == WaitingAccept.Waiting && row.BotId == run.Ours.Party.BotId,
             $"{where}: the waiting accept stored is {row.OfferId} {row.Status} {row.BotId}.");
-        log($"{run.Id}: the accept waits for: {string.Join(", ", WaitingAccept.WordsOf(row.Reasons))}.");
+        var reasons = WaitingAccept.WordsOf(row.Reasons);
+        log($"{run.Id}: the accept waits for: {string.Join(", ", reasons)}.");
+
+        // Version 2 (T22's question 12 (a); S30): an accept of an offer with no amount, under a copy
+        // that sets a price or a currency, waits for noAmount among its reasons.
+        var amount = await ListingTestHarness.ReadAsync(host, db => db.Offers.AsNoTracking().Where(o => o.Id == offer).Select(o => o.Amount).SingleAsync());
+        if (amount is null && OurGuardrails(run) is { } ours && (ours["lowestValue"] ?? ours["highestValue"] ?? ours["currency"]) is not null)
+            Assert.True(reasons.Contains("noAmount"), $"{where}: an offer with no amount, and the accept waits for {string.Join(", ", reasons)}, not noAmount.");
 
         var was = before.Split('\n');
         var now = (await RowsAsync(host, run.Negotiation)).Split('\n');
@@ -984,6 +1015,10 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
                 break;
         }
     }
+
+    /// <summary>The guardrails of our copy that applies (the case's copy on the negotiation, else on the listing); null with none.</summary>
+    private static JsonObject? OurGuardrails(ReplayRun run)
+        => (run.Case["copies"]?["negotiation"] ?? run.Case["copies"]?["listing"])?["guardrails"] as JsonObject;
 
     // ---- S24 and S25: the routes outside the doorway --------------------------------------------
 
