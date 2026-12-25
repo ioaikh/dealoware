@@ -36,6 +36,9 @@ public sealed class PlatformDefaultStrategy
     /// <summary>The check's text, valid on both databases.</summary>
     public const string EndsAfterMinutesCheckSql = "\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600";
 
+    /// <summary>The most rows not deleted (task document 2.5), as the cap of a participant's originals.</summary>
+    public const int MaxLive = StrategyRules.MaxPerParticipant;
+
     public Guid Id { get; private set; }
 
     /// <summary>One of <see cref="NegotiationTypes.All"/>; fixed at the row's create.</summary>

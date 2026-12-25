@@ -802,7 +802,7 @@ public static partial class AdminPlatformDefaultsEndpoints
     /// </summary>
     private static async Task HoldBuiltInAsync(DealowareDbContext db, string type, CancellationToken ct)
     {
-        var builtIn = PlatformDefaultBuiltIns.For(type).Id;
+        var builtIn = PlatformDefaultBuiltIns.All.Single(b => string.Equals(b.NegotiationType, type, StringComparison.Ordinal)).Id;
         var held = await db.PlatformDefaultStrategies
             .Where(p => p.Id == builtIn)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), ct);

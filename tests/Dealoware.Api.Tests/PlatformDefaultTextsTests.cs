@@ -46,7 +46,7 @@ public class PlatformDefaultTextsTests
     [MemberData(nameof(Types))]
     public void T63_20_EachText_FitsAnOriginalsSizes_AndHoldsNoContactDetails(string type)
     {
-        var builtIn = PlatformDefaultBuiltIns.For(type);
+        var builtIn = PlatformDefaultBuiltIns.All.Single(b => b.NegotiationType == type);
         Assert.Equal(type, builtIn.NegotiationType);
 
         Assert.InRange(StrategyRules.CharacterCount(builtIn.Name), 1, 500);
@@ -61,7 +61,7 @@ public class PlatformDefaultTextsTests
     [MemberData(nameof(Types))]
     public void T63_20_NoText_NamesAnAmountOrACurrency(string type)
     {
-        var builtIn = PlatformDefaultBuiltIns.For(type);
+        var builtIn = PlatformDefaultBuiltIns.All.Single(b => b.NegotiationType == type);
         foreach (var text in new[] { builtIn.Name, builtIn.StrategyBody })
         {
             // No digit at all, so no amount.
@@ -77,7 +77,7 @@ public class PlatformDefaultTextsTests
     [MemberData(nameof(Types))]
     public void T63_20_EachBuiltIn_SeedsInUse_WithTheFixedGuardrails(string type)
     {
-        var builtIn = PlatformDefaultBuiltIns.For(type);
+        var builtIn = PlatformDefaultBuiltIns.All.Single(b => b.NegotiationType == type);
         var now = new DateTimeOffset(2027, 1, 5, 14, 0, 0, TimeSpan.Zero);
 
         var row = PlatformDefaultStrategy.FromBuiltIn(builtIn, now);
