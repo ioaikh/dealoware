@@ -35,6 +35,15 @@ public class DealowareDbContext : DbContext
     /// <summary>T62 (E5.2): a person's default parameters, one row per participant who saved any.</summary>
     public DbSet<ParticipantStrategyDefaults> ParticipantStrategyDefaults => Set<ParticipantStrategyDefaults>();
 
+    /// <summary>T63 (E5.9): the platform's default strategies, kept by the operator.</summary>
+    public DbSet<PlatformDefaultStrategy> PlatformDefaultStrategies => Set<PlatformDefaultStrategy>();
+
+    /// <summary>T63 (E5.8): a person's own default choices (the marked original, the usual goal), one row per participant.</summary>
+    public DbSet<ParticipantDefaultChoices> ParticipantDefaultChoices => Set<ParticipantDefaultChoices>();
+
+    /// <summary>T63: each side's goal in a negotiation, written once by the start, read and add only.</summary>
+    public DbSet<NegotiationSideGoal> NegotiationSideGoals => Set<NegotiationSideGoal>();
+
     /// <summary>
     /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
     /// </summary>
@@ -241,6 +250,10 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AttachedStrategyEntityConfiguration());
         // T62: a person's default parameters
         modelBuilder.ApplyConfiguration(new ParticipantStrategyDefaultsEntityConfiguration());
+        // T63: the platform's default strategies, a person's default choices and each side's goal
+        modelBuilder.ApplyConfiguration(new PlatformDefaultStrategyEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantDefaultChoicesEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new NegotiationSideGoalEntityConfiguration());
         
         // Stage C #68: Per-Participant budgets
         modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());

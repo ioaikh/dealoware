@@ -23,6 +23,16 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
     /// </summary>
     public const string StrategyNotCopiedFilter = "\"StrategyCopiedAtStart\" = FALSE";
 
+    /// <summary>
+    /// T63 (task document 2.13, 3.6): the negotiations whose sides have not been given their
+    /// defaults, by status, for the fill. Filtered on the new marker false, one text valid on both
+    /// databases, as <see cref="StrategyNotCopiedIndex"/>.
+    /// </summary>
+    public const string DefaultsNotGivenIndex = "IX_Negotiations_DefaultsNotGiven";
+
+    /// <summary>The filter of <see cref="DefaultsNotGivenIndex"/>, the same text on SQLite and PostgreSQL.</summary>
+    public const string DefaultsNotGivenFilter = "\"StrategyDefaultsGiven\" = FALSE";
+
     public void Configure(EntityTypeBuilder<Negotiation> builder)
     {
         builder.ToTable("Negotiations");
@@ -92,5 +102,15 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
             .ValueGeneratedNever();
         builder.HasIndex(n => n.Status, StrategyNotCopiedIndex)
             .HasFilter(StrategyNotCopiedFilter);
+
+        // T63 (task document 2.13, 3.6): the new marker, mapped as T62's: not null with a
+        // database default false, so every row made before T63 and every insert of the previous
+        // release read "defaults not given"; the engine always sends its own value.
+        builder.Property(n => n.StrategyDefaultsGiven)
+            .IsRequired()
+            .HasDefaultValue(false)
+            .ValueGeneratedNever();
+        builder.HasIndex(n => n.Status, DefaultsNotGivenIndex)
+            .HasFilter(DefaultsNotGivenFilter);
     }
 }

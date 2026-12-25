@@ -101,6 +101,15 @@ public sealed class Negotiation
     public bool StrategyCopiedAtStart { get; private set; }
 
     /// <summary>
+    /// T63 (task document 2.13, 3.6): the new marker. True once every side of the negotiation has
+    /// been given its default copy where it had none: by a start from T63 (set with T63f's
+    /// switch) or by the fill. False on every row the previous release writes (the database
+    /// default), so the fill finds a negotiation it started during a release or after a rollback.
+    /// T62's marker cannot serve: every open negotiation holds it already. Never shown.
+    /// </summary>
+    public bool StrategyDefaultsGiven { get; private set; }
+
+    /// <summary>
     /// Navigation property for Offers in this negotiation.
     /// </summary>
     private readonly List<Offer> _offers = new();

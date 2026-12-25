@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T62-21 (task document 3.6, 3.7): migration 25, <c>T62StrategyCopyAtStart</c>, is the 25th,
-/// followed only by T22's (migration 26); it only adds, with no raw SQL, and passes the release check; the grants, the database
+/// followed only by T22's (migration 26) and T63's (migration 27); it only adds, with no raw SQL, and passes the release check; the grants, the database
 /// check's lists and the SQLite time columns hold the new table. On both databases: the previous
 /// release's inserts into <c>Negotiations</c> and <c>AttachedStrategies</c> (without the new
 /// columns) succeed and read back the marker false and <c>SourceCopyId</c> null; the fill's index
@@ -37,15 +37,16 @@ public class StrategyStartMigrationTests
     ];
 
     [Fact]
-    public void T62_21_TheMigration_Is25th_FollowedOnlyByT22s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T62_21_TheMigration_Is25th_FollowedOnlyByT22sAndT63s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T22's migration (26) comes after it.
-        Assert.Equal(26, ordered.Count);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^1]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^2]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^3]);
+        // T22's migration (26) and T63's (27) come after it.
+        Assert.Equal(27, ordered.Count);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^1]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^2]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^3]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^4]);
         Assert.EndsWith("_T62StrategyCopyAtStart", T62StrategyCopyAtStart.MigrationId, StringComparison.Ordinal);
         // It sorts after T21's and after the 13 Dec build's T22 ID, so a later step taking a new ID sorts after it.
         Assert.True(string.CompareOrdinal(T62StrategyCopyAtStart.MigrationId, "20261213225913") > 0);
@@ -100,8 +101,9 @@ public class StrategyStartMigrationTests
         Assert.Equal(["UpdatedAt"], DatabaseCheck.ChangedColumns[ParticipantStrategyDefaults.TableName]);
 
         // The fill sets the marker without moving UpdatedAt: the restore test's hash leaves it out
-        // (task document 2.9, 3.7), and nothing else of the negotiation.
-        Assert.Equal(["StrategyCopiedAtStart"], DatabaseCheck.UnhashedColumns["Negotiations"]);
+        // (task document 2.9, 3.7), and nothing else of the negotiation but T63's marker (T63
+        // task document 2.13, 3.7), which its fill sets the same way.
+        Assert.Equal(["StrategyCopiedAtStart", "StrategyDefaultsGiven"], DatabaseCheck.UnhashedColumns["Negotiations"]);
         // T62e (task document 3.7): the conversion of the originals' end-time dates.
         Assert.Equal(["EndsAfterMinutes", "LatestEndAt"], DatabaseCheck.UnhashedColumns["Strategies"]);
         Assert.Equal(["Artifacts", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
