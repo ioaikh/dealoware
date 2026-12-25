@@ -87,6 +87,26 @@ public class IdentitySealTests
             $"Phone pattern detected in {context}: {json}");
     }
 
+    /// <summary>
+    /// T63f (T63-28): a party's <c>GET /negotiations/{id}/strategy</c> on a negotiation where the
+    /// party named no strategy and has no copy of its own: the start's platform default copy of the
+    /// party's own side (a <c>sell</c> listing: <c>sale</c>), which applies, the setting and the
+    /// party's goal as before; nothing else.
+    /// </summary>
+    private static void AssertOwnPlatformDefaultRead(string json, Guid negotiation, string context)
+    {
+        var root = JsonDocument.Parse(json).RootElement;
+        Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits", "goal"], root.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(negotiation, root.GetProperty("negotiationId").GetGuid());
+        var attached = root.GetProperty("attached");
+        Assert.True(attached.ValueKind == JsonValueKind.Object, context);
+        Assert.Equal("""{"kind":"platform","type":"sale"}""", attached.GetProperty("copiedFrom").GetProperty("default").GetRawText());
+        Assert.Equal(JsonValueKind.Null, attached.GetProperty("copiedFrom").GetProperty("listingCopyId").ValueKind);
+        Assert.Equal(attached.GetProperty("copyId").GetGuid(), root.GetProperty("applies").GetProperty("copyId").GetGuid());
+        Assert.True(root.GetProperty("everyAcceptWaits").GetBoolean());
+        Assert.Equal("""{"goal":"fair-value","picked":false}""", root.GetProperty("goal").GetRawText());
+    }
+
     private static void AssertIdentitySealedFlag(string json, string context)
     {
         Assert.Contains("\"identitySealed\"", json, StringComparison.OrdinalIgnoreCase);
@@ -730,7 +750,9 @@ public class IdentitySealTests
             {
                 // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
                 // T63d (T63-28): and the caller's own side's goal, fair-value not picked with no goal row.
-                Assert.Equal($$$"""{"negotiationId":"{{{negotiation}}}","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""", json);
+                // T63f (T63-28): the reader's own side now has its platform default copy from the start;
+                // the other side's copy is never in it (the secrets below).
+                AssertOwnPlatformDefaultRead(json, negotiation, context);
             }
 
             foreach (var secret in secrets)
@@ -801,7 +823,9 @@ public class IdentitySealTests
             {
                 // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
                 // T63d (T63-28): and the caller's own side's goal, fair-value not picked with no goal row.
-                Assert.Equal($$$"""{"negotiationId":"{{{negotiation}}}","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""", json);
+                // T63f (T63-28): the reader's own side now has its platform default copy from the start;
+                // the other side's copy is never in it (the secrets below).
+                AssertOwnPlatformDefaultRead(json, negotiation, context);
             }
 
             foreach (var secret in secrets)

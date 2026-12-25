@@ -41,7 +41,7 @@ public class StrategyParameterTests
 
     private Task<ListingParty> PartyAsync(string role = "strategy-owner") => ListingTestHarness.RegisterAsync(_factory, role);
 
-    /// <summary>An owner's listing and a buyer's negotiation on it: the owner is party B, with no copy on either.</summary>
+    /// <summary>An owner's listing and a buyer's negotiation on it: the owner is party B, with no copy on the listing and, on the negotiation, only the start's platform default (T63f).</summary>
     private async Task<(ListingParty Owner, Guid Listing, Guid Negotiation)> TargetsAsync()
     {
         var owner = await PartyAsync("strategy-seller");
@@ -174,7 +174,7 @@ public class StrategyParameterTests
             }
         }
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
         Assert.Null(await ProfileRowAsync(owner.Sub));
         Assert.Equal(JsonValueKind.Null, (await ReadTargetAsync(owner.Client, OnListing(listing))).GetProperty("copy").ValueKind);
     }
@@ -224,7 +224,7 @@ public class StrategyParameterTests
             Assert.Equal([fault], await FaultsOfAsync(response));
         }
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
     }
 
     [Fact]
@@ -249,7 +249,7 @@ public class StrategyParameterTests
             Assert.Equal([StrategyRules.LowestAboveHighest], await FaultsOfAsync(response));
         }
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
         Assert.Equal(1u, (await ProfileRowAsync(owner.Sub))!.Version);
     }
 
@@ -268,7 +268,7 @@ public class StrategyParameterTests
         using (var ended = await AssignAsync(owner.Client, OnNegotiation(negotiation), bare))
             await AssertErrorAsync(ended, HttpStatusCode.Conflict, StrategyCopyEndpoints.NegotiationEnded);
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
     }
 
     // ---- T62-26: the end time on the copy -----------------------------------------------------
@@ -332,7 +332,7 @@ public class StrategyParameterTests
             Assert.Equal(1, held.Value);
         }
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
     }
 
     [Fact]

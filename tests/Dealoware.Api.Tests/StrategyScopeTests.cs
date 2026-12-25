@@ -1,5 +1,6 @@
 using System.Net;
 using Dealoware.Api.Auth;
+using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.PlatformTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
@@ -130,10 +131,18 @@ public class StrategyScopeTests
         // Every copy the two credentials made is the owner's: on each target the set-up's copy
         // (replaced), then per credential one attach, its edit and its detach. None is the buyer's.
         var rows = await CopyRowsAsync(host, owner.Sub);
-        Assert.Equal(6, rows.Count);
-        Assert.All(rows, row => Assert.NotNull(row.DetachedAt));
-        Assert.Equal([3, 3], rows.GroupBy(r => r.TargetId).Select(g => g.Count()).ToArray());
-        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
+        var made = rows.Where(r => r.DefaultKind == StrategyDefaultKind.None).ToList();
+        Assert.Equal(6, made.Count);
+        Assert.All(made, row => Assert.NotNull(row.DetachedAt));
+        Assert.Equal([3, 3], made.GroupBy(r => r.TargetId).Select(g => g.Count()).ToArray());
+        // T63f (T63-28): on the negotiation, the start's default copy (replaced by the set-up's)
+        // and, after each detach, the side's default copy again (2.12); only the last is live.
+        var defaults = rows.Where(r => r.DefaultKind != StrategyDefaultKind.None).ToList();
+        Assert.Equal(3, defaults.Count);
+        Assert.All(defaults, row => Assert.Equal((StrategyTargetKind.Negotiation, negotiation, StrategyDefaultKind.Platform), (row.TargetKind, row.TargetId, row.DefaultKind)));
+        Assert.Single(defaults, row => row.DetachedAt is null);
+        // The buyer's side holds only its own start's default copy.
+        await AssertOnlyTheStartDefaultAsync(host, buyer.Sub, negotiation);
         // The attaches' saveAsMyDefaults saved the end time to the owner's own profile.
         Assert.Equal(60, (await ProfileRowAsync(host, owner.Sub))?.EndsAfterMinutes);
     }
@@ -185,7 +194,10 @@ public class StrategyScopeTests
         var copies = await CopyRowsAsync(host, buyer.Sub);
         Assert.Equal(negotiations.Order(), copies.Select(c => c.TargetId).Order());
         Assert.All(copies, c => Assert.Equal(strategy, c.SourceStrategyId));
-        Assert.Empty(await CopyRowsAsync(host, seller.Sub));
+        // T63f (T63-28): the seller's side of each holds only the start's platform default copy.
+        var sellers = await CopyRowsAsync(host, seller.Sub);
+        Assert.Equal(negotiations.Order(), sellers.Select(c => c.TargetId).Order());
+        Assert.All(sellers, c => Assert.Equal((StrategyDefaultKind.Platform, (DateTimeOffset?)null), (c.DefaultKind, c.DetachedAt)));
         Assert.Equal(45, (await ProfileRowAsync(host, buyer.Sub))?.EndsAfterMinutes);
     }
 
