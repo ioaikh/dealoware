@@ -160,6 +160,14 @@ public class ListingStrategyResponse
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DefaultsNotSaved { get; set; }
+
+    /// <summary>
+    /// T22f (T22 task document 2.6, 3.5; question 9 (a)): whether every assistant's accept waits for
+    /// its owner, the engine-wide setting, the same for every caller. Only the <c>GET</c> answer
+    /// carries it; the attach and edit answers leave it out (null).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EveryAcceptWaits { get; set; }
 }
 
 /// <summary>
@@ -183,6 +191,14 @@ public class NegotiationStrategyResponse
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DefaultsNotSaved { get; set; }
+
+    /// <summary>
+    /// T22f (T22 task document 2.6, 3.5; question 9 (a)): whether every assistant's accept waits for
+    /// its owner, the engine-wide setting, the same for every caller. Only the <c>GET</c> answer
+    /// carries it; the attach and edit answers leave it out (null).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EveryAcceptWaits { get; set; }
 }
 
 /// <summary>

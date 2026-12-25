@@ -28,10 +28,11 @@ public sealed class DoorwayRaceHost : DoorwayHost
 /// negotiation's row when the second starts, and the second is seen to wait on it) and, where the
 /// order decides the outcome, a form sent together several times over. The accept's races are
 /// T22f's; the daily count's T22e2's. The platform's round limit is set through the console, so
-/// the class has a PostgreSQL database of its own; the PostgreSQL CI job runs it by its name.
+/// the class has a PostgreSQL database of its own; the PostgreSQL CI job runs it by its name. The
+/// accept's races are in DoorwayRacePostgresTests.Accepts.cs.
 /// </summary>
 [Collection("WebAppTests")]
-public class DoorwayRacePostgresTests : IClassFixture<DoorwayRaceHost>
+public partial class DoorwayRacePostgresTests : IClassFixture<DoorwayRaceHost>
 {
     private const int Rounds = 4;
 

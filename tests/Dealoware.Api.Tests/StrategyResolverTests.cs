@@ -78,7 +78,8 @@ public class StrategyResolverTests
     private static async Task<JsonElement> AppliesAsync(HttpClient client, Guid negotiation)
     {
         var answer = await ReadTargetAsync(client, OnNegotiation(negotiation));
-        Assert.Equal(["negotiationId", "attached", "applies"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+        // T22f (question 9 (a)): the GET answer also carries everyAcceptWaits; the attach and edit answers do not.
+        Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits"], answer.EnumerateObject().Select(p => p.Name).ToArray());
         return answer.GetProperty("applies");
     }
 

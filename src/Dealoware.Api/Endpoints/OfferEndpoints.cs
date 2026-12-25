@@ -259,7 +259,7 @@ public static class OfferEndpoints
     /// grant gone, the policy, the other party deleted): sealed, as T14's read is. The other party
     /// deleted: no display name either.
     /// </summary>
-    private static async Task<string> AcceptReplayBodyAsync(
+    internal static async Task<string> AcceptReplayBodyAsync(
         RequestReceipt prior,
         string callerSub,
         IAcceptGrantRepository grants,

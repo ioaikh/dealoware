@@ -21,7 +21,10 @@ using Dealoware.Domain.FieldAcl;
 /// T22e1 (task document 2.2): the five moves but the accept: <c>create_offer</c>,
 /// <c>counter_offer</c>, <c>decline_offer</c> and <c>withdraw_offer</c> answer the offer
 /// (<c>DoorwayFacts</c> for its ID, and the offer's own classes); <c>close_negotiation</c> answers
-/// the negotiation's ID and status. <c>accept_offer</c> comes with T22f.
+/// the negotiation's ID and status. T22f (2.2, 2.6, 3.2): <c>accept_offer</c>, the eleventh: an
+/// accept that takes effect answers the offer and the negotiation's status (<c>Agreed</c>), never
+/// a contact; one that waits answers the waiting accept's ID, the offer's ID and its status, all
+/// <c>DoorwayFacts</c>.
 /// </summary>
 public sealed class ToolAllowlist : IToolAllowlist
 {
@@ -107,6 +110,11 @@ public sealed class ToolAllowlist : IToolAllowlist
             "counter_offer",
             "Counter an open offer made to the caller, inside the copy that applies to its side.",
             OfferAnswer()));
+
+        Register(AgentTool.Create(
+            "accept_offer",
+            "Accept an open offer made to the caller: at once, or waiting for the owner's approval.",
+            [.. OfferAnswer(), FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus)]));
 
         Register(AgentTool.Create(
             "decline_offer",

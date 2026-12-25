@@ -57,7 +57,8 @@ public sealed record MoveAnswer(
 /// which is what its receipt stores, never the route's answer object and never a
 /// <c>rewrite</c>).</item>
 /// </list>
-/// The accept also runs the decision hook right after <c>AgreeAsync</c> (2.6) and, for the
+/// The accept also runs its first read before any transaction (T22f), the decision hook right
+/// after <c>AgreeAsync</c> (2.6) and, for the
 /// owner's approval, the approval's final write (the waiting row's conditional update) after the
 /// accept's writes, in its transaction (T22f). Every hook but the doorway's answer builder defaults
 /// to a no-op, so a move by hand whose origin sets none runs exactly as its route ran before T22b
@@ -132,6 +133,14 @@ public sealed record MoveOrigin
     /// decides whether one applies and adds its row. No-op by default.
     /// </summary>
     public Func<MovePoint, CancellationToken, Task<MoveResult?>> FinalMoveWrite { get; init; } = None;
+
+    /// <summary>
+    /// T22f: the accept's first read, before any transaction: after the route's checks (the offer
+    /// made to the caller and Open, the negotiation Open) and before the verified-email rule (task
+    /// document 2.6, 3.4). The doorway chooses its path there: a refusal, the wait path, or the
+    /// accept that takes effect (null). No-op by default.
+    /// </summary>
+    public Func<MovePoint, CancellationToken, Task<MoveResult?>> AcceptFirstRead { get; init; } = None;
 
     /// <summary>
     /// The accept's decision hook: inside T13's accept transaction, right after <c>AgreeAsync</c>

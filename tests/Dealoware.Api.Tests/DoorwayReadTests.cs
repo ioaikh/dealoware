@@ -61,13 +61,13 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         using (var capabilities = await buyer.Assistant.GetAsync("/assistant/capabilities"))
         {
             var body = await PlatformTestSupport.JsonOf(capabilities, HttpStatusCode.OK);
-            // T22e1: the five moves but the accept join the reads.
+            // T22e1: the five moves but the accept join the reads; T22f: the accept, the eleventh.
             Assert.Equal(
                 Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
                 body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
         }
 
-        foreach (var gone in new[] { "share_contact_email", "accept_offer" })
+        foreach (var gone in new[] { "share_contact_email" })
         {
             using var refused = await InvokeAsync(buyer.Assistant, gone, new { offerId = Guid.NewGuid() });
             var text = await refused.Content.ReadAsStringAsync();
@@ -114,8 +114,10 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         // A negotiation on the caller's listing: the caller's offer, then the other party's counter,
         // which the caller's participant could otherwise accept. Every refused caller sends
         // accept_offer for that counter: for the caller's full bot key, its participant key and
-        // their tokens it is an accept that would change the history if it got through; the other
-        // person is no party, and the call is refused before any party check.
+        // their tokens it is an accept that, if it got through, would wait for the owner (T22f: a
+        // waiting row and approval-needed; "every accept waits" is on with its row missing, and
+        // the caller has no copy) or take effect (a history row); the other person is no party,
+        // and the call is refused before any party check.
         var other = await PartyAsync(_host, "other");
         var listing = await ListingTestHarness.CreateIdAsync(party.Client);
         var negotiation = await StartIdAsync(other.Client, listing);
@@ -142,9 +144,13 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
 
         Task<int> HistoryAsync() => ListingTestHarness.ReadAsync(_host, db => db.OfferHistory.CountAsync(h => h.NegotiationId == negotiation));
         Task<int> ReceiptsAsync() => ListingTestHarness.ReadAsync(_host, db => db.RequestReceipts.CountAsync(r => subs.Contains(r.CallerSub)));
+        Task<int> WaitingRowsAsync() => ListingTestHarness.ReadAsync(_host, db => db.WaitingAccepts.CountAsync(w => w.NegotiationId == negotiation));
+        Task<int> NegotiationEventsAsync() => ListingTestHarness.ReadAsync(_host, db => db.EngineEvents.CountAsync(e => e.NegotiationId == negotiation));
         var historyBefore = await HistoryAsync();
         var receiptsBefore = await ReceiptsAsync();
         var doorwayRowsBefore = await DoorwayRowsAsync();
+        var waitingBefore = await WaitingRowsAsync();
+        var eventsBefore = await NegotiationEventsAsync();
 
         foreach (var (client, sub) in refused)
         {
@@ -164,11 +170,14 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             Assert.Equal(after.WindowStartedAt == before.WindowStartedAt ? before.Count + 1 : 1, after.Count);
         }
 
-        // No body read and nothing written: the history, the receipts and the doorway's rows as
-        // they were, and the counter still open.
+        // No body read and nothing written: the history, the receipts, the doorway's rows, the
+        // waiting accepts and the negotiation's events as they were, and the counter still open.
         Assert.Equal(historyBefore, await HistoryAsync());
         Assert.Equal(receiptsBefore, await ReceiptsAsync());
         Assert.Equal(doorwayRowsBefore, await DoorwayRowsAsync());
+        Assert.Equal(0, waitingBefore);
+        Assert.Equal(waitingBefore, await WaitingRowsAsync());
+        Assert.Equal(eventsBefore, await NegotiationEventsAsync());
         Assert.Equal(OfferStatus.Open, await ListingTestHarness.ReadAsync(_host, db => db.Offers.AsNoTracking()
             .Where(o => o.Id == counter).Select(o => o.Status).SingleAsync()));
 

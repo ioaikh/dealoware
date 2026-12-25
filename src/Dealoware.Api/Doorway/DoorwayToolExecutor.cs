@@ -169,6 +169,18 @@ public sealed class DoorwayToolExecutor : IToolExecutor
 
         fields.Add(Field("offersMore", FieldClass.DoorwayFacts, offers.Count > OffersShown));
 
+        // T22f (2.6, 3.2): the caller's own waiting accept there, only while it waits.
+        var waiting = await WaitingAcceptEndpoints.StillWaiting(_db)
+            .Where(w => w.NegotiationId == negotiation.Id && w.ParticipantId == caller.ParticipantId)
+            .OrderByDescending(w => w.CreatedAt)
+            .Select(w => new { w.Id, w.OfferId })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (waiting is not null)
+        {
+            fields.Add(Field("waitingAccept.id", FieldClass.DoorwayFacts, waiting.Id));
+            fields.Add(Field("waitingAccept.offerId", FieldClass.DoorwayFacts, waiting.OfferId));
+        }
+
         // T22e1 (2.5, 2.8, 3.2): whether a stop applies to the caller's side, and whether its one
         // final move (an accept, a decline or a close) is still left.
         var side = DoorwayGuard.SideOf(negotiation, caller.Sub);
@@ -340,14 +352,15 @@ public static class DoorwayTools
     public const string GetListing = "get_listing";
     public const string ListArtifacts = "list_artifacts";
 
-    // T22e1 (task document 2.2): the moves but the accept (T22f).
+    // T22e1 (task document 2.2): the moves; T22f: the accept.
     public const string CreateOffer = "create_offer";
     public const string CounterOffer = "counter_offer";
+    public const string AcceptOffer = "accept_offer";
     public const string DeclineOffer = "decline_offer";
     public const string WithdrawOffer = "withdraw_offer";
     public const string CloseNegotiation = "close_negotiation";
 
     /// <summary>T22e1: a tool that changes something, which takes T16's request key (3.3).</summary>
     public static bool IsMove(string toolName)
-        => toolName is CreateOffer or CounterOffer or DeclineOffer or WithdrawOffer or CloseNegotiation;
+        => toolName is CreateOffer or CounterOffer or AcceptOffer or DeclineOffer or WithdrawOffer or CloseNegotiation;
 }

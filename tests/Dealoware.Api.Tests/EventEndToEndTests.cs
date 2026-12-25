@@ -86,6 +86,11 @@ public class EventEndToEndTests
 
         async Task<List<string>> RecipientsAsync(EngineEvent e)
         {
+            // T22f (task document 2.10): an approval event goes to its owner (the actor) only.
+            // Named by type and reason, not read from the rule under test.
+            if (WaitingAcceptSupport.IsToItsOwnerAlone(e.Type, e.Reason))
+                return [e.ActorSub!];
+
             if (e.NegotiationId is { } n)
             {
                 var negotiation = await NegotiationAsync(_factory, n);

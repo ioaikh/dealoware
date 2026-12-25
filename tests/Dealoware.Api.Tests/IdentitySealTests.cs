@@ -728,7 +728,8 @@ public class IdentitySealTests
             }
             else
             {
-                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null}""", json);
+                // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
+                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null,"everyAcceptWaits":true}""", json);
             }
 
             foreach (var secret in secrets)
@@ -797,7 +798,8 @@ public class IdentitySealTests
             }
             else
             {
-                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null}""", json);
+                // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
+                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null,"everyAcceptWaits":true}""", json);
             }
 
             foreach (var secret in secrets)

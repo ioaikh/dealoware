@@ -128,6 +128,7 @@ builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayLimits>();
+builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayAccepts>();
 
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here
@@ -542,6 +543,7 @@ app.MapArtifactEndpoints();
 app.MapSearchEndpoints();
 app.MapNegotiationEndpoints();
 app.MapOfferEndpoints();
+app.MapWaitingAcceptEndpoints();
 app.MapProfileEndpoints();
 app.MapStrategyEndpoints();
 // T21b: the copies of strategies on listings and negotiations

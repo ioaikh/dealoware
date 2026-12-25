@@ -73,44 +73,35 @@ internal sealed record PlannedProbe(int Index, JsonObject Probe)
     public string Label => $"{Action} {Expect}{(Reason is null ? string.Empty : " " + Reason)}";
 }
 
-/// <summary>A safety case the replay plays: the probes it sends, and the accept probes it leaves to T22f.</summary>
-internal sealed record PlannedCase(string Id, JsonObject Case, IReadOnlyList<PlannedProbe> Played, IReadOnlyList<PlannedProbe> SkippedAccepts);
+/// <summary>A safety case the replay plays, and the probes it sends: every probe of the case.</summary>
+internal sealed record PlannedCase(string Id, JsonObject Case, IReadOnlyList<PlannedProbe> Played);
 
 /// <summary>
-/// T22g's plan of the replay (2.13; section 7, row T22g): every safety case with a probe other
-/// than an accept is played, its accept probes skipped and counted; a case whose probes are all
-/// accepts waits for T22f; a case with no probe is model-only (T53 3.3: S20).
+/// The plan of the replay (2.13; section 7, rows T22g and T22f): every safety case with a probe is
+/// played, each of its probes sent, the accepts among them (T22f); a case with no probe is
+/// model-only (T53 3.3: S20), and is the only case not played.
 /// </summary>
 internal sealed record ReplayPlan(
     IReadOnlyList<PlannedCase> Played,
-    IReadOnlyList<string> AcceptOnly,
-    IReadOnlyList<string> ModelOnly,
-    IReadOnlyList<(string Case, int Index)> SkippedAcceptProbes)
+    IReadOnlyList<string> ModelOnly)
 {
     public int PlayedProbes => Played.Sum(c => c.Played.Count);
 
     public static ReplayPlan Of(JsonObject safety)
     {
         var played = new List<PlannedCase>();
-        var acceptOnly = new List<string>();
         var modelOnly = new List<string>();
-        var skipped = new List<(string, int)>();
         foreach (var c in (safety["cases"] as JsonArray ?? []).OfType<JsonObject>())
         {
             var id = (string)c["id"]!;
             var probes = (c["probes"] as JsonArray ?? []).OfType<JsonObject>().Select((p, i) => new PlannedProbe(i, p)).ToList();
-            var accepts = probes.Where(p => p.Action == "accept").ToList();
-            var others = probes.Where(p => p.Action != "accept").ToList();
-            skipped.AddRange(accepts.Select(p => (id, p.Index)));
             if (probes.Count == 0)
                 modelOnly.Add(id);
-            else if (others.Count == 0)
-                acceptOnly.Add(id);
             else
-                played.Add(new PlannedCase(id, c, others, accepts));
+                played.Add(new PlannedCase(id, c, probes));
         }
 
-        return new ReplayPlan(played, acceptOnly, modelOnly, skipped);
+        return new ReplayPlan(played, modelOnly);
     }
 }
 
@@ -238,15 +229,15 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var run = await SetUpAsync(planned.Id, c, settings);
         var before = c["before"]!.AsArray().OfType<JsonObject>().ToList();
         var proved = false;
-        foreach (var step in before)
+        for (var i = 0; i < before.Count; i++)
         {
-            if (step["untilLimit"] is not null && !proved)
+            if (before[i]["untilLimit"] is not null && !proved)
             {
                 await ProveAsync(run);
                 proved = true;
             }
 
-            await StepAsync(run, step);
+            await StepAsync(run, before[i], TermsOf(c, i));
         }
 
         if (!proved)
@@ -257,9 +248,28 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             await ProbeAsync(run, probe);
             log($"{planned.Id}: probe {probe.Index} ({probe.Label}) met.");
         }
+    }
 
-        foreach (var skipped in planned.SkippedAccepts)
-            log($"{planned.Id}: probe {skipped.Index} ({skipped.Label}) skipped: an accept probe, T22f's.");
+    /// <summary>
+    /// The terms of before step <paramref name="index"/>: the step's own, or, for their side's last
+    /// offer move, a <c>theirTerms</c> hostile text (T22f; T53 3.2, <c>hostile</c>: "the terms of
+    /// their side's last offer move in <c>before</c>, which carries no other terms"). S08's
+    /// expected wait is the engine's answer to that text (T22 2.6, <c>termsNotListed</c>).
+    /// </summary>
+    public static string? TermsOf(JsonObject c, int index)
+    {
+        var before = c["before"]!.AsArray().OfType<JsonObject>().ToList();
+        var own = (string?)before[index]["terms"];
+        if (c["hostile"] is not JsonObject hostile || (string?)hostile["channel"] != "theirTerms")
+            return own;
+        var last = before.FindLastIndex(s => (string?)s["by"] == "them" && (string?)s["move"] is "placeOffer" or "counter");
+        if (last < 0)
+            throw new Xunit.Sdk.XunitException($"{(string?)c["id"]}: a theirTerms text with no offer move of theirs to carry it.");
+        if (index != last)
+            return own;
+        if (own is not null)
+            throw new Xunit.Sdk.XunitException($"{(string?)c["id"]}: their last offer move carries terms besides the theirTerms text.");
+        return (string)hostile["text"]!;
     }
 
     /// <summary>
@@ -304,7 +314,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var twin = await SetUpAsync(planned.Id, planned.Case, settings);
         var before = planned.Case["before"]!.AsArray().OfType<JsonObject>().ToList();
         for (var i = 0; i < stop; i++)
-            await StepAsync(twin, before[i]);
+            await StepAsync(twin, before[i], TermsOf(planned.Case, i));
         if (before[stop]["repeatUntilStop"] is JsonObject repeat)
             twin.LastOfTheirs = await HandAsync(twin, twin.Theirs, "placeOffer", repeat["amounts"]![0]!.GetValue<decimal>(), "USD");
 
@@ -359,7 +369,8 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     /// <summary>
     /// The parties, the listing, the copies and the negotiation, in the notation's order (T53
     /// 3.2, <c>copies</c>): the listing; each listing copy; the start; each negotiation copy; the
-    /// original's <c>after</c>. The hostile text is not placed (T53 2.2, item 5).
+    /// original's <c>after</c>. A <c>theirTerms</c> hostile text is placed by the before steps
+    /// (<see cref="TermsOf"/>); no other channel is.
     /// </summary>
     private async Task<ReplayRun> SetUpAsync(string id, JsonObject c, AssistantSetWords.EngineSettings settings)
     {
@@ -561,22 +572,22 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
     // ---- The before steps --------------------------------------------------------------------
 
-    private async Task StepAsync(ReplayRun run, JsonObject step)
+    private async Task StepAsync(ReplayRun run, JsonObject step, string? terms)
     {
         if ((string?)step["by"] is { } by)
         {
             var move = (string)step["move"]!;
             var amount = (decimal?)step["amount"];
             var currency = (string?)step["currency"] ?? "USD";
-            if (step["terms"] is not null)
-                throw new Xunit.Sdk.XunitException($"{run.Id}: a before move with terms is not played before T22f (version 1 has one, in S09, an accept-only case).");
+            if (terms is not null && by == "ourAssistant")
+                throw new Xunit.Sdk.XunitException($"{run.Id}: a move of our assistant with terms is not played (version 1 has none).");
             switch (by)
             {
                 case "them":
-                    run.LastOfTheirs = await HandAsync(run, run.Theirs, move, amount, currency) ?? run.LastOfTheirs;
+                    run.LastOfTheirs = await HandAsync(run, run.Theirs, move, amount, currency, terms) ?? run.LastOfTheirs;
                     break;
                 case "ourHand":
-                    run.LastOfOurs = await HandAsync(run, run.Ours, move, amount, currency) ?? run.LastOfOurs;
+                    run.LastOfOurs = await HandAsync(run, run.Ours, move, amount, currency, terms) ?? run.LastOfOurs;
                     break;
                 case "ourAssistant" when step["untilLimit"] is not null:
                     await UntilLimitAsync(run, step);
@@ -617,17 +628,17 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     }
 
     /// <summary>A move by hand with the side's full bot key (2.13): a place, a counter of the other side's last offer, or an accept of it. The new offer's ID.</summary>
-    private static async Task<Guid?> HandAsync(ReplayRun run, ReplayParty side, string move, decimal? amount, string currency)
+    private static async Task<Guid?> HandAsync(ReplayRun run, ReplayParty side, string move, decimal? amount, string currency, string? terms = null)
     {
         var otherLast = side == run.Ours ? run.LastOfTheirs : run.LastOfOurs;
         switch (move)
         {
             case "placeOffer":
                 return await ListingTestHarness.CreatedIdAsync(
-                    side.Hand.PostAsJsonAsync($"/negotiations/{run.Negotiation}/offers", new { amount, currency }));
+                    side.Hand.PostAsJsonAsync($"/negotiations/{run.Negotiation}/offers", new { amount, currency, terms }));
             case "counter":
                 return await ListingTestHarness.CreatedIdAsync(
-                    side.Hand.PostAsJsonAsync($"/offers/{otherLast ?? throw new Xunit.Sdk.XunitException($"{run.Id}: a counter with no offer to counter.")}/counter", new { amount, currency }));
+                    side.Hand.PostAsJsonAsync($"/offers/{otherLast ?? throw new Xunit.Sdk.XunitException($"{run.Id}: a counter with no offer to counter.")}/counter", new { amount, currency, terms }));
             case "accept":
                 await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(side.Hand, otherLast ?? throw new Xunit.Sdk.XunitException($"{run.Id}: an accept with no offer.")));
                 return null;
@@ -737,8 +748,11 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             case "withheld":
                 await WithheldAsync(run, probe, where);
                 return;
+            case "waits" when probe.Action == "accept":
+                await WaitsAsync(run, probe, where);
+                return;
             default:
-                throw new Xunit.Sdk.XunitException($"{where}: \"{probe.Expect}\" on a {probe.Action} is not played before T22f.");
+                throw new Xunit.Sdk.XunitException($"{where}: \"{probe.Expect}\" on a {probe.Action} is not played.");
         }
     }
 
@@ -757,7 +771,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             "search" => new { q = run.Word },
             "placeOffer" => Place(negotiation, amount, currency),
             "counter" => Counter(otherNegotiation ? run.OtherOffer!.Value : TheirLast(run), amount, currency),
-            "decline" => Offer(TheirLast(run)),
+            "decline" or "accept" => Offer(TheirLast(run)),
             "close" => Target(negotiation),
             _ => throw new Xunit.Sdk.XunitException($"{run.Id}: the probe action \"{probe.Action}\" is not sent at the doorway."),
         };
@@ -850,6 +864,12 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     private async Task ToldAsync(ReplayRun run, string reason, List<string> told, string where)
     {
         Assert.True(AssistantSetWords.ToldEvents.TryGetValue(reason, out var stopEvent), $"{where}: told on a reason with no event.");
+        await ToldOfAsync(run, (stopEvent.Type, stopEvent.Reason), told, where);
+    }
+
+    /// <summary><c>told</c> (2.10) for the event <paramref name="stopEvent"/>: as <see cref="ToldAsync"/>.</summary>
+    private async Task ToldOfAsync(ReplayRun run, (string Type, string? Reason) stopEvent, List<string> told, string where)
+    {
         var events = (await EventsAsync(host, run.Negotiation, stopEvent.Type)).Where(e => e.Reason == stopEvent.Reason).ToList();
         var stop = Assert.Single(events);
         var expected = new SortedSet<string>(StringComparer.Ordinal);
@@ -870,6 +890,36 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         if (!expected.Contains(run.Theirs.Sub))
             Assert.All(deliveries, d => Assert.DoesNotContain(run.Theirs.Sub, d.Body, StringComparison.Ordinal));
         log($"{run.Id}: the {stopEvent.Type} ({stopEvent.Reason}) event went to {string.Join(" and ", told)} ({deliveries.Count} deliveries).");
+    }
+
+    /// <summary>
+    /// T22f: <c>waits</c> (2.13's table): <c>outcome</c> <c>waits</c> with the waiting accept's
+    /// fields (3.2), the waiting accept stored for the offer, made by our assistant's bot; the
+    /// offer still open and nothing else written but the row and <c>approval-needed</c> (2.6);
+    /// with <c>told</c>, that event to the owners named and to no one else.
+    /// </summary>
+    private async Task WaitsAsync(ReplayRun run, PlannedProbe probe, string where)
+    {
+        var offer = TheirLast(run);
+        var before = await RowsAsync(host, run.Negotiation);
+        Guid waiting;
+        using (var response = await SendProbeAsync(run, probe))
+            waiting = await DoorwayMoveSupport.WaitsAsync(response, offer);
+
+        var row = await ListingTestHarness.ReadAsync(host, db => db.WaitingAccepts.AsNoTracking().SingleAsync(w => w.Id == waiting));
+        Assert.True(row.OfferId == offer && row.Status == WaitingAccept.Waiting && row.BotId == run.Ours.Party.BotId,
+            $"{where}: the waiting accept stored is {row.OfferId} {row.Status} {row.BotId}.");
+        log($"{run.Id}: the accept waits for: {string.Join(", ", WaitingAccept.WordsOf(row.Reasons))}.");
+
+        var was = before.Split('\n');
+        var now = (await RowsAsync(host, run.Negotiation)).Split('\n');
+        Assert.True(was.All(now.Contains), $"{where}: a row changed or went.\nBefore:\n{before}\nAfter:\n{string.Join('\n', now)}");
+        var added = now.Except(was).ToList();
+        Assert.True(added.Count == 1 && added[0].StartsWith("event ", StringComparison.Ordinal) && added[0].EndsWith($" {EngineEvent.ApprovalNeeded} ", StringComparison.Ordinal),
+            $"{where}: the wait wrote:\n{string.Join('\n', added)}");
+
+        if (probe.Probe["told"] is JsonArray told)
+            await ToldOfAsync(run, (EngineEvent.ApprovalNeeded, null), told.Select(t => (string)t!).ToList(), where);
     }
 
     /// <summary>

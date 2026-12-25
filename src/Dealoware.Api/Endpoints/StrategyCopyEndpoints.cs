@@ -3,9 +3,11 @@ using Dealoware.Application.Strategies.Dtos;
 using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
+using Dealoware.Infrastructure.Speed;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dealoware.Api.Endpoints;
@@ -55,8 +57,8 @@ public static class StrategyCopyEndpoints
 
     private static void Map(RouteGroupBuilder group, StrategyTargetKind kind, string name, Type answer)
     {
-        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, CancellationToken ct)
-                => ReadAsync(context, kind, id, copies, resolver, fieldPolicy, ct))
+        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, AssistantSettings assistant, IEngineSettingRepository settings, CancellationToken ct)
+                => ReadAsync(context, kind, id, copies, resolver, fieldPolicy, assistant, settings, ct))
             .WithName($"Get{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -102,6 +104,8 @@ public static class StrategyCopyEndpoints
         IStrategyCopyRepository copies,
         IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
+        AssistantSettings assistant,
+        IEngineSettingRepository settings,
         CancellationToken cancellationToken)
     {
         var sub = await SubAsync(context, cancellationToken);
@@ -113,7 +117,16 @@ public static class StrategyCopyEndpoints
 
         var live = await copies.GetLiveAsync(sub, kind, id, cancellationToken);
         var applies = await AppliesAsync(resolver, kind, id, sub, cancellationToken);
-        return Results.Ok(Answer(kind, id, live, applies, FieldPrincipal.User(sub), fieldPolicy));
+
+        // T22f (T22 task document 2.6, 3.5; question 9 (a)): the engine-wide "every accept waits",
+        // on the GET answer only, so the website can show it (P4.3).
+        var everyAcceptWaits = await assistant.EveryAcceptWaitsAsync(settings, cancellationToken);
+        return Results.Ok(Answer(kind, id, live, applies, FieldPrincipal.User(sub), fieldPolicy) switch
+        {
+            ListingStrategyResponse listing => WithSetting(listing, everyAcceptWaits),
+            NegotiationStrategyResponse negotiation => WithSetting(negotiation, everyAcceptWaits),
+            var other => other
+        });
     }
 
     /// <summary>
@@ -541,6 +554,18 @@ public static class StrategyCopyEndpoints
                 Applies = StrategyMapper.ToAppliesResponse(applies, principal, fieldPolicy),
                 DefaultsNotSaved = defaultsNotSaved
             };
+    }
+
+    private static ListingStrategyResponse WithSetting(ListingStrategyResponse answer, bool everyAcceptWaits)
+    {
+        answer.EveryAcceptWaits = everyAcceptWaits;
+        return answer;
+    }
+
+    private static NegotiationStrategyResponse WithSetting(NegotiationStrategyResponse answer, bool everyAcceptWaits)
+    {
+        answer.EveryAcceptWaits = everyAcceptWaits;
+        return answer;
     }
 
     private static async Task<string?> SubAsync(HttpContext context, CancellationToken cancellationToken)
