@@ -48,6 +48,7 @@ public static class AdminAuditOutcome
         (AdminAuthEvents.BootstrapLinkIssued, Success),
         (AdminAuthEvents.BootstrapComplete, Success),
         (AdminAuthEvents.BootstrapCompleteFailed, Failure),
+        (AdminAuditActions.EntityCreate, Success),
         (AdminAuditActions.EntityEdit, Success),
         (AdminAuditActions.EntityDelete, Success)
     ];

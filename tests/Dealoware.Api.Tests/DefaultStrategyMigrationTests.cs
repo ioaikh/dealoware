@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Dealoware.Api;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
@@ -29,10 +30,19 @@ namespace Dealoware.Api.Tests;
 /// case when <c>DB_HOST</c> is set (the PostgreSQL CI job runs this class by name). The model
 /// matching the migrations is <c>DatabasePendingModelChangesTests</c>; the release rules of every
 /// migration, <c>ReleaseMigrationRulesTests</c>.
+/// <para>
+/// T63-19 (task document 2.5): the seed of the five built-ins. After the migrate step on an empty
+/// database they are there with their fixed IDs, in use, built in, at version 0, with no audit
+/// row; a run again inserts nothing; an operator's edit of a built-in stays; a built-in deleted
+/// while another of its type is in use is not put back. SQLite through the whole migrate step;
+/// PostgreSQL through the migrations and the step's seed, on its own database.
+/// </para>
 /// </summary>
 public class DefaultStrategyMigrationTests
 {
     private const string PostgresDatabase = "dealoware_t63_defaults_migration";
+
+    private const string SeedPostgresDatabase = "dealoware_t63_defaults_seed";
 
     private static readonly string[] NewTables = [NegotiationSideGoal.TableName, ParticipantDefaultChoices.TableName, PlatformDefaultStrategy.TableName];
 
@@ -294,6 +304,139 @@ public class DefaultStrategyMigrationTests
 
         await AssertSchemaAsync(options, ColumnsSql.Postgres);
         NpgsqlConnection.ClearAllPools();
+    }
+
+    // ---- T63-19: the seed of the built-ins ---------------------------------------------------------
+
+    [Fact]
+    public async Task T63_19_Sqlite_TheMigrateStep_SeedsTheFiveBuiltIns_KeepsAnEdit_AndDoesNotPutBackADeletedOne()
+    {
+        await using var connection = new SqliteConnection($"Data Source=T63Seed_{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite(connection).Options;
+
+        await AssertSeedAsync(options, async (db, output) =>
+        {
+            // The whole migrate step, as the release runs it (the PostgreSQL-only checks are skipped).
+            var code = await DatabaseMigrateCommand.RunAsync(db, output, _ => null, DatabaseConnectionGate.Production);
+            Assert.Contains("Database migrations applied.", output.ToString(), StringComparison.Ordinal);
+            return code;
+        });
+    }
+
+    [PostgresOnlyFact]
+    public async Task T63_19_Postgres_TheMigrationsAndTheSeed_SeedTheFiveBuiltIns_KeepAnEdit_AndDoNotPutBackADeletedOne()
+    {
+        Assert.True(IsolatedWebApplicationFactory.TryBuildTestPostgresConnectionString(out var baseCs));
+        await using (var conn = new NpgsqlConnection(baseCs))
+        {
+            await conn.OpenAsync();
+            await using (var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {SeedPostgresDatabase} WITH (FORCE)", conn))
+                await drop.ExecuteNonQueryAsync();
+            await using (var create = new NpgsqlCommand($"CREATE DATABASE {SeedPostgresDatabase}", conn))
+                await create.ExecuteNonQueryAsync();
+        }
+
+        var options = new DbContextOptionsBuilder<DealowareDbContext>()
+            .UseNpgsql(new NpgsqlConnectionStringBuilder(baseCs) { Database = SeedPostgresDatabase }.ConnectionString)
+            .Options;
+
+        await AssertSeedAsync(options, async (db, output) =>
+        {
+            await DatabaseSchemaBootstrap.ApplyMigrationsAsync(db);
+            return await DatabaseMigrateCommand.SeedPlatformDefaultsAsync(db, output);
+        });
+        NpgsqlConnection.ClearAllPools();
+    }
+
+    /// <summary>
+    /// Runs <paramref name="migrate"/> on the empty database, checks the five built-ins, then edits
+    /// the sale's built-in and replaces the rental's (another rental row in use, the built-in
+    /// deleted), runs it again and checks that nothing came back or changed.
+    /// </summary>
+    private static async Task AssertSeedAsync(
+        DbContextOptions<DealowareDbContext> options,
+        Func<DealowareDbContext, StringWriter, Task<int>> migrate)
+    {
+        using (var output = new StringWriter())
+        {
+            await using var db = new DealowareDbContext(options);
+            Assert.Equal(0, await migrate(db, output));
+            Assert.Contains("Platform default strategies seeded: Inserted=5", output.ToString(), StringComparison.Ordinal);
+        }
+
+        await using (var check = new DealowareDbContext(options))
+        {
+            var rows = await check.PlatformDefaultStrategies.AsNoTracking().ToListAsync();
+            Assert.Equal(
+                PlatformDefaultBuiltIns.All.Select(b => b.Id).Order(),
+                rows.Select(r => r.Id).Order());
+            foreach (var builtIn in PlatformDefaultBuiltIns.All)
+            {
+                var row = rows.Single(r => r.Id == builtIn.Id);
+                Assert.Equal(builtIn.NegotiationType, row.NegotiationType);
+                Assert.Equal(builtIn.Name, row.Name);
+                Assert.Equal(builtIn.StrategyBody, row.StrategyBody);
+                Assert.True(row.InUse);
+                Assert.True(row.IsBuiltIn);
+                Assert.Equal(0u, row.Version);
+                Assert.Equal(PlatformDefaultBuiltIns.MaxRounds, row.MaxRounds);
+                Assert.Equal(PlatformDefaultBuiltIns.EndsAfterMinutes, row.EndsAfterMinutes);
+                Assert.Null(row.AcceptedTermsJson);
+                Assert.False(row.StricterAfterDeal);
+                Assert.Null(row.DeletedAt);
+            }
+
+            Assert.Equal(NegotiationTypes.All.Order(StringComparer.Ordinal), rows.Select(r => r.NegotiationType).Order(StringComparer.Ordinal));
+            // No operator acted: the seed writes no audit row.
+            Assert.Equal(0, await check.AdminAuditLog.CountAsync());
+        }
+
+        // The operator edits the sale's built-in, and replaces the rental's: another rental row
+        // in use, the built-in no longer in use and deleted.
+        var rentalOwn = Guid.NewGuid();
+        await using (var operatorDb = new DealowareDbContext(options))
+        {
+            Assert.Equal(1, await operatorDb.PlatformDefaultStrategies
+                .Where(p => p.Id == PlatformDefaultBuiltIns.SaleId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Name, "The operator's sale")
+                    .SetProperty(p => p.Version, 1u)));
+            Assert.Equal(1, await InsertPlatformDefaultAsync(
+                operatorDb, rentalOwn, NegotiationTypes.Rental, "The operator's rental", "Guidance of the operator.", 1_440, inUse: false, builtIn: false));
+            Assert.Equal(1, await operatorDb.PlatformDefaultStrategies
+                .Where(p => p.Id == PlatformDefaultBuiltIns.RentalId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.InUse, false)));
+            Assert.Equal(1, await operatorDb.PlatformDefaultStrategies
+                .Where(p => p.Id == rentalOwn)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.InUse, true)));
+            Assert.Equal(1, await operatorDb.PlatformDefaultStrategies
+                .Where(p => p.Id == PlatformDefaultBuiltIns.RentalId)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, DateTimeOffset.Parse(At, System.Globalization.CultureInfo.InvariantCulture))));
+        }
+
+        // A run again inserts nothing and rewrites nothing.
+        using (var output = new StringWriter())
+        {
+            await using var db = new DealowareDbContext(options);
+            Assert.Equal(0, await migrate(db, output));
+            Assert.Contains("Platform default strategies seeded: Inserted=0", output.ToString(), StringComparison.Ordinal);
+        }
+
+        await using (var after = new DealowareDbContext(options))
+        {
+            var rows = await after.PlatformDefaultStrategies.AsNoTracking().ToListAsync();
+            Assert.Equal(6, rows.Count);
+            var sale = rows.Single(r => r.Id == PlatformDefaultBuiltIns.SaleId);
+            Assert.Equal("The operator's sale", sale.Name);
+            Assert.Equal(1u, sale.Version);
+            Assert.True(sale.InUse);
+            var rental = rows.Single(r => r.Id == PlatformDefaultBuiltIns.RentalId);
+            Assert.NotNull(rental.DeletedAt);
+            Assert.False(rental.InUse);
+            Assert.Equal(rentalOwn, rows.Single(r => r.NegotiationType == NegotiationTypes.Rental && r.InUse && r.DeletedAt == null).Id);
+            Assert.Equal(0, await after.AdminAuditLog.CountAsync());
+        }
     }
 
     private static class ColumnsSql

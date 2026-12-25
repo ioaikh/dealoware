@@ -335,6 +335,7 @@ public class AdminAuditViewerApiTests
     [InlineData("account.recovery_codes_regenerated", null, "success")]
     [InlineData("bootstrap_link_issued", null, "success")]
     [InlineData("bootstrap_complete", null, "success")]
+    [InlineData("entity_create", null, "success")]
     [InlineData("entity_edit", null, "success")]
     [InlineData("entity_delete", null, "success")]
     // Judged, and did not pass.

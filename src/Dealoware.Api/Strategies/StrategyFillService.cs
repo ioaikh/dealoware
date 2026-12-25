@@ -15,6 +15,9 @@ namespace Dealoware.Api.Strategies;
 /// the next run tries it again. A run writes at most two lines at Error: its first fault, with its
 /// type only, never its message, and a summary. A fault elsewhere ends the run, and the next run
 /// tries again. It never stops the engine.</item>
+/// <item>T63c (task document 2.5): the run starts with the seed of the built-in platform default
+/// strategies (<see cref="PlatformDefaultSeed"/>); a fault there is one more line at Error, with
+/// its type only, so a run writes at most three; the fill goes on.</item>
 /// <item>The setting <see cref="DisabledSetting"/> set to <c>true</c> turns it off. The test
 /// project sets it for its whole run, so that no test host fills by itself; tests call
 /// <see cref="StrategyFill"/> or <see cref="RunOnceAsync"/> directly. The migrate step's fill is
@@ -90,6 +93,7 @@ public sealed class StrategyFillService : BackgroundService
         {
             await using var scope = _scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+            await SeedAsync(db, cancellationToken).ConfigureAwait(false);
             var result = await StrategyFill.RunAsync(db, _clock, NegotiationFault, cancellationToken).ConfigureAwait(false);
             if (faults != 0)
                 LogSummary(faults, types);
@@ -120,6 +124,26 @@ public sealed class StrategyFillService : BackgroundService
             }
 
             return null;
+        }
+    }
+
+    /// <summary>
+    /// T63c (task document 2.5): the seed of the built-in platform default strategies, at the head
+    /// of the run. Its line at Information when it inserted a row, and not otherwise (a count only);
+    /// a fault is logged by its type only and the fill goes on: the next run seeds again.
+    /// </summary>
+    private async Task SeedAsync(DealowareDbContext db, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var seeded = await PlatformDefaultSeed.RunAsync(db, _clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+            if (seeded.Inserted != 0)
+                _logger.LogInformation("Platform default strategies seeded: Inserted={Inserted}", seeded.Inserted);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            db.ChangeTracker.Clear();
+            _logger.LogError("Platform default seed failed: {FaultType}", ex.GetType().Name);
         }
     }
 

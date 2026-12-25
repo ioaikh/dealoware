@@ -16,6 +16,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/participants/11111111-1111-1111-1111-111111111111")]
     [InlineData("/admin/audit/22222222-2222-2222-2222-222222222222")]
     [InlineData("/admin/settings/engine")]
+    [InlineData("/admin/settings/default-strategies")]
     public void TdAdm023_C6_AllowsRemappedInventory(string input)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));

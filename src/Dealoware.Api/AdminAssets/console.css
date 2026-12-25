@@ -1078,3 +1078,53 @@ button.danger {
   color: var(--ink);
   font: inherit;
 }
+
+/* ---- S-E2 Default strategies (T63c, AdminPlatformDefaultsPage and console-platform-defaults.js) ---- */
+
+.pd-type h2,
+.pd-create h2 {
+  font-size: 1.35rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+.pd-record {
+  margin: 0 0 1.5rem;
+}
+
+.pd-record h3 {
+  font-size: 1.1rem;
+  margin: 0 0 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.pd-record .badges {
+  margin: 0 0 0.5rem;
+}
+
+.pd-record .details {
+  margin: 0 0 0.75rem;
+}
+
+/* The one in use: a word, and a thicker frame, never colour alone. */
+.badge-in-use {
+  border-width: 2px;
+}
+
+.pd-form {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--card);
+}
+
+.pd-form .check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.pd-form .check .field-error {
+  flex-basis: 100%;
+}
