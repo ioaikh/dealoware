@@ -4,6 +4,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dealoware.Api.Observability;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
@@ -354,8 +355,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
     /// The filter values of one run as marker texts. Intent, city, unit, the two amounts and the
     /// two times are markers. State and category come from fixed lists, so they cannot be: the
     /// listings use <c>TX</c> and <c>goods</c>. A ZIP is five digits, which could stand by chance
-    /// in a log line or a trace; it is a marker in the statements, and elsewhere only in the
-    /// form <c>zip=…</c> in which a query string would carry it.
+    /// in a log line or a trace; it is a marker in the statements, as a number of its own, and
+    /// elsewhere only in the form <c>zip=…</c> in which a query string would carry it.
     /// </summary>
     private sealed record FilterMarkers(string Word, string Intent, string City, string Unit, string Zip)
     {
@@ -398,8 +399,12 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
             }
         }
 
-        /// <summary>The statements also may not hold the ZIP itself.</summary>
-        public IEnumerable<string> StatementForms() => Forms().Append(Zip);
+        /// <summary>
+        /// The statements also may not hold the ZIP itself, as a number of its own: no digit just
+        /// before or after it. A ZIP put in a statement stands so, quoted or bare. Inside a longer
+        /// number it is chance: the PostgreSQL rank multiplies by 1000000, which holds 10000.
+        /// </summary>
+        public Regex ZipAsANumber() => new($"(?<![0-9]){Zip}(?![0-9])", RegexOptions.CultureInvariant);
     }
 
     /// <summary>Two listings held by every marker filter, and one held by none, of one owner.</summary>
@@ -459,8 +464,12 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         var search = SearchStatements(statements);
         Assert.Contains(search, s => SlowSearchStatements.IsFind(s) && s.Contains("\"ArtifactValues\"", StringComparison.Ordinal) && s.Contains("\"TimePeriods\"", StringComparison.Ordinal));
         Assert.Contains(search, SlowSearchStatements.IsLoad);
+        var zip = markers.ZipAsANumber();
         foreach (var statement in statements)
-            AssertNoMarker(statement, markers.StatementForms(), "A statement");
+        {
+            AssertNoMarker(statement, markers.Forms(), "A statement");
+            Assert.False(zip.IsMatch(statement), $"A statement carries the ZIP: {statement}");
+        }
         Assert.All(search, s => Assert.StartsWith("SELECT", s.TrimStart(), StringComparison.OrdinalIgnoreCase));
         AssertSearchTransactions(_factory.Transactions.Count, statements);
     }
@@ -482,8 +491,20 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         var lines = _logs.Capture.Lines;
         Assert.Contains(lines, l => l.Contains("\"Level\":\"Debug\"", StringComparison.Ordinal) || l.Contains("\"Level\":\"Trace\"", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("Filters=intent,category,state,city,zip,value,time", StringComparison.Ordinal));
-        AssertNoMarker(_logs.Capture.Text, markers.Forms(), "A log line");
+        AssertNoMarker(WithoutClockAndTraceIds(_logs.Capture.Text), markers.Forms(), "A log line");
     }
+
+    /// <summary>
+    /// The formatter's lines without the values of the two members it fills from no request:
+    /// <c>Time</c>, the clock with seven digits of fraction, which equals a seven-digit form such
+    /// as 4718293 by chance once in ten million lines, and <c>TraceId</c>, 32 random hex digits.
+    /// Message, Category and the exception members are searched as written. This holds because the
+    /// formatter writes flat lines, with no state or scopes as nested members: a quote inside
+    /// Message is written escaped, so the pattern cannot reach into it. If the formatter ever
+    /// writes nested members, a nested <c>Time</c> or <c>TraceId</c> would be blanked too.
+    /// </summary>
+    private static string WithoutClockAndTraceIds(string text)
+        => Regex.Replace(text, "\"(Time|TraceId)\":\"[^\"]*\"", "\"$1\":\"\"", RegexOptions.CultureInvariant);
 
     [Fact]
     public async Task T11_37_NoFilterValueStandsInAnyTraceSent_WithEveryTraceSampled_AndTheLibrarysDefault()

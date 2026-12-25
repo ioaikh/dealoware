@@ -228,9 +228,13 @@ public class AdminPasswordResetPageTests : IClassFixture<TurnstileSiteKeyWebAppl
         // The neutral sentence is in the page once, as data: nothing shows it here.
         Assert.Single(Regex.Matches(html, Regex.Escape(AdminPasswordResetCopy.RequestAccepted)));
         Assert.DoesNotContain(">" + AdminPasswordResetCopy.RequestAccepted, html, StringComparison.Ordinal);
+
+        // The copy, without the random nonce, as the sign-in page's test reads it: the nonce's 22
+        // random base64 characters hold "hour", in some case, about once in 55,000 runs.
+        var copy = WithoutRandomValues(html);
         foreach (var banned in new[] { "locked", "lockout", "minute", "hour", "attempt", "seconds", "remaining" })
         {
-            Assert.DoesNotContain(banned, html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(banned, copy, StringComparison.OrdinalIgnoreCase);
         }
 
         // No element id or control name is a global the page scripts read.
