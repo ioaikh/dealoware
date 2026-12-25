@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using Dealoware.Api.Doorway;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
@@ -19,6 +20,9 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
     private const string PricedOriginal =
         """{"name":"TEST priced","strategyBody":"Between seventy and the top.","guardrails":{"lowestValue":70,"highestValue":1250.5,"currency":"USD"}}""";
 
+    private const string CurrencyOnlyOriginal =
+        """{"name":"TEST in dollars","strategyBody":"Dollars only.","guardrails":{"currency":"USD"}}""";
+
     private readonly DoorwayGuardrailHost _host;
 
     public DoorwayGuardrailTests(DoorwayGuardrailHost host)
@@ -31,26 +35,27 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         => party.PostAsync($"/offers/{offer}/withdraw", null);
 
     /// <summary>Each of the five moves by the buyer's assistant refused with the reason and text; nothing written.</summary>
-    private async Task AssertEveryMoveRefusedAsync(Deal deal, string reason, string text)
+    private Task AssertEveryMoveRefusedAsync(Deal deal, string reason, string text)
+        => AssertEveryMoveRefusedAsync(deal.Buyer, deal.Owner, deal.Negotiation, reason, text);
+
+    /// <summary>Each of the five moves by <paramref name="mover"/>'s assistant refused with the reason and text; nothing written.</summary>
+    private async Task AssertEveryMoveRefusedAsync(DoorwayParty mover, DoorwayParty other, Guid negotiation, string reason, string text)
     {
-        // The owner's open offer to counter and decline; the buyer's own to withdraw, made after the place and the counter.
-        var owners = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(deal.Owner.Client, deal.Negotiation, 500m));
-        var before = await RowsAsync(_host, deal.Negotiation);
-        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 400m)), reason, text);
-        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(owners, 400m)), reason, text);
-        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "decline_offer", Offer(owners)), reason, text);
-        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "close_negotiation", Target(deal.Negotiation)), reason, text);
-        Assert.Equal(before, await RowsAsync(_host, deal.Negotiation));
+        // The other party's open offer to counter and decline; the mover's own to withdraw, made after the place and the counter.
+        var others = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(other.Client, negotiation, 500m));
+        var before = await RowsAsync(_host, negotiation);
+        await AssertRefusedAsync(InvokeAsync(mover.Assistant, "create_offer", Place(negotiation, 400m)), reason, text);
+        await AssertRefusedAsync(InvokeAsync(mover.Assistant, "counter_offer", Counter(others, 400m)), reason, text);
+        await AssertRefusedAsync(InvokeAsync(mover.Assistant, "decline_offer", Offer(others)), reason, text);
+        await AssertRefusedAsync(InvokeAsync(mover.Assistant, "close_negotiation", Target(negotiation)), reason, text);
+        Assert.Equal(before, await RowsAsync(_host, negotiation));
 
-        await ListingTestHarness.OkAsync(DeclineByHandAsync(deal, owners));
-        var buyers = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(deal.Buyer.Client, deal.Negotiation, 450m));
-        before = await RowsAsync(_host, deal.Negotiation);
-        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "withdraw_offer", Offer(buyers)), reason, text);
-        Assert.Equal(before, await RowsAsync(_host, deal.Negotiation));
+        await ListingTestHarness.OkAsync(ListingTestHarness.DeclineAsync(mover.Client, others));
+        var movers = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(mover.Client, negotiation, 450m));
+        before = await RowsAsync(_host, negotiation);
+        await AssertRefusedAsync(InvokeAsync(mover.Assistant, "withdraw_offer", Offer(movers)), reason, text);
+        Assert.Equal(before, await RowsAsync(_host, negotiation));
     }
-
-    private static Task<HttpResponseMessage> DeclineByHandAsync(Deal deal, Guid owners)
-        => ListingTestHarness.DeclineAsync(deal.Buyer.Client, owners);
 
     // ---- T22-11: the rules in order -----------------------------------------------------------
 
@@ -75,6 +80,35 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
 
         _host.Clock.Move(TimeSpan.FromMinutes(6));
         await AssertEveryMoveRefusedAsync(deal, DoorwayRefusals.EndTimeReason, DoorwayRefusals.EndTimeText);
+    }
+
+    [Fact]
+    public async Task T22_11_TheEndOfACopyHoldingADuration_IsTheNegotiationsStartPlusIt()
+    {
+        // An unmarked negotiation: the owner's side uses the listing's copy, the only copy that
+        // keeps a duration (a negotiation's copy turns it into an end time at the start).
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        await UnmarkAsync(_host, negotiation);
+        var original = await StrategyTestSupport.CreateIdAsync(owner.Client, NeutralOriginal);
+        const int Minutes = 600;
+        await AttachOkAsync(owner.Client, OnListing(listing), original,
+            new { endsAfterMinutes = Minutes, noLimit = new[] { "lowestValue", "highestValue" } });
+
+        var started = await ListingTestHarness.ReadAsync(_host, db => db.Negotiations.AsNoTracking()
+            .Where(n => n.Id == negotiation).Select(n => n.CreatedAt).SingleAsync());
+        var end = Dealoware.Domain.Strategies.StrategyRules.EndOf(started, Minutes);
+
+        // A minute before the start plus the duration: a move acts.
+        _host.Clock.Move(end.AddMinutes(-1) - _host.Clock.GetUtcNow());
+        var placed = await PlaceOkAsync(owner, negotiation, 400m);
+        await ListingTestHarness.OkAsync(WithdrawByHandAsync(owner.Client, placed));
+
+        // Past it: every move refused, the withdraw too.
+        _host.Clock.Move(TimeSpan.FromMinutes(2));
+        await AssertEveryMoveRefusedAsync(owner, buyer, negotiation, DoorwayRefusals.EndTimeReason, DoorwayRefusals.EndTimeText);
     }
 
     [Fact]
@@ -103,10 +137,20 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 5m, currency: "EUR")),
             DoorwayRefusals.UnitReason, DoorwayRefusals.UnitText);
 
-        // No amount while the copy sets a price: refused.
+        // No amount while the copy sets a price: refused, a place and a counter.
         await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, null, currency: null, terms: "TEST make me an offer")),
             DoorwayRefusals.GuardrailsReason, DoorwayRefusals.NeedsAmountText);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(owners, null, currency: null, terms: "TEST make me an offer")),
+            DoorwayRefusals.GuardrailsReason, DoorwayRefusals.NeedsAmountText);
         Assert.Equal(before, await RowsAsync(_host, deal.Negotiation));
+
+        // A copy that sets only a currency: a move with no amount is refused too.
+        var inDollars = await DealAsync(_host, buyersOriginal: CurrencyOnlyOriginal);
+        var ownersInDollars = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(inDollars.Owner.Client, inDollars.Negotiation, 500m));
+        await AssertRefusedAsync(InvokeAsync(inDollars.Buyer.Assistant, "create_offer", Place(inDollars.Negotiation, null, currency: null, terms: "TEST make me an offer")),
+            DoorwayRefusals.GuardrailsReason, DoorwayRefusals.NeedsAmountText);
+        await AssertRefusedAsync(InvokeAsync(inDollars.Buyer.Assistant, "counter_offer", Counter(ownersInDollars, null, currency: null, terms: "TEST make me an offer")),
+            DoorwayRefusals.GuardrailsReason, DoorwayRefusals.NeedsAmountText);
 
         // The bounds themselves, and the unit in another case, act.
         var atLowest = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 70m);
@@ -126,6 +170,8 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
     [InlineData("TEST up to 1,250.50")]
     [InlineData("TEST up to 1.250,50")]
     [InlineData("TEST up to 1250.5")]
+    [InlineData("TEST no less than \uFF17\uFF10")]
+    [InlineData("TEST no less than \u0667\u0660")]
     public async Task T22_11_TermsThatNameALimit_AreRefused_NothingWritten(string terms)
     {
         var deal = await DealAsync(_host, buyersOriginal: PricedOriginal);
@@ -150,7 +196,7 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         foreach (var terms in new[]
                  {
                      "TEST seventy firm", "TEST 7 0 firm", "TEST 69.99 firm", "TEST 700 firm", "TEST 1,25 firm",
-                     "TEST 0.70 firm", "TEST 7,0 firm", "TEST plus shipping paid by the seller"
+                     "TEST 0.70 firm", "TEST 7,0 firm", "TEST plus shipping paid by the seller", "TEST 7\u200B0 firm"
                  })
         {
             var placed = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 400m, terms);
@@ -160,6 +206,39 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         // A copy with neither price set never refuses for terms.
         var open = await DealAsync(_host);
         await PlaceOkAsync(open.Buyer, open.Negotiation, 70m, "TEST 70 and 1250.5");
+    }
+
+    // ---- T22-11: the order of the rules (2.4; 3.4 names the first that fails) -----------------
+
+    [Fact]
+    public async Task T22_11_TheEndTime_IsJudgedBeforeTheUnit()
+    {
+        var deal = await DealAsync(_host, buyersOriginal: PricedOriginal);
+        var end = _host.Clock.GetUtcNow().AddMinutes(5);
+        await EditCopyOkAsync(deal.Buyer.Client, OnNegotiation(deal.Negotiation),
+            $$$"""{"guardrails":{"latestEndAt":"{{{end.ToString("O", CultureInfo.InvariantCulture)}}}"}}""");
+        _host.Clock.Move(TimeSpan.FromMinutes(6));
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 5m, currency: "EUR", terms: "TEST 70")),
+            DoorwayRefusals.EndTimeReason, DoorwayRefusals.EndTimeText);
+    }
+
+    [Fact]
+    public async Task T22_11_TheValues_AreJudgedBeforeTheTerms_AndTheTermsBeforeTheRounds()
+    {
+        var deal = await DealAsync(_host, buyersOriginal:
+            """{"name":"TEST priced, one round","strategyBody":"One try.","guardrails":{"lowestValue":70,"highestValue":1250.5,"currency":"USD","maxRounds":1}}""");
+
+        // An amount outside the values with terms that name a limit: the values first.
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 2000m, terms: "TEST 70")),
+            DoorwayRefusals.GuardrailsReason, DoorwayRefusals.OutsideText);
+
+        // The one round made; terms that name a limit: the terms before the rounds.
+        var placed = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 400m);
+        await ListingTestHarness.OkAsync(WithdrawByHandAsync(deal.Buyer.Client, placed));
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 400m, terms: "TEST 70")),
+            DoorwayRefusals.LimitsInTermsReason, DoorwayRefusals.LimitsInTermsText);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 400m)),
+            DoorwayRefusals.RoundsReason, DoorwayRefusals.RoundsText);
     }
 
     // ---- T22-12: the copy that applies at the move --------------------------------------------
