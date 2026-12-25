@@ -129,7 +129,7 @@ public static class StrategyMapper
         ArgumentNullException.ThrowIfNull(copy);
         var dto = Fill(new StrategyCopyGuardrailsDto(), copy.Guardrails);
         dto.EndsAfterMinutes = copy.EndsAfterMinutes;
-        dto.NotSet = StrategyParameters.NamesOf(NotSetInForce(copy));
+        dto.NotSet = StrategyParameters.NotSetNamesOf(NotSetInForce(copy));
         return dto;
     }
 

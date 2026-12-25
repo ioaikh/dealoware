@@ -559,7 +559,7 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             FieldsOf(buyers).Select(f => (f.Name, f.Class)).ToArray());
         var b = ByName(buyers);
         Assert.Equal(("platform", "sale"), (b["default"].Value.GetString(), b["defaultType"].Value.GetString()));
-        Assert.Equal(("highestValue", "lowestValue"), (b["guardrails.notSet.0"].Value.GetString(), b["guardrails.notSet.1"].Value.GetString()));
+        Assert.Equal(("lowestValue", "highestValue"), (b["guardrails.notSet.0"].Value.GetString(), b["guardrails.notSet.1"].Value.GetString()));
         Assert.Equal(JsonValueKind.Null, b["guardrails.lowestValue"].Value.ValueKind);
         Assert.Equal(Dealoware.Domain.Strategies.PlatformDefaultBuiltIns.SaleName, b["name"].Value.GetString());
         Assert.Equal(buyersCopy.LatestEndAt, b["guardrails.latestEndAt"].Value.GetDateTimeOffset());

@@ -135,7 +135,7 @@ public static class DefaultStrategyReadEndpoints
                     From = StrategyMapper.OwnDefault,
                     StrategyId = source.Original!.Id,
                     Name = source.Original.Name,
-                    NotSet = DefaultCopyParameters.ForOwn(source.Original.Defaults, profile, at).NotSetNames.ToList()
+                    NotSet = StrategyParameters.NotSetNamesOf(DefaultCopyParameters.ForOwn(source.Original.Defaults, profile, at).NotSet)
                 };
             }
             else
@@ -150,7 +150,7 @@ public static class DefaultStrategyReadEndpoints
                     Type = platform.NegotiationType,
                     PlatformDefaultId = platform.Id,
                     Name = platform.Name,
-                    NotSet = DefaultCopyParameters.ForPlatform(platform, at).NotSetNames.ToList()
+                    NotSet = StrategyParameters.NotSetNamesOf(DefaultCopyParameters.ForPlatform(platform, at).NotSet)
                 };
             }
         }

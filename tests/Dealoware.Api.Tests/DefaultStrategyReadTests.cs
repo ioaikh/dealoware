@@ -110,7 +110,7 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
         Assert.Equal("TEST guidance of the sale.", copy.GetProperty("strategyBody").GetString());
         var guardrails = copy.GetProperty("guardrails");
         Assert.Equal(GuardrailMembers, MembersOf(guardrails));
-        Assert.Equal(["highestValue", "lowestValue"], NamesOf(guardrails.GetProperty("notSet")));
+        Assert.Equal(["lowestValue", "highestValue"], NamesOf(guardrails.GetProperty("notSet")));
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("lowestValue").ValueKind);
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("highestValue").ValueKind);
         Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("currency").ValueKind);
@@ -143,6 +143,16 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
         var withValue = (await ReadTargetAsync(buyer.Client, OnNegotiation(negotiation))).GetProperty("attached").GetProperty("guardrails");
         Assert.Equal(["highestValue"], NamesOf(withValue.GetProperty("notSet")));
         Assert.Equal(10m, withValue.GetProperty("lowestValue").GetDecimal());
+
+        // The same for the end time: a date over the bit is set, and so is a duration alone.
+        await ReadAsync(_host, db => db.AttachedStrategies.Where(a => a.Id == sellers.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LatestEndAt, StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow.AddDays(1)))));
+        Assert.Equal(StrategyParameters.EndTimeBit, (await DefaultStrategyStore.CopyAsync(_host, sellers.Id)).NotSet);
+        Assert.Equal(0, (await ReadTargetAsync(seller.Client, OnNegotiation(negotiation))).GetProperty("attached").GetProperty("guardrails").GetProperty("notSet").GetArrayLength());
+        await ReadAsync(_host, db => db.AttachedStrategies.Where(a => a.Id == sellers.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.LatestEndAt, (DateTimeOffset?)null).SetProperty(a => a.EndsAfterMinutes, 60)));
+        Assert.Equal(StrategyParameters.EndTimeBit, (await DefaultStrategyStore.CopyAsync(_host, sellers.Id)).NotSet);
+        Assert.Equal(0, (await ReadTargetAsync(seller.Client, OnNegotiation(negotiation))).GetProperty("attached").GetProperty("guardrails").GetProperty("notSet").GetArrayLength());
     }
 
     [Fact]
@@ -287,7 +297,7 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
             Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
         using (var defaults = await SendAsync(person.Client, HttpMethod.Put, "/profile/strategy-defaults", """{"endsAfterMinutes":60,"highestValue":50,"currency":"EUR"}"""))
             Assert.Equal(HttpStatusCode.OK, defaults.StatusCode);
-        Assert.Equal(["highestValue", "lowestValue"], NamesOf((await OkAsync(person.Client, AtStartOf(listing))).GetProperty("atStart").GetProperty("notSet")));
+        Assert.Equal(["lowestValue", "highestValue"], NamesOf((await OkAsync(person.Client, AtStartOf(listing))).GetProperty("atStart").GetProperty("notSet")));
     }
 
     [Fact]
@@ -305,7 +315,7 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
 
         var onSale = await AtStartAsync("sell");
         Assert.Equal(
-            $$$"""{"strategyId":null,"atStart":{"from":"platform","type":"sale","platformDefaultId":"{{{sale.Id}}}","name":"TEST sale in use","notSet":["highestValue","lowestValue"]}}""",
+            $$$"""{"strategyId":null,"atStart":{"from":"platform","type":"sale","platformDefaultId":"{{{sale.Id}}}","name":"TEST sale in use","notSet":["lowestValue","highestValue"]}}""",
             onSale);
         Assert.DoesNotContain(owner.Sub, onSale, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("TEST guidance.", onSale, StringComparison.Ordinal);
@@ -318,7 +328,7 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
         // No row in use at all: the built-in of the type, from the code.
         await DefaultStrategyStore.ResetPlatformAsync(_host);
         Assert.Equal(
-            $$$"""{"strategyId":null,"atStart":{"from":"platform","type":"service","platformDefaultId":"{{{PlatformDefaultBuiltIns.ServiceId}}}","name":"{{{PlatformDefaultBuiltIns.ServiceName}}}","notSet":["highestValue","lowestValue"]}}""",
+            $$$"""{"strategyId":null,"atStart":{"from":"platform","type":"service","platformDefaultId":"{{{PlatformDefaultBuiltIns.ServiceId}}}","name":"{{{PlatformDefaultBuiltIns.ServiceName}}}","notSet":["lowestValue","highestValue"]}}""",
             await AtStartAsync("provide"));
     }
 
@@ -376,6 +386,8 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
             inUse.Add(await DefaultStrategyStore.AddPlatformAsync(_host, type, $"TEST {type}", $"TEST guidance of {type}, for the operator.", maxRounds: 6, acceptedTermsJson: """["Delivered","Cash"]""", endsAfterMinutes: 600));
         var draft = await DefaultStrategyStore.AddPlatformAsync(_host, NegotiationTypes.Sale, "TEST draft", "TEST guidance of a draft.", inUse: false);
         var deleted = await DefaultStrategyStore.AddPlatformAsync(_host, NegotiationTypes.Rental, "TEST deleted", "TEST guidance deleted.", inUse: false, deletedAt: DateTimeOffset.UtcNow);
+        // In use and deleted: only the deletion keeps it out (the filtered index allows it).
+        var deletedInUse = await DefaultStrategyStore.AddPlatformAsync(_host, NegotiationTypes.Rental, "TEST deleted in use", "TEST guidance deleted in use.", inUse: true, deletedAt: DateTimeOffset.UtcNow);
 
         var raw = await RawOkAsync(person.Client, "/platform-default-strategies");
         var list = JsonDocument.Parse(raw).RootElement.EnumerateArray().ToList();
@@ -384,6 +396,7 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
         Assert.DoesNotContain("strategyBody", raw, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(draft.Id.ToString(), raw, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(deleted.Id.ToString(), raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(deletedInUse.Id.ToString(), raw, StringComparison.OrdinalIgnoreCase);
         foreach (var item in list)
         {
             var row = inUse.Single(r => r.NegotiationType == item.GetProperty("type").GetString());
@@ -398,8 +411,8 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
             Assert.Equal(item.GetRawText(), await RawOkAsync(person.Client, $"/platform-default-strategies/{row.Id}"));
         }
 
-        // A row not in use (the operator's draft), a deleted one and an unknown ID: 404, no body.
-        foreach (var id in new[] { draft.Id, deleted.Id, Guid.NewGuid() })
+        // A row not in use (the operator's draft), a deleted one (in use or not) and an unknown ID: 404, no body.
+        foreach (var id in new[] { draft.Id, deleted.Id, deletedInUse.Id, Guid.NewGuid() })
         {
             using var response = await person.Client.GetAsync($"/platform-default-strategies/{id}");
             await AssertBare404Async(response);
