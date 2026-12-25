@@ -127,6 +127,7 @@ builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealowar
 // T22e1 (task document 2.2, 2.4): the doorway's moves through DealMoves, and the guard.
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
+builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayLimits>();
 
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here

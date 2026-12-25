@@ -376,8 +376,8 @@ public class StageCBasicUITests
         Assert.True(result.Success);
         Assert.NotNull(result.ToolResult);
         Assert.Equal("get_profile", result.ToolResult.ToolName);
-        // T22: get_profile answers no field until the safety limit gives it one.
-        Assert.Empty(result.ToolResult.AllowedFields);
+        // T22e2 (2.7): get_profile answers the safety allowance, and nothing else.
+        Assert.Equal(["safetyLimit", "safetyUsed", "safetyResetsAt"], result.ToolResult.AllowedFields.Select(f => f.Name).ToArray());
     }
 
     /// <summary>T22 (question 1 (c)): the person's own key is refused at the doorway.</summary>
@@ -408,7 +408,12 @@ public class StageCBasicUITests
     [Fact]
     public async Task Assistant_ToolResult_NoLoginEmail()
     {
-        var (_, client) = await CreateAssistantClientAsync($"assist-nologin-{Guid.NewGuid()}");
+        var (owner, client) = await CreateAssistantClientAsync($"assist-nologin-{Guid.NewGuid()}");
+        // T22e2 (T22-36): the owner has a login email, and get_profile answers real fields (the
+        // safety allowance), so the assertions below read a real answer.
+        var loginEmail = $"ui-{Guid.NewGuid():N}@login.example";
+        using (var patch = await owner.PatchAsJsonAsync("/profile", new { loginEmail }))
+            Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
 
         var response = await client.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest
         {
@@ -417,6 +422,8 @@ public class StageCBasicUITests
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"safetyLimit\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(loginEmail, body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("LoginEmail", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("login_email", body, StringComparison.OrdinalIgnoreCase);
     }

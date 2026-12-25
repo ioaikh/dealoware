@@ -4,6 +4,7 @@ using System.Text.Json;
 using Dealoware.Application.Search;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Speed;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -16,8 +17,9 @@ namespace Dealoware.Api.Tests;
 /// T22d (task document 2.2, 3.2 to 3.4): the doorway's reads with an assistant key, on the
 /// Platform's test host (participants and their bots made through <c>/platform</c>). T22-01 (the list), T22-02 (callers),
 /// T22-03 (<c>get_negotiation</c>, without the stop and the waiting accept), T22-04
-/// (<c>get_strategy</c>), T22-05 (<c>get_listing</c> and <c>list_artifacts</c>, without the
-/// search limit), and the body's one read (3.3). Runs on SQLite, and in the PostgreSQL CI job,
+/// (<c>get_strategy</c>), T22-05 (<c>get_listing</c> and <c>list_artifacts</c>; the search limit
+/// at the doorway from T22e2), T22-06 (<c>get_profile</c>'s safety allowance, T22e2), and the
+/// body's one read (3.3). Runs on SQLite, and in the PostgreSQL CI job,
 /// which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -94,8 +96,8 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             using var capabilities = await client.GetAsync("/assistant/capabilities");
             Assert.Equal(HttpStatusCode.OK, capabilities.StatusCode);
             var profile = await ReadOkAsync(client, "get_profile");
-            // get_profile answers no field until the safety limit gives it the allowance (T22e2).
-            Assert.Empty(FieldsOf(profile));
+            // T22e2 (2.7): get_profile answers the safety allowance, and nothing else.
+            Assert.Equal(["safetyLimit", "safetyUsed", "safetyResetsAt"], FieldsOf(profile).Select(f => f.Name).ToArray());
         }
 
         // The person's own full bot, and a participant key (written to the store, as open sign-up
@@ -564,5 +566,89 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         _host.Slow.Find = ListingSearchDatabase.OnPostgres ? TimeSpan.FromSeconds(6) : TimeSpan.FromMilliseconds(1500);
         using (var slow = await InvokeAsync(searcher.Assistant, "list_artifacts", new { q = word }))
             await AssertErrorAsync(slow, HttpStatusCode.UnprocessableEntity, ListingSearch.TimeLimitMessage);
+    }
+
+    // ---- T22-05: the search limit at the doorway (T22e2) ----------------------------------------
+
+    /// <summary>
+    /// T22e2 (2.7, point J): <c>list_artifacts</c> counts as a search, on T18's one search counter
+    /// of the participant, which <c>GET /search/artifacts</c> takes too: the 31st search in a
+    /// minute is T18's 429, through the doorway or the public route, while the participant's other
+    /// doorway tools go on. All within one minute on the database's clock.
+    /// </summary>
+    [Fact]
+    public async Task T22_05_ListArtifacts_CountsAsASearch_The31stInAMinuteIs429AsT18()
+    {
+        var owner = await PartyAsync(_host, "owner");
+        var searcher = await PartyAsync(_host, "searcher");
+        var word = ListingSearchCalls.Word();
+        await ListingTestHarness.CreateIdAsync(owner.Client, FullListingBody(word));
+        // The test host lifts T18's search limit; here it is the default, 30, set through the console.
+        await DoorwayLimitSupport.SetSearchLimitAsync(_host, SpeedLimit.ParticipantSearchesPerMinuteDefault);
+        try
+        {
+            await SpeedTestSupport.AwayFromWindowEdgeAsync(_host, secondsLeft: 40);
+
+            for (var i = 0; i < 15; i++)
+            {
+                await ReadOkAsync(searcher.Assistant, "list_artifacts", new { q = word });
+                using var route = await searcher.Client.GetAsync(ListingSearchCalls.Url(word));
+                Assert.Equal(HttpStatusCode.OK, route.StatusCode);
+            }
+
+            using (var doorway = await InvokeAsync(searcher.Assistant, "list_artifacts", new { q = word }))
+                await SpeedTestSupport.AssertRateLimitedAsync(doorway);
+            using (var route = await searcher.Client.GetAsync(ListingSearchCalls.Url(word)))
+                await SpeedTestSupport.AssertRateLimitedAsync(route);
+
+            // Only the search is limited: the other tools go on, and the refused search was counted
+            // by the safety limit too (16 doorway searches, then this read).
+            var profile = ByName(await ReadOkAsync(searcher.Assistant, "get_profile"));
+            Assert.Equal(17, profile["safetyUsed"].Value.GetInt32());
+            // Another participant's searches are its own.
+            await ReadOkAsync(owner.Assistant, "list_artifacts", new { q = word });
+        }
+        finally
+        {
+            await DoorwayLimitSupport.SetSearchLimitAsync(_host, SpeedLimit.Max);
+        }
+    }
+
+    // ---- T22-06: get_profile ----------------------------------------------------------------------
+
+    /// <summary>
+    /// T22e2 (2.2, 2.7; 3.2): <c>get_profile</c> answers the safety allowance only, each field of
+    /// <c>DoorwayFacts</c>: the limit (the setting, 1,000 by default), the day's count with this
+    /// call in it once (the read adds nothing more), and the next UTC midnight.
+    /// </summary>
+    [Fact]
+    public async Task T22_06_GetProfile_AnswersTheSafetyAllowanceOnly_EachCallCountedOnce_TheReadAddingNothing()
+    {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_host);
+        var party = await PartyAsync(_host, "profile");
+        var participantId = await DoorwayLimitSupport.ParticipantIdAsync(_host, party.Sub);
+
+        for (var call = 1; call <= 3; call++)
+        {
+            var answer = await ReadOkAsync(party.Assistant, "get_profile");
+            Assert.Equal("get_profile", answer.GetProperty("toolResult").GetProperty("toolName").GetString());
+            Assert.Equal(0, answer.GetProperty("toolResult").GetProperty("strippedFieldCount").GetInt32());
+            var fields = FieldsOf(answer);
+            Assert.Equal(["safetyLimit", "safetyUsed", "safetyResetsAt"], fields.Select(f => f.Name).ToArray());
+            Assert.All(fields, f => Assert.Equal("DoorwayFacts", f.Class));
+            var byName = ByName(answer);
+            Assert.Equal(1_000, byName["safetyLimit"].Value.GetInt32());
+            Assert.Equal(call, byName["safetyUsed"].Value.GetInt32());
+            Assert.Equal(call, await DoorwayLimitSupport.SafetyCountAsync(_host, participantId));
+
+            var resetsAt = byName["safetyResetsAt"].Value.GetDateTimeOffset();
+            var now = await DoorwayLimitSupport.DatabaseNowAsync(_host);
+            Assert.Equal(new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero).AddDays(1), resetsAt.ToUniversalTime());
+        }
+
+        // Every other doorway call counts too: a read of nothing it can see (404) is the fourth, this read the fifth.
+        using (var hidden = await InvokeAsync(party.Assistant, "get_negotiation", Target(Guid.NewGuid())))
+            await AssertNotFoundAsync(hidden);
+        Assert.Equal(5, ByName(await ReadOkAsync(party.Assistant, "get_profile"))["safetyUsed"].Value.GetInt32());
     }
 }

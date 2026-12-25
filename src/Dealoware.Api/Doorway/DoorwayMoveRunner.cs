@@ -101,6 +101,7 @@ public sealed class DoorwayMoveRunner
     private readonly IEngineUnitOfWork _unitOfWork;
     private readonly IEngineEventLog _eventLog;
     private readonly DealowareDbContext _db;
+    private readonly DoorwayLimits _limits;
     private readonly ILogger _logger;
 
     public DoorwayMoveRunner(
@@ -110,6 +111,7 @@ public sealed class DoorwayMoveRunner
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
         DealowareDbContext db,
+        DoorwayLimits limits,
         ILoggerFactory loggerFactory)
     {
         _moves = moves;
@@ -118,6 +120,7 @@ public sealed class DoorwayMoveRunner
         _unitOfWork = unitOfWork;
         _eventLog = eventLog;
         _db = db;
+        _limits = limits;
         _logger = loggerFactory.CreateLogger(AssistantEndpoints.DoorwayLogCategory);
     }
 
@@ -171,8 +174,18 @@ public sealed class DoorwayMoveRunner
         };
 
         var state = new DoorwayMoveState();
+        DoorwayLimits.DailyStop? dailyStop = null;
         var origin = MoveOrigin.Doorway(key, caller.BotId) with
         {
+            // T22e2 (2.7): the side's daily counter, after T16's replay (a repeat answered from its
+            // receipt is not counted there) and before the route's own checks.
+            AfterReplay = async (point, ct) =>
+            {
+                if (await _limits.TakeDailyAsync(point.Negotiation, caller.Sub, ct) is not { } limited)
+                    return null;
+                dailyStop = limited.Stop;
+                return MoveResult.Refused(limited.Refusal.Status, limited.Refusal);
+            },
             Guard = async (point, ct) => await _guard.JudgeAsync(point, state, ct) is { } refusal
                 ? MoveResult.Refused(refusal.Status, refusal)
                 : null,
@@ -257,6 +270,11 @@ public sealed class DoorwayMoveRunner
 
         if (state.StopToRecord is { } toRecord && ReferenceEquals(refused, state.Refusal))
             await RecordStopAsync(state.NegotiationId, state.Side, caller.Sub, toRecord, cancellationToken);
+
+        // T22e2 (2.7, 2.10): the daily limit's stop is told once a day, as the refusal's record,
+        // only when no committed twin answered for the move.
+        if (dailyStop is { } daily)
+            await _limits.TellDailyAsync(daily, cancellationToken);
 
         return ToolResponse.Refused(tool.Name, refused);
     }

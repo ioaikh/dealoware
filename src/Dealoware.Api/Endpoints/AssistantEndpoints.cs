@@ -41,7 +41,9 @@ public static class AssistantEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound)
-            .Produces(StatusCodes.Status422UnprocessableEntity);
+            .Produces(StatusCodes.Status422UnprocessableEntity)
+            .Produces(StatusCodes.Status429TooManyRequests)
+            .Produces(StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("/capabilities", GetCapabilities)
             .WithName("GetAssistantCapabilities")
@@ -71,6 +73,7 @@ public static class AssistantEndpoints
         IAssistantService assistantService,
         IToolAllowlist allowlist,
         IRequestReceiptRepository receipts,
+        DoorwayLimits limits,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -90,7 +93,31 @@ public static class AssistantEndpoints
         var parameters = DoorwayParameters.None;
         DoorwayRequestKey? requestKey = null;
         var named = !string.IsNullOrWhiteSpace(request.ToolName);
-        if (named && allowlist.GetTool(request.ToolName!) is { } tool)
+        var listed = named ? allowlist.GetTool(request.ToolName!) : null;
+
+        // T22e2 (2.2, step 1; 2.7; 3.4's order of checks): once the body names a tool, the safety
+        // counter before anything else is checked, so a call refused later for its body, its tool
+        // or its target still counts; for list_artifacts, T18's search counter in the same
+        // statement (point J), since this route carries no search mark for T18's step.
+        if (named)
+        {
+            var search = listed?.Name == DoorwayTools.ListArtifacts;
+            var counted = await limits.TakeSafetyAsync(caller.ParticipantId, caller.Sub, search, cancellationToken);
+            if (counted.SearchRetryAfterSeconds is { } searchWait)
+            {
+                LogCall(logger, listed!.Name, botId, null, Status(StatusCodes.Status429TooManyRequests), started);
+                return Speed.SpeedLimited.RateLimited(searchWait);
+            }
+
+            if (counted.Refusal is { } limited)
+            {
+                LogCall(logger, listed?.Name ?? "unknown", botId, null,
+                    limited.Reason is { } reason ? $"refused {reason}" : Status(limited.Status), started);
+                return AnswerRefusal(context, limited).Answer;
+            }
+        }
+
+        if (listed is { } tool)
         {
             listedName = tool.Name;
             var (read, faults) = DoorwayParameterReader.Read(tool.Name, request.ToolParameters);
@@ -155,17 +182,7 @@ public static class AssistantEndpoints
             return (Results.Ok(AssistantMapper.ToResponse(result)), StatusCodes.Status200OK);
 
         if (result.Refusal is { } refusal)
-        {
-            if (refusal.Status == StatusCodes.Status404NotFound)
-                return (Results.NotFound(), refusal.Status);
-
-            if (refusal.Wait is { } wait)
-                context.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-
-            return refusal.InRefusalShape
-                ? (Results.Json(AssistantMapper.ToRefusalResponse(refusal), statusCode: refusal.Status), refusal.Status)
-                : (Results.Json(new { error = refusal.Text }, statusCode: refusal.Status), refusal.Status);
-        }
+            return AnswerRefusal(context, refusal);
 
         var response = AssistantMapper.ToResponse(result);
         return result.ErrorCode switch
@@ -178,6 +195,23 @@ public static class AssistantEndpoints
             "ERROR" => (Results.Json(response, statusCode: StatusCodes.Status500InternalServerError), StatusCodes.Status500InternalServerError),
             _ => (Results.BadRequest(response), StatusCodes.Status400BadRequest)
         };
+    }
+
+    /// <summary>
+    /// A refusal's answer: 404 with no body; with a reason or a move's route, the doorway's refusal
+    /// shape; otherwise <c>{"error": text}</c>; <c>Retry-After</c> when it carries a wait.
+    /// </summary>
+    private static (IResult Answer, int Status) AnswerRefusal(HttpContext context, ToolRefusal refusal)
+    {
+        if (refusal.Status == StatusCodes.Status404NotFound)
+            return (Results.NotFound(), refusal.Status);
+
+        if (refusal.Wait is { } wait)
+            context.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+
+        return refusal.InRefusalShape
+            ? (Results.Json(AssistantMapper.ToRefusalResponse(refusal), statusCode: refusal.Status), refusal.Status)
+            : (Results.Json(new { error = refusal.Text }, statusCode: refusal.Status), refusal.Status);
     }
 
     private static void LogCall(ILogger logger, string tool, Guid botId, Guid? targetId, string outcome, long started)

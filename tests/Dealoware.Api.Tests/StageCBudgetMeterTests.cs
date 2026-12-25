@@ -5,6 +5,7 @@ using Dealoware.Application.Auth.Dtos;
 using Dealoware.Application.Budget.Dtos;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Tests;
 
@@ -28,6 +29,13 @@ namespace Dealoware.Api.Tests;
 /// 8. No 5th Story / Gate HOLDs
 /// 9. Cost $0; no LLM provision
 /// 10. Evidence + handshake
+///
+/// T22e2 (T22 task document 2.7, 3.5; T22-31, T22-36): the usage counter has left the doorway, and
+/// <c>GET /budget/status</c> answers the safety limit (E6.4) for the current UTC day in its built
+/// members, 200 for every participant: <c>limitUnits</c> the setting (1,000 by default),
+/// <c>usedUnits</c> the day's doorway calls of the participant (every call that names a tool,
+/// refused ones included). The unit tests of <c>BudgetService</c> and <c>ParticipantBudget</c>,
+/// which registration still uses until T64 drops the table, are kept as they were.
 /// </summary>
 [Collection("WebAppTests")]
 public class StageCBudgetMeterTests
@@ -101,29 +109,45 @@ public class StageCBudgetMeterTests
         Assert.Equal(before!.UsedUnits, after!.UsedUnits);
     }
 
+    /// <summary>
+    /// T22e2 (T22-31): each doorway call that names a tool is one unit of the day's safety limit,
+    /// a refused one included (a tool not on the list); a call that names no tool uses none.
+    /// </summary>
     [Fact]
     public async Task Assistant_Invoke_UnderBudget_DecrementsUsage()
     {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var (client, sub, _) = await CreateAuthenticatedClientAsync($"usage-decrement-{Guid.NewGuid()}");
         var assistant = await AssistantOfAsync(sub);
 
         // Get initial budget status
         var initialStatus = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
         Assert.NotNull(initialStatus);
-        var initialUsed = initialStatus.UsedUnits;
+        Assert.Equal(0, initialStatus.UsedUnits);
 
-        // Invoke assistant (should consume 1 unit)
-        await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
+        // Invoke assistant (one unit of the day's safety limit)
+        using (var invoked = await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest()))
+            Assert.Equal(HttpStatusCode.OK, invoked.StatusCode);
 
-        // Verify usage increased
         var afterStatus = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
         Assert.NotNull(afterStatus);
-        Assert.Equal(initialUsed + 1, afterStatus.UsedUnits);
+        Assert.Equal(1, afterStatus.UsedUnits);
+        Assert.Equal(afterStatus.LimitUnits - 1, afterStatus.RemainingUnits);
+
+        // A refused call counts too; a call with no tool does not.
+        using (var refused = await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest("raw_db_query")))
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using (var none = await assistant.PostAsJsonAsync("/assistant/invoke", new AssistantInvokeRequest { Input = "hello" }))
+            Assert.Equal(HttpStatusCode.OK, none.StatusCode);
+        var last = await client.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
+        Assert.Equal(2, last!.UsedUnits);
     }
 
+    /// <summary>T22e2 (T22-31): the safety limit's members for the current UTC day, the default limit.</summary>
     [Fact]
     public async Task Budget_Status_ReturnsValidStatus()
     {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var (client, _, _) = await CreateAuthenticatedClientAsync($"status-valid-{Guid.NewGuid()}");
 
         var response = await client.GetAsync("/budget/status");
@@ -131,9 +155,55 @@ public class StageCBudgetMeterTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(status);
-        Assert.True(status.LimitUnits > 0);
-        Assert.True(status.RemainingUnits > 0);
+        Assert.Equal(1_000, status.LimitUnits);
+        Assert.Equal(0, status.UsedUnits);
+        Assert.Equal(1_000, status.RemainingUnits);
         Assert.False(status.IsExhausted);
+        Assert.Equal(0, status.UsagePercentage);
+        Assert.Equal(
+            ["limitUnits", "usedUnits", "remainingUnits", "isExhausted", "usagePercentage"],
+            System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.EnumerateObject().Select(p => p.Name).ToArray());
+    }
+
+    /// <summary>
+    /// T22e2 (T22-31): every participant has a safety limit, so the route answers 200 for a
+    /// participant with no <c>ParticipantBudgets</c> row (its 404 is gone), and reads no such row:
+    /// the doorway's calls count there all the same.
+    /// </summary>
+    [Fact]
+    public async Task T22_31_Budget_Status_ForAParticipantWithNoBudgetRow_Is200_WithTheSafetyLimit()
+    {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
+        var (client, sub, _) = await CreateAuthenticatedClientAsync($"no-row-{Guid.NewGuid()}");
+        var assistant = await AssistantOfAsync(sub);
+        await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.Where(b => b.ParticipantSub == sub).ExecuteDeleteAsync());
+
+        using (var invoked = await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest()))
+            Assert.Equal(HttpStatusCode.OK, invoked.StatusCode);
+        var response = await client.GetAsync("/budget/status");
+        var status = await response.Content.ReadFromJsonAsync<BudgetStatusResponse>();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1_000, status!.LimitUnits);
+        Assert.Equal(1, status.UsedUnits);
+        Assert.Equal(999, status.RemainingUnits);
+        Assert.False(status.IsExhausted);
+        Assert.Equal(0, status.UsagePercentage);
+        // The doorway wrote no ParticipantBudgets row back.
+        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
+    }
+
+    /// <summary>T22e2 (T22-31): the safety status of a day as the route builds it: what is left, exhausted, the share used.</summary>
+    [Fact]
+    public void BudgetStatus_Of_TheSafetyLimitsDay()
+    {
+        var some = BudgetStatus.Of(1_000, 250);
+        Assert.Equal((1_000L, 250L, 750L, false, 25), (some.LimitUnits, some.UsedUnits, some.RemainingUnits, some.IsExhausted, some.UsagePercentage));
+        var full = BudgetStatus.Of(4, 4);
+        Assert.Equal((0L, true, 100), (full.RemainingUnits, full.IsExhausted, full.UsagePercentage));
+        // Refused calls past the limit are counted too: never below 0 left, never above 100 %.
+        var past = BudgetStatus.Of(4, 9);
+        Assert.Equal((0L, true, 100), (past.RemainingUnits, past.IsExhausted, past.UsagePercentage));
     }
 
     [Fact]
@@ -306,6 +376,7 @@ public class StageCBudgetMeterTests
     [Fact]
     public async Task Assistant_CrossTenant_CannotBurnOthersBudget()
     {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var (ownerClient, ownerSub, _) = await CreateAuthenticatedClientAsync($"ct-owner-{Guid.NewGuid()}");
         var (strangerClient, strangerSub, _) = await CreateAuthenticatedClientAsync($"ct-stranger-{Guid.NewGuid()}");
         var strangerAssistant = await AssistantOfAsync(strangerSub);
@@ -317,7 +388,7 @@ public class StageCBudgetMeterTests
         // Stranger invokes their assistant
         await strangerAssistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest());
 
-        // Verify stranger's budget was consumed
+        // Verify stranger's day was counted (T22e2: the safety limit)
         var strangerAfter = await strangerClient.GetFromJsonAsync<BudgetStatusResponse>("/budget/status");
         Assert.NotNull(strangerAfter);
         Assert.Equal(strangerInitial!.UsedUnits + 1, strangerAfter.UsedUnits);
