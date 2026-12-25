@@ -92,8 +92,8 @@ public static class StrategyCopyEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
-        group.MapDelete("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
-                => DetachAsync(context, kind, id, copies, fieldPolicy, unitOfWork, clock, ct))
+        group.MapDelete("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, DefaultStrategyCopies defaultCopies, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
+                => DetachAsync(context, kind, id, copies, defaultCopies, fieldPolicy, unitOfWork, clock, ct))
             .WithName($"Detach{name}Strategy")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -463,13 +463,18 @@ public static class StrategyCopyEndpoints
     /// The checks: sign-in (401); the policy's Write on StrategyAttachment (404). Then one
     /// transaction: the target's row held where the listing is the caller's or the caller is a
     /// party (404, no body, when not), then the copy detached (<c>detached</c>). 204, also when
-    /// nothing was attached.
+    /// nothing was attached. T63f (answer Q1, task document 2.12): on a negotiation that is Open
+    /// or Paused and not soft-deleted, read after the hold, the caller's side then gets its
+    /// default copy in the same transaction, so no move can find the side without a copy (a
+    /// doorway move holds the same row first); the answer stays 204. A listing's detach is as
+    /// built: defaults are made on negotiations only.
     /// </summary>
     private static async Task<IResult> DetachAsync(
         HttpContext context,
         StrategyTargetKind kind,
         Guid id,
         IStrategyCopyRepository copies,
+        DefaultStrategyCopies defaultCopies,
         IFieldPolicy fieldPolicy,
         IEngineUnitOfWork unitOfWork,
         TimeProvider clock,
@@ -489,7 +494,15 @@ public static class StrategyCopyEndpoints
                     return false;
 
                 // The clock read once the target is held, after any attach or edit that held it first.
-                await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonDetached, NowAsStored(clock), ct);
+                var now = NowAsStored(clock);
+                await copies.DetachLiveAsync(sub, kind, id, AttachedStrategy.ReasonDetached, now, ct);
+
+                if (kind == StrategyTargetKind.Negotiation)
+                {
+                    var made = await defaultCopies.GiveAfterDetachAsync(id, sub, now, ct);
+                    await defaultCopies.StageParametersNeededAsync(made, ct);
+                }
+
                 return true;
             },
             cancellationToken);
