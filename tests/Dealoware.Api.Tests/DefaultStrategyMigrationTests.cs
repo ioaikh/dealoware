@@ -172,14 +172,14 @@ public class DefaultStrategyMigrationTests
     public void T63_25_TheChecksText_FollowTheCodesLists()
     {
         Assert.Equal(
-            "\"NegotiationType\" IN (" + string.Join(", ", NegotiationTypes.All.Select(t => "'" + t + "'")) + ")",
-            PlatformDefaultStrategy.NegotiationTypeCheckSql);
+            PlatformDefaultStrategy.NegotiationTypeCheckSql,
+            "\"NegotiationType\" IN (" + string.Join(", ", NegotiationTypes.All.Select(t => "'" + t + "'")) + ")");
         Assert.Equal(
-            "\"Goal\" IS NULL OR \"Goal\" IN (" + string.Join(", ", NegotiationGoals.All.Select(g => "'" + g + "'")) + ")",
-            ParticipantDefaultChoices.GoalCheckSql);
+            ParticipantDefaultChoices.GoalCheckSql,
+            "\"Goal\" IS NULL OR \"Goal\" IN (" + string.Join(", ", NegotiationGoals.All.Select(g => "'" + g + "'")) + ")");
         Assert.Equal(
-            $"\"EndsAfterMinutes\" >= {StrategyRules.EndsAfterMinutesLowest} AND \"EndsAfterMinutes\" <= {StrategyRules.EndsAfterMinutesHighest}",
-            PlatformDefaultStrategy.EndsAfterMinutesCheckSql);
+            PlatformDefaultStrategy.EndsAfterMinutesCheckSql,
+            $"\"EndsAfterMinutes\" >= {StrategyRules.EndsAfterMinutesLowest} AND \"EndsAfterMinutes\" <= {StrategyRules.EndsAfterMinutesHighest}");
         Assert.All(NegotiationTypes.All, t => Assert.True(t.Length <= NegotiationTypes.CodeMax, t));
         Assert.All(NegotiationGoals.All, g => Assert.True(g.Length <= NegotiationGoals.CodeMax, g));
 
@@ -217,7 +217,7 @@ public class DefaultStrategyMigrationTests
 
         // The fill sets the new marker without moving UpdatedAt (task document 3.7): left out of the hash.
         Assert.Contains("StrategyDefaultsGiven", DatabaseCheck.UnhashedColumns["Negotiations"]);
-        // The copies' new columns are written with the copy (or by its edit, which moves UpdatedAt): hashed.
+        // Hashed as 3.7 lists them; whether the migrate step's NotSet clearing (2.13) moves UpdatedAt is T63f's to settle.
         Assert.False(DatabaseCheck.UnhashedColumns.ContainsKey("AttachedStrategies"));
 
         (string, string)[] times =
@@ -354,7 +354,7 @@ public class DefaultStrategyMigrationTests
             Assert.Equal(PlatformDefaultBuiltIns.All.Select(b => b.Id), rows.Select(r => r.Id));
             Assert.All(rows, r =>
             {
-                var builtIn = PlatformDefaultBuiltIns.For(r.NegotiationType);
+                var builtIn = PlatformDefaultBuiltIns.All.Single(b => b.NegotiationType == r.NegotiationType);
                 Assert.Equal((builtIn.Id, builtIn.Name, builtIn.StrategyBody), (r.Id, r.Name, r.StrategyBody));
                 Assert.Equal((true, true, 0u, PlatformDefaultBuiltIns.EndsAfterMinutes, (int?)PlatformDefaultBuiltIns.MaxRounds, false, (string?)null, (DateTimeOffset?)null),
                     (r.InUse, r.IsBuiltIn, r.Version, r.EndsAfterMinutes, r.MaxRounds, r.StricterAfterDeal, r.AcceptedTermsJson, r.DeletedAt));
@@ -466,7 +466,7 @@ public class DefaultStrategyMigrationTests
         }
     }
 
-#pragma warning disable EF1002
+#pragma warning disable EF1002, EF1003 // test constants and IDs the test made, as literals so each database coerces them
     private static Task<int> InsertPlatformDefaultAsync(
         DealowareDbContext db, Guid id, string type, string name, string body, int minutes, bool inUse, bool builtIn, bool deleted = false)
         => db.Database.ExecuteSqlRawAsync(
@@ -478,5 +478,5 @@ public class DefaultStrategyMigrationTests
         => db.Database.ExecuteSqlRawAsync(
             "INSERT INTO \"NegotiationSideGoals\" (\"NegotiationId\", \"Side\", \"Goal\", \"Picked\", \"CreatedAt\") VALUES ({0}, {1}, {2}, {3}, '" + At + "')",
             negotiation, side, goal, picked);
-#pragma warning restore EF1002
+#pragma warning restore EF1002, EF1003
 }
