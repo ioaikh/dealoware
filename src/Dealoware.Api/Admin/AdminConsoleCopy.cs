@@ -32,6 +32,9 @@ public static class AdminConsoleCopy
     /// <summary>Screen S-E1's nav entry, title and heading (T10 spec §8.3).</summary>
     public const string NavEngineSettings = "Engine settings";
 
+    /// <summary>T63c (A8, task document 2.5): the platform default strategies' nav entry, title and heading.</summary>
+    public const string NavDefaultStrategies = "Default strategies";
+
     public const string SignOut = "Sign out";
 
     // ---- S-B1 Stats (Spec §6) ----

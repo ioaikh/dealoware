@@ -29,11 +29,12 @@ public static class AdminReturnPath
 
     /// <summary>
     /// Pages that are not lists, returned to by their exact path and with no query: S-E1
-    /// Engine settings (T10).
+    /// Engine settings (T10), S-E2 Default strategies (T63c).
     /// </summary>
     private static readonly HashSet<string> PagePaths = new(StringComparer.OrdinalIgnoreCase)
     {
-        AdminSignedInPage.EngineSettings
+        AdminSignedInPage.EngineSettings,
+        AdminSignedInPage.DefaultStrategies
     };
 
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)
