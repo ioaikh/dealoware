@@ -11,6 +11,23 @@ public enum StrategyTargetKind
 }
 
 /// <summary>
+/// T63 (task document 2.11, 3.6): whether a copy is a default copy, and of which default. Stored
+/// as an int, not null with a database default 0, so every copy the previous release writes is
+/// <see cref="None"/>.
+/// </summary>
+public enum StrategyDefaultKind
+{
+    /// <summary>Not a default copy: every copy made as built (an attach, a start copy, a copy of a named strategy).</summary>
+    None = 0,
+
+    /// <summary>A copy of the side's own default (the original its participant marked).</summary>
+    Own = 1,
+
+    /// <summary>A copy of the platform default in use for the negotiation's type.</summary>
+    Platform = 2
+}
+
+/// <summary>
 /// T21 (E5.2, question 3, task document 2.4, 3.6): a copy of a strategy, attached to a listing
 /// or to one negotiation for one side, holding everything the engine uses: its own name, body,
 /// eight guardrails and <see cref="Version"/>. The original's ID and version are kept for display
@@ -103,6 +120,33 @@ public sealed class AttachedStrategy
     /// negotiation's start time plus the duration. Null on every other copy. Written from T62e on.
     /// </summary>
     public int? EndsAfterMinutes { get; private set; }
+
+    /// <summary>
+    /// T63 (task document 2.11, 3.6): <see cref="StrategyDefaultKind.Own"/> or
+    /// <see cref="StrategyDefaultKind.Platform"/> on a default copy, the engine's copy for a side
+    /// that had none; <see cref="StrategyDefaultKind.None"/> on every other copy. Answered to its
+    /// owner only, as <c>copiedFrom.default</c> (field class <c>StrategyAttachment</c>). Written
+    /// from T63f on.
+    /// </summary>
+    public StrategyDefaultKind DefaultKind { get; private set; }
+
+    /// <summary>
+    /// T63 (task document 2.11, 3.6): on a platform default copy, the type of negotiation its
+    /// platform default was chosen for (one of <see cref="Negotiations.NegotiationTypes.All"/>);
+    /// null on every other copy.
+    /// </summary>
+    public string? DefaultType { get; private set; }
+
+    /// <summary>
+    /// T63 (task document 2.8, 3.6): the parameters of a default copy that no default gave, as
+    /// bits, the same as T62's "no limit" (<see cref="StrategyParameters.EndTimeBit"/>,
+    /// <see cref="StrategyParameters.LowestValueBit"/>, <see cref="StrategyParameters.HighestValueBit"/>);
+    /// their value columns are null. A bit counts only while its value column is null. 0 on every
+    /// copy that is not a default copy, and on every copy the previous release writes (the
+    /// database default). Answered to its owner only, as <c>guardrails.notSet</c> (field class
+    /// <c>StrategyGuardrails</c>). Written from T63e (the copy's edit) and T63f (the copies).
+    /// </summary>
+    public int NotSet { get; private set; }
 
     /// <summary>The eight guardrails as one value.</summary>
     public StrategyGuardrails Guardrails => new(

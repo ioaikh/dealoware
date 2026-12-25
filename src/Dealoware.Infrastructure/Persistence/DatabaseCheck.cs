@@ -73,14 +73,20 @@ public static class DatabaseCheck
             ["EventDeliveryLease"] = null,
             ["IssuedTokens"] = "CreatedAt",
             ["ListingReservations"] = "ReservedAt",
+            // T63: a side's goal is written once by the start.
+            ["NegotiationSideGoals"] = "CreatedAt",
             ["Negotiations"] = "CreatedAt",
             ["OfferHistory"] = "CreatedAt",
             ["OfferOpenSlots"] = "CreatedAt",
             ["Offers"] = "CreatedAt",
             ["ParticipantBudgets"] = "CreatedAt",
+            // T63: a person's default choices, stamped at the row's first save.
+            ["ParticipantDefaultChoices"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
             // T62: a row's first save stamps CreatedAt; UpdatedAt moves with every save.
             ["ParticipantStrategyDefaults"] = "CreatedAt",
+            // T63: a platform default strategy, made once (the console's create or the seed).
+            ["PlatformDefaultStrategies"] = "CreatedAt",
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
@@ -125,7 +131,9 @@ public static class DatabaseCheck
             // T62 (task document 2.9, 3.7): the strategy fill sets the marker without moving
             // UpdatedAt, so a negotiation filled after the cutoff would otherwise differ from a
             // copy restored to it.
-            ["Negotiations"] = ["StrategyCopiedAtStart"],
+            // T63 (task document 2.13, 3.7): the fill sets the new marker without moving UpdatedAt,
+            // as T62's.
+            ["Negotiations"] = ["StrategyCopiedAtStart", "StrategyDefaultsGiven"],
             // T62e (task document 2.9, 3.7): the conversion of the originals' end-time dates to
             // durations moves neither Version nor UpdatedAt, so an original converted after the
             // cutoff would otherwise differ from a copy restored to it. For a time only: remove
@@ -161,9 +169,14 @@ public static class DatabaseCheck
             ["OfferOpenSlots"] = ["ReleasedAt"],
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
             ["ParticipantBudgets"] = ["UpdatedAt"],
+            // T63: every choice (the mark, the goal) sets UpdatedAt.
+            ["ParticipantDefaultChoices"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],
             // T62: every save of a person's defaults sets UpdatedAt.
             ["ParticipantStrategyDefaults"] = ["UpdatedAt"],
+            // T63: the console's change and in-use choice set UpdatedAt, its soft delete DeletedAt,
+            // as on Artifacts.
+            ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],

@@ -13,7 +13,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T21-30 (task document 3.6, 3.7): migration 24, <c>20261213204731_T21StrategyGuardrails</c>, is
-/// the 24th, followed only by T62's (migration 25) and T22's (migration 26); it only adds, with no raw SQL, and passes the release check; the grants, the
+/// the 24th, followed only by T62's (migration 25), T22's (migration 26) and T63's (migration 27); it only adds, with no raw SQL, and passes the release check; the grants, the
 /// database check's lists and the SQLite time columns hold the new table and columns. On both
 /// databases: the previous release's insert into <c>Strategies</c> (without the new columns)
 /// succeeds and reads back the defaults; a flag stored against its default is kept; the live
@@ -31,17 +31,18 @@ public class StrategyMigrationTests
     ];
 
     [Fact]
-    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sAndT22s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sT22sAndT63s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T62's migration (25) and T22's (26) come after it.
-        Assert.Equal(26, ordered.Count);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^1]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^2]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^3]);
+        // T62's migration (25), T22's (26) and T63's (27) come after it.
+        Assert.Equal(27, ordered.Count);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^1]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^2]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^3]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^4]);
         Assert.Equal("20261213204731_T21StrategyGuardrails", T21StrategyGuardrails.MigrationId);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^4]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^5]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

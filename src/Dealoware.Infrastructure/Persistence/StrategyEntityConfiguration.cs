@@ -103,6 +103,20 @@ public class AttachedStrategyEntityConfiguration : IEntityTypeConfiguration<Atta
         // and a listing copy's end time as a duration. Both nullable.
         builder.Property(a => a.SourceCopyId);
         builder.Property(a => a.EndsAfterMinutes);
+        // T63 (task document 2.8, 2.11, 3.6): which default a copy came from, the type a platform
+        // default was chosen for, and the parameters not set. The kind and the bits are not null
+        // with a database default 0, so the previous release's insert stays valid and reads "not a
+        // default copy" with nothing "not set"; the engine always sends its own value.
+        builder.Property(a => a.DefaultKind)
+            .IsRequired()
+            .HasConversion<int>()
+            .HasDefaultValue(StrategyDefaultKind.None)
+            .ValueGeneratedNever();
+        builder.Property(a => a.DefaultType).HasMaxLength(Dealoware.Domain.Negotiations.NegotiationTypes.CodeMax);
+        builder.Property(a => a.NotSet)
+            .IsRequired()
+            .HasDefaultValue(0)
+            .ValueGeneratedNever();
         builder.Ignore(a => a.Guardrails);
 
         builder.HasIndex(a => new { a.OwnerParticipantId, a.TargetKind, a.TargetId })

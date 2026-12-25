@@ -1431,6 +1431,11 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
 
+                    b.Property<bool>("StrategyDefaultsGiven")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("TEXT");
 
@@ -1449,6 +1454,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("PartyBParticipantId");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex(new[] { "Status" }, "IX_Negotiations_DefaultsNotGiven")
+                        .HasFilter("\"StrategyDefaultsGiven\" = FALSE");
 
                     b.HasIndex(new[] { "Status" }, "IX_Negotiations_StrategyNotCopied")
                         .HasFilter("\"StrategyCopiedAtStart\" = FALSE");
@@ -2063,6 +2071,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(3)
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("DefaultKind")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
+                    b.Property<string>("DefaultType")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("DetachReason")
                         .HasMaxLength(24)
                         .HasColumnType("TEXT");
@@ -2088,6 +2105,11 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("Name")
                         .HasMaxLength(500)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("NotSet")
+                        .ValueGeneratedNever()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("OwnerParticipantId")
                         .IsRequired()
@@ -2144,6 +2166,57 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("AttachedStrategies", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Strategies.NegotiationSideGoal", b =>
+                {
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(1)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Goal")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Picked")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("NegotiationId", "Side");
+
+                    b.ToTable("NegotiationSideGoals", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Strategies.ParticipantDefaultChoices", b =>
+                {
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("DefaultStrategyId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Goal")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ParticipantId");
+
+                    b.ToTable("ParticipantDefaultChoices", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ParticipantDefaultChoices_Goal", "\"Goal\" IS NULL OR \"Goal\" IN ('max-value', 'fair-value', 'limited-time', 'unlimited-time', 'express', 'few-offers', 'max-benefits')");
+                        });
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Strategies.ParticipantStrategyDefaults", b =>
                 {
                     b.Property<Guid>("ParticipantId")
@@ -2184,6 +2257,73 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("ParticipantStrategyDefaults", null, t =>
                         {
                             t.HasCheckConstraint("CK_ParticipantStrategyDefaults_EndsAfterMinutes", "\"EndsAfterMinutes\" IS NULL OR (\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600)");
+                        });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Strategies.PlatformDefaultStrategy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AcceptedTermsJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EndsAfterMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("InUse")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsBuiltIn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("MaxRounds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NegotiationType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StrategyBody")
+                        .HasMaxLength(10000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("StricterAfterDeal")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NegotiationType")
+                        .IsUnique()
+                        .HasDatabaseName("IX_PlatformDefaultStrategies_InUse")
+                        .HasFilter("\"InUse\" = TRUE AND \"DeletedAt\" IS NULL");
+
+                    b.ToTable("PlatformDefaultStrategies", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PlatformDefaultStrategies_EndsAfterMinutes", "\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600");
+
+                            t.HasCheckConstraint("CK_PlatformDefaultStrategies_NegotiationType", "\"NegotiationType\" IN ('sale', 'rental', 'service', 'exchange', 'other')");
                         });
                 });
 
@@ -2366,6 +2506,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasOne("Dealoware.Domain.Negotiations.Negotiation", null)
                         .WithMany("Offers")
                         .HasForeignKey("NegotiationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Strategies.ParticipantDefaultChoices", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Participants.Participant", null)
+                        .WithMany()
+                        .HasForeignKey("ParticipantId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

@@ -41,6 +41,9 @@ public static class DatabaseTableGrants
     /// <summary>T22 (E5.7, question 6): the final moves: the API may only read them and add to them.</summary>
     public const string DoorwayFinalMovesTable = "DoorwayFinalMoves";
 
+    /// <summary>T63: each side's goal in a negotiation: the API may only read them and add to them.</summary>
+    public const string NegotiationSideGoalsTable = "NegotiationSideGoals";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -102,6 +105,11 @@ public static class DatabaseTableGrants
 
         // T22: a waiting accept's status changes at its approval or rejection.
         "WaitingAccepts",
+
+        // T63: the platform's default strategies (the console's create, change, in-use choice
+        // and soft delete) and a person's default choices (an insert-or-update per choice).
+        "PlatformDefaultStrategies",
+        "ParticipantDefaultChoices",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>
@@ -115,5 +123,8 @@ public static class DatabaseTableGrants
         // T22: a stop row and a final move are written once and never changed or removed.
         DoorwayStopsTable,
         DoorwayFinalMovesTable,
+        // T63: a side's goal is written once by the start and never changed (T52 changes the
+        // grant if it deletes them).
+        NegotiationSideGoalsTable,
     ];
 }
