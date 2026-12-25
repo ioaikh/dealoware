@@ -9,7 +9,7 @@ using static Dealoware.Api.Tests.DoorwayTestSupport;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T22e1 (task document 2.2; T22-26, but the accept's parity, T22f's): for each move, the same
+/// T22e1 (task document 2.2; T22-26; the accept's parity T22f's): for each move, the same
 /// request on the public route and through the doorway, with no copy rule in the way, gives the
 /// same rows (the offers, the open-offer slots, the history but its <c>DoorwayBotId</c>, the
 /// events, the receipt but its stored answer), and the same refusal text for each of the route's
@@ -151,6 +151,84 @@ public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
         await Step("close again", CloseMove(deal.Buyer, deal, byDoorway, Key()), false);
         await Step("place when closed", PlaceMove(deal.Buyer, deal, byDoorway, Key(), 450m), false);
         return results;
+    }
+
+    /// <summary>
+    /// T22f: the accept's moves of one negotiation, every one keyed; the buyer's copy never asks
+    /// its owner and "every accept waits" is off, so no copy rule is in the way.
+    /// </summary>
+    private async Task<List<string>> PlayAcceptAsync(Deal deal, bool byDoorway)
+    {
+        var results = new List<string>();
+        Guid? offer = null;
+
+        async Task Step(string name, Task<HttpResponseMessage> sending, bool tookEffect)
+        {
+            using var response = await sending;
+            if (tookEffect)
+            {
+                Assert.True(response.IsSuccessStatusCode, $"{name}: {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+                var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+                if (byDoorway)
+                    Assert.Equal("done", body.GetProperty("outcome").GetString());
+                offer ??= byDoorway ? ByName(body)["offerId"].Value.GetGuid() : body.GetProperty("id").GetGuid();
+                results.Add($"{name} took effect");
+            }
+            else if (response.StatusCode == HttpStatusCode.NotFound && (await response.Content.ReadAsStringAsync()).Length == 0)
+            {
+                // A 404 with no body, on the route and at the doorway alike.
+                results.Add($"{name} 404");
+            }
+            else
+            {
+                var (status, text) = await RefusalAsync(response, byDoorway);
+                results.Add($"{name} {(int)status} {text}");
+            }
+        }
+
+        var k = 0;
+        string Key() => $"parity-accept-{++k}";
+
+        await Step("place", PlaceMove(deal.Owner, deal, byDoorway, Key(), 400m), true);
+        await NegotiationDealHelper.SetNegotiationStatusAsync(_host, deal.Negotiation, NegotiationStatus.Paused, DateTimeOffset.UtcNow);
+        await Step("accept while paused", OfferMove(deal.Buyer, "accept_offer", "accept", offer!.Value, byDoorway, Key()), false);
+        await NegotiationDealHelper.SetNegotiationStatusAsync(_host, deal.Negotiation, NegotiationStatus.Open);
+        await Step("accept of one's own offer", OfferMove(deal.Owner, "accept_offer", "accept", offer.Value, byDoorway, Key()), false);
+        await Step("accept", OfferMove(deal.Buyer, "accept_offer", "accept", offer.Value, byDoorway, Key()), true);
+        await Step("accept again", OfferMove(deal.Buyer, "accept_offer", "accept", offer.Value, byDoorway, Key()), false);
+        return results;
+    }
+
+    [Fact]
+    public async Task T22_26_TheAccept_ByTheRouteAndThroughTheDoorway_GivesTheSameRows_AndTheSameRefusalTexts()
+    {
+        await WaitingAcceptSupport.SetEveryAcceptWaitsAsync(_host, false);
+        try
+        {
+            var byHand = await DealAsync(_host, NeutralOriginal, WaitingAcceptSupport.FreeOriginal);
+            var byDoorway = await DealAsync(_host, NeutralOriginal, WaitingAcceptSupport.FreeOriginal);
+
+            var handResults = await PlayAcceptAsync(byHand, byDoorway: false);
+            var doorwayResults = await PlayAcceptAsync(byDoorway, byDoorway: true);
+
+            Assert.Equal(handResults, doorwayResults);
+            Assert.Equal(await ShapeAsync(byHand), await ShapeAsync(byDoorway));
+            Assert.Equal(NegotiationStatus.Agreed, await WaitingAcceptSupport.NegotiationStatusAsync(_host, byDoorway.Negotiation));
+            Assert.Empty(await ListingTestHarness.ReadAsync(_host, db => db.WaitingAccepts.AsNoTracking()
+                .Where(w => w.NegotiationId == byDoorway.Negotiation).ToListAsync()));
+
+            // Only the doorway's accepted entry names the buyer's assistant bot.
+            var accepted = await ListingTestHarness.ReadAsync(_host, db => db.OfferHistory.AsNoTracking()
+                .Where(h => (h.NegotiationId == byDoorway.Negotiation || h.NegotiationId == byHand.Negotiation) && h.Action == OfferHistoryEntry.Accepted)
+                .Select(h => new { h.NegotiationId, h.DoorwayBotId })
+                .ToListAsync());
+            Assert.Null(Assert.Single(accepted, a => a.NegotiationId == byHand.Negotiation).DoorwayBotId);
+            Assert.Equal(byDoorway.Buyer.BotId, Assert.Single(accepted, a => a.NegotiationId == byDoorway.Negotiation).DoorwayBotId);
+        }
+        finally
+        {
+            await WaitingAcceptSupport.SetEveryAcceptWaitsAsync(_host, true);
+        }
     }
 
     [Fact]

@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 /// (the reads' part: no name, contact, login email, bot name, Platform reference or sub of any
 /// participant of the test in any answer, before and after an accept; text users wrote answered as
 /// written, point M), and T22-35 (the reads' log lines, the gate's refusal writing none, and the
-/// gateway's fixed fault text). On the Platform's test host; runs on SQLite, and in the PostgreSQL
+/// gateway's fixed fault text); T22f adds the accept's part of T22-07. On the Platform's test host; runs on SQLite, and in the PostgreSQL
 /// CI job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -217,6 +217,66 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
 
         Assert.Equal(answers, replayed);
         AssertNoIdentity(replayed, values, "replayed after the accept");
+    }
+
+    [Fact]
+    public async Task T22_07_TheDoorwayAccept_ThatWaits_OrTakesEffect_AnswersNoIdentityAndNoContact_NorDoesItsStoredAnswer_ThePersonsReadShowsTheContact()
+    {
+        // T22f: the accept's part of T22-07, for both sides' assistants.
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var values = await IdentityValuesAsync(owner, buyer);
+
+        var waitsOn = await ListingTestHarness.StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(owner.Client));
+        var takesEffectOn = await ListingTestHarness.StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(owner.Client));
+        await DoorwayMoveSupport.CopyAsync(owner, waitsOn, DoorwayMoveSupport.NeutralOriginal);
+        await DoorwayMoveSupport.CopyAsync(buyer, waitsOn, DoorwayMoveSupport.NeutralOriginal);
+        await DoorwayMoveSupport.CopyAsync(owner, takesEffectOn, DoorwayMoveSupport.NeutralOriginal);
+        await DoorwayMoveSupport.CopyAsync(buyer, takesEffectOn, WaitingAcceptSupport.FreeOriginal);
+
+        // The owner's accept waits (its copy asks it); the buyer's takes effect, with "every accept waits" off.
+        var buyers = await WaitingAcceptSupport.OfferByHandAsync(buyer, waitsOn, 450m);
+        var owners = await WaitingAcceptSupport.OfferByHandAsync(owner, takesEffectOn, 480m);
+        var calls = new List<(DoorwayParty Party, string Key, Guid Offer)> { (owner, "a-1", buyers), (buyer, "a-2", owners) };
+        var answers = new List<(string Tool, string Text)>();
+        await WaitingAcceptSupport.SetEveryAcceptWaitsAsync(_host, false);
+        try
+        {
+            using (var waits = await DoorwayMoveSupport.KeyedAsync(owner.Assistant, "a-1", "accept_offer", DoorwayMoveSupport.Offer(buyers)))
+            {
+                answers.Add(("accept_offer", await waits.Content.ReadAsStringAsync()));
+                await DoorwayMoveSupport.WaitsAsync(waits, buyers);
+            }
+
+            using (var accepted = await DoorwayMoveSupport.KeyedAsync(buyer.Assistant, "a-2", "accept_offer", DoorwayMoveSupport.Offer(owners)))
+            {
+                answers.Add(("accept_offer", await accepted.Content.ReadAsStringAsync()));
+                await WaitingAcceptSupport.AcceptedAsync(accepted);
+            }
+        }
+        finally
+        {
+            await WaitingAcceptSupport.SetEveryAcceptWaitsAsync(_host, true);
+        }
+
+        AssertNoIdentity(answers, values, "the accept's answer");
+
+        // Each stored answer replayed after the deal: the first answer, and nothing of a party.
+        var replayed = new List<(string Tool, string Text)>();
+        foreach (var (party, key, offer) in calls)
+        {
+            using var response = await DoorwayMoveSupport.KeyedAsync(party.Assistant, key, "accept_offer", DoorwayMoveSupport.Offer(offer));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            replayed.Add(("accept_offer", await response.Content.ReadAsStringAsync()));
+        }
+
+        Assert.Equal(answers, replayed);
+        AssertNoIdentity(replayed, values, "replayed after the deal");
+
+        // The person's own read shows the contact as built (T12), the doorway's never.
+        using var read = await buyer.Client.GetAsync($"/negotiations/{takesEffectOn}");
+        var negotiationRead = await PlatformTestSupport.JsonOf(read, HttpStatusCode.OK);
+        Assert.Equal(owner.ContactEmail, negotiationRead.GetProperty("counterpartyContactEmail").GetString());
     }
 
     // ---- T22-35 -------------------------------------------------------------------------------
