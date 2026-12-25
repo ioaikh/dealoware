@@ -41,7 +41,9 @@ public sealed record AcceptVerdict(
 /// move and waits, <c>afterStop</c>); the owner's rejection of this offer (403
 /// <c>ownerRejected</c>); then the reasons to wait, each recorded: <c>everyAcceptWaits</c> (the
 /// setting's row read once, through the caller's context), <c>strategyAsksOwner</c>,
-/// <c>termsNotListed</c>, <c>noStrategy</c>, <c>noAmount</c>, <c>afterStop</c>. It runs twice:
+/// <c>termsNotListed</c>, <c>noStrategy</c>, <c>noAmount</c>, <c>afterStop</c>, and T63e's
+/// <c>notSet</c> (the copy has a parameter not set) and <c>platformDefault</c> (the copy came from
+/// a platform default, whatever the setting and the copy's flag say). It runs twice:
 /// as the first read, with no lock, and again inside the transaction that writes, where every row
 /// it reads but the setting's is written only under the negotiation's hold.</item>
 /// <item><b>The wait path</b> (<see cref="WaitAsync"/>), one transaction: T16's key claim; the
@@ -169,6 +171,16 @@ public sealed class DoorwayAccepts
         if (offer.Amount is null && guardrails is not null
             && (guardrails.LowestValue is not null || guardrails.HighestValue is not null || guardrails.Currency is not null))
             reasons |= WaitingAcceptReasons.NoAmount;
+
+        // T63e (T63 task document 2.8): with a parameter not set no amount could be judged, so the
+        // accept waits for the person; it is never refused for it.
+        if (applied is not null && applied.Copy.NotSetInForce != 0)
+            reasons |= WaitingAcceptReasons.NotSet;
+
+        // T63e (T63 task document 2.9): an engine rule, not only the copy's flag: on a copy made
+        // from a platform default every accept waits, until the person attaches their own.
+        if (applied is not null && applied.Copy.DefaultKind == StrategyDefaultKind.Platform)
+            reasons |= WaitingAcceptReasons.PlatformDefault;
 
         return new AcceptVerdict(null, reasons, finalMoveUnder, null);
     }

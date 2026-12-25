@@ -87,7 +87,8 @@ public interface IStrategyCopyRepository
     /// <summary>
     /// Writes <paramref name="edited"/>'s name, body, guardrails, change time and version, where
     /// the row is that copy, the owner's, not detached, and at <paramref name="expectedVersion"/>.
-    /// 1 when saved; 0 when it matched nothing (nothing changed).
+    /// 1 when saved; 0 when it matched nothing (nothing changed). T63e (task document 2.8): and its
+    /// not-set bits (<see cref="AttachedStrategy.NotSet"/>), in the same statement.
     /// </summary>
     Task<int> SaveEditAsync(AttachedStrategy edited, uint expectedVersion, CancellationToken cancellationToken = default);
 

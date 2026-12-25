@@ -49,6 +49,16 @@ public static class StrategyCopyEndpoints
     /// <summary>Task document 3.3: <c>strategyId</c> missing or not a GUID.</summary>
     public const string StrategyIdFault = "strategyId must be the ID of one of your strategies.";
 
+    /// <summary>
+    /// T63 task document 2.9, 3.3: the key of the validation shape under which a <c>PATCH</c> that
+    /// sets <c>acceptNeedsOwner</c> false on a platform default copy is refused.
+    /// </summary>
+    public const string AcceptNeedsOwnerKey = "acceptNeedsOwner";
+
+    /// <summary>T63 task document 2.9, 3.3: its text (point U).</summary>
+    public const string PlatformDefaultAcceptsWait =
+        "Accepts on the platform's default strategy always wait for you. Attach a strategy of your own to change this.";
+
     public static void MapStrategyCopyEndpoints(this WebApplication app)
     {
         Map(app.MapGroup("/artifacts"), StrategyTargetKind.Listing, "Listing", typeof(ListingStrategyResponse));
@@ -297,6 +307,15 @@ public static class StrategyCopyEndpoints
     /// duration cleared by a date), the time of the edit plus it on a negotiation copy. A save that matches nothing changes nothing, and the side's
     /// live copy is read again: 404 <c>No strategy is attached here.</c> when there is none, else
     /// 409 with its version.
+    /// <para>
+    /// T63e (task document 2.8, 2.9, points T and U): on a copy with parameters not set, a
+    /// parameter the <c>guardrails</c> give a value, or name in <c>noLimit</c>, is set (its bit
+    /// cleared), and one they leave out stays not set (its bit kept), saved with the edit; T21's
+    /// checks run on the result as built. On a platform default copy, <c>acceptNeedsOwner</c>
+    /// false is refused, 400 in the validation shape under the key <c>acceptNeedsOwner</c>, with
+    /// the body's other faults; nothing changed. <c>guardrails</c> that leave it out keep it true
+    /// (T21's default).
+    /// </para>
     /// </summary>
     private static async Task<IResult> EditAsync(
         HttpContext context,
@@ -338,18 +357,25 @@ public static class StrategyCopyEndpoints
 
         var guardrails = copy.Guardrails;
         var endsAfterMinutes = copy.EndsAfterMinutes;
-        if (request.Guardrails is not null)
+        var guardrailsSent = StrategyMapper.ToInput(request.Guardrails);
+        if (guardrailsSent is not null)
         {
             // T62 (task document 2.14): the end time as a date or a duration, not both.
             var (checkedGuardrails, checkedMinutes, guardrailErrors) = StrategyRules.ValidateCopyEdit(
-                StrategyMapper.ToInput(request.Guardrails), now, copy.LatestEndAt);
+                guardrailsSent, now, copy.LatestEndAt);
             errors.AddRange(guardrailErrors);
             guardrails = checkedGuardrails ?? guardrails;
             endsAfterMinutes = checkedMinutes;
         }
 
-        if (errors.Count > 0)
-            return Invalid(errors);
+        // T63e (task document 2.9, point U): accepts on the platform's default always wait, so its
+        // copy's flag is never set false by the person's edit.
+        var platformDefaultFault = copy.DefaultKind == StrategyDefaultKind.Platform && guardrailsSent?.AcceptNeedsOwner == false;
+        if (errors.Count > 0 || platformDefaultFault)
+            return Invalid(errors, platformDefaultFault);
+
+        // T63e (task document 2.8, point T): the not-set bits after the edit, from the copy read.
+        var notSet = copy.NotSetAfterEdit(guardrailsSent);
 
         // The save is always against the version read here, which the members kept were merged
         // from; a version sent that is not that one is out of date, so nothing is saved.
@@ -382,7 +408,7 @@ public static class StrategyCopyEndpoints
                         edit = guardrails with { LatestEndAt = StrategyRules.EndOf(at, m) };
                 }
 
-                copy.ApplyEdit(name, body, edit, expected, at, minutes);
+                copy.ApplyEdit(name, body, edit, expected, at, minutes, notSet);
                 return await copies.SaveEditAsync(copy, expected, ct) == 1;
             },
             cancellationToken);
@@ -588,4 +614,19 @@ public static class StrategyCopyEndpoints
             {
                 { "errors", errors.ToArray() }
             });
+
+    /// <summary>
+    /// T63e (task document 3.3): the edit's faults under <c>errors</c>, as built, and the refusal
+    /// of <c>acceptNeedsOwner</c> false on a platform default copy under its own key; each key
+    /// only when it holds a fault.
+    /// </summary>
+    private static IResult Invalid(IReadOnlyCollection<string> errors, bool platformDefaultFault)
+    {
+        var faults = new Dictionary<string, string[]>();
+        if (errors.Count > 0)
+            faults["errors"] = errors.ToArray();
+        if (platformDefaultFault)
+            faults[AcceptNeedsOwnerKey] = [PlatformDefaultAcceptsWait];
+        return Results.ValidationProblem(faults);
+    }
 }
