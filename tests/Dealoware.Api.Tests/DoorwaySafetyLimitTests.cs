@@ -31,13 +31,13 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
     public DoorwaySafetyLimitTests(DoorwaySafetyHost host)
     {
         _host = host;
-        _host.DoorwayCounterDown = false;
+        _host.CountersUp();
         ResetSearch(_host);
     }
 
     public void Dispose()
     {
-        _host.DoorwayCounterDown = false;
+        _host.CountersUp();
         ResetSearch(_host);
     }
 
@@ -200,6 +200,40 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
         await SetLimitAsync(_host, AssistantSetting.SafetyLimitKey, AssistantSetting.SafetyLimitDefault);
     }
 
+    /// <summary>
+    /// Review T22E2-TEST-1: several calls past the safety limit at once are each 429
+    /// <c>safetyLimit</c> (none 500), and the participant is told once: the dedupe key's unique
+    /// index decides a race between their tells. Repeated, each round with a participant of its own.
+    /// </summary>
+    [Fact]
+    public async Task T22_16_SeveralCallsPastTheLimitAtOnce_AreEach429_AndTheParticipantIsToldOnce()
+    {
+        await AwayFromMidnightAsync(_host);
+        await SetLimitsAsync(_host, daily: 100, safety: 1);
+        for (var round = 0; round < 3; round++)
+        {
+            var party = await PartyAsync(_host, "racer");
+            await ReadOkAsync(party.Assistant, "get_profile");
+
+            var answers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => InvokeAsync(party.Assistant, "get_profile")));
+            try
+            {
+                foreach (var answer in answers)
+                    await AssertSafetyLimitedAsync(_host, answer);
+            }
+            finally
+            {
+                foreach (var answer in answers)
+                    answer.Dispose();
+            }
+
+            Assert.Single(await SafetyEventsAsync(_host, party.Sub));
+            Assert.Equal(5, await CountAsync(party));
+        }
+
+        await SetLimitAsync(_host, AssistantSetting.SafetyLimitKey, AssistantSetting.SafetyLimitDefault);
+    }
+
     // ---- T22-16: the usage counter is gone from the doorway --------------------------------------
 
     [Fact]
@@ -269,6 +303,72 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
 
         Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
         Assert.Empty(await SafetyEventsAsync(_host, deal.Buyer.Sub));
+        await ReadOkAsync(deal.Buyer.Assistant, "get_profile");
+    }
+
+    /// <summary>
+    /// Review T22E2-C3 (2.7, NFR-8: every counter fails closed): with only the daily counter
+    /// unreachable, a read and a move on a negotiation are each 503 with <c>Retry-After: 5</c>,
+    /// nothing of the move is written and no receipt kept (its key moves afresh later), while the
+    /// safety count is still taken and a call on no negotiation goes on.
+    /// </summary>
+    [Fact]
+    public async Task T22_16_OnlyTheDailyCounterUnreachable_ReadsAndMovesOnANegotiationAre503_AndNothingIsWritten()
+    {
+        await AwayFromMidnightAsync(_host);
+        await SetLimitsAsync(_host, daily: 100, safety: 1_000);
+        var deal = await DealAsync(_host);
+        var rows = await RowsAsync(_host, deal.Negotiation);
+        var daily = await DailyCountAsync(_host, deal.Negotiation, DoorwaySide.A);
+        var safety = await CountAsync(deal.Buyer);
+        var key = "down-" + TestIds.Letters(12);
+
+        _host.DownTakeKinds = new HashSet<string> { SpeedWindow.DoorwayDayKind };
+        try
+        {
+            using (var read = await InvokeAsync(deal.Buyer.Assistant, "get_negotiation", Target(deal.Negotiation)))
+                await AssertUnavailableAsync(read);
+            using (var move = await KeyedAsync(deal.Buyer.Assistant, key, "create_offer", Place(deal.Negotiation, 31m)))
+                await AssertUnavailableAsync(move);
+            await ReadOkAsync(deal.Buyer.Assistant, "get_profile");
+        }
+        finally
+        {
+            _host.CountersUp();
+        }
+
+        Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
+        Assert.Equal(daily, await DailyCountAsync(_host, deal.Negotiation, DoorwaySide.A));
+        Assert.Equal(safety + 3, await CountAsync(deal.Buyer));
+        using (var again = await KeyedAsync(deal.Buyer.Assistant, key, "create_offer", Place(deal.Negotiation, 31m)))
+            await MovedAsync(again, "create_offer");
+    }
+
+    /// <summary>
+    /// Review T22E2-C3: with only the safety count's read unreachable, <c>get_profile</c> and
+    /// <c>/budget/status</c> are each 503 with <c>Retry-After: 5</c>; a read on a negotiation goes on.
+    /// </summary>
+    [Fact]
+    public async Task T22_16_OnlyTheAllowancesReadUnreachable_GetProfileAndBudgetStatusAre503()
+    {
+        await AwayFromMidnightAsync(_host);
+        await SetLimitsAsync(_host, daily: 100, safety: 1_000);
+        var deal = await DealAsync(_host);
+
+        _host.DownPeekKinds = new HashSet<string> { SpeedWindow.DoorwaySafetyKind };
+        try
+        {
+            using (var profile = await InvokeAsync(deal.Buyer.Assistant, "get_profile"))
+                await AssertUnavailableAsync(profile);
+            using (var status = await deal.Buyer.Client.GetAsync("/budget/status"))
+                await AssertUnavailableAsync(status);
+            await ReadOkAsync(deal.Buyer.Assistant, "get_negotiation", Target(deal.Negotiation));
+        }
+        finally
+        {
+            _host.CountersUp();
+        }
+
         await ReadOkAsync(deal.Buyer.Assistant, "get_profile");
     }
 

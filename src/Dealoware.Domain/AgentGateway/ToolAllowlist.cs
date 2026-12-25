@@ -12,8 +12,8 @@ using Dealoware.Domain.FieldAcl;
 /// <c>NegotiationPartyA</c> or <c>NegotiationPartyB</c>, and none declares <c>ShareOutbound</c>,
 /// so the gateway's declaration check refuses any answer that holds one.
 /// <list type="bullet">
-/// <item><c>get_profile</c>: the safety allowance (<c>DoorwayFacts</c>); answers no field until
-/// the safety limit is built.</item>
+/// <item><c>get_profile</c>: the safety allowance (<c>DoorwayFacts</c>): <c>safetyLimit</c>,
+/// <c>safetyUsed</c> and <c>safetyResetsAt</c> (T22e2).</item>
 /// <item><c>get_negotiation</c>, <c>get_strategy</c>, <c>get_listing</c>, <c>list_artifacts</c>:
 /// the reads.</item>
 /// </list>

@@ -33,6 +33,20 @@ public sealed class DoorwaySafetyHost : DoorwayHost
     /// <summary>When true, every take or read of a doorway counter fails as an unreachable counter does.</summary>
     public bool DoorwayCounterDown { get; set; }
 
+    /// <summary>The kinds whose takes fail as an unreachable counter does, the others running (review T22E2-C3).</summary>
+    public IReadOnlySet<string> DownTakeKinds { get; set; } = new HashSet<string>();
+
+    /// <summary>The kinds whose reads without adding fail as an unreachable counter does (review T22E2-C3).</summary>
+    public IReadOnlySet<string> DownPeekKinds { get; set; } = new HashSet<string>();
+
+    /// <summary>Every counter running again.</summary>
+    public void CountersUp()
+    {
+        DoorwayCounterDown = false;
+        DownTakeKinds = new HashSet<string>();
+        DownPeekKinds = new HashSet<string>();
+    }
+
     protected override string? PostgresDatabaseName => "dealoware_ci_doorway_safety";
 
     protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Slow, Commands];
@@ -49,12 +63,15 @@ public sealed class DoorwaySafetyHost : DoorwayHost
         public long Statements => inner.Statements;
 
         public Task<IReadOnlyList<SpeedCount>> TakeAsync(IReadOnlyList<SpeedTake> takes, CancellationToken cancellationToken)
-            => host.DoorwayCounterDown && takes.Any(t => SpeedWindow.IsDoorwayKind(t.Kind))
+        {
+            var down = host.DownTakeKinds;
+            return takes.Any(t => (host.DoorwayCounterDown && SpeedWindow.IsDoorwayKind(t.Kind)) || down.Contains(t.Kind))
                 ? throw new SpeedCounterUnavailableException("The test switched the doorway's counters off.")
                 : inner.TakeAsync(takes, cancellationToken);
+        }
 
         public Task<int> PeekAsync(string kind, string subject, int windowSeconds, CancellationToken cancellationToken)
-            => host.DoorwayCounterDown && SpeedWindow.IsDoorwayKind(kind)
+            => (host.DoorwayCounterDown && SpeedWindow.IsDoorwayKind(kind)) || host.DownPeekKinds.Contains(kind)
                 ? throw new SpeedCounterUnavailableException("The test switched the doorway's counters off.")
                 : inner.PeekAsync(kind, subject, windowSeconds, cancellationToken);
 

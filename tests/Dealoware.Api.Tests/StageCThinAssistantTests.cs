@@ -384,7 +384,7 @@ public class StageCThinAssistantTests
         var (owner, client, _) = await CreateAssistantClientAsync($"no-login-{Guid.NewGuid()}");
         // T22e2 (T22-36): the owner has a login email, and get_profile answers real fields (the
         // safety allowance), so the assertions below read a real answer.
-        var loginEmail = $"thin-{Guid.NewGuid():N}@login.example";
+        var loginEmail = $"thin-{Guid.NewGuid():N}@login.example.com";
         using (var patch = await owner.PatchAsJsonAsync("/profile", new { loginEmail }))
             Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
 

@@ -77,6 +77,37 @@ public sealed class SpeedCounterSqlTests
         Assert.InRange(count.DatabaseNow - count.WindowStartedAt, TimeSpan.Zero, TimeSpan.FromSeconds(7));
     }
 
+    /// <summary>
+    /// T22-15 (T22e2; T22 task document 2.7): the day's arithmetic of the doorway's two counted
+    /// limits on the counting statement. A take with a window of <see cref="SpeedWindow.DaySeconds"/>
+    /// starts its window at midnight UTC, ends it at the next, and its seconds left run to that end
+    /// on the database's clock, rounded up (the 429's <c>Retry-After</c> to the next UTC midnight).
+    /// </summary>
+    [Fact]
+    public async Task T22_15_ADoorwayDayTake_StartsAtMidnightUtc_EndsADayLater_AndItsSecondsLeftRunToThatEnd()
+    {
+        await using var host = new SpeedWebApplicationFactory();
+        var day = SpeedWindow.DoorwayDaySubject(Guid.NewGuid(), Dealoware.Domain.Doorway.DoorwaySide.A);
+        var safety = SpeedWindow.DoorwaySafetySubject(Guid.NewGuid());
+
+        var counts = await host.Counter.TakeAsync(
+            [new SpeedTake(SpeedWindow.DoorwayDayKind, day, SpeedWindow.DaySeconds), new SpeedTake(SpeedWindow.DoorwaySafetyKind, safety, SpeedWindow.DaySeconds)],
+            CancellationToken.None);
+
+        Assert.Equal(2, counts.Count);
+        Assert.All(counts, count =>
+        {
+            Assert.Equal(1, count.Count);
+            Assert.Equal(SpeedWindow.DaySeconds, count.WindowSeconds);
+            Assert.Equal(TimeSpan.Zero, count.WindowStartedAt.UtcDateTime.TimeOfDay);
+            Assert.Equal(0, count.WindowStartedAt.ToUnixTimeSeconds() % SpeedWindow.DaySeconds);
+            Assert.Equal(count.WindowStartedAt.AddDays(1), count.WindowEndsAt);
+            Assert.InRange(count.DatabaseNow, count.WindowStartedAt, count.WindowEndsAt);
+            Assert.Equal((int)Math.Ceiling((count.WindowEndsAt - count.DatabaseNow).TotalSeconds), count.SecondsLeft);
+            Assert.InRange(count.SecondsLeft, 1, SpeedWindow.DaySeconds);
+        });
+    }
+
     [PostgresOnlyFact("The counter's data source is PostgreSQL's; DB_HOST is not set.")]
     public async Task T18_10_OnPostgres_TheDataSource_HasSynchronousCommitOff_8Connections_AndAOneSecondWait()
     {
