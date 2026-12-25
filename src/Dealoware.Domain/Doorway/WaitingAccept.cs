@@ -25,7 +25,20 @@ public enum WaitingAcceptReasons
     NoAmount = 16,
 
     /// <summary><c>afterStop</c>: a stop applies to the caller's side and this accept is its final move.</summary>
-    AfterStop = 32
+    AfterStop = 32,
+
+    /// <summary>
+    /// T63e (task document 2.8): <c>notSet</c>: the copy that applies to the caller's side has a
+    /// parameter not set (its prices or its end time): with no bound set, no amount could be judged.
+    /// </summary>
+    NotSet = 64,
+
+    /// <summary>
+    /// T63e (task document 2.9): <c>platformDefault</c>: the copy that applies to the caller's side
+    /// came from a platform default, whose accepts always wait, whatever the setting, the copy's
+    /// <c>acceptNeedsOwner</c> and the person's edits say.
+    /// </summary>
+    PlatformDefault = 128
 }
 
 /// <summary>
@@ -62,7 +75,10 @@ public sealed class WaitingAccept
         (WaitingAcceptReasons.TermsNotListed, "termsNotListed"),
         (WaitingAcceptReasons.NoStrategy, "noStrategy"),
         (WaitingAcceptReasons.NoAmount, "noAmount"),
-        (WaitingAcceptReasons.AfterStop, "afterStop")
+        (WaitingAcceptReasons.AfterStop, "afterStop"),
+        // T63e (task document 2.14): after T22's six, in this order.
+        (WaitingAcceptReasons.NotSet, "notSet"),
+        (WaitingAcceptReasons.PlatformDefault, "platformDefault")
     ];
 
     /// <summary>The words of <paramref name="reasons"/>, in the order of <see cref="ReasonWords"/>.</summary>

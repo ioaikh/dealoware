@@ -189,6 +189,7 @@ public class StrategyCopyRepository : IStrategyCopyRepository
                     .SetProperty(a => a.AcceptedTermsJson, edited.AcceptedTermsJson)
                     .SetProperty(a => a.StricterAfterDeal, edited.StricterAfterDeal)
                     .SetProperty(a => a.EndsAfterMinutes, edited.EndsAfterMinutes)
+                    .SetProperty(a => a.NotSet, edited.NotSet)
                     .SetProperty(a => a.UpdatedAt, edited.UpdatedAt)
                     .SetProperty(a => a.Version, edited.Version),
                 cancellationToken);
