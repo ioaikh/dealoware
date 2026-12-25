@@ -245,7 +245,7 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         fields.Add(Field("guardrails.stricterAfterDeal", FieldClass.StrategyGuardrails, guardrails.StricterAfterDeal));
         // T63d (task document 2.8, 2.14): the parameters the side's owner has not set yet, by name,
         // as the copy's answer names them; none on every other copy.
-        var notSet = StrategyParameters.NotSetNamesOf(StrategyMapper.NotSetInForce(copy));
+        var notSet = StrategyParameters.NotSetNamesOf(copy.NotSetInForce);
         for (var i = 0; i < notSet.Count; i++)
             fields.Add(Field($"guardrails.notSet.{i}", FieldClass.StrategyGuardrails, notSet[i]));
         fields.Add(Field("version", FieldClass.StrategyAttachment, copy.Version));

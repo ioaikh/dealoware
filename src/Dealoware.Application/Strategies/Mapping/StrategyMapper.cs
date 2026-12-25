@@ -122,14 +122,14 @@ public static class StrategyMapper
     /// <summary>
     /// T62 (task document 3.2): a copy's guardrails, with a listing copy's duration when it has one.
     /// T63d (task document 2.8, 3.2): and <c>notSet</c>, the parameters not set that count
-    /// (<see cref="NotSetInForce"/>).
+    /// (<see cref="AttachedStrategy.NotSetInForce"/>, the one rule the doorway's guard also reads).
     /// </summary>
     public static StrategyCopyGuardrailsDto ToCopyDto(AttachedStrategy copy)
     {
         ArgumentNullException.ThrowIfNull(copy);
         var dto = Fill(new StrategyCopyGuardrailsDto(), copy.Guardrails);
         dto.EndsAfterMinutes = copy.EndsAfterMinutes;
-        dto.NotSet = StrategyParameters.NotSetNamesOf(NotSetInForce(copy));
+        dto.NotSet = StrategyParameters.NotSetNamesOf(copy.NotSetInForce);
         return dto;
     }
 
@@ -161,21 +161,6 @@ public static class StrategyMapper
         StrategyDefaultKind.Platform => PlatformDefault,
         _ => null
     };
-
-    /// <summary>
-    /// T63d (task document 2.8): the bits of the copy's <see cref="AttachedStrategy.NotSet"/> that
-    /// count, each only while its value column is null (the end time's: the date and a listing
-    /// copy's duration): a value present is set, whatever the bit. What the copy's answers and
-    /// <c>get_strategy</c> name as not set.
-    /// </summary>
-    public static int NotSetInForce(AttachedStrategy copy)
-    {
-        ArgumentNullException.ThrowIfNull(copy);
-        return copy.NotSet
-               & ((copy.LatestEndAt is null && copy.EndsAfterMinutes is null ? StrategyParameters.EndTimeBit : 0)
-                  | (copy.LowestValue is null ? StrategyParameters.LowestValueBit : 0)
-                  | (copy.HighestValue is null ? StrategyParameters.HighestValueBit : 0));
-    }
 
     /// <summary>
     /// T62 (task document 3.2): an original's guardrails as its answers carry them: the end time's

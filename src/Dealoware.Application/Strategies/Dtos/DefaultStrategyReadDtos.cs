@@ -33,8 +33,9 @@ public class MarkedDefaultStrategyResponse : DefaultStrategyResponse
 /// would get at a start on that listing, naming no strategy: the caller's own default
 /// (<c>{"from": "own", "strategyId", "name", "notSet"}</c>), else the platform default in use
 /// for the listing's type (<c>{"from": "platform", "type", "platformDefaultId", "name",
-/// "notSet"}</c>). <c>notSet</c>: the parameters that copy would hold not set, in ordinal order
-/// as <c>noLimit</c> lists them. Nothing of the listing's owner.
+/// "notSet"}</c>). <c>notSet</c>: the parameters that copy would hold not set, in the bits' order
+/// (endTime, lowestValue, highestValue) as <see cref="Dealoware.Domain.Strategies.StrategyParameters.NotSetNamesOf"/> names
+/// them, unlike <c>noLimit</c>, which is in ordinal order. Nothing of the listing's owner.
 /// </summary>
 public class DefaultAtStartResponse
 {
