@@ -138,6 +138,7 @@ public static class AdminRouteTable
         Page(AdminAuditPages.ListPath + "/{id:guid}", "S-D2"),
         Page(AdminSignedInPage.SecuritySettings, "S-A12"),
         Page(AdminSignedInPage.EngineSettings, "S-E1"),
+        Page(AdminSignedInPage.DefaultStrategies, "S-E2"),
 
         // ---- Signed in: the JSON routes ----
         Api(Get, "/admin/api/me"),
@@ -192,6 +193,13 @@ public static class AdminRouteTable
         Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-negotiation-per-day"]),
         Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
         Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
+        // T63 (task document 2.5 and 3.1): the platform default strategies.
+        Api(Get, AdminPlatformDefaultsEndpoints.BasePath),
+        Api(Post, AdminPlatformDefaultsEndpoints.BasePath),
+        Api(Get, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}"),
+        Api(Patch, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}"),
+        Api(Delete, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}"),
+        Api(Post, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}/delete-intent"),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),
@@ -209,7 +217,8 @@ public static class AdminRouteTable
     /// The Spec's X01 screen inventory (test design TD-ADM-UI-na-X01 step 1:
     /// S-A1 to S-A12, S-B1 to S-B6, S-C1, Toggle, S-D1 to S-D4), and S-E1
     /// Engine settings (T10 spec §8.3). Each screen is a page row of the
-    /// table, or says here why it has no route of its own.
+    /// table, or says here why it has no route of its own. T63 adds S-E2,
+    /// the platform default strategies (task document 2.5).
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string?> SpecScreens = new Dictionary<string, string?>
     {
@@ -223,6 +232,6 @@ public static class AdminRouteTable
         ["S-D1"] = null, ["S-D2"] = null,
         ["S-D3"] = "We can't find that page: the answer to a signed-in GET of a page path no route answers (UseAdminPageNotFound).",
         ["S-D4"] = "You can't do that: not built; no signed-in page is refused (T08 architecture step, question 2).",
-        ["S-E1"] = null
+        ["S-E1"] = null, ["S-E2"] = null
     };
 }

@@ -365,6 +365,7 @@ public partial class AdminRouteDenialTests
         "participants" => """{"displayName":"Renamed"}""",
         "artifacts" => """{"name":"Renamed"}""",
         "negotiations" => """{"endsAt":"2031-01-01T00:00:00+00:00"}""",
+        "platform-defaults" => """{"name":"Renamed"}""",
         _ => """{"status":"Cancelled"}"""
     };
 
@@ -384,7 +385,7 @@ public partial class AdminRouteDenialTests
         var probe = "probe" + Guid.NewGuid().ToString("N");
         // A write that takes an edit token gets the record's real one, so that the refusal can
         // only come from the body (the listing-limit setting is such a write, with no id).
-        var etag = TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers"
+        var etag = TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults"
             ? await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session)
             : row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
                 ? await ETagAsync(row.Pattern, session)
@@ -442,6 +443,8 @@ public partial class AdminRouteDenialTests
             return 400; // the generic refusal: a field the owner may not write, or a value that breaks its rule
         if (method == "DELETE")
             return 428; // no confirm token: refused before anything is read
+        if (pattern == AdminPlatformDefaultsEndpoints.BasePath)
+            return 400; // the create: a member no rule names, the generic refusal
         if (pattern.EndsWith("/delete-intent", StringComparison.Ordinal))
             return pattern.StartsWith("/admin/api/artifacts/", StringComparison.Ordinal)
                 ? 409  // reads no body; the seeded artifact has a negotiation, so its delete is blocked

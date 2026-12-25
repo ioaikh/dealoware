@@ -25,6 +25,12 @@ public static class AdminAuditActions
     /// <summary>The owner signed out of a signed-in session (TD-ADM-175). No reason class.</summary>
     public const string SignOut = "sign_out";
 
+    /// <summary>
+    /// T63c (E5.9, A8, task document 2.5): a record the operator created in the console (a platform
+    /// default strategy). The first create action: before T63 no admin route created a record.
+    /// </summary>
+    public const string EntityCreate = "entity_create";
+
     public const string EntityEdit = "entity_edit";
     public const string EntityDelete = "entity_delete";
 

@@ -909,9 +909,14 @@ public static partial class AdminEditEndpoints
         return (new EditRequest(principal, email, ifMatch, fields, address), null);
     }
 
-    private static async Task<JsonDocument?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// The body as one JSON document, or null when it is over <paramref name="maxBytes"/> (by
+    /// default <see cref="MaxBodyBytes"/>), not JSON, deeper than four levels, or holds a text that
+    /// cannot be read. T63c: the platform defaults' API reads its larger bodies through it too.
+    /// </summary>
+    internal static async Task<JsonDocument?> ReadBodyAsync(HttpRequest request, CancellationToken cancellationToken, int maxBytes = MaxBodyBytes)
     {
-        if (request.ContentLength is > MaxBodyBytes)
+        if (request.ContentLength is { } length && length > maxBytes)
             return null;
 
         using var buffer = new MemoryStream();
@@ -919,7 +924,7 @@ public static partial class AdminEditEndpoints
         int read;
         while ((read = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
         {
-            if (buffer.Length + read > MaxBodyBytes)
+            if (buffer.Length + read > maxBytes)
                 return null;
             buffer.Write(chunk, 0, read);
         }

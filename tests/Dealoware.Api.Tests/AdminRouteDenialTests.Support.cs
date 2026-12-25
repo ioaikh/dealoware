@@ -9,6 +9,7 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -318,7 +319,9 @@ public partial class AdminRouteDenialTests
         Negotiation DeletedNegotiation,
         Offer OpenOffer,
         Offer DeletedOffer,
-        Guid AuditEntry)
+        Guid AuditEntry,
+        Guid PlatformDefault,
+        Guid DeletedPlatformDefault)
     {
         /// <summary>Strings that are record data: names, both e-mail addresses, the terms, and every id.</summary>
         public IEnumerable<string> RecordData =>
@@ -328,6 +331,7 @@ public partial class AdminRouteDenialTests
             .. new[] { Artifact, DeletedArtifact }.Select(a => a.Id.ToString("D")),
             Open.Id.ToString("D"), DeletedNegotiation.Id.ToString("D"),
             OpenOffer.Id.ToString("D"), DeletedOffer.Id.ToString("D"),
+            PlatformDefault.ToString("D"), DeletedPlatformDefault.ToString("D"),
             Party.Sub
         ];
 
@@ -339,6 +343,8 @@ public partial class AdminRouteDenialTests
             "negotiations" => Open.Id,
             "offers" => OpenOffer.Id,
             "audit" => AuditEntry,
+            // T63c: a platform default not in use, so its delete-intent may answer.
+            "platform-defaults" => PlatformDefault,
             _ => AdminRouteTable.NoSuchId
         };
 
@@ -349,6 +355,7 @@ public partial class AdminRouteDenialTests
             "artifacts" => DeletedArtifact.Id,
             "negotiations" => DeletedNegotiation.Id,
             "offers" => DeletedOffer.Id,
+            "platform-defaults" => DeletedPlatformDefault,
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
 
@@ -357,7 +364,7 @@ public partial class AdminRouteDenialTests
 
     private static string TypeOf(AdminRoute row)
     {
-        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit" })
+        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults" })
         {
             if (row.Pattern.Contains($"/{type}/{{id:guid}}", StringComparison.Ordinal))
                 return type;
@@ -410,6 +417,15 @@ public partial class AdminRouteDenialTests
         await db.Negotiations.Where(n => n.Id == deletedNegotiation.Id).ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, at));
         await db.Offers.Where(o => o.Id == deletedOffer!.Id).ExecuteUpdateAsync(s => s.SetProperty(o => o.DeletedAt, at));
 
+        // T63c: two platform defaults of the operator's, not in use: one live, one soft-deleted.
+        var platformDefault = PlatformDefaultStrategy.Create(
+            Guid.NewGuid(), NegotiationTypes.Other, $"{tag}-Default", $"{tag}-guidance", null, null, false, 60, at);
+        var deletedPlatformDefault = PlatformDefaultStrategy.Create(
+            Guid.NewGuid(), NegotiationTypes.Other, $"{tag}-OldDefault", "gone", null, null, false, 60, at);
+        db.PlatformDefaultStrategies.AddRange(platformDefault, deletedPlatformDefault);
+        await db.SaveChangesAsync();
+        await db.PlatformDefaultStrategies.Where(p => p.Id == deletedPlatformDefault.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, at));
+
         // One audit entry about the live participant, written by a real edit.
         var session = await NewSessionAsync();
         var etag = await ETagAsync($"/admin/api/participants/{party.Id}", session);
@@ -425,7 +441,9 @@ public partial class AdminRouteDenialTests
             .Select(a => a.Id)
             .SingleAsync();
 
-        return new Seed(tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit);
+        return new Seed(
+            tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit,
+            platformDefault.Id, deletedPlatformDefault.Id);
     }
 
     private async Task<string> ETagAsync(string apiPath, Guid session)
@@ -442,7 +460,8 @@ public partial class AdminRouteDenialTests
     // ---- readings ----
 
     /// <summary>
-    /// Every row of the four entity tables and of the engine settings, every
+    /// Every row of the four entity tables, of the engine settings and of the
+    /// platform default strategies (T63c), every
     /// column the admin can see or change, as one string. Equal strings:
     /// nothing in them changed.
     /// </summary>
@@ -469,7 +488,14 @@ public partial class AdminRouteDenialTests
         var engineSettings = (await db.EngineSettings.AsNoTracking().ToListAsync())
             .Select(s => new { s.Id, s.Key, s.Value, s.UpdatedAt, s.Version })
             .OrderBy(s => s.Id);
-        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings });
+        var platformDefaults = (await db.PlatformDefaultStrategies.AsNoTracking().ToListAsync())
+            .Select(p => new
+            {
+                p.Id, p.NegotiationType, p.Name, p.StrategyBody, p.MaxRounds, p.AcceptedTermsJson, p.StricterAfterDeal,
+                p.EndsAfterMinutes, p.InUse, p.IsBuiltIn, p.Version, p.UpdatedAt, p.DeletedAt
+            })
+            .OrderBy(p => p.Id);
+        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings, platformDefaults });
     }
 
     private async Task<int> AuditCountAsync()

@@ -15,8 +15,9 @@ namespace Dealoware.Domain.Strategies;
 /// on <see cref="InUse"/> true and <see cref="DeletedAt"/> null. A row's type is fixed at its
 /// create. The delete is soft. The five built-ins (<see cref="IsBuiltIn"/>,
 /// <see cref="PlatformDefaultBuiltIns"/>) are seeded, never inserted by the migration. T63a adds
-/// the table and this entity only; the seed and the console's writes come with T63c, the copies
-/// made from a row with T63f.
+/// the table and this entity; T63c the seed (<see cref="FromBuiltIn"/>) and the console's writes
+/// (<see cref="Create"/>, <see cref="Change"/>, <see cref="SoftDelete"/>);
+/// T63f the copies made from a row.
 /// </para>
 /// </summary>
 public sealed class PlatformDefaultStrategy
@@ -34,6 +35,9 @@ public sealed class PlatformDefaultStrategy
 
     /// <summary>The check's text, valid on both databases.</summary>
     public const string EndsAfterMinutesCheckSql = "\"EndsAfterMinutes\" >= 1 AND \"EndsAfterMinutes\" <= 525600";
+
+    /// <summary>The most rows not deleted (task document 2.5), as the cap of a participant's originals.</summary>
+    public const int MaxLive = StrategyRules.MaxPerParticipant;
 
     public Guid Id { get; private set; }
 
@@ -72,4 +76,115 @@ public sealed class PlatformDefaultStrategy
     public DateTimeOffset? DeletedAt { get; private set; }
 
     private PlatformDefaultStrategy() { }
+
+    /// <summary>
+    /// T63c (task document 2.5): a built-in as the seed stores it: its fixed ID, type, name and
+    /// guidance, the fixed guardrails of <see cref="PlatformDefaultBuiltIns"/>, in use, built in,
+    /// version 0.
+    /// </summary>
+    public static PlatformDefaultStrategy FromBuiltIn(PlatformDefaultBuiltIn builtIn, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(builtIn);
+        var at = now.ToUniversalTime();
+        return new PlatformDefaultStrategy
+        {
+            Id = builtIn.Id,
+            NegotiationType = builtIn.NegotiationType,
+            Name = builtIn.Name,
+            StrategyBody = builtIn.StrategyBody,
+            MaxRounds = PlatformDefaultBuiltIns.MaxRounds,
+            AcceptedTermsJson = PlatformDefaultBuiltIns.AcceptedTermsJson,
+            StricterAfterDeal = PlatformDefaultBuiltIns.StricterAfterDeal,
+            EndsAfterMinutes = PlatformDefaultBuiltIns.EndsAfterMinutes,
+            InUse = true,
+            IsBuiltIn = true,
+            Version = PlatformDefaultBuiltIns.Version,
+            CreatedAt = at,
+            UpdatedAt = at
+        };
+    }
+
+    /// <summary>
+    /// T63c (task document 2.5, 3.1): the operator's create, from values the console checked
+    /// (<see cref="PlatformDefaultRules"/>): not in use, not built in, version 0. Its type is
+    /// fixed from here on.
+    /// </summary>
+    public static PlatformDefaultStrategy Create(
+        Guid id,
+        string negotiationType,
+        string? name,
+        string? strategyBody,
+        int? maxRounds,
+        string? acceptedTermsJson,
+        bool stricterAfterDeal,
+        int endsAfterMinutes,
+        DateTimeOffset now)
+    {
+        if (!NegotiationTypes.All.Contains(negotiationType, StringComparer.Ordinal))
+            throw new ArgumentException("Not a type of negotiation.", nameof(negotiationType));
+        var at = now.ToUniversalTime();
+        return new PlatformDefaultStrategy
+        {
+            Id = id,
+            NegotiationType = negotiationType,
+            Name = name,
+            StrategyBody = strategyBody,
+            MaxRounds = maxRounds,
+            AcceptedTermsJson = acceptedTermsJson,
+            StricterAfterDeal = stricterAfterDeal,
+            EndsAfterMinutes = endsAfterMinutes,
+            InUse = false,
+            IsBuiltIn = false,
+            Version = 0,
+            CreatedAt = at,
+            UpdatedAt = at
+        };
+    }
+
+    /// <summary>
+    /// T63c (task document 2.5, 3.1): the operator's change, from values the console checked: the
+    /// text and the fixed guardrails as they now are, and, with <paramref name="chooseInUse"/>, this
+    /// row chosen as the one in use for its type (the row it replaces is cleared first, in the same
+    /// transaction; the filtered unique index is the last word). A row in use stays in use: only
+    /// choosing another clears it. Moves <see cref="Version"/> once and <see cref="UpdatedAt"/>.
+    /// </summary>
+    public void Change(
+        string? name,
+        string? strategyBody,
+        int? maxRounds,
+        string? acceptedTermsJson,
+        bool stricterAfterDeal,
+        int endsAfterMinutes,
+        bool chooseInUse,
+        DateTimeOffset now)
+    {
+        Name = name;
+        StrategyBody = strategyBody;
+        MaxRounds = maxRounds;
+        AcceptedTermsJson = acceptedTermsJson;
+        StricterAfterDeal = stricterAfterDeal;
+        EndsAfterMinutes = endsAfterMinutes;
+        InUse = InUse || chooseInUse;
+        Touch(now);
+    }
+
+    /// <summary>
+    /// T63c (task document 2.5): the console's soft delete. False when the row is deleted already;
+    /// the row in use is never deleted (the console refuses it first). Moves <see cref="Version"/>
+    /// and <see cref="UpdatedAt"/>.
+    /// </summary>
+    public bool SoftDelete(DateTimeOffset now)
+    {
+        if (DeletedAt is not null || InUse)
+            return false;
+        DeletedAt = now.ToUniversalTime();
+        Touch(now);
+        return true;
+    }
+
+    private void Touch(DateTimeOffset now)
+    {
+        Version++;
+        UpdatedAt = now.ToUniversalTime();
+    }
 }
