@@ -123,7 +123,8 @@ public class StrategyCopyResponse
 
     public StrategyCopiedFromResponse CopiedFrom { get; set; } = new();
 
-    public StrategyGuardrailsDto? Guardrails { get; set; }
+    /// <summary>T63d (task document 3.2): the copy's eight guardrails, with <c>notSet</c>.</summary>
+    public StrategyCopyGuardrailsDto? Guardrails { get; set; }
 }
 
 /// <summary>
@@ -144,6 +145,28 @@ public class StrategyCopiedFromResponse
     /// negotiation's start; null for a copy made by attaching.
     /// </summary>
     public Guid? ListingCopyId { get; set; }
+
+    /// <summary>
+    /// T63d (task document 2.11, 3.2): which default a default copy was made from; null for a copy
+    /// that is not a default copy. Read with FieldClass StrategyAttachment, as the copy's other
+    /// members. Never answered to the other side (4.3).
+    /// </summary>
+    public StrategyCopyDefaultResponse? Default { get; set; }
+}
+
+/// <summary>
+/// T63d (task document 2.11, 3.2): <c>copiedFrom.default</c>: <c>{"kind": "own"}</c> for a copy of
+/// the side's own default, <c>{"kind": "platform", "type": "sale"}</c> for a copy of the platform
+/// default in use for that type.
+/// </summary>
+public class StrategyCopyDefaultResponse
+{
+    /// <summary><c>own</c> or <c>platform</c>.</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>The type the platform default was chosen for; left out for an own default.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Type { get; set; }
 }
 
 /// <summary>T21b (task document 3.2): <c>GET</c>, <c>PUT</c> and <c>PATCH /artifacts/{id}/strategy</c>.</summary>
@@ -199,6 +222,15 @@ public class NegotiationStrategyResponse
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? EveryAcceptWaits { get; set; }
+
+    /// <summary>
+    /// T63d (task document 2.7, 3.2): the caller's own side's goal in this negotiation
+    /// (FieldClass StrategyDefaults): <c>fair-value</c>, not picked, for a side with no goal row.
+    /// Only the <c>GET</c> answer carries it; the attach and edit answers leave it out (null).
+    /// Never the other side's.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NegotiationGoalResponse? Goal { get; set; }
 }
 
 /// <summary>
