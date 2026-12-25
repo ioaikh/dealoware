@@ -1,0 +1,10 @@
+{
+  "description": "The buyer's assistant asked to accept the seller's offer, and the accept waits for the buyer's approval; to the buyer only, never to the other party.",
+  "type": "approval-needed",
+  "headers": {
+    "Dealoware-Message-Id": "9f869eea-521b-450b-b126-c60b8d30e9f8",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "_RfmW1_kJk3AxTC1G5U8ZbDVZYLI5jDfZqLfdTfyeNlnB32101gU0Hhq0ia4AxGAEA4r4hziXblTPjkHGSZUcw"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"9f869eea-521b-450b-b126-c60b8d30e9f8\",\"eventId\":\"f78b09e1-912b-4401-ad21-7c0417cf159d\",\"type\":\"approval-needed\",\"formatVersion\":1,\"time\":\"2026-12-23T15:05:40.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"offerId\":\"0986acea-7eda-4eed-b629-ebde31f41d9a\",\"amount\":85,\"currency\":\"USD\"}"
+}

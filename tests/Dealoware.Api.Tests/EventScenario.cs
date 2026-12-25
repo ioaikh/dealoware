@@ -46,6 +46,7 @@ public sealed class EventScenario
     /// <summary>
     /// The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired,
     /// [3] warned, [4] on the second listing, [5] stopped by the doorway's repeat stop (T22e1),
+    /// then, its assistant's final move, an accept that waits, which its owner rejects (T22f),
     /// then closed, on the second listing.
     /// </summary>
     public Guid[] Negotiations { get; } = new Guid[6];
@@ -144,6 +145,16 @@ public sealed class EventScenario
                     .EnumerateArray().Single(f => f.GetProperty("name").GetString() == "offerId").GetProperty("value").GetGuid();
                 theirs = await CreatedIdAsync(CounterAsync(o, ours, 85m));
             }
+
+            // T22f: after the stop, the assistant's accept of the owner's 85 is its final move,
+            // and waits (afterStop): approval-needed, to the buyer only. The buyer rejects it by
+            // hand: approval-answered, to the buyer only.
+            using var accepted = await DoorwayTestSupport.InvokeAsync(assistant, "accept_offer", new { offerId = theirs });
+            var acceptText = await accepted.Content.ReadAsStringAsync();
+            Assert.True(accepted.StatusCode == System.Net.HttpStatusCode.OK, $"{(int)accepted.StatusCode} {acceptText}");
+            var waiting = System.Text.Json.JsonDocument.Parse(acceptText).RootElement.GetProperty("toolResult").GetProperty("allowedFields")
+                .EnumerateArray().Single(f => f.GetProperty("name").GetString() == "waitingAcceptId").GetProperty("value").GetGuid();
+            await OkAsync(Buyers[2].Client.PostAsync($"/waiting-accepts/{waiting}/reject", null));
         }
 
         await OkAsync(CloseAsync(Buyers[2].Client, n6));

@@ -343,6 +343,11 @@ public class PlatformContractTests
         await DoorwayMoveSupport.AssertRefusedAsync(DoorwayTestSupport.InvokeAsync(assistant, "counter_offer", DoorwayMoveSupport.Counter(theirs, 90m)),
             Dealoware.Api.Doorway.DoorwayRefusals.RepeatStopReason, Dealoware.Api.Doorway.DoorwayRefusals.RepeatOneLeftText);
 
+        // T22f: the assistant's final move after the stop, an accept of the seller's 85, waits
+        // (approval-needed, to the buyer only); the buyer rejects it (approval-answered).
+        var waiting = await DoorwayMoveSupport.WaitsOkAsync(assistant, theirs);
+        await ListingTestHarness.OkAsync(buyer.Client.PostAsync($"/waiting-accepts/{waiting}/reject", null));
+
         var lapsing = await ListingTestHarness.StartIdAsync(other.Client, removed);
         await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddHours(2));
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
@@ -903,7 +908,9 @@ public class PlatformContractTests
             if (engineEvent.NegotiationId is { } negotiation)
             {
                 var n = await db.Negotiations.AsNoTracking().SingleAsync(x => x.Id == negotiation);
-                return new List<(string, string?)> { (n.PartyAParticipantId, n.PartyBParticipantId), (n.PartyBParticipantId, n.PartyAParticipantId) };
+                var both = new List<(string, string?)> { (n.PartyAParticipantId, n.PartyBParticipantId), (n.PartyBParticipantId, n.PartyAParticipantId) };
+                // T22f (T22 2.10): an approval event goes to its actor, the owner, only.
+                return engineEvent.IsToItsActorOnly ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList() : both;
             }
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();

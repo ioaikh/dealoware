@@ -37,7 +37,10 @@ public class EventPrivacyTests
         [EngineEvent.ListingRemoved] = ["listingId"],
         [EngineEvent.Deal] = ["negotiationId", "offerId", "deal", "dealSignature", "dealKeyId"],
         // T22e1 (task document 2.10): the stop of a side's assistant, by the round limit or the repeat.
-        [EngineEvent.DoorwayStopped] = ["negotiationId", "reason"]
+        [EngineEvent.DoorwayStopped] = ["negotiationId", "reason"],
+        // T22f (task document 2.10): a waiting accept, and the owner's answer to it.
+        [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
