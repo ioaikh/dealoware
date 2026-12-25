@@ -314,8 +314,16 @@ public class DoorwayNotSetTests : IClassFixture<DoorwayNotSetHost>
 
         Assert.Equal(before, RowWithDefaultsOf(await LiveCopyAsync(deal.Negotiation, deal.Buyer.Sub)));
 
-        // Sent as true, or left out: accepted, the flag true, the prices set.
-        await EditCopyOkAsync(deal.Buyer.Client, path, """{"guardrails":{"lowestValue":70,"highestValue":1000,"currency":"USD","acceptNeedsOwner":true}}""");
+        // Sent as true: accepted, the flag true.
+        Assert.True((await EditCopyOkAsync(deal.Buyer.Client, path,
+                """{"guardrails":{"lowestValue":70,"highestValue":1000,"currency":"USD","acceptNeedsOwner":true}}"""))
+            .GetProperty("guardrails").GetProperty("acceptNeedsOwner").GetBoolean());
+        Assert.True((await LiveCopyAsync(deal.Negotiation, deal.Buyer.Sub)).AcceptNeedsOwner);
+
+        // Left out, from a false in the store (the previous release's case, 2.18): T21's default, true; the prices set.
+        await WriteDefaultCopyAsync(deal.Negotiation, deal.Buyer.Sub, StrategyDefaultKind.Platform, PricesBits,
+            new Values(null, null, null, AWeekOn, AcceptNeedsOwner: false));
+        Assert.False((await LiveCopyAsync(deal.Negotiation, deal.Buyer.Sub)).AcceptNeedsOwner);
         var edited = await EditCopyOkAsync(deal.Buyer.Client, path, """{"guardrails":{"lowestValue":70,"highestValue":1000,"currency":"USD"}}""");
         Assert.True(edited.GetProperty("guardrails").GetProperty("acceptNeedsOwner").GetBoolean());
         var copy = await LiveCopyAsync(deal.Negotiation, deal.Buyer.Sub);
