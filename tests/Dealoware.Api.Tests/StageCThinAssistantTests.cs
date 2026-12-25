@@ -150,8 +150,9 @@ public class StageCThinAssistantTests
         Assert.True(result.Success);
         Assert.NotNull(result.ToolResult);
         Assert.Equal("get_profile", result.ToolResult.ToolName);
-        // T22: the real tool, which answers no field until the safety limit gives it one.
-        Assert.Empty(result.ToolResult.AllowedFields);
+        // T22e2 (2.7): the real tool answers the safety allowance, and nothing else.
+        Assert.Equal(["safetyLimit", "safetyUsed", "safetyResetsAt"], result.ToolResult.AllowedFields.Select(f => f.Name).ToArray());
+        Assert.All(result.ToolResult.AllowedFields, f => Assert.Equal("DoorwayFacts", f.FieldClass));
     }
 
     [Fact]
@@ -380,13 +381,21 @@ public class StageCThinAssistantTests
     [Fact]
     public async Task Assistant_ToolResult_NoLoginEmail()
     {
-        var (_, client, _) = await CreateAssistantClientAsync($"no-login-{Guid.NewGuid()}");
+        var (owner, client, _) = await CreateAssistantClientAsync($"no-login-{Guid.NewGuid()}");
+        // T22e2 (T22-36): the owner has a login email, and get_profile answers real fields (the
+        // safety allowance), so the assertions below read a real answer.
+        var loginEmail = $"thin-{Guid.NewGuid():N}@login.example.com";
+        using (var patch = await owner.PatchAsJsonAsync("/profile", new { loginEmail }))
+            Assert.Equal(HttpStatusCode.OK, patch.StatusCode);
 
         var request = CreateInvokeRequest(toolName: "get_profile");
         var response = await client.PostAsJsonAsync("/assistant/invoke", request);
         var body = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"safetyUsed\"", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(loginEmail, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(loginEmail.Split('@')[0], body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("LoginEmail", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("login_email", body, StringComparison.OrdinalIgnoreCase);
     }
@@ -649,6 +658,8 @@ public class StageCThinAssistantTests
         Assert.Equal(HttpStatusCode.OK, invoke.StatusCode);
         Assert.True(result!.Success);
         Assert.Equal("get_profile", result.ToolResult!.ToolName);
+        // T22e2: the owner's safety allowance, this call counted in it.
+        Assert.Equal(1, Convert.ToInt32(result.ToolResult.AllowedFields.Single(f => f.Name == "safetyUsed").Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture));
 
         var capabilities = await client.GetAsync("/assistant/capabilities");
         Assert.Equal(HttpStatusCode.OK, capabilities.StatusCode);

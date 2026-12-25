@@ -1,16 +1,17 @@
 using Dealoware.Api.Auth;
+using Dealoware.Api.Doorway;
 using Dealoware.Application.Budget.Dtos;
 using Dealoware.Application.Budget.Mapping;
 using Dealoware.Domain.Budget;
-using Dealoware.Domain.Participants;
-using Dealoware.Infrastructure.Auth;
-using Microsoft.AspNetCore.Mvc;
+using Dealoware.Infrastructure.Speed;
 
 namespace Dealoware.Api.Endpoints;
 
 /// <summary>
 /// Budget status endpoints for per-Participant meters.
 /// MVP Stage C #68: A8-minimum meters + hard budgets (cutoff).
+/// T22e2 (task document 2.7, 3.5): the route answers the safety limit (E6.4) for the current UTC
+/// day, which replaced the lifetime usage counter at the doorway.
 /// 
 /// Security SD checklist points enforced:
 /// 1. Per-Participant meters — returns only authenticated principal's own budget
@@ -31,39 +32,49 @@ public static class BudgetEndpoints
             .WithName("GetBudgetStatus")
             .Produces<BudgetStatusResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
-            .Produces(StatusCodes.Status404NotFound);
+            .Produces(StatusCodes.Status503ServiceUnavailable);
     }
 
     /// <summary>
-    /// Gets budget status for the authenticated principal.
-    /// Returns ONLY the principal's own budget — cross-tenant access denied.
-    /// 
-    /// Security:
-    /// - Requires valid #5 principal (unauth → 401)
-    /// - Returns only authenticated owner's budget
-    /// - Cross-tenant / wrong principal → 404 (uniform deny; no leak)
-    /// - Budget status does not contain private FieldClass values
+    /// The authenticated participant's own safety limit for the current UTC day (T22e2; task
+    /// document 2.7, 3.1, 3.5), in the route's built members: <c>limitUnits</c> the setting,
+    /// <c>usedUnits</c> the day's count of its doorway calls (read by <c>PeekAsync</c>, which adds
+    /// nothing), <c>remainingUnits</c>, <c>isExhausted</c> (true once the next doorway call would be
+    /// refused) and <c>usagePercentage</c>. 200 for every participant: the 404 for a participant
+    /// with no <c>ParticipantBudgets</c> row is gone, since every participant has a safety limit,
+    /// and the route reads no <c>ParticipantBudgets</c> row. Only the caller's own: the subject is
+    /// the credential's participant. A counter that cannot be read is T18's 503.
     /// </summary>
     private static async Task<IResult> GetBudgetStatus(
         HttpContext context,
-        IBudgetService budgetService,
-        IParticipantRepository participantRepository,
-        IApiKeyRepository apiKeyRepository,
-        JwtService jwtService,
+        DoorwayLimits limits,
         CancellationToken cancellationToken)
     {
-        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
-            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
-
-        if (string.IsNullOrWhiteSpace(sub))
+        var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
+        if (caller is null || string.IsNullOrWhiteSpace(caller.Sub))
             return Results.Unauthorized();
 
-        var status = await budgetService.GetBudgetStatusAsync(sub, cancellationToken);
+        DoorwayLimits.Allowance allowance;
+        try
+        {
+            allowance = await limits.AllowanceAsync(caller.ParticipantId, cancellationToken);
+        }
+        catch (SpeedCounterUnavailableException)
+        {
+            return new RetryAfterResult(
+                Results.Json(new { error = Speed.SpeedLimitMiddleware.Unavailable }, statusCode: StatusCodes.Status503ServiceUnavailable),
+                Speed.SpeedLimitMiddleware.UnavailableRetryAfterSeconds);
+        }
 
-        if (status is null)
-            return Results.NotFound(new { message = "Budget not found" });
+        return Results.Ok(BudgetMapper.ToResponse(BudgetStatus.Of(allowance.Limit, allowance.Used)));
+    }
 
-        var response = BudgetMapper.ToResponse(status);
-        return Results.Ok(response);
+    private sealed class RetryAfterResult(IResult inner, int seconds) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return inner.ExecuteAsync(httpContext);
+        }
     }
 }

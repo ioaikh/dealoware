@@ -34,6 +34,8 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
 
         builder.Property(e => e.OrderGroup).IsRequired().HasMaxLength(EventDelivery.MaxOrderGroupLength);
         builder.Ignore(e => e.IsListingEvent);
+        builder.Ignore(e => e.NamesOnlyItsParticipant);
+        builder.Ignore(e => e.IsToItsActorOnly);
 
         builder.HasIndex(e => e.Id).IsUnique().HasDatabaseName("IX_EngineEvents_Id");
         builder.HasIndex(e => e.DedupeKey).IsUnique().HasDatabaseName(EngineEvent.DedupeIndexName);

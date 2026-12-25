@@ -61,6 +61,10 @@ public sealed class EngineEvent
     /// negotiation: by the platform's round limit (<see cref="ReasonRoundLimit"/>, its actor the
     /// stopped side's sub, to both parties) or by the repeat stop (<see cref="ReasonRepeat"/>, the
     /// engine's, to both parties). Once per side and negotiation, by its dedupe key.
+    /// T22e2 (2.7, 2.10): by a side's daily call limit (<see cref="ReasonDailyLimit"/>, its actor
+    /// that side's sub, to that side's owner only, once a UTC day), and by a participant's safety
+    /// limit (<see cref="ReasonSafetyLimit"/>, naming no negotiation and no listing, its actor the
+    /// participant, to that participant only, once a UTC day).
     /// </summary>
     public const string DoorwayStopped = "doorway-stopped";
 
@@ -104,6 +108,18 @@ public sealed class EngineEvent
 
     /// <summary><c>doorway-stopped</c>: the same two amounts kept repeating (T22 2.8).</summary>
     public const string ReasonRepeat = "repeat";
+
+    /// <summary>T22e2: <c>doorway-stopped</c>: a side's daily call limit in a negotiation (T22 2.7).</summary>
+    public const string ReasonDailyLimit = "daily-limit";
+
+    /// <summary>T22e2: <c>doorway-stopped</c>: a participant's safety limit (T22 2.7; question 16 (a)).</summary>
+    public const string ReasonSafetyLimit = "safety-limit";
+
+    /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
+    public const string NamesNoTargetText = "An event names its negotiation or its listing.";
+
+    /// <summary>T22e2 (2.10): the start of a participant's order group, <c>p:{participantId:D}</c>.</summary>
+    public const string ParticipantGroupPrefix = "p:";
 
     // ---- Who moved ----
 
@@ -179,12 +195,11 @@ public sealed class EngineEvent
         decimal? amount = null,
         string? currency = null,
         DateTimeOffset? endsAt = null,
-        string? dedupeKey = null)
+        string? dedupeKey = null,
+        Guid? participantId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
-        if (negotiationId is null && artifactId is null)
-            throw new ArgumentException("An event names its negotiation or its listing.", nameof(negotiationId));
 
         var (kind, sub) = actor switch
         {
@@ -192,6 +207,18 @@ public sealed class EngineEvent
             ActorOperator => (ActorOperator, (string?)null),
             _ => (ActorParticipant, actor)
         };
+
+        // T22e2 (2.10): an event that names neither a negotiation nor a listing is taken only for
+        // the safety-limit stop, its actor a participant's sub and that participant's ID given for
+        // its order group; every other one is refused with the built text. A participant's ID is
+        // given for nothing else.
+        var namesOnlyItsParticipant = negotiationId is null && artifactId is null;
+        if (namesOnlyItsParticipant
+            ? !(type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant && participantId is { } p && p != Guid.Empty)
+            : participantId is not null)
+        {
+            throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
+        }
 
         // An offer with no amount sends neither field (task document 2.3).
         var hasAmount = amount is not null && !string.IsNullOrWhiteSpace(currency);
@@ -212,7 +239,7 @@ public sealed class EngineEvent
             ActorKind = kind,
             ActorSub = sub,
             DedupeKey = dedupeKey,
-            OrderGroup = GroupOf(negotiationId, artifactId)
+            OrderGroup = GroupOf(negotiationId, artifactId, participantId)
         };
     }
 
@@ -230,9 +257,39 @@ public sealed class EngineEvent
     /// <summary>T22e1 (2.10): the dedupe key of a negotiation's repeat stop, one per negotiation.</summary>
     public static string RepeatKey(Guid negotiationId) => $"{ReasonRepeat}:{negotiationId:N}";
 
-    private static string GroupOf(Guid? negotiationId, Guid? artifactId)
-        => negotiationId is { } n ? $"n:{n:D}" : $"l:{artifactId:D}";
+    /// <summary>
+    /// T22e2 (2.7, 2.10): the dedupe key of a side's stop by its daily call limit, one per
+    /// negotiation, side (<c>a</c> or <c>b</c>) and UTC date.
+    /// </summary>
+    public static string DailyLimitKey(Guid negotiationId, string side, DateOnly utcDate)
+        => $"{ReasonDailyLimit}:{negotiationId:N}:{side}:{DateText(utcDate)}";
 
-    /// <summary>A listing event goes to the owner only; the others to both parties.</summary>
-    public bool IsListingEvent => NegotiationId is null;
+    /// <summary>T22e2 (2.7, 2.10): the dedupe key of a participant's safety-limit stop, one per participant and UTC date.</summary>
+    public static string SafetyLimitKey(Guid participantId, DateOnly utcDate)
+        => $"{ReasonSafetyLimit}:{participantId:N}:{DateText(utcDate)}";
+
+    private static string DateText(DateOnly utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string GroupOf(Guid? negotiationId, Guid? artifactId, Guid? participantId)
+        => negotiationId is { } n ? $"n:{n:D}"
+            : artifactId is { } l ? $"l:{l:D}"
+            : $"{ParticipantGroupPrefix}{participantId:D}";
+
+    /// <summary>
+    /// A listing event goes to the owner only; the others to both parties. T22e2: an event that
+    /// names only its participant (the safety-limit stop) is not a listing event.
+    /// </summary>
+    public bool IsListingEvent => NegotiationId is null && ArtifactId is not null;
+
+    /// <summary>T22e2 (2.10): the safety-limit stop, which names neither a negotiation nor a listing.</summary>
+    public bool NamesOnlyItsParticipant => NegotiationId is null && ArtifactId is null;
+
+    /// <summary>
+    /// T22e2 (2.10, "One owner only, failing closed"): an event told to its actor alone, and to
+    /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
+    /// participant's safety limit (T22f adds the two approval events). Every other event goes to
+    /// both parties of its negotiation, or to its listing's owner, as built. By type and reason, in
+    /// this one place.
+    /// </summary>
+    public bool IsToItsActorOnly => Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit;
 }

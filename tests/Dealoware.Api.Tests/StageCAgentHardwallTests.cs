@@ -715,6 +715,8 @@ public class StageCAgentHardwallTests
         var body = await invoke.Content.ReadAsStringAsync();
         Assert.Equal(System.Net.HttpStatusCode.OK, invoke.StatusCode);
         Assert.Contains("get_profile", body, StringComparison.Ordinal);
+        // T22e2: a real answer (the safety allowance), which holds no login email.
+        Assert.Contains("\"safetyResetsAt\"", body, StringComparison.Ordinal);
         Assert.DoesNotContain(loginEmail, body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("loginEmail", body, StringComparison.OrdinalIgnoreCase);
 

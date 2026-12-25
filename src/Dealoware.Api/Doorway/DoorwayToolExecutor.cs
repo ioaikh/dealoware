@@ -25,8 +25,12 @@ namespace Dealoware.Api.Doorway;
 /// <item><c>get_listing</c>: the caller's own listing as <c>GET /artifacts/{id}</c> shows it to its
 /// owner, or a listing <c>GET /search/artifacts</c> would show the caller;</item>
 /// <item><c>list_artifacts</c>: T11's one search function, <see cref="ListingSearch"/>;</item>
-/// <item><c>get_profile</c>: no field yet (the safety allowance comes with the safety limit).</item>
+/// <item><c>get_profile</c>: the caller's safety allowance only (T22e2; 2.7, 3.2): the limit, the
+/// day's count (this call included, the handler having taken it) and the next UTC midnight.</item>
 /// </list>
+/// T22e2 (2.7): a read that names a negotiation (<c>get_negotiation</c>, <c>get_strategy</c>) takes
+/// the caller's side's daily counter once the negotiation is found as the caller may see it, so a
+/// call on a negotiation the caller cannot see is 404 and not counted there.
 /// No field holds a name, an email, a bot's name or any participant's sub, the caller's own
 /// included: a participant is <c>you</c> or <c>other-party</c>, and a listing's owner is left out
 /// (2.3, wall 1). Text a user wrote is answered as written (point M).
@@ -42,6 +46,7 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     private readonly ListingSearch _search;
     private readonly DealowareDbContext _db;
     private readonly DoorwayMoveRunner _moves;
+    private readonly DoorwayLimits _limits;
 
     public DoorwayToolExecutor(
         INegotiationRepository negotiations,
@@ -49,7 +54,8 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         IStrategyResolver strategies,
         ListingSearch search,
         DealowareDbContext db,
-        DoorwayMoveRunner moves)
+        DoorwayMoveRunner moves,
+        DoorwayLimits limits)
     {
         _negotiations = negotiations;
         _artifacts = artifacts;
@@ -57,6 +63,7 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         _search = search;
         _db = db;
         _moves = moves;
+        _limits = limits;
     }
 
     public async Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
@@ -68,7 +75,7 @@ public sealed class DoorwayToolExecutor : IToolExecutor
 
         return tool.Name switch
         {
-            DoorwayTools.GetProfile => ToolResponse.Ok(tool.Name),
+            DoorwayTools.GetProfile => await GetProfileAsync(tool.Name, caller, cancellationToken),
             DoorwayTools.GetNegotiation => await GetNegotiationAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
             DoorwayTools.GetStrategy => await GetStrategyAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
             DoorwayTools.GetListing => await GetListingAsync(tool.Name, caller, Parameters<ListingTarget>(request).ArtifactId, cancellationToken),
@@ -82,11 +89,49 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     private static T Parameters<T>(ToolInvocationRequest request) where T : DoorwayParameters
         => request.Parameters as T ?? throw new InvalidOperationException("The call's parameters are not the tool's.");
 
+    /// <summary>
+    /// T22e2 (2.2, 2.7; 3.2): the caller's safety allowance and nothing else: <c>safetyLimit</c>
+    /// (the setting), <c>safetyUsed</c> (the day's count, read by <c>PeekAsync</c>, which adds
+    /// nothing: this call is in it once) and <c>safetyResetsAt</c> (the next UTC midnight).
+    /// </summary>
+    private async Task<ToolResponse> GetProfileAsync(string toolName, DoorwayCaller caller, CancellationToken cancellationToken)
+    {
+        DoorwayLimits.Allowance allowance;
+        try
+        {
+            allowance = await _limits.AllowanceAsync(caller.ParticipantId, cancellationToken);
+        }
+        catch (Dealoware.Infrastructure.Speed.SpeedCounterUnavailableException)
+        {
+            return ToolResponse.Refused(toolName, DoorwayLimits.Unavailable);
+        }
+
+        return ToolResponse.Ok(toolName, new List<AgentContextField>
+        {
+            Field("safetyLimit", FieldClass.DoorwayFacts, allowance.Limit),
+            Field("safetyUsed", FieldClass.DoorwayFacts, allowance.Used),
+            Field("safetyResetsAt", FieldClass.DoorwayFacts, allowance.ResetsAt)
+        });
+    }
+
+    /// <summary>T22e2 (2.7): the side's daily counter for a read on a negotiation; null when the call goes on.</summary>
+    private async Task<ToolRefusal?> DailyAsync(Negotiation negotiation, DoorwayCaller caller, CancellationToken cancellationToken)
+    {
+        if (await _limits.TakeDailyAsync(negotiation, caller.Sub, cancellationToken) is not { } refused)
+            return null;
+        if (refused.Stop is { } stop)
+            await _limits.TellDailyAsync(stop, cancellationToken);
+        return refused.Refusal;
+    }
+
     private async Task<ToolResponse> GetNegotiationAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
     {
         var negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
         if (negotiation is null)
             return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        if (await DailyAsync(negotiation, caller, cancellationToken) is { } limited)
+            return ToolResponse.Refused(toolName, limited);
 
         // As GET /negotiations/{id}: a read ends a negotiation past its end time.
         negotiation = await ExpiryOnRead.ApplyOnReadAsync(
@@ -142,6 +187,9 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         var negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
         if (negotiation is null)
             return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+        if (await DailyAsync(negotiation, caller, cancellationToken) is { } limited)
+            return ToolResponse.Refused(toolName, limited);
 
         var applied = await _strategies.ForSideAsync(id, caller.Sub, cancellationToken);
         if (applied is null)

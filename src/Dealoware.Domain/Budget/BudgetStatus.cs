@@ -50,6 +50,24 @@ public sealed class BudgetStatus
     }
 
     /// <summary>
+    /// T22e2 (T22 task document 2.7): the safety limit's status for a day: the limit, the day's
+    /// count, what is left (never below 0), exhausted once the count reaches the limit (the next
+    /// call is refused), and the use as a whole percentage, at most 100.
+    /// </summary>
+    public static BudgetStatus Of(long limitUnits, long usedUnits)
+    {
+        var percentage = limitUnits > 0
+            ? (int)Math.Min(100, (usedUnits * 100) / limitUnits)
+            : 100;
+        return new BudgetStatus(
+            limitUnits,
+            usedUnits,
+            Math.Max(0, limitUnits - usedUnits),
+            usedUnits >= limitUnits,
+            percentage);
+    }
+
+    /// <summary>
     /// Creates a BudgetStatus from a ParticipantBudget entity.
     /// </summary>
     public static BudgetStatus FromBudget(ParticipantBudget budget)
