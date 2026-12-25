@@ -148,6 +148,40 @@ public sealed class AttachedStrategy
     /// </summary>
     public int NotSet { get; private set; }
 
+    /// <summary>
+    /// T63e (task document 2.8): the bits of <see cref="NotSet"/> that count, each only while its
+    /// value column is null (the end time's: <see cref="LatestEndAt"/> and
+    /// <see cref="EndsAfterMinutes"/>): a value present is set, whatever the bit, and the guard
+    /// judges it. While this is not 0 the doorway refuses the side's assistant's place and counter
+    /// (<c>notSet</c>) and its accepts wait (<c>notSet</c>).
+    /// </summary>
+    public int NotSetInForce => NotSet
+        & ((LatestEndAt is null && EndsAfterMinutes is null ? StrategyParameters.EndTimeBit : 0)
+           | (LowestValue is null ? StrategyParameters.LowestValueBit : 0)
+           | (HighestValue is null ? StrategyParameters.HighestValueBit : 0));
+
+    /// <summary>
+    /// T63e (task document 2.8, point T): the bits of <see cref="NotSet"/> after its owner's edit
+    /// sends <paramref name="guardrails"/>. A parameter the edit gives a value (the end time as a
+    /// date or a duration), or names in <c>noLimit</c>, is set: its bit cleared. A parameter not
+    /// set (<see cref="NotSetInForce"/>) that the edit leaves out stays not set: its bit kept,
+    /// unlike T21's rule that a member left out takes its default. A bit whose value column holds
+    /// a value counts as set already, so it is not kept. An edit that sends no guardrails changes
+    /// no parameter, and keeps the bits as stored.
+    /// </summary>
+    public int NotSetAfterEdit(StrategyGuardrailsInput? guardrails)
+    {
+        if (guardrails is null)
+            return NotSet;
+
+        var given = (guardrails.LatestEndAt is not null || guardrails.EndsAfterMinutes is not null ? StrategyParameters.EndTimeBit : 0)
+                    | (guardrails.LowestValue is not null ? StrategyParameters.LowestValueBit : 0)
+                    | (guardrails.HighestValue is not null ? StrategyParameters.HighestValueBit : 0);
+        foreach (var name in guardrails.NoLimit ?? [])
+            given |= StrategyParameters.BitOf(name);
+        return NotSetInForce & ~given;
+    }
+
     /// <summary>The eight guardrails as one value.</summary>
     public StrategyGuardrails Guardrails => new(
         LowestValue,
@@ -293,7 +327,8 @@ public sealed class AttachedStrategy
     /// conditional save writes exactly these values, or nothing. T62 (task document 2.14): on a
     /// listing copy, <paramref name="endsAfterMinutes"/> sets the end time as a duration (the
     /// date then null); on a negotiation copy it is always null (a duration given there is turned
-    /// into a date by the caller).
+    /// into a date by the caller). T63e (task document 2.8): <paramref name="notSet"/>, when given,
+    /// the copy's not-set bits after the edit (<see cref="NotSetAfterEdit"/>); else they are kept.
     /// </summary>
     public void ApplyEdit(
         string? name,
@@ -301,7 +336,8 @@ public sealed class AttachedStrategy
         StrategyGuardrails guardrails,
         uint expectedVersion,
         DateTimeOffset now,
-        int? endsAfterMinutes = null)
+        int? endsAfterMinutes = null,
+        int? notSet = null)
     {
         ArgumentNullException.ThrowIfNull(guardrails);
         Name = name;
@@ -317,6 +353,7 @@ public sealed class AttachedStrategy
         EndsAfterMinutes = TargetKind == StrategyTargetKind.Listing ? endsAfterMinutes : null;
         if (EndsAfterMinutes is not null)
             LatestEndAt = null;
+        NotSet = notSet ?? NotSet;
         UpdatedAt = now;
         Version = expectedVersion + 1;
     }
