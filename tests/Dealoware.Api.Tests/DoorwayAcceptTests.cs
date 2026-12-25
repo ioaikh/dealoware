@@ -362,7 +362,11 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
             var line = Assert.Single(_host.LogCollector.Lines, l => l.StartsWith(LogCategory, StringComparison.Ordinal)
                 && l.Contains("tool accept_offer", StringComparison.Ordinal) && l.Contains(deal.Buyer.BotId.ToString(), StringComparison.Ordinal));
             Assert.Contains($"Doorway call: tool accept_offer, assistant bot {deal.Buyer.BotId}, target {offer}, outcome {outcome}, ", line, StringComparison.Ordinal);
-            foreach (var never in new[] { "4321", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, deal.Owner.ContactEmail, deal.Buyer.ContactEmail })
+
+            // The amount as it would be written, with its decimal point or comma. Not "4321" alone:
+            // the line's random GUIDs held it by chance about once in 350 runs (CI run 51824548427).
+            // No GUID and no whole number of milliseconds can hold "4321.77" or "4321,77".
+            foreach (var never in new[] { "4321.77", "4321,77", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, deal.Owner.ContactEmail, deal.Buyer.ContactEmail })
                 Assert.DoesNotContain(never, line, StringComparison.Ordinal);
         }
     }

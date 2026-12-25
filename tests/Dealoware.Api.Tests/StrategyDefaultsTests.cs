@@ -196,14 +196,17 @@ public class StrategyDefaultsTests
         foreach (var value in new[] { "4321", "1234.56", "9876.54", "CHF" })
             Assert.DoesNotContain(value, text);
 
-        // The owner's own other answers do not carry them either.
+        // The owner's own other answers do not carry them either. The listing's answer holds its
+        // random ID, which holds "4321" by chance about once in 2,100 runs; the IDs are taken out
+        // first (none of the four values can stand inside a GUID).
         foreach (var path in new[] { "/strategies", OnListing(await ListingTestHarness.CreateIdAsync(owner.Client)) })
         {
             using var response = await owner.Client.GetAsync(path);
             var body = await response.Content.ReadAsStringAsync();
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var shown = TestIds.WithoutGuids(body);
             foreach (var value in new[] { "4321", "1234.56", "9876.54", "CHF" })
-                Assert.DoesNotContain(value, body);
+                Assert.DoesNotContain(value, shown);
         }
     }
 
