@@ -401,8 +401,9 @@ public sealed class EventDeliveryPass
     /// owner. T22e2 (T22 task document 2.10, "One owner only, failing closed"): an event told to
     /// its actor alone (<see cref="EngineEvent.IsToItsActorOnly"/>) goes to its actor only: for a
     /// negotiation's event, only when the actor is one of its parties, and otherwise to no one,
-    /// the fault logged with the event's ID; for the safety-limit stop, which names no negotiation,
-    /// to its actor. Every other event as built.
+    /// the fault logged with the event's ID; for one naming only a listing, only when the actor is
+    /// its owner, and otherwise to no one, logged the same way; for the safety-limit stop, which
+    /// names no negotiation, to its actor. Every other event as built.
     /// </summary>
     private async Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(EngineEvent engineEvent, CancellationToken cancellationToken)
     {
@@ -445,7 +446,18 @@ public sealed class EventDeliveryPass
                 .Where(l => l.Id == listingId)
                 .Select(l => l.OwnerParticipantId)
                 .FirstOrDefaultAsync(cancellationToken);
-            return owner is null ? [] : [(owner, null)];
+            if (owner is null)
+                return [];
+            // Review T22E2-SEC-2: no code records an event told to its actor alone that names
+            // only a listing; were one recorded, it goes to the listing's owner only when the
+            // owner is its actor, and otherwise to no one (failing closed).
+            if (actorOnly && !(actor is not null && string.Equals(actor, owner, StringComparison.Ordinal)))
+            {
+                _logger.LogWarning(NoOwnerMessageStart + "{EventId}", engineEvent.Id);
+                return [];
+            }
+
+            return [(owner, null)];
         }
 
         return [];

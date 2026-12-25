@@ -233,6 +233,43 @@ public class DoorwayEventTests
         await ReadAsync(_factory, FreeLeaseAsync);
     }
 
+    /// <summary>
+    /// Review T22E2-SEC-2: no code records a stop told to its actor alone that names only a
+    /// listing, but <see cref="EngineEvent.Record"/> would take one; the one-owner rule still holds
+    /// for it: to the listing's owner only when the owner is its actor, otherwise to no one, logged.
+    /// </summary>
+    [Fact]
+    public async Task T22_24_AStopToItsActorAlone_NamingOnlyAListing_GoesToTheOwnerOnlyWhenTheOwnerIsItsActor()
+    {
+        await using var env = CallbackEnvironment.Start(_factory, PlatformUrl);
+        var logs = new CollectingLoggerProvider();
+        await using var logged = env.Host.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
+        var (owner, _) = await WithAddressAsync(env, "owner", "owner");
+        var (buyer, _) = await WithAddressAsync(env, "buyer", "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        await QuietAsync(env.Host);
+        var notTheOwners = EngineEvent.Record(
+            EngineEvent.DoorwayStopped, DateTimeOffset.UtcNow, buyer.Sub, artifactId: listing, reason: EngineEvent.ReasonDailyLimit);
+        var theOwners = EngineEvent.Record(
+            EngineEvent.DoorwayStopped, DateTimeOffset.UtcNow, owner.Sub, artifactId: listing, reason: EngineEvent.ReasonDailyLimit);
+        Assert.True(notTheOwners.IsToItsActorOnly);
+        await StageAsync(notTheOwners);
+        await StageAsync(theOwners);
+
+        await PassAsync(logged);
+
+        Assert.Empty(await DeliveriesOfEventAsync(_factory, notTheOwners.Id));
+        Assert.DoesNotContain(MessagesOf(env.Receiver), m => m.EventId == notTheOwners.Id);
+        var warning = Assert.Single(WarningsOf(logs), l => l.Contains(EventDeliveryPass.NoOwnerMessageStart, StringComparison.Ordinal));
+        Assert.Contains(notTheOwners.Id.ToString(), warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(buyer.Sub, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(owner.Sub, warning, StringComparison.Ordinal);
+        var delivered = await DeliveriesOfEventAsync(_factory, theOwners.Id);
+        Assert.NotEmpty(delivered);
+        Assert.All(delivered, d => Assert.Equal(owner.Sub, d.RecipientSub));
+        await ReadAsync(_factory, FreeLeaseAsync);
+    }
+
     [Fact]
     public async Task T22_24_TheRoundLimitStop_StillGoesToBothParties()
     {

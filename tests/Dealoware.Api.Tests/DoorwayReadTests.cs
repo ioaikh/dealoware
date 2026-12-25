@@ -341,8 +341,15 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
     [Fact]
     public async Task T22_03_ANonParty_AnUnknownId_AndARemovedNegotiation_Are404_WithNoBody()
     {
+        // T22e2: each 404 is counted by the safety limit only, and takes no daily count (the
+        // counts read in one UTC day).
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_host);
         var (_, buyer, _, negotiation, _, _) = await NegotiationAsync();
         var stranger = await PartyAsync(_host, "stranger");
+        var buyerId = await DoorwayLimitSupport.ParticipantIdAsync(_host, buyer.Sub);
+        var strangerId = await DoorwayLimitSupport.ParticipantIdAsync(_host, stranger.Sub);
+        var buyerBefore = await DoorwayLimitSupport.SafetyCountAsync(_host, buyerId);
+        var strangerBefore = await DoorwayLimitSupport.SafetyCountAsync(_host, strangerId);
 
         using (var notParty = await InvokeAsync(stranger.Assistant, "get_negotiation", Target(negotiation)))
             await AssertNotFoundAsync(notParty);
@@ -353,6 +360,10 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, DateTimeOffset.UtcNow)));
         using (var removed = await InvokeAsync(buyer.Assistant, "get_negotiation", Target(negotiation)))
             await AssertNotFoundAsync(removed);
+
+        Assert.Equal(strangerBefore + 1, await DoorwayLimitSupport.SafetyCountAsync(_host, strangerId));
+        Assert.Equal(buyerBefore + 2, await DoorwayLimitSupport.SafetyCountAsync(_host, buyerId));
+        Assert.False(await DoorwayLimitSupport.AnyDailyRowAsync(_host, negotiation));
     }
 
     // ---- 3.3: the body, read once -------------------------------------------------------------

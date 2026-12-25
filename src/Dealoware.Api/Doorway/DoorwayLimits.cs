@@ -226,17 +226,12 @@ public sealed class DoorwayLimits
         }
     }
 
-    /// <summary>The safety allowance of a participant for the current UTC day (2.2, 2.7; 3.2's <c>get_profile</c>).</summary>
-    public sealed record Allowance(int Limit, int Used, DateTimeOffset ResetsAt)
-    {
-        public int Remaining => Math.Max(0, Limit - Used);
-
-        /// <summary>True once the next call would pass the limit.</summary>
-        public bool IsExhausted => Used >= Limit;
-
-        /// <summary>The day's use as a whole percentage of the limit, at most 100.</summary>
-        public int Percentage => Limit > 0 ? (int)Math.Min(100, (long)Used * 100 / Limit) : 100;
-    }
+    /// <summary>
+    /// The safety allowance of a participant for the current UTC day (2.2, 2.7; 3.2's
+    /// <c>get_profile</c>). What is left, whether it is spent and its percentage are
+    /// <see cref="Dealoware.Domain.Budget.BudgetStatus.Of"/>'s alone.
+    /// </summary>
+    public sealed record Allowance(int Limit, int Used, DateTimeOffset ResetsAt);
 
     /// <summary>
     /// The safety limit of the current UTC day: the setting, the day's count read by
