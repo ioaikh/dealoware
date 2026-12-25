@@ -1,9 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dealoware.Api.Events;
 using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Settings;
+using Dealoware.Infrastructure.Events;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 
@@ -14,9 +19,32 @@ public sealed class DoorwayAcceptHost : DoorwayHost
     protected override string? PostgresDatabaseName => "dealoware_ci_doorway_accepts";
 }
 
+/// <summary>
+/// A host whose "every accept waits" row is never written: nothing on it changes the setting, so
+/// it reads the missing row (point H). A PostgreSQL database of its own.
+/// </summary>
+public sealed class DoorwayAcceptUnsetHost : DoorwayHost
+{
+    protected override string? PostgresDatabaseName => "dealoware_ci_doorway_accepts_unset";
+}
+
+/// <summary>
+/// T22f's host for the waiting accepts: the Platform's event address set, with an outbound sender
+/// that keeps each call and answers it delivered (as T22g's replay host), so a delivery pass shows
+/// who each approval event goes to (2.10, T22-24) without a network.
+/// </summary>
 public sealed class WaitingAcceptHost : DoorwayHost
 {
+    public KeptSender Sent { get; } = new();
+
     protected override string? PostgresDatabaseName => "dealoware_ci_waiting_accepts";
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.UseSetting(EventDeliverySettings.PlatformUrlSetting, DeliveryTestSupport.PlatformUrl);
+        builder.ConfigureTestServices(services => services.AddSingleton<IOutboundSender>(Sent));
+    }
 }
 
 /// <summary>T22f's shared steps: the doorway accept, the waiting accepts and their routes.</summary>
@@ -34,17 +62,63 @@ internal static class WaitingAcceptSupport
     public const string PricedOriginal =
         """{"name":"TEST priced free","strategyBody":"Between seventy and the top.","guardrails":{"lowestValue":70,"highestValue":1250.5,"currency":"USD","acceptNeedsOwner":false}}""";
 
-    /// <summary>"Every accept waits", written to its row as the console would (one row read per accept, so at once).</summary>
-    public static Task SetEveryAcceptWaitsAsync(SpeedWebApplicationFactory host, bool on)
-        => host.ReadAsync(async db =>
+    /// <summary>
+    /// "Every accept waits" set through the console (section 6: never written to the database), as
+    /// <see cref="DoorwayMoveSupport.SetRoundLimitAsync"/> sets the round limit: the read for its
+    /// version, then the change, skipped when the console already holds the value. No clock move:
+    /// the engine reads the setting's one row per accept, so the change acts at once.
+    /// </summary>
+    public static async Task SetEveryAcceptWaitsAsync(SpeedWebApplicationFactory host, bool on)
+    {
+        var value = on ? AssistantSetting.On : AssistantSetting.Off;
+        var session = await SpeedTestSupport.AdminSessionAsync(host);
+        var path = Dealoware.Api.Admin.AdminEngineSettingsEndpoints.AssistantPaths[AssistantSetting.EveryAcceptWaitsKey];
+        string etag;
+        using (var read = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Get, path, session))
         {
-            var key = AssistantSetting.EveryAcceptWaitsKey;
-            await db.EngineSettings.Where(s => s.Key == key).ExecuteDeleteAsync();
-            var row = EngineSetting.Unsaved(AssistantSetting.RowIds[key], key);
-            row.Edit(on ? AssistantSetting.On : AssistantSetting.Off, DateTimeOffset.UtcNow);
-            db.EngineSettings.Add(row);
-            return await db.SaveChangesAsync();
+            var text = await read.Content.ReadAsStringAsync();
+            Assert.True(read.StatusCode == HttpStatusCode.OK, $"{(int)read.StatusCode}: {text}");
+            etag = read.Headers.ETag!.ToString();
+            if (JsonDocument.Parse(text).RootElement.GetProperty("value").GetString() == value)
+                return;
+        }
+
+        using var saved = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Patch, path, session,
+            body: JsonSerializer.Serialize(new { value }),
+            headers: new Dictionary<string, string> { ["If-Match"] = etag });
+        var savedText = await saved.Content.ReadAsStringAsync();
+        Assert.True(saved.StatusCode == HttpStatusCode.OK, $"{(int)saved.StatusCode}: {savedText}");
+    }
+
+    /// <summary>
+    /// The one-owner events of 2.10, named here by type and reason (not read from
+    /// <see cref="Dealoware.Domain.Events.EngineEvent.IsToItsActorOnly"/>, the rule under test):
+    /// <c>approval-needed</c>, <c>approval-answered</c>, and <c>doorway-stopped</c> for a side's
+    /// daily limit or a participant's safety limit. Each goes to its actor alone.
+    /// </summary>
+    public static bool IsToItsOwnerAlone(string type, string? reason)
+        => type is Dealoware.Domain.Events.EngineEvent.ApprovalNeeded or Dealoware.Domain.Events.EngineEvent.ApprovalAnswered
+           || (type == Dealoware.Domain.Events.EngineEvent.DoorwayStopped
+               && reason is Dealoware.Domain.Events.EngineEvent.ReasonDailyLimit or Dealoware.Domain.Events.EngineEvent.ReasonSafetyLimit);
+
+    /// <summary>
+    /// T22-24: the delivery pass run, then the deliveries of <paramref name="eventId"/>: at least
+    /// one, every one to <paramref name="owner"/> (its callback, if any, and the Platform), none
+    /// to <paramref name="other"/>, and no body naming the other party.
+    /// </summary>
+    public static async Task AssertToTheOwnerAloneAsync(PlatformTestHost host, Guid eventId, string owner, string other)
+    {
+        await DeliveryTestSupport.PassAsync(host, host.Clock.GetUtcNow());
+        await ListingTestHarness.ReadAsync(host, DeliveryTestSupport.FreeLeaseAsync);
+        var deliveries = await DeliveryTestSupport.DeliveriesOfEventAsync(host, eventId);
+        Assert.NotEmpty(deliveries);
+        Assert.All(deliveries, d =>
+        {
+            Assert.Equal(owner, d.RecipientSub);
+            Assert.DoesNotContain(other, d.Body, StringComparison.Ordinal);
+            Assert.Equal("you", JsonDocument.Parse(d.Body).RootElement.GetProperty("by").GetString());
         });
+    }
 
     /// <summary>
     /// A negotiation on the owner's listing, the buyer's side with <paramref name="buyersOriginal"/>

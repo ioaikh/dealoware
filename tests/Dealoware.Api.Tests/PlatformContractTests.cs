@@ -958,8 +958,11 @@ public class PlatformContractTests
             {
                 var n = await db.Negotiations.AsNoTracking().SingleAsync(x => x.Id == negotiation);
                 var both = new List<(string, string?)> { (n.PartyAParticipantId, n.PartyBParticipantId), (n.PartyBParticipantId, n.PartyAParticipantId) };
-                // T22f (T22 2.10): an approval event goes to its actor, the owner, only.
-                return engineEvent.IsToItsActorOnly ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList() : both;
+                // T22f (T22 2.10): an approval event goes to its actor, the owner, only; named by
+                // type and reason, not read from the rule under test.
+                return WaitingAcceptSupport.IsToItsOwnerAlone(engineEvent.Type, engineEvent.Reason)
+                    ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList()
+                    : both;
             }
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();

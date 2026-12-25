@@ -51,6 +51,8 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
     [Fact]
     public async Task T22_20_Approve_RunsTheAcceptForTheOwner_WithTheContact_RowApproved_TheOwnerTold_AKeyRepeatsIt_AgainIs409()
     {
+        // So that the delivery pass below sees this test's events only, from the Platform's start.
+        await DeliveryTestSupport.QuietAsync(_host);
         var (deal, offer, waiting) = await WaitingAsync();
 
         string first;
@@ -74,6 +76,12 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
 
         var answered = Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.ApprovalAnswered));
         Assert.Equal((EngineEvent.ReasonApproved, deal.Buyer.Sub, offer), (answered.Reason, answered.ActorSub, answered.OfferId));
+        // T22-24 (2.10, 4.3): approval-needed and approval-answered to the owner alone; the other
+        // side never learns the accept waited, nor how the owner answered.
+        Assert.True(answered.IsToItsActorOnly);
+        var needed = Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.ApprovalNeeded));
+        await AssertToTheOwnerAloneAsync(_host, needed.Id, deal.Buyer.Sub, deal.Owner.Sub);
+        await AssertToTheOwnerAloneAsync(_host, answered.Id, deal.Buyer.Sub, deal.Owner.Sub);
         Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.OfferAccepted));
         Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.Deal));
 
@@ -100,9 +108,12 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
         Assert.DoesNotContain(waiting, await ListWaitingAsync(deal.Buyer.Client));
     }
 
-    [Fact]
-    public async Task T22_20_Reject_KeepsTheOfferOpen_TellsTheOwner_AgainChangesNothing_ADoorwayAcceptIsThenRefused_ACounterActs()
+    [Theory]
+    [InlineData("counter_offer")]
+    [InlineData("decline_offer")]
+    public async Task T22_20_Reject_KeepsTheOfferOpen_TellsTheOwner_AgainChangesNothing_ADoorwayAcceptIsThenRefused_ACounterOrADeclineActs(string next)
     {
+        await DeliveryTestSupport.QuietAsync(_host);
         var (deal, offer, waiting) = await WaitingAsync();
         Assert.Contains(waiting, await ListWaitingAsync(deal.Buyer.Client));
 
@@ -113,6 +124,9 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
         Assert.Equal(OfferStatus.Open, await OfferStatusAsync(_host, offer));
         var told = Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.ApprovalAnswered));
         Assert.Equal((EngineEvent.ReasonRejected, deal.Buyer.Sub), (told.Reason, told.ActorSub));
+        // T22-24 (2.10, 4.3): to the owner alone; the other side never learns of the rejection.
+        Assert.True(told.IsToItsActorOnly);
+        await AssertToTheOwnerAloneAsync(_host, told.Id, deal.Buyer.Sub, deal.Owner.Sub);
         Assert.DoesNotContain(waiting, await ListWaitingAsync(deal.Buyer.Client));
 
         // Again: 200, nothing changes.
@@ -127,23 +141,34 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
         using (var approve = await ApproveAsync(deal.Buyer.Client, waiting))
             await AssertConflictAsync(approve, NoLongerWaiting);
 
-        // Question 7 (a): a doorway accept of the offer is refused, with no new row; a counter acts.
+        // Question 7 (a): a doorway accept of the offer is refused, with no new row; a counter or
+        // a decline acts (T22-20).
         await AssertRefusedAsync(AcceptAsync(deal.Buyer, offer), DoorwayAccepts.OwnerRejectedReason, OwnerRejectedText);
         Assert.Single(await RowsOfOfferAsync(_host, offer));
         Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
-        await CounterOkAsync(deal.Buyer, offer, 90m);
+        if (next == "counter_offer")
+        {
+            await CounterOkAsync(deal.Buyer, offer, 90m);
+        }
+        else
+        {
+            await MoveOkAsync(deal.Buyer.Assistant, "decline_offer", Offer(offer));
+            Assert.Equal(OfferStatus.Declined, await OfferStatusAsync(_host, offer));
+        }
+
         Assert.DoesNotContain(await HistoryAsync(_host, offer), h => h.Action == OfferHistoryEntry.Accepted);
     }
 
     // ---- T22-21 and T22-19: the end with the offer; a pause leaves it waiting --------------------
 
     [Fact]
-    public async Task T22_21_AWaitingAccept_EndsWithItsOffer_ByAWithdraw_ACounterOfItsAssistant_ADecline_OrTheClose()
+    public async Task T22_21_AWaitingAccept_EndsWithItsOffer_ByAWithdraw_ACounterOfItsAssistant_ADecline_TheClose_AnAcceptByHand_TheExpiry_OrTheOperatorsCancel()
     {
         var ends = new Func<Deal, Guid, Task>[]
         {
-            // The other side's withdrawal (T22-39).
+            // The other side's withdrawal, by hand and through its assistant's withdraw_offer (T22-39).
             (deal, offer) => ListingTestHarness.OkAsync(deal.Owner.Client.PostAsync($"/offers/{offer}/withdraw", null)),
+            async (deal, offer) => await MoveOkAsync(deal.Owner.Assistant, "withdraw_offer", Offer(offer)),
             // The side's own assistant still moves (question 14 (a)): its counter, its decline, its close.
             async (deal, offer) => await CounterOkAsync(deal.Buyer, offer, 90m),
             async (deal, offer) => await MoveOkAsync(deal.Buyer.Assistant, "decline_offer", Offer(offer)),
@@ -151,6 +176,29 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
             // A decline and a close by hand.
             (deal, offer) => ListingTestHarness.OkAsync(ListingTestHarness.DeclineAsync(deal.Buyer.Client, offer)),
             (deal, _) => ListingTestHarness.OkAsync(ListingTestHarness.CloseAsync(deal.Owner.Client, deal.Negotiation)),
+            // The owner's accept by hand of the same offer: the deal is made, the wait ended.
+            async (deal, offer) =>
+            {
+                await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(deal.Buyer.Client, offer));
+                Assert.Equal(NegotiationStatus.Agreed, await NegotiationStatusAsync(_host, deal.Negotiation));
+            },
+            // The negotiation's expiry, by the expiry pass.
+            async (deal, _) =>
+            {
+                await ListingTestHarness.SetEndsAtAsync(_host, deal.Negotiation, DateTimeOffset.UtcNow.AddMinutes(-1));
+                await _host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
+                Assert.Equal(NegotiationStatus.Expired, await NegotiationStatusAsync(_host, deal.Negotiation));
+            },
+            // The operator's cancel of the offer, on the console (E12).
+            async (_, offer) =>
+            {
+                var session = await ListingTestHarness.AdminSessionAsync(_host);
+                var path = $"/admin/api/offers/{offer}";
+                using var cancelled = await ListingTestHarness.AdminSendAsync(_host, HttpMethod.Patch, path, session,
+                    JsonSerializer.Serialize(new { status = "Cancelled" }), await NegotiationDealHelper.AdminETagOfAsync(_host, session, path));
+                Assert.True(cancelled.StatusCode == HttpStatusCode.OK, $"{(int)cancelled.StatusCode} {await cancelled.Content.ReadAsStringAsync()}");
+                Assert.Equal(OfferStatus.Cancelled, await OfferStatusAsync(_host, offer));
+            },
         };
 
         foreach (var end in ends)
@@ -245,7 +293,8 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
     public async Task T22_22_AParticipantKey_AndItsToken_DecideAsTheOwner_OnAHostWithOpenSignUp()
     {
         await using var open = PlatformTestHost.WithoutIdentity();
-        foreach (var byToken in new[] { false, true })
+        // The key approves; its token approves; its token rejects. Each recorded as participant.
+        foreach (var (byToken, approve) in new[] { (false, true), (true, true), (true, false) })
         {
             var owner = await SpeedTestSupport.RegisterAsync(open);
             var buyer = await SpeedTestSupport.RegisterAsync(open);
@@ -259,13 +308,16 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
             using var decider = byToken
                 ? SpeedTestSupport.Bearer(open, await SpeedTestSupport.TokenAsync(open, buyer.ApiKey))
                 : PlatformTestSupport.KeyClient(open, buyer.ApiKey);
-            using (var decided = byToken ? await RejectAsync(decider, waiting) : await ApproveAsync(decider, waiting))
+            using (var decided = approve ? await ApproveAsync(decider, waiting) : await RejectAsync(decider, waiting))
                 Assert.True(decided.StatusCode == HttpStatusCode.OK, $"{(int)decided.StatusCode} {await decided.Content.ReadAsStringAsync()}");
 
             var row = await open.ReadAsync(db => db.WaitingAccepts.AsNoTracking().SingleAsync(w => w.Id == waiting));
             Assert.Equal(
-                (byToken ? WaitingAccept.Rejected : WaitingAccept.Approved, WaitingAccept.ViaParticipant, (Guid?)null),
+                (approve ? WaitingAccept.Approved : WaitingAccept.Rejected, WaitingAccept.ViaParticipant, (Guid?)null),
                 (row.Status, row.DecidedVia, row.DecidedByBotId));
+            Assert.Equal(
+                approve ? OfferStatus.Accepted : OfferStatus.Open,
+                await open.ReadAsync(db => db.Offers.AsNoTracking().Where(o => o.Id == offer).Select(o => o.Status).SingleAsync()));
             Assert.Equal(["everyAcceptWaits", "noStrategy"], WaitingAccept.WordsOf(row.Reasons));
         }
     }
@@ -311,6 +363,13 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
         await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "decline_offer", Offer(theirs)), DoorwayRefusals.RepeatStopReason, DoorwayRefusals.RepeatMadeText);
         await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "close_negotiation", Target(deal.Negotiation)), DoorwayRefusals.RepeatStopReason, DoorwayRefusals.RepeatMadeText);
         Assert.Equal(rows, await RowsAsync(_host, deal.Negotiation));
+
+        // A withdraw still acts (T22-19): the side's own offer, placed by hand, withdrawn by its
+        // assistant; no final-move row added, the wait still waiting.
+        var byHand = await OfferByHandAsync(deal.Buyer, deal.Negotiation, 88m);
+        await MoveOkAsync(deal.Buyer.Assistant, "withdraw_offer", Offer(byHand));
+        Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+        Assert.Equal("waiting", await StatusOfAsync(deal.Buyer.Client, waiting));
 
         // The owner's approval makes the deal.
         using (var approved = await ApproveAsync(deal.Buyer.Client, waiting))
@@ -368,13 +427,21 @@ public class WaitingAcceptTests : IClassFixture<WaitingAcceptHost>
         var (deal, offer) = await OfferToBuyerAsync(_host);
         var side = DoorwayGuard.SideOf(await _host.ReadAsync(db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == deal.Negotiation)), deal.Buyer.Sub);
         var subject = Dealoware.Domain.Speed.SpeedWindow.DoorwayDaySubject(deal.Negotiation, side);
-        Task<int> CountAsync() => _host.ReadAsync(async db => await db.SpeedWindows.AsNoTracking()
-            .Where(w => w.Subject == subject).SumAsync(w => (int?)w.Count) ?? 0);
+        Task<(DateTimeOffset? WindowStartedAt, int Count)> DayRowAsync() => _host.ReadAsync(async db =>
+        {
+            var row = await db.SpeedWindows.AsNoTracking().SingleOrDefaultAsync(w => w.Subject == subject);
+            return row is null ? ((DateTimeOffset?)null, 0) : ((DateTimeOffset?)row.WindowStartedAt, row.Count);
+        });
 
-        var before = await CountAsync();
-        await WaitsOkAsync(deal.Buyer.Assistant, offer);
-        Assert.Equal(before + 1, await CountAsync());
-        await WaitsOkAsync(deal.Buyer.Assistant, offer);
-        Assert.Equal(before + 2, await CountAsync());
+        // Each accept compared by its window, so a day's edge between the reads cannot fail it: in
+        // the same window the count went up by one; in a new one the call started it at one.
+        for (var call = 0; call < 2; call++)
+        {
+            var before = await DayRowAsync();
+            await WaitsOkAsync(deal.Buyer.Assistant, offer);
+            var after = await DayRowAsync();
+            Assert.NotNull(after.WindowStartedAt);
+            Assert.Equal(after.WindowStartedAt == before.WindowStartedAt ? before.Count + 1 : 1, after.Count);
+        }
     }
 }

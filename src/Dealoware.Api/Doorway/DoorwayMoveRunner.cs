@@ -286,7 +286,7 @@ public sealed class DoorwayMoveRunner
                 CounterParameters p when tool.Name == DoorwayTools.CounterOffer
                     => await _moves.CounterAsync(origin, caller.Sub, p.OfferId, p.Amount, p.Currency, p.Terms, cancellationToken),
                 OfferTarget p when tool.Name == DoorwayTools.AcceptOffer
-                    => await AcceptAsync(origin, caller, p.OfferId, key, state, () => waitVerdict, cancellationToken),
+                    => await AcceptAsync(tool, origin, caller, p.OfferId, key, state, () => waitVerdict, cancellationToken),
                 OfferTarget p when tool.Name == DoorwayTools.DeclineOffer
                     => await _moves.DeclineAsync(origin, caller.Sub, p.OfferId, cancellationToken),
                 OfferTarget p when tool.Name == DoorwayTools.WithdrawOffer
@@ -357,6 +357,7 @@ public sealed class DoorwayMoveRunner
     /// would refuse). A waiting row already there needs no new check: it is answered.
     /// </summary>
     private async Task<MoveResult> AcceptAsync(
+        AgentTool tool,
         MoveOrigin origin,
         DoorwayCaller caller,
         Guid offerId,
@@ -378,7 +379,7 @@ public sealed class DoorwayMoveRunner
             && await _moves.VerifiedEmailRefusalAsync(caller.Sub, offer.FromParticipantId, cancellationToken) is { } unverified)
             return unverified;
 
-        return await _accepts.WaitAsync(key, caller, offerId, offer.NegotiationId, verdict, state, cancellationToken);
+        return await _accepts.WaitAsync(tool, key, caller, offerId, offer.NegotiationId, verdict, state, cancellationToken);
     }
 
     /// <summary>The refusal a move answered: the guard's, or its route's (<c>MOVE_REFUSED</c>), or 404.</summary>

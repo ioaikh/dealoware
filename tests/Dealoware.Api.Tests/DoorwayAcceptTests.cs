@@ -44,6 +44,10 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
         await SetEveryAcceptWaitsAsync(_host, on: false);
         var (deal, offer) = await OfferToBuyerAsync(_host, terms: "Pick-up only");
 
+        // Another buyer's negotiation on the same single listing, open.
+        var other = await PartyAsync(_host, "other");
+        var elsewhere = await ListingTestHarness.StartIdAsync(other.Client, deal.Listing);
+
         string text;
         using (var accepted = await AcceptAsync(deal.Buyer, offer))
         {
@@ -68,9 +72,42 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
         Assert.Equal(1, await ListingTestHarness.ReadAsync(_host, db => db.DealRecords.CountAsync(d => d.NegotiationId == deal.Negotiation)));
         Assert.Equal(0, await WaitingRowsAsync(deal.Negotiation));
 
+        // The other negotiations: the other buyer's paused, and told so.
+        Assert.Equal(NegotiationStatus.Paused, await NegotiationStatusAsync(_host, elsewhere));
+        Assert.Single(await EventsAsync(_host, elsewhere, EngineEvent.NegotiationPaused));
+
         // The person's own read then shows the other party's contact, as built.
         using var read = await deal.Buyer.Client.GetAsync($"/negotiations/{deal.Negotiation}");
         Assert.Contains(deal.Owner.ContactEmail, await read.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T22_18_TheAfterDealRuleApplies_ARepeatableListing_IsReservedForTheRule_OnlyWhenTheOwnersCopySaysStricter(bool stricter)
+    {
+        await SetEveryAcceptWaitsAsync(_host, on: false);
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, ListingTestHarness.RepeatableBody());
+        var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        await CopyAsync(owner, negotiation, stricter
+            ? """{"name":"TEST stricter","strategyBody":"One at a time.","guardrails":{"stricterAfterDeal":true}}"""
+            : NeutralOriginal);
+        await CopyAsync(buyer, negotiation, FreeOriginal);
+        var offer = await OfferByHandAsync(owner, negotiation, 100m);
+
+        using (var accepted = await AcceptAsync(buyer, offer))
+            await AcceptedAsync(accepted);
+
+        // T21's rule, read inside the doorway accept's transaction as the public accept's: the
+        // owner's copy with stricterAfterDeal treats the repeatable listing as single.
+        var reservations = await ListingTestHarness.ReadAsync(_host, db => db.ListingReservations.AsNoTracking()
+            .Where(r => r.ArtifactId == listing).Select(r => r.Reason).ToListAsync());
+        if (stricter)
+            Assert.Equal([ReservationReason.AfterDealRule], reservations);
+        else
+            Assert.Empty(reservations);
     }
 
     [Fact]
@@ -270,47 +307,63 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
     [Fact]
     public async Task T22_25_BothGetCopyAnswers_CarryEveryAcceptWaits_TrueWithNoRow_FalseOnceOff_TheAttachAndEditAnswersNot()
     {
-        var deal = await DealAsync(_host);
-        var listingCopy = await CreateIdAsync(deal.Owner.Client, NeutralOriginal);
-        await AttachOkAsync(deal.Owner.Client, OnListing(deal.Listing), listingCopy);
-
-        async Task<(bool Negotiation, bool Listing)> ReadAsync()
+        // No row: on (point H), on a host where nothing ever writes the setting.
+        await using (var unset = new DoorwayAcceptUnsetHost())
         {
+            Assert.Null(await unset.ReadAsync(db => db.EngineSettings.AsNoTracking()
+                .SingleOrDefaultAsync(s => s.Key == Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey)));
+            Assert.Equal((true, true), await ReadAsync(await DealAsync(unset)));
+        }
+
+        // Turned off through the console: false on both.
+        var deal = await DealAsync(_host);
+        await SetEveryAcceptWaitsAsync(_host, on: false);
+        Assert.Equal((false, false), await ReadAsync(deal));
+
+        // The edit's answer keeps its members as built.
+        var edited = await EditCopyAsync(deal.Buyer.Client, OnNegotiation(deal.Negotiation), """{"name":"Renamed here"}""");
+        var answer = await JsonOfAsync(edited, HttpStatusCode.OK);
+        Assert.Equal(["negotiationId", "attached", "applies"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+
+        static async Task<(bool Negotiation, bool Listing)> ReadAsync(Deal deal)
+        {
+            var listingCopy = await CreateIdAsync(deal.Owner.Client, NeutralOriginal);
+            await AttachOkAsync(deal.Owner.Client, OnListing(deal.Listing), listingCopy);
+
             var onNegotiation = await ReadTargetAsync(deal.Buyer.Client, OnNegotiation(deal.Negotiation));
             Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits"], onNegotiation.EnumerateObject().Select(p => p.Name).ToArray());
             var onListing = await ReadTargetAsync(deal.Owner.Client, OnListing(deal.Listing));
             Assert.Equal(["listingId", "copy", "everyAcceptWaits"], onListing.EnumerateObject().Select(p => p.Name).ToArray());
             return (onNegotiation.GetProperty("everyAcceptWaits").GetBoolean(), onListing.GetProperty("everyAcceptWaits").GetBoolean());
         }
-
-        // No row: on (point H).
-        await _host.ReadAsync(db => db.EngineSettings.Where(s => s.Key == Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey).ExecuteDeleteAsync());
-        Assert.Equal((true, true), await ReadAsync());
-
-        await SetEveryAcceptWaitsAsync(_host, on: false);
-        Assert.Equal((false, false), await ReadAsync());
-
-        // The edit's answer keeps its members as built.
-        var edited = await EditCopyAsync(deal.Buyer.Client, OnNegotiation(deal.Negotiation), """{"name":"Renamed here"}""");
-        var answer = await JsonOfAsync(edited, HttpStatusCode.OK);
-        Assert.Equal(["negotiationId", "attached", "applies"], answer.EnumerateObject().Select(p => p.Name).ToArray());
     }
 
     // ---- T22-35: the accept's log line ---------------------------------------------------------
 
     [Fact]
-    public async Task T22_35_TheAcceptsLogLine_NamesTheTool_TheBot_TheOffer_AndTheOutcome_NoValue()
+    public async Task T22_35_TheAcceptsLogLine_NamesTheTool_TheBot_TheOffer_AndTheOutcome_NoValue_DoneRefusedOrWaits()
     {
-        await SetEveryAcceptWaitsAsync(_host, on: true);
-        var (deal, offer) = await OfferToBuyerAsync(_host, amount: 4321.77m, terms: "Pick-up only");
+        // An accept that takes effect, one refused (outside the values), one that waits.
+        await SetEveryAcceptWaitsAsync(_host, on: false);
+        var (done, doneOffer) = await OfferToBuyerAsync(_host, amount: 4321.77m, terms: "Pick-up only");
+        var refused = await DealAsync(_host, NeutralOriginal, PricedOriginal);
+        var refusedOffer = await OfferByHandAsync(refused.Owner, refused.Negotiation, 4321.77m, terms: "Pick-up only");
         _host.LogCollector.Clear();
-        await WaitsOkAsync(deal.Buyer.Assistant, offer);
+        using (var accepted = await AcceptAsync(done.Buyer, doneOffer))
+            await AcceptedAsync(accepted);
+        await AssertRefusedAsync(AcceptAsync(refused.Buyer, refusedOffer), DoorwayRefusals.GuardrailsReason, DoorwayRefusals.OutsideText);
 
-        var line = Assert.Single(_host.LogCollector.Lines, l => l.StartsWith(LogCategory, StringComparison.Ordinal) && l.Contains("accept_offer", StringComparison.Ordinal));
-        Assert.Contains(deal.Buyer.BotId.ToString(), line, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains(offer.ToString(), line, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("waits", line, StringComparison.Ordinal);
-        foreach (var never in new[] { "4321", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey })
-            Assert.DoesNotContain(never, line, StringComparison.Ordinal);
+        await SetEveryAcceptWaitsAsync(_host, on: true);
+        var (waits, waitsOffer) = await OfferToBuyerAsync(_host, amount: 4321.77m, terms: "Pick-up only");
+        await WaitsOkAsync(waits.Buyer.Assistant, waitsOffer);
+
+        foreach (var (deal, offer, outcome) in new[] { (done, doneOffer, "done"), (refused, refusedOffer, "refused guardrails"), (waits, waitsOffer, "waits") })
+        {
+            var line = Assert.Single(_host.LogCollector.Lines, l => l.StartsWith(LogCategory, StringComparison.Ordinal)
+                && l.Contains("tool accept_offer", StringComparison.Ordinal) && l.Contains(deal.Buyer.BotId.ToString(), StringComparison.Ordinal));
+            Assert.Contains($"Doorway call: tool accept_offer, assistant bot {deal.Buyer.BotId}, target {offer}, outcome {outcome}, ", line, StringComparison.Ordinal);
+            foreach (var never in new[] { "4321", "Pick-up", deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, deal.Owner.ContactEmail, deal.Buyer.ContactEmail })
+                Assert.DoesNotContain(never, line, StringComparison.Ordinal);
+        }
     }
 }
