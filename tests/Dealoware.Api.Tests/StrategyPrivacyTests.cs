@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.StrategyTestSupport;
 
@@ -247,6 +248,9 @@ public class StrategyPrivacyTests
         var buyer = await BuyerAsync(_factory);
         var listing = await ListingTestHarness.CreateIdAsync(seller.Party.Client);
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Party.Client, listing);
+        // T63f (T63-28): each side with no copy, written to the store (the start gives each its
+        // default; the defaults' own privacy is T63-21's).
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         var empty = """{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""".Replace("$", negotiation.ToString());
 
         var buyersEmpty = (await ReadTargetAsync(buyer.Party.Client, OnNegotiation(negotiation))).GetRawText();
@@ -261,6 +265,8 @@ public class StrategyPrivacyTests
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
         }
 
+        // The negotiation's detach gave the seller its default (T63 2.12): removed in the store again.
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
         await AttachMarkedAsync(buyer, OnNegotiation(negotiation), "negotiation");
         Assert.Equal(empty, (await ReadTargetAsync(seller.Party.Client, OnNegotiation(negotiation))).GetRawText());
     }
@@ -301,7 +307,12 @@ public class StrategyPrivacyTests
         var negotiation = (await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().Where(n => n.ArtifactId == listing).Select(n => n.Id).ToListAsync())).Single();
         var twinNegotiation = (await ReadAsync(_factory, db => db.Negotiations.AsNoTracking().Where(n => n.ArtifactId == twinListing).Select(n => n.Id).ToListAsync())).Single();
         var startCopy = await KeepStartCopyAsync(seller, negotiation);
-        Assert.Empty(await SideRowsAsync(_factory, seller.Party.Sub, twinNegotiation));
+        // T63f (T63-28): the twin had no listing copy, so the seller got its default copy there,
+        // and the buyer its default on each. The defaults' own privacy is T63-21's: here they are
+        // removed in the store, so the seller's start copy is the only copy on either.
+        Assert.Equal(StrategyDefaultKind.Platform, Assert.Single(await SideRowsAsync(_factory, seller.Party.Sub, twinNegotiation)).DefaultKind);
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
+        await WithoutDefaultCopiesAsync(_factory, twinNegotiation);
 
         // Where only the seller has a copy, the buyer reads none.
         var empty = """{"negotiationId":"$","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""".Replace("$", negotiation.ToString());
@@ -377,7 +388,12 @@ public class StrategyPrivacyTests
         var chosen = Assert.Single(await SideRowsAsync(_factory, buyer.Party.Sub, negotiation));
         Assert.Equal(original, chosen.SourceStrategyId);
         buyer.Secrets.Add(chosen.Id.ToString());
-        Assert.Empty(await SideRowsAsync(_factory, buyer.Party.Sub, twinNegotiation));
+        // T63f (T63-28): the twin named no strategy, so the buyer got its default copy there, and
+        // the seller its default on each. The defaults' own privacy is T63-21's: here they are
+        // removed in the store, so the buyer's chosen copy is the only copy on either.
+        Assert.Equal(StrategyDefaultKind.Platform, Assert.Single(await SideRowsAsync(_factory, buyer.Party.Sub, twinNegotiation)).DefaultKind);
+        await WithoutDefaultCopiesAsync(_factory, negotiation);
+        await WithoutDefaultCopiesAsync(_factory, twinNegotiation);
 
         // The seller has no copy on either: they read none, and nothing of the buyer's.
         foreach (var n in new[] { negotiation, twinNegotiation })

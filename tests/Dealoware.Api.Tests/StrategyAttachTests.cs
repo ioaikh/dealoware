@@ -353,8 +353,10 @@ public class StrategyAttachTests
             }
 
             var buyersCopy = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), buyersOriginal.GetProperty("id").GetGuid());
-            // A side's copies on a target never repeat a version: the second status's copies are 1.
-            var version = status == NegotiationStatus.Open ? 0u : 1u;
+            // A side's copies on a target never repeat a version. T63f (T63-28): the start gave each
+            // side its default copy (version 0), so the first attach is version 1; the detach at
+            // the end of the Open pass gave the default again (version 2), so the second is 3.
+            var version = status == NegotiationStatus.Open ? 1u : 3u;
             AssertFreshCopyOf(ownersCopy, ownersOriginal, version);
             AssertFreshCopyOf(buyersCopy, buyersOriginal, version);
 
@@ -403,8 +405,9 @@ public class StrategyAttachTests
         using (var unknown = await AttachAsync(owner.Client, OnNegotiation(Guid.NewGuid()), await CreateIdAsync(owner.Client)))
             await AssertBare404Async(unknown);
 
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
-        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        // T63f (T63-28): each party holds only the default copy its start gave.
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
+        await AssertOnlyTheStartDefaultAsync(_factory, buyer.Sub, negotiation);
         Assert.Empty(await CopyRowsAsync(_factory, stranger.Sub));
     }
 
@@ -418,7 +421,8 @@ public class StrategyAttachTests
         var path = OnNegotiation(negotiation);
         var id = await CreateIdAsync(buyer.Client);
         await AttachOkAsync(buyer.Client, path, id);
-        var before = RowOf(Assert.Single(await CopyRowsAsync(_factory, buyer.Sub)));
+        // T63f (T63-28): the attach replaced the start's default copy; the one live row is the attach's.
+        var before = RowOf(Assert.Single((await CopyRowsAsync(_factory, buyer.Sub)).Where(r => r.DetachedAt is null)));
         await ReadAsync(_factory, db => db.Negotiations.Where(n => n.Id == negotiation)
             .ExecuteUpdateAsync(s => s.SetProperty(n => n.DeletedAt, DateTimeOffset.UtcNow)));
 
@@ -428,7 +432,7 @@ public class StrategyAttachTests
             await AssertBare404Async(patch);
         using (var get = await buyer.Client.GetAsync(path))
             await AssertBare404Async(get);
-        Assert.Equal(before, RowOf(Assert.Single(await CopyRowsAsync(_factory, buyer.Sub))));
+        Assert.Equal(before, RowOf(Assert.Single((await CopyRowsAsync(_factory, buyer.Sub)).Where(r => r.DetachedAt is null))));
 
         // Both refused: another's original on a negotiation the caller is not a party to, and
         // another's original on the soft-deleted negotiation.
@@ -439,7 +443,7 @@ public class StrategyAttachTests
         using (var deleted = await AttachAsync(owner.Client, path, id))
             await AssertErrorAsync(deleted, HttpStatusCode.NotFound, StrategyCopyEndpoints.StrategyNotFound);
         Assert.Empty(await CopyRowsAsync(_factory, stranger.Sub));
-        Assert.Empty(await CopyRowsAsync(_factory, owner.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, owner.Sub, negotiation);
     }
 
     // Past its end time but not yet marked Expired (the clock moved): the negotiation counts as
@@ -465,7 +469,7 @@ public class StrategyAttachTests
             await AssertErrorAsync(put, HttpStatusCode.Conflict, StrategyCopyEndpoints.NegotiationEnded);
         Assert.Equal(before, await NegotiationDealHelper.SnapshotAsync(host, listing));
         Assert.Equal(status, (await host.ReadAsync(db => db.Negotiations.AsNoTracking().SingleAsync(n => n.Id == negotiation))).Status);
-        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
+        await AssertOnlyTheStartDefaultAsync(host, buyer.Sub, negotiation);
     }
 
     // ---- T21-13 -------------------------------------------------------------------------------
@@ -487,17 +491,34 @@ public class StrategyAttachTests
                 Assert.Equal(string.Empty, await detach.Content.ReadAsStringAsync());
             }
 
-            var row = Assert.Single(await SideRowsAsync(_factory, owner.Sub, target));
+            // T63f (T63-28): on the negotiation the side also holds the start's default copy (version
+            // 0, replaced by the attach) and the default copy the detach gave (2.12, version 2).
+            var rows = await SideRowsAsync(_factory, owner.Sub, target);
+            var row = rows.Single(r => r.DefaultKind == StrategyDefaultKind.None);
             Assert.Equal(copy.GetProperty("copyId").GetGuid(), row.Id);
             Assert.NotNull(row.DetachedAt);
             Assert.Equal(AttachedStrategy.ReasonDetached, row.DetachReason);
             var detachedRow = RowOf(row);
-            Assert.Equal(JsonValueKind.Null, CopyIn(await ReadTargetAsync(owner.Client, path)).ValueKind);
+            if (target == listing)
+            {
+                Assert.Single(rows);
+                Assert.Equal(JsonValueKind.Null, CopyIn(await ReadTargetAsync(owner.Client, path)).ValueKind);
+            }
+            else
+            {
+                Assert.Equal([0u, 1u, 2u], rows.Select(r => r.Version).ToArray());
+                var given = rows[2];
+                Assert.Equal((StrategyDefaultKind.Platform, (DateTimeOffset?)null), (given.DefaultKind, given.DetachedAt));
+                Assert.Equal(given.Id, CopyIn(await ReadTargetAsync(owner.Client, path)).GetProperty("copyId").GetGuid());
+            }
 
-            // Again: nothing attached, still 204, and the detached row is not written again.
+            // Again: still 204, and the detached row is not written again. On the listing nothing
+            // was attached; on the negotiation the default copy is detached and given again (2.12).
             using (var again = await DetachAsync(owner.Client, path))
                 Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
-            Assert.Equal(detachedRow, RowOf(Assert.Single(await SideRowsAsync(_factory, owner.Sub, target))));
+            var after = await SideRowsAsync(_factory, owner.Sub, target);
+            Assert.Equal(detachedRow, RowOf(after.Single(r => r.Id == row.Id)));
+            Assert.Equal(target == listing ? 1 : 4, after.Count);
         }
 
         Assert.Equal(0, (await GetAsync(owner.Client, id)).GetProperty("copies").GetArrayLength());
@@ -528,8 +549,13 @@ public class StrategyAttachTests
         {
             using var detach = await DetachAsync(party.Client, path);
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
-            var row = Assert.Single(await SideRowsAsync(_factory, party.Sub, target));
+            // T63f (T63-28): on a negotiation the attach replaced the start's default copy; the
+            // detach of an ended or deleted one gives none (2.12): no row of the side is live.
+            var rows = await SideRowsAsync(_factory, party.Sub, target);
+            var row = rows.Single(r => r.DefaultKind == StrategyDefaultKind.None);
             Assert.Equal(AttachedStrategy.ReasonDetached, row.DetachReason);
+            Assert.DoesNotContain(rows, r => r.DetachedAt is null);
+            Assert.Equal(target == listing ? 1 : 2, rows.Count);
         }
 
         // The removed listing and the deleted negotiation are not found for a read.
@@ -628,8 +654,12 @@ public class StrategyAttachTests
 
         foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
-            Assert.Equal(id, (await AttachOkAsync(bot, path, id)).GetProperty("copiedFrom").GetProperty("strategyId").GetGuid());
-            Assert.Equal("By the bot", (await EditCopyOkAsync(bot, path, """{"name":"By the bot","version":0}""")).GetProperty("name").GetString());
+            var attached = await AttachOkAsync(bot, path, id);
+            Assert.Equal(id, attached.GetProperty("copiedFrom").GetProperty("strategyId").GetGuid());
+            // T63f (T63-28): on the negotiation the attach follows the start's default copy, version 1.
+            var version = attached.GetProperty("version").GetUInt32();
+            Assert.Equal(path == OnListing(listing) ? 0u : 1u, version);
+            Assert.Equal("By the bot", (await EditCopyOkAsync(bot, path, $$"""{"name":"By the bot","version":{{version}}}""")).GetProperty("name").GetString());
             // The owner's key sees the same copy: the bot acted as its owner.
             Assert.Equal("By the bot", CopyIn(await ReadTargetAsync(owner.Client, path)).GetProperty("name").GetString());
             using var detach = await DetachAsync(bot, path);
@@ -637,7 +667,7 @@ public class StrategyAttachTests
         }
 
         Assert.Equal(2, (await CopyRowsAsync(_factory, owner.Sub)).Count(r => r.DetachReason == AttachedStrategy.ReasonDetached));
-        Assert.Empty(await CopyRowsAsync(_factory, buyer.Sub));
+        await AssertOnlyTheStartDefaultAsync(_factory, buyer.Sub, negotiation);
     }
 
     [Fact]
@@ -662,21 +692,33 @@ public class StrategyAttachTests
 
         foreach (var path in new[] { OnListing(listing), OnNegotiation(negotiation) })
         {
+            // T63f (T63-28): on the negotiation the attach follows the start's default copy, version 1.
+            var version = path == OnListing(listing) ? 0u : 1u;
             // T62 (T62-24): the parameters the original has no default for.
             using (var put = await Send(HttpMethod.Put, path, new { strategyId = id, parameters = NeutralParameters(id) }))
-                Assert.Equal(3, CopyIn(await JsonOfAsync(put, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
-            using (var patch = await Send(HttpMethod.Patch, path, new { guardrails = new { maxRounds = 7 }, version = 0 }))
+            {
+                var copy = CopyIn(await JsonOfAsync(put, HttpStatusCode.OK));
+                Assert.Equal(3, copy.GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
+                Assert.Equal(version, copy.GetProperty("version").GetUInt32());
+            }
+            using (var patch = await Send(HttpMethod.Patch, path, new { guardrails = new { maxRounds = 7 }, version }))
                 Assert.Equal(7, CopyIn(await JsonOfAsync(patch, HttpStatusCode.OK)).GetProperty("guardrails").GetProperty("maxRounds").GetInt32());
             using (var get = await Send(HttpMethod.Get, path))
-                Assert.Equal(1u, CopyIn(await JsonOfAsync(get, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
+                Assert.Equal(version + 1, CopyIn(await JsonOfAsync(get, HttpStatusCode.OK)).GetProperty("version").GetUInt32());
             using (var delete = await Send(HttpMethod.Delete, path))
                 Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
         }
 
-        var rows = await CopyRowsAsync(host, owner.Sub);
+        // T63f (T63-28): beside them, on the negotiation, the start's default copy (replaced) and
+        // the one the detach gave (2.12), still live.
+        var all = await CopyRowsAsync(host, owner.Sub);
+        var defaults = all.Where(r => r.DefaultKind != StrategyDefaultKind.None).ToList();
+        Assert.Equal([(0u, AttachedStrategy.ReasonReplaced), (3u, (string?)null)], defaults.Select(r => (r.Version, r.DetachReason)).ToArray());
+        Assert.All(defaults, row => Assert.Equal(negotiation, row.TargetId));
+        var rows = all.Where(r => r.DefaultKind == StrategyDefaultKind.None).ToList();
         Assert.Equal([listing, negotiation], rows.Select(r => r.TargetId).ToArray());
         Assert.All(rows, row => Assert.Equal((7, AttachedStrategy.ReasonDetached), (row.MaxRounds!.Value, row.DetachReason)));
-        Assert.Empty(await CopyRowsAsync(host, buyer.Sub));
+        await AssertOnlyTheStartDefaultAsync(host, buyer.Sub, negotiation);
     }
 
     // ---- T21-29 -------------------------------------------------------------------------------
@@ -762,12 +804,13 @@ public class StrategyAttachTests
             var first = await AttachOkAsync(owner.Client, path, id, same);
             var again = await AttachOkAsync(owner.Client, path, id, same);
             Assert.Equal(first.GetRawText(), again.GetRawText());
-            Assert.Single(await SideRowsAsync(_factory, owner.Sub, target));
+            // T63f (T63-28): on the negotiation the side also holds the start's default copy, replaced.
+            Assert.Single(await AttachedRowsAsync(owner.Sub, target));
 
             var changed = await AttachOkAsync(owner.Client, path, id, other);
             Assert.NotEqual(first.GetProperty("copyId").GetGuid(), changed.GetProperty("copyId").GetGuid());
-            Assert.Equal(1u, changed.GetProperty("version").GetUInt32());
-            var rows = await SideRowsAsync(_factory, owner.Sub, target);
+            Assert.Equal(first.GetProperty("version").GetUInt32() + 1, changed.GetProperty("version").GetUInt32());
+            var rows = await AttachedRowsAsync(owner.Sub, target);
             Assert.Equal(2, rows.Count);
             Assert.Equal(AttachedStrategy.ReasonReplaced, rows.Single(r => r.Id == first.GetProperty("copyId").GetGuid()).DetachReason);
         }
@@ -780,6 +823,10 @@ public class StrategyAttachTests
         Assert.NotEqual(once.GetProperty("copyId").GetGuid(), twice.GetProperty("copyId").GetGuid());
     }
 
+    /// <summary>T63f (T63-28): the side's rows on a target that are not default copies.</summary>
+    private async Task<List<AttachedStrategy>> AttachedRowsAsync(string sub, Guid target)
+        => (await SideRowsAsync(_factory, sub, target)).Where(r => r.DefaultKind == StrategyDefaultKind.None).ToList();
+
     // ---- T63-23 -------------------------------------------------------------------------------
 
     /// <summary>
@@ -787,28 +834,22 @@ public class StrategyAttachTests
     /// side's own default, over its default copy, makes a new copy, the old one <c>replaced</c>,
     /// even when its content and parameters are the default copy's: a default copy is never the
     /// unchanged copy of its original. The new copy is a plain attach (no default kind, nothing
-    /// not set), and attaching it again changes nothing, as T21's rule says. The default copy is
-    /// written to the store as T63f's start will make it.
+    /// not set), and attaching it again changes nothing, as T21's rule says. T63f: the default copy
+    /// is the one the start gave, the side's own default being marked before it.
     /// </summary>
     [Fact]
     public async Task T63_23_AttachingTheOwnDefaultOverItsDefaultCopy_ANewCopy_TheDefaultCopyReplaced()
     {
-        var (_, buyer, _, negotiation) = await NegotiationAsync();
+        var owner = await PartyAsync("strategy-seller");
+        var buyer = await PartyAsync("strategy-buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
         var id = await CreateIdAsync(buyer.Client, """{"name":"TEST own default","guardrails":{"lowestValue":40,"highestValue":90,"currency":"USD","noLimit":["endTime"]}}""");
         using (var mark = await SendAsync(buyer.Client, HttpMethod.Put, $"/strategies/{id}/default"))
             Assert.Equal(HttpStatusCode.OK, mark.StatusCode);
-        Assert.Empty(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
 
-        var original = (await StoredAsync(_factory, id))!;
-        var now = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
-        var source = DefaultStrategySource.Own(original);
-        var byDefault = AttachedStrategy.DefaultCopy(source, buyer.Sub, negotiation, 0, now, DefaultCopyParameters.Of(source, ParameterDefaults.None, now));
-        Assert.Equal(0, byDefault.NotSet);
-        await ReadAsync(_factory, db =>
-        {
-            db.AttachedStrategies.Add(byDefault);
-            return db.SaveChangesAsync();
-        });
+        var byDefault = Assert.Single(await SideRowsAsync(_factory, buyer.Sub, negotiation));
+        Assert.Equal((StrategyDefaultKind.Own, id, 0u, 0, (DateTimeOffset?)null), (byDefault.DefaultKind, byDefault.SourceStrategyId, byDefault.Version, byDefault.NotSet, byDefault.DetachedAt));
 
         var attached = await AttachOkAsync(buyer.Client, OnNegotiation(negotiation), id);
 

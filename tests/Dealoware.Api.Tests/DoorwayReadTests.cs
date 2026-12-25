@@ -431,6 +431,8 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             """{"name":"TEST on the listing","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":90,"highestValue":120.5,"currency":"USD","maxRounds":4,"acceptedTerms":["Pick-up only","Cash"],"stricterAfterDeal":true}}""");
         await AttachOkAsync(owner.Client, OnListing(listing), original);
         var negotiation = await StartIdAsync(buyer.Client, listing);
+        // T63f (T63-13): the buyer's side with no copy, written to the store (the start gives it its default).
+        await StrategyTestSupport.WithoutDefaultCopiesAsync(_host, negotiation);
 
         // The seller's start copy (T62): from the negotiation.
         var sellers = await ReadOkAsync(owner.Assistant, "get_strategy", Target(negotiation));
@@ -490,8 +492,10 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
     {
         var owner = await PartyAsync(_host, "owner");
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
-        // Started before the listing has a copy: no start copy on either.
+        // Started before the listing has a copy: no start copy on either. T63f (T63-13): and no
+        // default copy, written to the store, so the seller's side has no copy on the marked one.
         var marked = await StartIdAsync((await PartyAsync(_host, "buyer")).Client, listing);
+        await StrategyTestSupport.WithoutDefaultCopiesAsync(_host, marked);
         var unmarked = await StartIdAsync((await PartyAsync(_host, "other")).Client, listing);
         await UnmarkAsync(_host, unmarked);
         var original = await StrategyTestSupport.CreateIdAsync(owner.Client,

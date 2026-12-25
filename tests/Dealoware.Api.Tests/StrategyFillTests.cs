@@ -59,7 +59,9 @@ public class StrategyFillTests
     /// <summary>
     /// A seller's listing and a buyer's negotiation on it, as a release before T62 left it: the
     /// start ran with no listing copy, then <paramref name="beforeTheListingCopy"/> ran, then the
-    /// seller's listing copy was attached, and the marker is false.
+    /// seller's listing copy was attached, and the marker is false. T63f (T63-28): a release before
+    /// T62 made no default copy either, so the negotiation is unmarked right after the start, its
+    /// default copies removed (<see cref="StrategyTestSupport.UnmarkAsync"/>).
     /// </summary>
     private async Task<(ListingParty Seller, ListingParty Buyer, Guid Listing, Guid Negotiation, Guid ListingCopy)> PreviousReleaseAsync(
         Func<ListingParty, Guid, Task>? beforeTheListingCopy = null)
@@ -68,11 +70,11 @@ public class StrategyFillTests
         var buyer = await PartyAsync("strategy-buyer");
         var listing = await ListingTestHarness.CreateIdAsync(seller.Client);
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing);
+        await UnmarkAsync(_factory, negotiation);
         Assert.Empty(await SideRowsAsync(_factory, seller.Sub, negotiation));
         if (beforeTheListingCopy is not null)
             await beforeTheListingCopy(seller, negotiation);
         var listingCopy = await AttachOkAsync(seller.Client, OnListing(listing), await CreateIdAsync(seller.Client, ListingOriginal), ListingParameters);
-        await UnmarkAsync(_factory, negotiation);
         return (seller, buyer, listing, negotiation, listingCopy.GetProperty("copyId").GetGuid());
     }
 
@@ -116,6 +118,8 @@ public class StrategyFillTests
             await AttachOkAsync(seller.Client, OnNegotiation(negotiation), await CreateIdAsync(seller.Client));
             using var detach = await DetachAsync(seller.Client, OnNegotiation(negotiation));
             Assert.Equal(HttpStatusCode.NoContent, detach.StatusCode);
+            // T63f (T63-28): the previous release's detach gave no default copy.
+            await WithoutDefaultCopiesAsync(_factory, negotiation);
         });
 
         // The listing's owner is not a party: the listing written to a stranger in the store,

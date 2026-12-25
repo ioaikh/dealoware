@@ -213,6 +213,8 @@ public class DefaultStrategyReadTests : IClassFixture<DefaultStrategyReadHost>
         static string GoalOf(JsonElement answer) => answer.GetProperty("goal").GetRawText();
 
         // No goal row (a negotiation started before T63): fair-value, not picked, for each side.
+        // T63f: the start writes the rows, so they are removed in the store first.
+        await StrategyTestSupport.ReadAsync(_host, db => db.NegotiationSideGoals.Where(g => g.NegotiationId == negotiation).ExecuteDeleteAsync());
         Assert.Equal("""{"goal":"fair-value","picked":false}""", GoalOf(await ReadTargetAsync(buyer.Client, OnNegotiation(negotiation))));
         Assert.Equal("""{"goal":"fair-value","picked":false}""", GoalOf(await ReadTargetAsync(seller.Client, OnNegotiation(negotiation))));
 
@@ -610,7 +612,9 @@ internal static class DefaultStrategyStore
     /// <summary>
     /// A default copy of <paramref name="source"/> for the side of <paramref name="sub"/> on the
     /// negotiation, as T63f's start will make it: version 0, its parameters found by T63b's rule
-    /// (no profile defaults), made at <paramref name="at"/> (now when left out).
+    /// (no profile defaults), made at <paramref name="at"/> (now when left out). T63f: the start
+    /// now gives the side its own default copy, so that one is removed first and this one written
+    /// in its place, so the test chooses the source.
     /// </summary>
     public static async Task<AttachedStrategy> DefaultCopyAsync(
         WebApplicationFactory<Program> host,
@@ -621,10 +625,16 @@ internal static class DefaultStrategyStore
     {
         var now = at ?? StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
         var copy = AttachedStrategy.DefaultCopy(source, sub, negotiation, 0, now, DefaultCopyParameters.Of(source, ParameterDefaults.None, now));
-        await StrategyTestSupport.ReadAsync(host, db =>
+        await StrategyTestSupport.ReadAsync(host, async db =>
         {
+            await db.AttachedStrategies
+                .Where(a => a.OwnerParticipantId == sub
+                            && a.TargetKind == StrategyTargetKind.Negotiation
+                            && a.TargetId == negotiation
+                            && a.DefaultKind != StrategyDefaultKind.None)
+                .ExecuteDeleteAsync();
             db.AttachedStrategies.Add(copy);
-            return db.SaveChangesAsync();
+            return await db.SaveChangesAsync();
         });
         return copy;
     }
@@ -632,7 +642,7 @@ internal static class DefaultStrategyStore
     public static Task<AttachedStrategy> CopyAsync(WebApplicationFactory<Program> host, Guid id)
         => StrategyTestSupport.ReadAsync(host, db => db.AttachedStrategies.AsNoTracking().SingleAsync(a => a.Id == id));
 
-    /// <summary>A side's goal row, as T63f's start will write it.</summary>
+    /// <summary>A side's goal row, as T63f's start writes it, in place of the one the start wrote.</summary>
     public static Task SideGoalAsync(WebApplicationFactory<Program> host, Guid negotiation, string side, string goal, bool picked)
     {
         var row = New<NegotiationSideGoal>(new Dictionary<string, object?>
@@ -643,10 +653,11 @@ internal static class DefaultStrategyStore
             [nameof(NegotiationSideGoal.Picked)] = picked,
             [nameof(NegotiationSideGoal.CreatedAt)] = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow),
         });
-        return StrategyTestSupport.ReadAsync(host, db =>
+        return StrategyTestSupport.ReadAsync(host, async db =>
         {
+            await db.NegotiationSideGoals.Where(g => g.NegotiationId == negotiation && g.Side == side).ExecuteDeleteAsync();
             db.NegotiationSideGoals.Add(row);
-            return db.SaveChangesAsync();
+            return await db.SaveChangesAsync();
         });
     }
 

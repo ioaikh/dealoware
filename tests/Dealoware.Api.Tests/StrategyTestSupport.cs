@@ -327,17 +327,55 @@ internal static class StrategyTestSupport
 
     /// <summary>
     /// T62 (task document 2.3, T62-24): makes the negotiation read as one a release before T62
-    /// started: its marker false in the store, nothing else changed. There, and only there, the
-    /// seller's listing copy still applies when the seller has none on the negotiation (T21's rule
-    /// 3), so T21's tests of that rule run on such a negotiation.
+    /// started: its marker false in the store. There, and only there, the seller's listing copy
+    /// still applies when the seller has none on the negotiation (T21's rule 3), so T21's tests of
+    /// that rule run on such a negotiation. T63f (T63 task document 2.13, T63-28): a release before
+    /// T62 is one before T63 too, so its start made no default copy and no goal row, and left T63's
+    /// marker false: the default copies the start made, and its goal rows, are removed in the
+    /// store (<see cref="WithoutDefaultCopiesAsync"/>), and the new marker set false. Call it right
+    /// after the start, before any attach on the negotiation.
     /// </summary>
-    public static Task UnmarkAsync(WebApplicationFactory<Program> host, Guid negotiation)
-        => ReadAsync(host, async db =>
+    public static async Task UnmarkAsync(WebApplicationFactory<Program> host, Guid negotiation)
+    {
+        await WithoutDefaultCopiesAsync(host, negotiation);
+        await ReadAsync(host, async db =>
         {
+            await db.NegotiationSideGoals.Where(g => g.NegotiationId == negotiation).ExecuteDeleteAsync();
             Assert.Equal(1, await db.Negotiations.Where(n => n.Id == negotiation)
-                .ExecuteUpdateAsync(s => s.SetProperty(n => n.StrategyCopiedAtStart, false)));
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(n => n.StrategyCopiedAtStart, false)
+                    .SetProperty(n => n.StrategyDefaultsGiven, false)));
             return 0;
         });
+    }
+
+    /// <summary>
+    /// T63f (T63 task document 2.2, 2.14, T63-13, T63-28): a side with no copy, written to the
+    /// store: every default copy on the negotiation (live, or replaced or detached since) removed,
+    /// as the previous release's start or detach would have left the sides that got one, with no
+    /// row for them. Nothing else changed: copies that are not default copies stay. The tests of the
+    /// rules for a side with no copy (T21's resolver, T62's start copy and fill, T22's fallback) set
+    /// their negotiation up so, right after the start.
+    /// </summary>
+    public static Task WithoutDefaultCopiesAsync(WebApplicationFactory<Program> host, Guid negotiation)
+        => ReadAsync(host, db => db.AttachedStrategies
+            .Where(a => a.TargetKind == StrategyTargetKind.Negotiation
+                        && a.TargetId == negotiation
+                        && a.DefaultKind != StrategyDefaultKind.None)
+            .ExecuteDeleteAsync());
+
+    /// <summary>
+    /// T63f (T63-28): the party's only copy row is the default copy its start gave on the
+    /// negotiation: the platform's (the party marked none), version 0, still live. Where a T21 or
+    /// T62 test asserted a party had no copy at all after a refused write.
+    /// </summary>
+    public static async Task AssertOnlyTheStartDefaultAsync(WebApplicationFactory<Program> host, string sub, Guid negotiation)
+    {
+        var row = Assert.Single(await CopyRowsAsync(host, sub));
+        Assert.Equal(
+            (StrategyTargetKind.Negotiation, negotiation, StrategyDefaultKind.Platform, 0u, (DateTimeOffset?)null),
+            (row.TargetKind, row.TargetId, row.DefaultKind, row.Version, row.DetachedAt));
+    }
 
     /// <summary>Whether the negotiation's start ran T62's copy step (its marker), as stored.</summary>
     public static Task<bool> MarkedAsync(WebApplicationFactory<Program> host, Guid negotiation)
