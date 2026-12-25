@@ -1026,6 +1026,8 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     /// The strategy routes an assistant key is refused on (2.13): T21's fourteen, T62's two
     /// template routes and its defaults routes, and <c>POST /negotiations</c> with <c>strategyId</c>.
     /// T63b (T63-28): the mark's two routes, <c>PUT</c> and <c>DELETE /strategies/{id}/default</c>.
+    /// T63d (T63-28): the three reads, <c>GET /profile/default-strategy</c> and a person's reads of
+    /// the platform defaults, <c>GET /platform-default-strategies</c> and <c>/{id}</c>.
     /// </summary>
     public static IReadOnlyList<(HttpMethod Method, string Template, object? Body)> StrategyRoutes(Guid strategy)
     {
@@ -1052,6 +1054,9 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             (HttpMethod.Post, "/negotiations/{}/strategy/template", new { name = "By the assistant" }),
             (HttpMethod.Get, "/profile/strategy-defaults", null),
             (HttpMethod.Put, "/profile/strategy-defaults", new { lowestValue = 50, currency = "USD" }),
+            (HttpMethod.Get, "/profile/default-strategy", null),
+            (HttpMethod.Get, "/platform-default-strategies", null),
+            (HttpMethod.Get, "/platform-default-strategies/{}", null),
             (HttpMethod.Post, "/negotiations", null),
         ];
     }
@@ -1094,7 +1099,12 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         foreach (var (method, template, body) in StrategyRoutes(strategy))
         {
             var path = Fill(template, template.StartsWith("/strategies", StringComparison.Ordinal) ? strategy
-                : template.StartsWith("/artifacts", StringComparison.Ordinal) ? run.Listing : run.Negotiation);
+                : template.StartsWith("/artifacts", StringComparison.Ordinal) ? run.Listing
+                : template.StartsWith("/platform-default-strategies", StringComparison.Ordinal) ? Dealoware.Domain.Strategies.PlatformDefaultBuiltIns.SaleId
+                : run.Negotiation);
+            // T63d: which default our side would get on the listing, asked as Negotiate asks it.
+            if (template == "/profile/default-strategy")
+                path += $"?artifactId={run.Listing}";
             var json = method == HttpMethod.Post && template == "/negotiations"
                 ? JsonSerializer.Serialize(new { artifactId = run.Listing, callerIntent = "buy", strategyId = strategy, strategyParameters = new { noLimit = new[] { "endTime" } } })
                 : body is null ? null : JsonSerializer.Serialize(body);

@@ -191,15 +191,15 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     {
         var routes = AssistantSetReplay.EngineRoutes(_host.Services);
 
-        // Every route naming a strategy, and the start (which takes strategyId): T21's, T62's, and
-        // T63b's mark and unmark (T63-28).
+        // Every route naming a strategy, and the start (which takes strategyId): T21's, T62's,
+        // T63b's mark and unmark, and T63d's three reads (T63-28).
         var strategyRoutes = routes.Where(r => r.Template.Contains("strateg", StringComparison.OrdinalIgnoreCase)
                                                || r.Template == "/negotiations" && r.Method == "POST")
             .Select(r => $"{r.Method} {r.Template}").Order(StringComparer.Ordinal);
         Assert.Equal(
             AssistantSetReplay.StrategyRoutes(Guid.Empty).Select(r => $"{r.Method.Method} {r.Template}").Order(StringComparer.Ordinal),
             strategyRoutes);
-        Assert.Equal(21, AssistantSetReplay.StrategyRoutes(Guid.Empty).Count);
+        Assert.Equal(24, AssistantSetReplay.StrategyRoutes(Guid.Empty).Count);
 
         // Every route that changes a listing: each of /artifacts but a read and the strategy routes.
         var listingRoutes = routes.Where(r => r.Template.StartsWith("/artifacts", StringComparison.Ordinal)
