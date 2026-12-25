@@ -172,6 +172,11 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
     [InlineData("TEST up to 1250.5")]
     [InlineData("TEST no less than \uFF17\uFF10")]
     [InlineData("TEST no less than \u0667\u0660")]
+    // Decimal digits outside the Basic Multilingual Plane, each a surrogate pair (T22 close): the
+    // mathematical bold 7 and 0 (U+1D7D5, U+1D7CE), alone, beside an ASCII digit, and in 1,250.5.
+    [InlineData("TEST no less than \U0001D7D5\U0001D7CE")]
+    [InlineData("TEST no less than 7\U0001D7CE")]
+    [InlineData("TEST up to 1,25\U0001D7CE.\U0001D7D3")]
     public async Task T22_11_TermsThatNameALimit_AreRefused_NothingWritten(string terms)
     {
         var deal = await DealAsync(_host, buyersOriginal: PricedOriginal);
@@ -206,6 +211,44 @@ public class DoorwayGuardrailTests : IClassFixture<DoorwayGuardrailHost>
         // A copy with neither price set never refuses for terms.
         var open = await DealAsync(_host);
         await PlaceOkAsync(open.Buyer, open.Negotiation, 70m, "TEST 70 and 1250.5");
+    }
+
+    /// <summary>
+    /// T22 close: the limits check reads every Unicode decimal digit (category Nd) by its value, a
+    /// digit outside the Basic Multilingual Plane (a surrogate pair) too, and a lone surrogate is no
+    /// digit and never a fault. The doorway refuses a lone surrogate in a text member before the
+    /// guard (T22d), so this is checked on <see cref="Dealoware.Domain.Doorway.LimitsInTerms"/> itself.
+    /// </summary>
+    [Fact]
+    public void T22_11_EveryDecimalDigit_IsReadByItsValue_ALoneSurrogateIsNoDigit()
+    {
+        const string boldSeven = "\U0001D7D5", boldZero = "\U0001D7CE", boldFive = "\U0001D7D3";
+
+        // Surrogate-pair digits are read, alone and mixed with ASCII and other scripts' digits.
+        Assert.Equal(["70"], Dealoware.Domain.Doorway.LimitsInTerms.Tokens($"TEST {boldSeven}{boldZero} firm"));
+        Assert.Equal(["70", "1,250.5"], Dealoware.Domain.Doorway.LimitsInTerms.Tokens($"{boldSeven}0 and 1,25{boldZero}.{boldFive}"));
+        Assert.Equal(["70"], Dealoware.Domain.Doorway.LimitsInTerms.Tokens($"\uFF17{boldZero}"));
+        Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"$ {boldSeven}{boldZero}", 70m, null));
+        Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"7{boldZero}.00", 70m, null));
+        Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"1.25{boldZero},{boldFive}", null, 1250.5m));
+        Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"{boldSeven}{boldZero}{boldZero}", 70m, null));
+        Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"{boldSeven} {boldZero}", 70m, null));
+
+        // A lone surrogate is no digit: it splits a run, and nothing throws. The cases: a high
+        // alone, a low alone, two highs, two lows, and a reversed pair (a low before a high).
+        foreach (var lone in new[] { "\uD835", "\uDFD5", "\uD835\uD835", "\uDFCE\uDFD5", "\uDFD5\uD835" })
+        {
+            Assert.Empty(Dealoware.Domain.Doorway.LimitsInTerms.Tokens(lone));
+            Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names(lone, 70m, 1250.5m));
+            Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"7{lone}0", 70m, null));
+            Assert.Equal(["7", "0"], Dealoware.Domain.Doorway.LimitsInTerms.Tokens($"7{lone}0"));
+            Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"70{lone}", 70m, null));
+            Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"{lone}70", 70m, null));
+        }
+
+        // A high surrogate at the very end, after a pair digit, and a pair cut in half.
+        Assert.True(Dealoware.Domain.Doorway.LimitsInTerms.Names($"7{boldZero}\uD835", 70m, null));
+        Assert.False(Dealoware.Domain.Doorway.LimitsInTerms.Names($"7{boldZero[0]}", 70m, null));
     }
 
     // ---- T22-11: the order of the rules (2.4; 3.4 names the first that fails) -----------------
