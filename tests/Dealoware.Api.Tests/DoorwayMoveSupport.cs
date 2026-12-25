@@ -152,7 +152,7 @@ public sealed class DoorwayParityHost : DoorwayHost
 internal static class DoorwayMoveSupport
 {
     /// <summary>The five moves of T22e1, in order (the accept is T22f's).</summary>
-    public static readonly string[] Moves = ["close_negotiation", "counter_offer", "create_offer", "decline_offer", "withdraw_offer"];
+    public static readonly string[] Moves = ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "withdraw_offer"];
 
     /// <summary>A neutral original: no price, no currency, no rounds, no end.</summary>
     public const string NeutralOriginal = """{"name":"TEST neutral","strategyBody":"Talk it through."}""";
@@ -229,6 +229,35 @@ internal static class DoorwayMoveSupport
         Assert.Equal(JsonValueKind.Null, answer.GetProperty("strategyUsed").ValueKind);
         Assert.Equal(toolName, answer.GetProperty("toolResult").GetProperty("toolName").GetString());
         return answer;
+    }
+
+    /// <summary>
+    /// T22f (3.2): the answer of an accept that waits, checked: 200, <c>outcome</c> <c>waits</c>,
+    /// its fixed text, and exactly the waiting accept's ID, the offer's ID and <c>waiting</c>, each
+    /// <c>DoorwayFacts</c>. The waiting accept's ID.
+    /// </summary>
+    public static async Task<Guid> WaitsAsync(HttpResponseMessage response, Guid offer)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"accept_offer: {(int)response.StatusCode} {text}");
+        var answer = JsonDocument.Parse(text).RootElement.Clone();
+        Assert.True(answer.GetProperty("success").GetBoolean());
+        Assert.Equal("waits", answer.GetProperty("outcome").GetString());
+        Assert.Equal("The accept waits for your owner.", answer.GetProperty("responseText").GetString());
+        Assert.Equal(JsonValueKind.Null, answer.GetProperty("strategyUsed").ValueKind);
+        var fields = FieldsOf(answer);
+        Assert.Equal(["waitingAcceptId", "offerId", "status"], fields.Select(f => f.Name).ToArray());
+        Assert.All(fields, f => Assert.Equal("DoorwayFacts", f.Class));
+        Assert.Equal(offer, fields[1].Value.GetGuid());
+        Assert.Equal("waiting", fields[2].Value.GetString());
+        return fields[0].Value.GetGuid();
+    }
+
+    /// <summary>T22f: a doorway accept that must wait; the waiting accept's ID.</summary>
+    public static async Task<Guid> WaitsOkAsync(HttpClient client, Guid offer)
+    {
+        using var response = await InvokeAsync(client, "accept_offer", new { offerId = offer });
+        return await WaitsAsync(response, offer);
     }
 
     /// <summary>The offer's ID in a place's or counter's answer.</summary>

@@ -61,13 +61,13 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         using (var capabilities = await buyer.Assistant.GetAsync("/assistant/capabilities"))
         {
             var body = await PlatformTestSupport.JsonOf(capabilities, HttpStatusCode.OK);
-            // T22e1: the five moves but the accept join the reads.
+            // T22e1: the five moves but the accept join the reads; T22f: the accept, the eleventh.
             Assert.Equal(
                 Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
                 body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
         }
 
-        foreach (var gone in new[] { "share_contact_email", "accept_offer" })
+        foreach (var gone in new[] { "share_contact_email" })
         {
             using var refused = await InvokeAsync(buyer.Assistant, gone, new { offerId = Guid.NewGuid() });
             var text = await refused.Content.ReadAsStringAsync();
