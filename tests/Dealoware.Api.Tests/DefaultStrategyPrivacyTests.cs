@@ -25,8 +25,8 @@ public sealed class DefaultStrategyPrivacyHost : PlatformTestHost
 
 /// <summary>
 /// T63f (HLS S7, X9; T63 task document 2.7, 4.4): nothing of a side's default reaches the other
-/// side. No answer of a negotiation, offer, history, list, search or listing, no event and no
-/// doorway answer to the other side's assistant holds a side's default kind, type, goal or not-set
+/// side. No answer of a negotiation, offer, history, list, search, listing or connector, no
+/// event and no doorway answer to the other side's assistant holds a side's default kind, type, goal or not-set
 /// names, or tells whether it has a default: each party's reads of a deal where the seller has its
 /// own default and the buyer named a goal are the same, but for IDs, times and the listing's
 /// word, as of a twin deal with the platform's defaults and no goal. Each party's
@@ -59,14 +59,23 @@ public class DefaultStrategyPrivacyTests : IClassFixture<DefaultStrategyPrivacyH
     private static string Marker(string prefix)
         => prefix + new string(Guid.NewGuid().ToString("N").Select(c => char.IsDigit(c) ? (char)('g' + (c - '0')) : c).ToArray());
 
-    /// <summary>Every answer the party gets about the deal, status and body each, with IDs, times and the listing's word in a fixed form.</summary>
+    /// <summary>The time a connector answers it was called at, which changes with every call (as <c>StrategyPrivacyTests</c>).</summary>
+    private static readonly Regex CallTime = new("\"(\\w+At)\":\"[^\"]*\"", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Every answer the party gets about the deal, status and body each, with IDs, times and the
+    /// listing's word in a fixed form: the negotiation, its history, the offer, the listing, a
+    /// search that finds it, and the three connectors (their call time in a fixed form).
+    /// </summary>
     private static async Task<SortedDictionary<string, string>> ReadsAsync(ListingParty party, Guid listing, Guid negotiation, Guid offer, string word)
     {
         var reads = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        async Task Add(string row, Task<HttpResponseMessage> sending)
+        async Task Add(string row, Task<HttpResponseMessage> sending, bool connector = false)
         {
             using var response = await sending;
             var text = await response.Content.ReadAsStringAsync();
+            if (connector)
+                text = CallTime.Replace(text, "\"$1\":\"(the call's time)\"");
             reads[row] = $"{(int)response.StatusCode} {AnyTime.Replace(AnyId.Replace(text.Replace(word, "(word)", StringComparison.Ordinal), "(id)"), "(time)")}";
         }
 
@@ -75,6 +84,9 @@ public class DefaultStrategyPrivacyTests : IClassFixture<DefaultStrategyPrivacyH
         await Add("offer", party.Client.GetAsync($"/offers/{offer}"));
         await Add("listing", party.Client.GetAsync($"/artifacts/{listing}"));
         await Add("search", party.Client.GetAsync($"/search/artifacts?q={word}"));
+        await Add("grok", ListingTestHarness.PostJsonAsync(party.Client, "/connectors/grok/initiate", JsonSerializer.Serialize(new { negotiationId = negotiation })), connector: true);
+        await Add("muse", ListingTestHarness.PostJsonAsync(party.Client, "/connectors/muse/call", JsonSerializer.Serialize(new { negotiationId = negotiation, operation = "get_status" })), connector: true);
+        await Add("dot", ListingTestHarness.PostJsonAsync(party.Client, "/connectors/dot/plugin", JsonSerializer.Serialize(new { negotiationId = negotiation, pluginAction = "view" })), connector: true);
         return reads;
     }
 
