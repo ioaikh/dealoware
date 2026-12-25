@@ -203,18 +203,17 @@ public static class AssistantEndpoints
     private static async Task<IResult> GetCapabilities(
         HttpContext context,
         IAssistantService assistantService,
-        IParticipantRepository participantRepository,
-        IApiKeyRepository apiKeyRepository,
-        JwtService jwtService,
         CancellationToken cancellationToken)
     {
-        var (sub, _) = await AuthHelper.GetAuthenticatedSub(
-            context, participantRepository, apiKeyRepository, jwtService, cancellationToken);
-
-        if (string.IsNullOrWhiteSpace(sub))
+        var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
+        if (caller is null || string.IsNullOrWhiteSpace(caller.Sub))
             return Results.Unauthorized();
 
-        var capabilities = await assistantService.GetCapabilitiesAsync(sub);
+        // As in InvokeAssistant: T20's gate has already refused every other caller (question 1 (c)).
+        if (!caller.IsAssistantScope)
+            return Results.Json(new { error = CallerScopeGate.OnlyAssistantKeyAtDoorway }, statusCode: StatusCodes.Status403Forbidden);
+
+        var capabilities = await assistantService.GetCapabilitiesAsync(caller.Sub);
         var response = AssistantMapper.ToResponse(capabilities);
 
         return Results.Ok(response);

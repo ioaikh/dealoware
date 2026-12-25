@@ -171,7 +171,7 @@ public sealed class DoorwayMoveRunner
         };
 
         var state = new DoorwayMoveState();
-        var origin = MoveOrigin.Doorway(key, caller.BotId) with
+        var origin = MoveOrigin.Doorway(key, caller.BotId, answer => Answer(tool, answer)) with
         {
             Guard = async (point, ct) => await _guard.JudgeAsync(point, state, ct) is { } refusal
                 ? MoveResult.Refused(refusal.Status, refusal)
@@ -190,8 +190,7 @@ public sealed class DoorwayMoveRunner
                 }
 
                 return Task.FromResult<MoveResult?>(null);
-            },
-            AnswerBuilder = answer => Answer(tool, answer)
+            }
         };
 
         MoveResult result;

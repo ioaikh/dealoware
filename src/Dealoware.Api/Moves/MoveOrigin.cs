@@ -53,13 +53,15 @@ public sealed record MoveAnswer(
 /// the move, written to the history's new column (2.5); the doorway close takes the negotiation's
 /// hold first in its transaction (<c>HoldAnyStatusAsync</c>; point L); and the hooks the doorway
 /// sets: the after-replay hook (the daily counter, 2.7), the guard (2.4), the final-move write
-/// (2.5), the answer builder (the doorway's field list, which is what its receipt stores, never the
-/// route's answer object and never a <c>rewrite</c>).</item>
+/// (2.5), and the answer builder, which <see cref="Doorway"/> requires (the doorway's field list,
+/// which is what its receipt stores, never the route's answer object and never a
+/// <c>rewrite</c>).</item>
 /// </list>
 /// The accept also runs the decision hook right after <c>AgreeAsync</c> (2.6) and, for the
 /// owner's approval, the approval's final write (the waiting row's conditional update) after the
-/// accept's writes, in its transaction (T22f). Every hook defaults to a no-op, so a move whose
-/// origin sets none runs exactly as its route ran before T22b (T22-27). A caller sets hooks with a
+/// accept's writes, in its transaction (T22f). Every hook but the doorway's answer builder defaults
+/// to a no-op, so a move by hand whose origin sets none runs exactly as its route ran before T22b
+/// (T22-27). A caller sets hooks with a
 /// <c>with</c> expression on <see cref="ByHand"/> or <see cref="Doorway"/>.
 /// <para>
 /// A hook that answers a <see cref="MoveResult"/> refuses the move there: inside the move's
@@ -73,25 +75,32 @@ public sealed record MoveOrigin
     private static readonly Func<MovePoint, CancellationToken, Task<MoveResult?>> None =
         static (_, _) => Task.FromResult<MoveResult?>(null);
 
-    private MoveOrigin(DealKey? key, Guid? doorwayBotId)
+    private MoveOrigin(DealKey? key, Guid? doorwayBotId, Func<MoveAnswer, MoveAnswer> answerBuilder)
     {
         Key = key;
         DoorwayBotId = doorwayBotId;
+        AnswerBuilder = answerBuilder;
     }
 
+    private static readonly Func<MoveAnswer, MoveAnswer> TheRoutesAnswer = static answer => answer;
+
     /// <summary>A move by hand on a public route, with the key its route's <c>Begin</c> read (null for none).</summary>
-    public static MoveOrigin ByHand(DealKey? key) => new(key, null);
+    public static MoveOrigin ByHand(DealKey? key) => new(key, null, TheRoutesAnswer);
 
     /// <summary>
     /// A move at the doorway, made with the key of the assistant bot <paramref name="doorwayBotId"/>
-    /// (task document 2.5; only an assistant key reaches the doorway, question 1 (c)). Not used
-    /// before T22e1.
+    /// (task document 2.5; only an assistant key reaches the doorway, question 1 (c)), answering
+    /// what <paramref name="answerBuilder"/> makes of the route's answer: the doorway's field list,
+    /// never the route's answer object (2.2). The builder is required, so a doorway origin cannot
+    /// fall back to the route's answer and store it in T16's receipt (with the other party's sub,
+    /// and for an accept its contact). Not used before T22e1.
     /// </summary>
-    public static MoveOrigin Doorway(DealKey? key, Guid doorwayBotId)
+    public static MoveOrigin Doorway(DealKey? key, Guid doorwayBotId, Func<MoveAnswer, MoveAnswer> answerBuilder)
     {
         if (doorwayBotId == Guid.Empty)
             throw new ArgumentException("A doorway move names its assistant bot.", nameof(doorwayBotId));
-        return new MoveOrigin(key, doorwayBotId);
+        ArgumentNullException.ThrowIfNull(answerBuilder);
+        return new MoveOrigin(key, doorwayBotId, answerBuilder);
     }
 
     /// <summary>T16's request key of the move, or null when the request has none.</summary>
@@ -139,12 +148,22 @@ public sealed record MoveOrigin
 
     /// <summary>
     /// The answer builder: what the move answers and T16's receipt stores, from the route's answer.
-    /// By default the route's answer itself; the doorway's gives its field list and status
-    /// (task document 2.2).
+    /// By hand, the route's answer itself; the doorway's, required by <see cref="Doorway"/>, gives
+    /// its field list and status (task document 2.2).
     /// </summary>
-    public Func<MoveAnswer, MoveAnswer> AnswerBuilder { get; init; } = static answer => answer;
+    public Func<MoveAnswer, MoveAnswer> AnswerBuilder { get; init; }
 
-    /// <summary>The answer the move gives and stores, by <see cref="AnswerBuilder"/>.</summary>
+    /// <summary>
+    /// The answer the move gives and stores, by <see cref="AnswerBuilder"/>. Fails closed: a
+    /// doorway answer that is still the route's answer object is refused (task document 2.2; T16's
+    /// decision 4), and the throw rolls the move's transaction back.
+    /// </summary>
     internal MoveAnswer BuildAnswer(MoveAnswer routeAnswer)
-        => AnswerBuilder(routeAnswer) ?? throw new InvalidOperationException("The answer builder gave no answer.");
+    {
+        var answer = (AnswerBuilder ?? throw new InvalidOperationException("The move has no answer builder."))(routeAnswer)
+            ?? throw new InvalidOperationException("The answer builder gave no answer.");
+        if (IsDoorway && ReferenceEquals(answer.Answer, routeAnswer.Answer))
+            throw new InvalidOperationException("A doorway move answers its own field list, never the route's answer object.");
+        return answer;
+    }
 }
