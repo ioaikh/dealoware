@@ -463,6 +463,10 @@ internal static class PlatformContractExamples
         new("20-approval-answered",
             "The buyer rejected the waiting accept; to the buyer only. An approval has reason approved, and its accept also sends offer-accepted and the rest to both parties, as any accept.",
             EngineEvent.ApprovalAnswered, At.AddMinutes(5).AddSeconds(50), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: WaitingOffer, Reason: EngineEvent.ReasonRejected),
+        new("21-parameters-needed",
+            "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
+            + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
+            EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

@@ -293,7 +293,9 @@ public class PlatformContractTests
     /// decline, an offer of terms only withdrawn, the owner's material edit with an offer open, an
     /// accept that pauses another buyer's negotiation, the owner's reopen, a second deal and the
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
-    /// key), a negotiation warned, then expired, then the owner's removal.
+    /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
+    /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -958,8 +960,9 @@ public class PlatformContractTests
             {
                 var n = await db.Negotiations.AsNoTracking().SingleAsync(x => x.Id == negotiation);
                 var both = new List<(string, string?)> { (n.PartyAParticipantId, n.PartyBParticipantId), (n.PartyBParticipantId, n.PartyAParticipantId) };
-                // T22f (T22 2.10): an approval event goes to its actor, the owner, only; named by
-                // type and reason, not read from the rule under test.
+                // T22f (T22 2.10): an approval event goes to its actor, the owner, only; T63f (T63
+                // 2.10): so does parameters-needed; named by type and reason, not read from the
+                // rule under test.
                 return WaitingAcceptSupport.IsToItsOwnerAlone(engineEvent.Type, engineEvent.Reason)
                     ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList()
                     : both;

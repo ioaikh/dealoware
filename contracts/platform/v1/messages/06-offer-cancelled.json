@@ -4,7 +4,7 @@
   "headers": {
     "Dealoware-Message-Id": "2e9477de-a339-4657-9800-ff640ff5d4c8",
     "Dealoware-Key-Id": "contract-test-events",
-    "Dealoware-Signature": "6K1fQOs7f80tO0_ErkSnx1HtN766vRpp4Udp9MiftFm-GWYYPKJyx3xNtd20E-1HqL4o3uz4d2J8kVhQGqfOhQ"
+    "Dealoware-Signature": "FNw4DdUeCvkwwLbOYfJBEc60YrOBE9xiaEzO0OmmKSUPEtKScj1w-pKAppofkax9hlRVCtYbi3V6mi78ZcUAoQ"
   },
   "body": "{\"kind\":\"dealoware.event\",\"id\":\"2e9477de-a339-4657-9800-ff640ff5d4c8\",\"eventId\":\"7be09abc-0214-41ca-bfcc-a8c3146b6130\",\"type\":\"offer-cancelled\",\"formatVersion\":1,\"time\":\"2026-12-23T15:05:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"other-party\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"offerId\":\"1673268c-3af4-4368-8ede-fb694cad3afe\",\"reason\":\"listing-changed\",\"amount\":439.99,\"currency\":\"USD\"}"
 }
