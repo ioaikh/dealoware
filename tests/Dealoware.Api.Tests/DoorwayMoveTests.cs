@@ -1,9 +1,16 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dealoware.Api.Doorway;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 
@@ -298,5 +305,88 @@ public class DoorwayMoveTests : IClassFixture<DoorwayMoveHost>
         var counters = (await NegotiationDealHelper.OffersOfNegotiationAsync(_host, deal.Negotiation)).Where(o => o.FromParticipantId == deal.Buyer.Sub).ToList();
         Assert.Single(counters);
         Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.OfferCountered));
+    }
+
+    // ---- 3.4: the fault answers of a keyed move with no committed twin ------------------------
+
+    /// <summary>A keyed place through an engine whose move transaction fails with <paramref name="fault"/>; nothing written.</summary>
+    private async Task<HttpResponseMessage> FaultedPlaceAsync(Exception fault)
+    {
+        var deal = await DealAsync(_host);
+        var before = await RowsAsync(_host, deal.Negotiation);
+        await using var faulting = _host.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddScoped<IEngineUnitOfWork>(_ => new FaultingUnitOfWork(fault))));
+        using var client = faulting.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {deal.Buyer.AssistantKey}");
+        var response = await KeyedAsync(client, "fault-1", "create_offer", Place(deal.Negotiation, 300m));
+        Assert.Equal(before, await RowsAsync(_host, deal.Negotiation));
+        return response;
+    }
+
+    private sealed class FaultingUnitOfWork(Exception fault) : IEngineUnitOfWork
+    {
+        public Task<bool> ExecuteAsync(Func<CancellationToken, Task<bool>> writeAsync, CancellationToken cancellationToken = default)
+            => Task.FromException<bool>(fault);
+    }
+
+    [Theory]
+    [InlineData("40001")]
+    [InlineData("40P01")]
+    public async Task T22_10_ACollision_WithNoCommittedTwin_Is503_TryAgainShortly_RetryAfterOneSecond(string sqlState)
+    {
+        using var response = await FaultedPlaceAsync(
+            new DbUpdateException("save failed", new PostgresException("the transaction was stopped", "ERROR", "ERROR", sqlState)));
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.ServiceUnavailable, $"{(int)response.StatusCode} {text}");
+        Assert.Equal("1", Assert.Single(response.Headers.GetValues("Retry-After")));
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(DoorwayMoveRunner.TryAgainShortly, body.GetProperty("error").GetString());
+        Assert.Single(body.EnumerateObject());
+    }
+
+    [Fact]
+    public async Task T22_10_ALostClaimOfTheKey_WithNoCommittedTwin_Is409InProgress()
+    {
+        using var response = await FaultedPlaceAsync(new DbUpdateException("save failed", new SqliteException(
+            $"SQLite Error 19: 'UNIQUE constraint failed: {RequestReceipt.SqliteColumns}'.", 19, 2067)));
+        await AssertMoveRefusedAsync(response, HttpStatusCode.Conflict, DealIdempotency.InProgress);
+    }
+
+    // ---- The final moves' and the stops' keys on SQLite --------------------------------------
+
+    [Fact]
+    public async Task AClashOnTheDoorwayTablesCompositePrimaryKeys_IsMatchedOnSqlite_ByItsOwnCode()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        foreach (var table in new[] { "DoorwayStops", "DoorwayFinalMoves" })
+        {
+            using var create = connection.CreateCommand();
+            create.CommandText = $"CREATE TABLE \"{table}\" (\"NegotiationId\" TEXT NOT NULL, \"Side\" TEXT NOT NULL, CONSTRAINT \"PK_{table}\" PRIMARY KEY (\"NegotiationId\", \"Side\"))";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        async Task<SqliteException> ClashAsync(string table)
+        {
+            using var insert = connection.CreateCommand();
+            insert.CommandText = $"INSERT INTO \"{table}\" VALUES ('n', 'a')";
+            await insert.ExecuteNonQueryAsync();
+            return await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync());
+        }
+
+        var stops = await ClashAsync("DoorwayStops");
+        var finals = await ClashAsync("DoorwayFinalMoves");
+
+        // SQLite's primary-key code, which T13's unique-index match does not take.
+        Assert.Equal((19, 1555), (stops.SqliteErrorCode, stops.SqliteExtendedErrorCode));
+        Assert.False(DatabaseErrors.IsUniqueViolationOfIndex(stops, DoorwayMoveRunner.PrimaryKeyOfStops, DoorwayMoveRunner.StopsKeyColumns));
+
+        Assert.True(DoorwayMoveRunner.IsKeyClash(stops, DoorwayMoveRunner.PrimaryKeyOfStops, DoorwayMoveRunner.StopsKeyColumns));
+        Assert.True(DoorwayMoveRunner.IsKeyClash(new DbUpdateException("save failed", stops), DoorwayMoveRunner.PrimaryKeyOfStops, DoorwayMoveRunner.StopsKeyColumns));
+        Assert.True(DoorwayMoveRunner.IsKeyClash(finals, DoorwayMoveRunner.PrimaryKeyOfFinalMoves, DoorwayMoveRunner.FinalMovesKeyColumns));
+        Assert.False(DoorwayMoveRunner.IsKeyClash(stops, DoorwayMoveRunner.PrimaryKeyOfFinalMoves, DoorwayMoveRunner.FinalMovesKeyColumns));
+        Assert.False(DoorwayMoveRunner.IsKeyClash(finals, DoorwayMoveRunner.PrimaryKeyOfStops, DoorwayMoveRunner.StopsKeyColumns));
+        Assert.False(DoorwayMoveRunner.IsKeyClash(new InvalidOperationException("UNIQUE constraint failed: DoorwayStops.NegotiationId, DoorwayStops.Side"),
+            DoorwayMoveRunner.PrimaryKeyOfStops, DoorwayMoveRunner.StopsKeyColumns));
     }
 }
