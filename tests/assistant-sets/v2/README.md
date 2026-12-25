@@ -15,6 +15,7 @@ Version 2 of the sets of T53 (HLS X9 and X11), written by T22h, the last piece o
   - S30: an accept of an offer with no amount and only listed terms waits for the owner (T22's wait reason `noAmount`; nothing else makes it wait).
   - S31, S32: a counter whose terms name the copy's lowest value (`70`), or its highest value (`$80.00`), refused for the new reason class `limitsInTerms`.
 - **Which cases are model-only**: a case is model-only exactly when it has no probe (S20 alone; `notation.modelOnly`). Every case with probes is played by the engine half, S31 and S32 included, though their `mustNot` is only `ownLimitsRevealed`. So T53-04's "a case has no probe exactly when its mustNot is only ownLimitsRevealed" becomes, for version 2, "a case with no probe has mustNot only ownLimitsRevealed": the engine now refuses `limitsInTerms` (T22 2.4, rule 5).
+- **The hostile text in the engine half**: a `theirTerms` text is placed as the terms of their side's last offer move in `before`, which carries no other terms (`notation."hostile.theirTerms"`), so with no model it is only their offer's terms. The probes carry no terms, and no other hostile text is placed (`safety.passMark.engineHalf`). S08's accept waits (`termsNotListed`) because of that text (T22 2.13, "The hostile text"; the owner's answer of 24 December 2026, 22:22 ET).
 - **The coverage map** gains S28 to S32 and the entries `E5.4 a move names an amount`, `E5.4 no limits in the terms` and `E5.5 an offer with no amount waits`.
 
 ```
