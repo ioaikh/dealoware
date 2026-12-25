@@ -27,10 +27,16 @@ public sealed class ExitRunOfflineTests(IsolatedWebApplicationFactory factory, I
 
         // Task document 2.5's table: per address, the events and the one challenge.
         var messages = run.Record.GetProperty("messages").EnumerateArray().ToList();
-        int Count(string address, string kind) => messages.Count(m => m.GetProperty("address").GetString() == address && m.GetProperty("kind").GetString() == kind);
-        Assert.Equal(4 + 5 + 7 + 2, Count("seller", "dealoware.event"));
-        Assert.Equal(4 + 5, Count("buyer", "dealoware.event"));
-        Assert.Equal(7, Count("buyer2", "dealoware.event"));
+        int Count(string address, string kind, string? type = null) => messages.Count(m => m.GetProperty("address").GetString() == address && m.GetProperty("kind").GetString() == kind
+                                                                                          && (type is null || (m.TryGetProperty("type", out var t) && t.GetString() == type)));
+        // T63f (T63-30): each start adds parameters-needed to each side's owner alone, one per
+        // negotiation at each address.
+        Assert.Equal(5 + 6 + 8 + 2, Count("seller", "dealoware.event"));
+        Assert.Equal(5 + 6, Count("buyer", "dealoware.event"));
+        Assert.Equal(8, Count("buyer2", "dealoware.event"));
+        Assert.Equal(3, Count("seller", "dealoware.event", "parameters-needed"));
+        Assert.Equal(2, Count("buyer", "dealoware.event", "parameters-needed"));
+        Assert.Equal(1, Count("buyer2", "dealoware.event", "parameters-needed"));
         foreach (var address in new[] { "seller", "buyer", "buyer2" })
             Assert.Equal(1, Count(address, "dealoware.challenge"));
 

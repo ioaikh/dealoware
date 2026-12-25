@@ -186,12 +186,22 @@ internal static class EventTable
     public const string You = "you";
     public const string Other = "other-party";
 
+    /// <summary>
+    /// T63f (T63 task document 2.10, 2.17): each start the tool makes names no strategy, on a
+    /// listing whose owner has no copy, and no participant of the run has an own default, so each
+    /// side gets the platform's default strategy with its prices not set, and its owner alone is
+    /// asked for them, right after <c>negotiation-started</c>: by "you", whoever started.
+    /// </summary>
+    private static Expected ParametersNeeded(string group, Guid groupId)
+        => new("parameters-needed", You, group, groupId, Reason: "platform-default");
+
     /// <summary>The messages of each role; before the accept, or all of them.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<Expected>> Build(DealIds ids, bool all)
     {
         IReadOnlyList<Expected> N0(string by) =>
         [
             new("negotiation-started", by, "N0", ids.N0),
+            ParametersNeeded("N0", ids.N0),
             new("offer-placed", by, "N0", ids.N0, ids.N0Offer, Amount: 30m),
             new("negotiation-closed", by, "N0", ids.N0, Reason: "party"),
             new("offer-cancelled", by, "N0", ids.N0, ids.N0Offer, Reason: "negotiation-ended", Amount: 30m),
@@ -203,6 +213,7 @@ internal static class EventTable
             var list = new List<Expected>
             {
                 new("negotiation-started", buyer, "N1", ids.N1),
+                ParametersNeeded("N1", ids.N1),
                 new("offer-placed", seller, "N1", ids.N1, ids.O1, Amount: 40m),
                 new("offer-countered", buyer, "N1", ids.N1, ids.O2, ids.O1, Amount: 35m),
             };
@@ -221,6 +232,7 @@ internal static class EventTable
             var list = new List<Expected>
             {
                 new("negotiation-started", buyer2, "N2", ids.N2),
+                ParametersNeeded("N2", ids.N2),
                 new("offer-placed", buyer2, "N2", ids.N2, ids.P1, Amount: 10m),
                 new("offer-declined", seller, "N2", ids.N2, ids.P1, Amount: 10m),
                 new("offer-placed", buyer2, "N2", ids.N2, ids.P2, Amount: 12m),

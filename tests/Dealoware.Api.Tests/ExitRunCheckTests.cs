@@ -406,12 +406,12 @@ public sealed class ExitRunCheckTests
         messages[1] = Unsigned("buyer", placed.ToJsonString(), messages[1].ReceivedAt);
         Assert.Contains(MessageChecks.Check("buyer", messages, table["buyer"], Buyer, Others(Buyer), RunId, Forbidden), f => f.EndsWith("(by)", StringComparison.Ordinal));
 
-        // messages[2] is N0's offer-placed.
+        // messages[3] is N0's offer-placed (T63f: after N0's parameters-needed).
         messages = Received(Buyer, table["buyer"]).ToList();
-        placed = JsonNode.Parse(messages[2].Text)!.AsObject();
+        placed = JsonNode.Parse(messages[3].Text)!.AsObject();
         Assert.Equal("offer-placed", placed["type"]!.GetValue<string>());
         placed.Remove("amount");
-        messages[2] = Unsigned("buyer", placed.ToJsonString(), messages[2].ReceivedAt);
+        messages[3] = Unsigned("buyer", placed.ToJsonString(), messages[3].ReceivedAt);
         Assert.Contains(MessageChecks.Check("buyer", messages, table["buyer"], Buyer, Others(Buyer), RunId, Forbidden), f => f.Contains("amount", StringComparison.Ordinal));
     }
 
