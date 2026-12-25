@@ -56,7 +56,9 @@ public class StrategyGuardrailsDto
 /// <summary>
 /// T63d (task document 2.8, 3.2): a copy's guardrails as its answers carry them: T21's eight (and
 /// a listing copy's duration), then <c>notSet</c>, the parameters no default gave, by name in
-/// ordinal order as <c>noLimit</c> lists them; empty on every copy that is not a default copy.
+/// the bits' order (endTime, lowestValue, highestValue) as
+/// <see cref="StrategyParameters.NotSetNamesOf"/> names them, unlike <c>noLimit</c>, which is in
+/// ordinal order; empty on every copy that is not a default copy.
 /// Read with FieldClass StrategyGuardrails. Never in a request.
 /// </summary>
 public class StrategyCopyGuardrailsDto : StrategyGuardrailsDto

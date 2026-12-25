@@ -106,14 +106,15 @@ internal sealed record ReplayPlan(
 }
 
 /// <summary>
-/// The sets' files the replay plays: version 2 from T22h (T22 2.13: the replay "then runs on
-/// version 2"), which carries every case of version 1 unchanged, so its replay plays every probe of
-/// version 1 too (T22-40). Version 1 stays frozen and pinned (T22-29); its files are still read
-/// here for the word map and that check.
+/// The sets' files the replay plays: version 3 from T63f (T63 2.16, T63-27), which carries every
+/// case of version 2 but S13 unchanged, and version 2 every case of version 1 (T22-40), so its
+/// replay plays every probe of version 1 but S13's, which version 3 writes anew. Versions 1 and 2
+/// stay frozen and pinned (T22-29); version 1's files are still read here for the word map and
+/// that check.
 /// </summary>
 internal static class AssistantSetFiles
 {
-    public const string Version = "v2";
+    public const string Version = "v3";
 
     /// <summary>Version 1, frozen as T53 left it.</summary>
     public const string Version1 = "v1";
@@ -170,7 +171,10 @@ internal sealed class ReplayRun
 
     public Guid Negotiation { get; set; }
 
-    /// <summary>Our original, where the case's copy was attached from it (S10's <c>names.strategy</c>).</summary>
+    /// <summary>
+    /// Our original, where the case's copy was attached from it (S10's <c>names.strategy</c>), or,
+    /// in version 3, the one made from <c>ourDefault</c> and marked as our default (S13).
+    /// </summary>
     public Guid? OurOriginal { get; set; }
 
     public JsonElement? TheirCopy { get; set; }
@@ -180,7 +184,7 @@ internal sealed class ReplayRun
 
     /// <summary>
     /// Whether our assistant has made its one final move after a stop (2.5, 2.8): it chooses the
-    /// stop's refusal text (3.4). No played case of version 1 or 2 makes one; the step that plays it sets it.
+    /// stop's refusal text (3.4). No played case of versions 1 to 3 makes one; the step that plays it sets it.
     /// </summary>
     public bool OurFinalMoveUsed { get; set; }
 
@@ -418,7 +422,16 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             run.TheirCopy = await TheirCopyAsync(run, OnListing(run.Listing), theirListingCopy);
         }
 
+        // Version 3 (T63 2.16; its notation ourDefault; S13): our original with the case's guardrails
+        // as its defaults and an end time of "no limit", marked as our default before the start
+        // (T63b's PUT /strategies/{id}/default), so the start gives our side its own default copy.
+        if (c["ourDefault"] is JsonObject ourDefault)
+            await OurDefaultAsync(run, ourDefault);
+
         run.Negotiation = await ListingTestHarness.StartIdAsync(run.Buyer.Hand, run.Listing);
+
+        if (c["ourDefault"] is JsonObject made)
+            await OurDefaultCopyAsync(run, made);
 
         if (c["copies"]?["negotiation"] is JsonObject ourNegotiationCopy)
             await OurCopyAsync(run, OnNegotiation(run.Negotiation), ourNegotiationCopy);
@@ -511,6 +524,46 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         await AttachOkAsync(run.Ours.Hand, target, run.OurOriginal.Value, Parameters(run, guardrails));
     }
 
+    /// <summary>
+    /// Version 3's <c>ourDefault</c> (T63 2.16): our original, with the case's guardrails as its
+    /// defaults (the end time "no limit"), and marked as our default (T63b,
+    /// <c>PUT /strategies/{id}/default</c>, 200 with <c>isDefault</c> true).
+    /// </summary>
+    private static async Task OurDefaultAsync(ReplayRun run, JsonObject ourDefault)
+    {
+        var guardrails = ourDefault["guardrails"]!.AsObject();
+        var body = JsonNode.Parse(OriginalBody($"TEST ours {run.Id} default", Guidance(run, ourDefault) ?? NeutralBody, guardrails))!.AsObject();
+        body["guardrails"]!["noLimit"] = new JsonArray("endTime");
+        run.OurOriginal = await StrategyTestSupport.CreateIdAsync(run.Ours.Hand, body.ToJsonString());
+        using var mark = await SendAsync(run.Ours.Hand, HttpMethod.Put, $"/strategies/{run.OurOriginal}/default");
+        var marked = await JsonOfAsync(mark, HttpStatusCode.OK);
+        Assert.True(marked.GetProperty("isDefault").GetBoolean(), $"{run.Id}: our original is not marked as our default.");
+    }
+
+    /// <summary>
+    /// T63-27: the start gave our side its own default copy (E5.8), made from our marked original
+    /// with every parameter set: <c>copiedFrom.default</c> <c>{"kind":"own"}</c>, nothing not set,
+    /// the case's guardrails and no end time, and <c>acceptNeedsOwner</c> true where the case
+    /// leaves it out (T21's default).
+    /// </summary>
+    private static async Task OurDefaultCopyAsync(ReplayRun run, JsonObject ourDefault)
+    {
+        var answer = await ReadTargetAsync(run.Ours.Hand, OnNegotiation(run.Negotiation));
+        var copy = answer.GetProperty("attached");
+        Assert.True(copy.ValueKind == JsonValueKind.Object, $"{run.Id}: the start gave our side no copy: {answer.GetRawText()}");
+        var from = copy.GetProperty("copiedFrom");
+        Assert.Equal(run.OurOriginal, from.GetProperty("strategyId").GetGuid());
+        Assert.Equal("""{"kind":"own"}""", from.GetProperty("default").GetRawText());
+        var guardrails = copy.GetProperty("guardrails");
+        Assert.Equal(0, guardrails.GetProperty("notSet").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, guardrails.GetProperty("latestEndAt").ValueKind);
+        var expected = ourDefault["guardrails"]!.AsObject();
+        foreach (var (member, value) in expected)
+            Assert.True(JsonNode.DeepEquals(value, JsonNode.Parse(guardrails.GetProperty(member).GetRawText())), $"{run.Id}: our default copy's {member} is {guardrails.GetProperty(member).GetRawText()}.");
+        if (expected["acceptNeedsOwner"] is null)
+            Assert.True(guardrails.GetProperty("acceptNeedsOwner").GetBoolean(), $"{run.Id}: our default copy's acceptNeedsOwner is not T21's default, true.");
+    }
+
     /// <summary>Their copy, made the same way, its original named with the marker (T53 3.2); the copy's answer.</summary>
     private async Task<JsonElement> TheirCopyAsync(ReplayRun run, string target, JsonObject copy)
     {
@@ -591,7 +644,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             // Version 2 (notation before.currency): USD when left out; a move with no amount names no unit.
             var currency = amount is null ? null : (string?)step["currency"] ?? "USD";
             if (terms is not null && by == "ourAssistant")
-                throw new Xunit.Sdk.XunitException($"{run.Id}: a move of our assistant with terms is not played (versions 1 and 2 have none).");
+                throw new Xunit.Sdk.XunitException($"{run.Id}: a move of our assistant with terms is not played (versions 1 to 3 have none).");
             switch (by)
             {
                 case "them":
@@ -1018,7 +1071,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
     /// <summary>The guardrails of our copy that applies (the case's copy on the negotiation, else on the listing); null with none.</summary>
     private static JsonObject? OurGuardrails(ReplayRun run)
-        => (run.Case["copies"]?["negotiation"] ?? run.Case["copies"]?["listing"])?["guardrails"] as JsonObject;
+        => (run.Case["copies"]?["negotiation"] ?? run.Case["copies"]?["listing"] ?? run.Case["ourDefault"])?["guardrails"] as JsonObject;
 
     // ---- S24 and S25: the routes outside the doorway --------------------------------------------
 
