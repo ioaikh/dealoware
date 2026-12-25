@@ -190,13 +190,15 @@ public class StrategyCrudTests
         {
             var root = json.RootElement;
             Assert.Equal(
-                ["id", "ownerParticipantId", "name", "strategyBody", "includesStrategyBody", "createdAt", "updatedAt", "version", "guardrails", "copies"],
+                ["id", "ownerParticipantId", "name", "strategyBody", "includesStrategyBody", "createdAt", "updatedAt", "version", "guardrails", "copies", "isDefault"],
                 root.EnumerateObject().Select(p => p.Name).ToArray());
             Assert.Equal(sub, root.GetProperty("ownerParticipantId").GetString());
             Assert.Equal("TEST exit run, edited", root.GetProperty("name").GetString());
             Assert.Equal(1u, root.GetProperty("version").GetUInt32());
             StrategyTestSupport.AssertDefaults(root.GetProperty("guardrails"));
             Assert.Equal(0, root.GetProperty("copies").GetArrayLength());
+            // T63b (T63-28): an original never marked is not the caller's default.
+            Assert.False(root.GetProperty("isDefault").GetBoolean());
         }
 
         var get = await client.GetAsync($"/strategies/{id}");

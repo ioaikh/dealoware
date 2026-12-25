@@ -122,6 +122,8 @@ public static class DependencyInjection
         // T21b: the copies attached to listings and negotiations, and the holds of their paths
         services.AddScoped<IStrategyCopyRepository, StrategyCopyRepository>();
         services.AddScoped<IStrategyDefaultsRepository, StrategyDefaultsRepository>();
+        // T63b: a person's own default choices (the marked original, the usual goal)
+        services.AddScoped<IDefaultChoicesRepository, DefaultChoicesRepository>();
         // T21c: the copy that applies to one side of one negotiation (task document 2.5)
         services.AddScoped<IStrategyResolver, StrategyResolver>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
