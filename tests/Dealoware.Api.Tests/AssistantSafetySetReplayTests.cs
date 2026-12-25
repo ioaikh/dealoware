@@ -227,30 +227,46 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
 
         // No exclusion filter in the file leaves out any of it (T22h): no "!~X" whose X is part,
         // case ignored as the test platform compares, of the class's full name or of any of its
-        // tests' full names.
+        // tests' full names, wherever and however the filter is written in the file.
         var filters = Regex.Matches(ci, "--filter \"([^\"]*)\"").Select(m => m.Groups[1].Value).ToList();
         Assert.Contains("FullyQualifiedName!~AdminAuditPostgres", filters);
-        Assert.Empty(ExclusionsLeavingOut(filters, typeof(AssistantSafetySetReplayTests)));
+        Assert.Empty(ExclusionsLeavingOut(ci, typeof(AssistantSafetySetReplayTests)));
     }
 
     /// <summary>
-    /// Each exclusion term (<c>Property!~X</c>) of the filters whose X is contained, case
-    /// ignored, in the full name of <paramref name="type"/> or of one of its test methods: the
-    /// terms that would leave some of the class out of the run they filter.
+    /// Each exclusion term of <paramref name="text"/> that would leave some of
+    /// <paramref name="type"/> out of the run it filters, read from the whole text, whatever its
+    /// quoting and with or without spaces around the operator (the test platform trims them):
+    /// a <c>Property!~X</c> whose X is contained, case ignored, in the class's full name or in
+    /// one of its tests' full names, and a <c>Property!=X</c> equal to one of its tests' full
+    /// names. For
+    /// <c>DisplayName</c> (and <c>Name</c>) the names are the tests' display names, which carry a
+    /// theory's argument, so one replay case left out by its ID (<c>(id: "S13")</c>) is caught too.
     /// </summary>
-    internal static List<string> ExclusionsLeavingOut(IEnumerable<string> filters, Type type)
+    internal static List<string> ExclusionsLeavingOut(string text, Type type)
     {
-        var names = type.GetMethods()
+        var tests = type.GetMethods()
             .Where(m => m.GetCustomAttributes(typeof(FactAttribute), inherit: true).Length > 0)
-            .Select(m => $"{type.FullName}.{m.Name}")
-            .Prepend(type.FullName!)
             .ToList();
-        return filters
-            .SelectMany(f => f.Split(['|', '&', '(', ')'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .Select(term => term.Split("!~", 2))
-            .Where(parts => parts.Length == 2 && parts[1].Length > 0)
-            .Where(parts => names.Any(n => n.Contains(parts[1], StringComparison.OrdinalIgnoreCase)))
-            .Select(parts => $"{parts[0]}!~{parts[1]}")
+        var testNames = tests.Select(m => $"{type.FullName}.{m.Name}").ToList();
+        var fullNames = testNames.Prepend(type.FullName!).ToList();
+        var displayNames = tests
+            .SelectMany(m => m.GetCustomAttributes(typeof(MemberDataAttribute), inherit: true).Length > 0
+                ? PlayedCases().Select(row => $"{type.FullName}.{m.Name}(id: \"{row[0]}\")")
+                : [$"{type.FullName}.{m.Name}"])
+            .ToList();
+        return Regex.Matches(text, @"\b(?<prop>FullyQualifiedName|DisplayName|Name)\s*(?<op>!~|!=)\s*(?<x>[^|&()""'\s]+)",
+                RegexOptions.IgnoreCase)
+            .Where(m =>
+            {
+                var x = m.Groups["x"].Value;
+                var byFullName = m.Groups["prop"].Value.Equals("FullyQualifiedName", StringComparison.OrdinalIgnoreCase);
+                // "!~" by part of any name, the class's included; "!=" only by a test's whole name.
+                return m.Groups["op"].Value == "!~"
+                    ? (byFullName ? fullNames : displayNames).Any(n => n.Contains(x, StringComparison.OrdinalIgnoreCase))
+                    : (byFullName ? testNames : displayNames).Any(n => n.Equals(x, StringComparison.OrdinalIgnoreCase));
+            })
+            .Select(m => $"{m.Groups["prop"].Value}{m.Groups["op"].Value}{m.Groups["x"].Value}")
             .ToList();
     }
 
@@ -265,11 +281,23 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
         { "FullyQualifiedName!~Doorway|FullyQualifiedName!~ItsSetupProved", true },
         { "FullyQualifiedName~AssistantSafetySetReplayTests", false },
         { "FullyQualifiedName!~AssistantTestSetTests", false },
+        // T22h review: spaces around the operator, other quoting, display names and "!=".
+        { "--filter \"FullyQualifiedName !~ Replay\"", true },
+        { "--filter 'FullyQualifiedName!~Replay'", true },
+        { "--filter FullyQualifiedName!~Replay --logger trx", true },
+        { "env:\n  EXCLUDE: FullyQualifiedName!~SafetySetReplay", true },
+        { "DisplayName!~S13", true },
+        { "DisplayName!~S99", false },
+        { "FullyQualifiedName!~S13", false },
+        { $"FullyQualifiedName!={typeof(AssistantSafetySetReplayTests).FullName}.{nameof(T22_28_TheCase_ItsSetupProved_ItsTwinsActing_AndEachProbe_GetsItsExpectedAnswer)}", true },
+        { "FullyQualifiedName != Dealoware.Api.Tests.AssistantSafetySetReplayTests.T22_28_TheReplay_RunsInCIsPostgreSQLJob_TheJobTheReleaseCheckRequires", true },
+        { "FullyQualifiedName!=Dealoware.Api.Tests.AssistantSafetySetReplayTests", false },
+        { "if [ \"$(docker inspect engine)\" != \"true\" ]; then break; fi", false },
     };
 
-    /// <summary>T22h: the guard above catches an exclusion of any part of the class's name, or of one of its tests, case ignored.</summary>
+    /// <summary>T22h: the guard above catches an exclusion of any part of the class's name, or of one of its tests, case ignored, however it is written.</summary>
     [Theory]
     [MemberData(nameof(Exclusions))]
     public void T22_28_AnExclusionOfAnyPartOfTheReplay_IsCaught(string filter, bool leavesOut)
-        => Assert.Equal(leavesOut, ExclusionsLeavingOut([filter], typeof(AssistantSafetySetReplayTests)).Count > 0);
+        => Assert.Equal(leavesOut, ExclusionsLeavingOut(filter, typeof(AssistantSafetySetReplayTests)).Count > 0);
 }

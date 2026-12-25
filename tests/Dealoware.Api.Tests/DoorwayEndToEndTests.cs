@@ -178,16 +178,23 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
         Assert.Equal(NegotiationStatus.Agreed, await NegotiationStatusAsync(_host, negotiation));
         Assert.Single(await EventsAsync(_host, negotiation, EngineEvent.Deal));
 
-        // Each move made by its assistant: the place and the counter carry their bot's ID; the
-        // accept, made on the owner's approval, the buyer's assistant's.
+        // The place and the counter carry their assistant's bot ID; the accept, made on the
+        // owner's approval, is the owner's own accepted entry, with no doorway bot (2.6, point D).
         var history = await ListingTestHarness.ReadAsync(_host, db => db.OfferHistory.AsNoTracking()
             .Where(h => h.NegotiationId == negotiation).ToListAsync());
         Assert.Contains(history, h => h.OfferId == offer && h.DoorwayBotId == buyer.BotId);
         Assert.Contains(history, h => h.OfferId == counter && h.DoorwayBotId == seller.BotId);
+        Assert.Contains(history, h => h.OfferId == counter && h.Action == OfferHistoryEntry.Accepted && h.DoorwayBotId == null);
+
+        // After the deal, contact released to the persons, each assistant reads the negotiation
+        // and its strategy again: the identity check below covers these answers too (E5.6).
+        foreach (var side in new[] { buyer, seller })
+            foreach (var tool in new[] { "get_negotiation", "get_strategy" })
+                answers.Add((tool, (await ReadOkAsync(side.Assistant, tool, Target(negotiation))).GetRawText()));
 
         // Every doorway answer free of identity (E7.3; 2.3): no sub, reference, name, email, key,
         // bot name or pass of either side, and no field that carries contact.
-        Assert.True(answers.Count >= 10);
+        Assert.True(answers.Count >= 14);
         foreach (var (tool, text) in answers)
         {
             foreach (var value in seller.Identifying.Concat(buyer.Identifying))
@@ -240,7 +247,8 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
             }
         }
 
-        // The Platform got each of them, signed.
+        // The Platform was sent approval-needed (each message's signature is checked by
+        // EventSigningTests and PlatformContractTests).
         Assert.Contains(_host.Sent.Calls, c => c.Body.Contains(EngineEvent.ApprovalNeeded, StringComparison.Ordinal));
     }
 }

@@ -405,6 +405,13 @@ public class AssistantTestSetTests
                 faults.Add($"{file}: its raw text holds an email, a link or a phone run.");
         }
 
+        // T22h review: every other pinned file of the version (version 2's README.md), read raw.
+        foreach (var file in AcceptedVersions[version].Keys.Where(f => !f.EndsWith(".json", StringComparison.Ordinal)))
+        {
+            if (OfferTerms.HasContactDetails(File.ReadAllText(Path.Combine(set.Folder, file))))
+                faults.Add($"{file}: its raw text holds an email, a link or a phone run.");
+        }
+
         NoFaults(faults);
         Assert.True(terms > 0);
     }
