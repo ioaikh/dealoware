@@ -70,7 +70,11 @@ public static class AdminPlatformDefaultsPage
             Heading = AdminConsoleCopy.NavDefaultStrategies,
             Section = AdminConsoleSection.DefaultStrategies,
             BodyHtml = html.ToString(),
-            Scripts = editable ? [AdminSignedOutPage.DomScriptPath, ScriptPath] : []
+            Scripts = editable ? [AdminSignedOutPage.DomScriptPath, ScriptPath] : [],
+            // The note console-platform-defaults.js says a moment after a change has loaded the page
+            // anew: its space is kept, so the list does not move (the owner's answer of 25 December
+            // 2026). Without the controls no script says anything, so no space is kept.
+            ReservesLiveRegion = editable
         });
     }
 

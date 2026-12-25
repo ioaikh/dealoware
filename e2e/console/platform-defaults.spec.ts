@@ -13,7 +13,8 @@ import { answerCloudflare } from '../signed-out/cloudflare';
  * built-ins the seed wrote; Add, its one POST and "Default strategy added."; a row's Edit with
  * the server's sentence under the field, then its one PATCH with If-Match and "Changes saved.";
  * "Use for its type" and its one PATCH; the delete dialog and its one DELETE; axe on the view,
- * the create form, the error state, the saved state and the dialog; and 320 px. Each test leaves the built-ins in use and deletes what it added, so the suites
+ * the create form, the error state, the saved state and the dialog; and 320 px; the note said
+ * after a change moving nothing below it. Each test leaves the built-ins in use and deletes what it added, so the suites
  * after this one find the seeded rows.
  */
 
@@ -290,6 +291,56 @@ test('S-E2: Add a service default; its end time refused under the field, then a 
     expect(deletes).toHaveLength(1);
     await expect(recordNamed(page, name)).toHaveCount(0);
   } finally {
+    await putTheRowsBack(page, prefix);
+  }
+});
+
+test('S-E2: the note said after a change moves nothing: the list stays put, at full width and at 320 px', async ({ page }) => {
+  const prefix = `e2e ${engine()} ${Date.now().toString(36)} still`;
+  await signIn(page);
+  // The page's clock holds still, so the note (said 50 ms after the page has loaded anew) waits
+  // until it is let go. A second ahead: the test runner's clock can be a few milliseconds behind
+  // the page's, and pausing at an earlier time fails ("Cannot fast-forward to the past").
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1_000);
+  try {
+    // "Default strategy added. ..." is the longest note: one line at full width, two at 320 px.
+    for (const width of [1280, 320]) {
+      const name = `${prefix} ${width}`;
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(PAGE);
+      await expectStyled(page);
+      await page.getByRole('button', { name: 'Add a default strategy', exact: true }).click();
+      const form = page.locator('#pd-new-form');
+      await form.getByLabel('Type', { exact: true }).selectOption('exchange');
+      await form.getByLabel('Name', { exact: true }).fill(name);
+      await form.getByLabel('Guidance', { exact: true }).fill('Agree what is given for what, one item at a time.');
+      const loaded = page.waitForEvent('load');
+      await form.getByRole('button', { name: 'Add', exact: true }).click();
+      await loaded;
+      await expectStyled(page);
+      await expect(recordNamed(page, name)).toHaveCount(1);
+      await expect(live(page)).toHaveText('');
+
+      // Tops in the page, not on the screen: a scroll the browser makes to keep what is in view
+      // in place would hide a move.
+      const where = async () => ({
+        list: await page.locator('#pd-root').evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
+        row: await recordNamed(page, name).evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
+        live: await live(page).evaluate((el) => el.getBoundingClientRect().height),
+      });
+      const before = await where();
+      await page.clock.runFor(100);
+      await expect(live(page)).toHaveText(ADDED);
+      const after = await where();
+      expect(Math.abs(after.list - before.list)).toBeLessThanOrEqual(1);
+      expect(Math.abs(after.row - before.row)).toBeLessThanOrEqual(1);
+      // The space kept is the banner's own: the same height empty and full.
+      expect(Math.abs(after.live - before.live)).toBeLessThanOrEqual(1);
+      expect(before.live).toBeGreaterThan(0);
+    }
+  } finally {
+    await page.clock.resume();
     await putTheRowsBack(page, prefix);
   }
 });

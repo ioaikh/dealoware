@@ -1128,3 +1128,16 @@ button.danger {
 .pd-form .check .field-error {
   flex-basis: 100%;
 }
+
+/*
+ * The note said a moment after a change loads the page anew keeps its space
+ * (live-reserved, one line). The longest, "Default strategy added. It is not
+ * in use until you choose it.", takes two lines below about 460 px with the
+ * console's fonts: on a narrow screen two lines are kept, with room for a
+ * wider fallback font, so the list does not move there either.
+ */
+@media (scripting: enabled) and (max-width: 36rem) {
+  .console-main:has(> #pd-root) > .live.live-reserved {
+    min-height: calc(3rem + 1.5rem + 2px);
+  }
+}

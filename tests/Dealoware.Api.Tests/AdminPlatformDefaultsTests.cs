@@ -5,14 +5,17 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Admin;
 using Dealoware.Domain.Admin;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Dealoware.Api.Tests;
 
@@ -546,7 +549,38 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         Assert.Contains("id=\"pd-new-form\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"pd-delete-dialog\"", html, StringComparison.Ordinal);
         Assert.Contains($"<script src=\"{AdminPlatformDefaultsPage.ScriptPath}\"", html, StringComparison.Ordinal);
+        // The live region keeps the space of the note the script says a moment after a change has
+        // loaded the page anew, so the list does not move when it is said.
+        Assert.Contains(LiveRegion("live live-reserved"), html, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task T63_18_WithoutTheWrite_ThePageOnlyReads_WithNoScript_AndKeepsNoSpaceForANote()
+    {
+        await ResetAsync();
+        var session = await NewSessionAsync();
+        await using var readOnly = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IFieldPolicy>();
+            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(FieldAction.Write, FieldClass.PlatformDefaultStrategy));
+        }));
+        readOnly.Services.GetRequiredService<FakeAdminClock>().UtcNow = Clock().UtcNow;
+
+        var html = await PageAsync(PagePath, session, readOnly);
+
+        foreach (var builtIn in PlatformDefaultBuiltIns.All)
+            Assert.Contains($"<h3 id=\"{AdminPlatformDefaultsPage.RowId(builtIn.Id)}-heading\" class=\"pd-name\">{builtIn.Name}</h3>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-etag=", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("pd-actions", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"pd-new-form\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"pd-delete-dialog\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(AdminPlatformDefaultsPage.ScriptPath, html, StringComparison.Ordinal);
+        // No script says a note here, so no space is kept for one.
+        Assert.Contains(LiveRegion("live"), html, StringComparison.Ordinal);
+    }
+
+    private static string LiveRegion(string classes)
+        => $"<p id=\"{AdminSignedInPage.LiveRegionId}\" class=\"{classes}\" role=\"status\" aria-live=\"polite\"></p>";
 
     [Fact]
     public async Task T63_18_AScriptOrAnImageTag_InANameOrAGuidance_IsShownAsText_OnThePageAndInTheAuditViewer()
@@ -774,9 +808,9 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
     private Task<HttpResponseMessage> DeleteAsync(Guid id, Guid session, string token)
         => SendAsync(HttpMethod.Delete, $"{Base}/{id:D}", null, session, confirmToken: token);
 
-    private async Task<string> PageAsync(string path, Guid session)
+    private async Task<string> PageAsync(string path, Guid session, WebApplicationFactory<Program>? factory = null)
     {
-        using var response = await SendAsync(HttpMethod.Get, path, null, session);
+        using var response = await SendAsync(HttpMethod.Get, path, null, session, factory: factory);
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {path}");
         return text;
@@ -788,9 +822,10 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         string? body,
         Guid? session,
         string? ifMatch = null,
-        string? confirmToken = null)
+        string? confirmToken = null,
+        WebApplicationFactory<Program>? factory = null)
     {
-        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        var client = (factory ?? _factory).CreateClient(new WebApplicationFactoryClientOptions
         {
             AllowAutoRedirect = false,
             BaseAddress = new Uri("https://localhost")
@@ -867,5 +902,17 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         var body = JsonDocument.Parse(text).RootElement;
         Assert.Equal("BadRequest", body.GetProperty("error").GetString());
         return body.GetProperty("fields").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
+    }
+
+    /// <summary>The real policy, except that it refuses one action on the classes given.</summary>
+    private sealed class DenyingPolicy(FieldAction denied, params FieldClass[] classes) : IFieldPolicy
+    {
+        private readonly FieldPolicy _inner = new();
+
+        public bool IsRegistered(FieldClass fieldClass) => _inner.IsRegistered(fieldClass);
+
+        public bool Evaluate(FieldPrincipal principal, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
+            => !(action == denied && classes.Contains(fieldClass))
+               && _inner.Evaluate(principal, fieldClass, action, resourceContext);
     }
 }
