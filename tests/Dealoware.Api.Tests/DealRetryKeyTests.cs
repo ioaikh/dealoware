@@ -175,6 +175,44 @@ public class DealRetryKeyTests
         Assert.Equal(1, await NegotiationCountAsync(_factory, listing));
     }
 
+    // T63f (T63-06, T63 task document 2.7, 3.1): goal is part of the hash only when given. A start
+    // without goal hashes as before T63 (the pinned hash of the start before T62, which the T62
+    // members left as it was), "goal": null as without it; the same key with a goal is another
+    // request (409 KeyReused), and with the same goal again the first answer.
+    [Fact]
+    public async Task T63_06_AStartWithoutGoal_HashesAsBeforeT63_GoalNullAsLeftOut_AnotherGoalUnderTheKey_KeyReused()
+    {
+        var json = _factory.Services.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+        var bound = new CreateNegotiationRequest { ArtifactId = Guid.Parse("3f2504e0-4f89-11d3-9a0c-0305e82c3301"), CallerIntent = "buy" };
+        Assert.Equal(PreT62Hash, HashOf(JsonSerializer.Serialize(bound, typeof(CreateNegotiationRequest), json)));
+        bound.Goal = "express";
+        Assert.Equal(PreT62Body[..^1] + ",\"goal\":\"express\"}", JsonSerializer.Serialize(bound, typeof(CreateNegotiationRequest), json));
+
+        var owner = await RegisterAsync(_factory, "owner");
+        var buyer = await RegisterAsync(_factory, "buyer");
+        var listing = await CreateIdAsync(owner.Client);
+        var key = NewKey();
+        var first = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", StartBody(listing), key);
+        Assert.Equal(HttpStatusCode.Created, first.Status);
+        var stored = await ReadAsync(_factory, db => db.RequestReceipts.AsNoTracking().SingleAsync(r => r.CallerSub == buyer.Sub && r.Key == key));
+        Assert.Equal(HashOf(PreT62Body.Replace("3f2504e0-4f89-11d3-9a0c-0305e82c3301", listing.ToString("D"), StringComparison.Ordinal)), stored.BodyHash);
+
+        var withNull = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{listing}}","callerIntent":"buy","goal":null}""", key);
+        AssertSameAnswer(HttpStatusCode.Created, first, withNull);
+        AssertKeyReused(await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{listing}}","callerIntent":"buy","goal":"express"}""", key));
+        Assert.Equal(1, await NegotiationCountAsync(_factory, listing));
+
+        // With a goal under a key of its own: its repeat the first answer, another goal refused.
+        var second = await CreateIdAsync(owner.Client);
+        var goalKey = NewKey();
+        var withGoal = await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{second}}","callerIntent":"buy","goal":"express"}""", goalKey);
+        AssertSameAnswer(HttpStatusCode.Created, withGoal,
+            await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{second}}","callerIntent":"buy","goal":"express"}""", goalKey));
+        AssertKeyReused(await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{second}}","callerIntent":"buy","goal":"few-offers"}""", goalKey));
+        AssertKeyReused(await SendAsync(buyer.Client, HttpMethod.Post, "/negotiations", $$"""{"artifactId":"{{second}}","callerIntent":"buy"}""", goalKey));
+        Assert.Equal(1, await NegotiationCountAsync(_factory, second));
+    }
+
     // A strategyId that is not a JSON string is refused by the framework, before sign-in, with a
     // bare 400 (not the listed fault); nothing stored.
     [Fact]
