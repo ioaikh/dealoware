@@ -35,8 +35,9 @@ namespace Dealoware.Api.Admin;
 /// Every write runs in <see cref="IAdminAuditUnitOfWork"/>'s transaction and first holds its
 /// type's built-in row (<c>SET "Version" = "Version"</c> on the type's fixed ID, whatever its use
 /// or deletion; task document 2.15): a create holds <c>other</c>'s first, then its own type's, so
-/// creates are counted one at a time against <see cref="PlatformDefaultStrategy.MaxLive"/>. A
-/// missing built-in row fails the write (409). Each create, change and delete writes one audit row
+/// creates are counted one at a time against <see cref="PlatformDefaultStrategy.MaxLive"/>, and an
+/// in-use choice reads the row it clears only after the hold, so the second of two choices of one
+/// type sees the first's result. A missing built-in row fails the write (409). Each create, change and delete writes one audit row
 /// in the change's transaction, record type <see cref="AuditEntityType"/>: <c>entity_create</c>,
 /// <c>entity_edit</c>, <c>entity_delete</c>; an in-use choice writes two <c>entity_edit</c> rows,
 /// the row it sets and the row it clears, under one correlation id. Before and after pass through
@@ -546,32 +547,19 @@ public static partial class AdminPlatformDefaultsEndpoints
         if (same && !choose)
             return AdminEditEndpoints.NoChanges(db);
 
-        // The row it replaces, when this is an in-use choice: read now, claimed as read below.
         var type = row.NegotiationType;
-        PlatformDefaultStrategy? replaced = null;
-        if (choose)
-        {
-            replaced = await db.PlatformDefaultStrategies.AsNoTracking()
-                .FirstOrDefaultAsync(p => p.NegotiationType == type && p.InUse && p.DeletedAt == null && p.Id != id, cancellationToken);
-        }
-
         var now = AdminEditEndpoints.EditTime(clock);
         var version = row.Version;
         var before = Snapshot(fieldPolicy, principal, row, version, deletedAt: null);
         row.Change(values.Name, values.StrategyBody, values.MaxRounds, values.AcceptedTermsJson, values.StricterAfterDeal, values.EndsAfterMinutes, choose, now);
-        var correlationId = replaced is null ? (Guid?)null : Guid.NewGuid();
+        // An in-use choice and the clear of the row it replaces share one correlation ID.
+        var correlationId = choose ? Guid.NewGuid() : (Guid?)null;
         var ip = ClientIp(context);
         var audits = new List<AdminAuditEntry>
         {
             recorder.Entity(AdminAuditActions.EntityEdit, actorEmail, ip, AuditEntityType, id,
                 before, Snapshot(fieldPolicy, principal, row, row.Version, deletedAt: null), correlationId, now)
         };
-        if (replaced is not null)
-        {
-            var cleared = Snapshot(fieldPolicy, principal, replaced, replaced.Version + 1, deletedAt: null, inUse: false);
-            audits.Add(recorder.Entity(AdminAuditActions.EntityEdit, actorEmail, ip, AuditEntityType, replaced.Id,
-                Snapshot(fieldPolicy, principal, replaced, replaced.Version, deletedAt: null), cleared, correlationId, now));
-        }
 
         try
         {
@@ -587,18 +575,29 @@ public static partial class AdminPlatformDefaultsEndpoints
                         throw new GoneException();
                     if (state.Version != version)
                         throw new StaleException();
-                    if (replaced is not null)
-                    {
-                        var (oldId, oldVersion) = (replaced.Id, replaced.Version);
-                        var clearedRows = await db.PlatformDefaultStrategies
-                            .Where(p => p.Id == oldId && p.Version == oldVersion && p.InUse && p.DeletedAt == null)
-                            .ExecuteUpdateAsync(s => s
-                                .SetProperty(p => p.InUse, false)
-                                .SetProperty(p => p.Version, p => p.Version + 1)
-                                .SetProperty(p => p.UpdatedAt, now), ct);
-                        if (clearedRows != 1)
-                            throw new StaleException();
-                    }
+                    if (!choose)
+                        return;
+
+                    // The row it replaces, read under the hold (2.15): a choice of the same type
+                    // that went first has committed, so this one sees its result and clears it.
+                    var replaced = await db.PlatformDefaultStrategies.AsNoTracking()
+                        .FirstOrDefaultAsync(p => p.NegotiationType == type && p.InUse && p.DeletedAt == null && p.Id != id, ct);
+                    if (replaced is null)
+                        return;
+                    var (oldId, oldVersion) = (replaced.Id, replaced.Version);
+                    var clearedRows = await db.PlatformDefaultStrategies
+                        .Where(p => p.Id == oldId && p.Version == oldVersion && p.InUse && p.DeletedAt == null)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(p => p.InUse, false)
+                            .SetProperty(p => p.Version, p => p.Version + 1)
+                            .SetProperty(p => p.UpdatedAt, now), ct);
+                    if (clearedRows != 1)
+                        throw new StaleException();
+                    // Saved with the choice's own row: the unit of work walks the list after this step.
+                    audits.Add(recorder.Entity(AdminAuditActions.EntityEdit, actorEmail, ip, AuditEntityType, oldId,
+                        Snapshot(fieldPolicy, principal, replaced, oldVersion, deletedAt: null),
+                        Snapshot(fieldPolicy, principal, replaced, oldVersion + 1, deletedAt: null, inUse: false),
+                        correlationId, now));
                 },
                 audits,
                 cancellationToken);
@@ -746,10 +745,11 @@ public static partial class AdminPlatformDefaultsEndpoints
                         .Where(p => p.Id == id)
                         .Select(p => new { p.Version, p.DeletedAt, p.InUse })
                         .SingleAsync(ct);
+                    // In use first: every way a row comes into use moves its version (2.15, 3.4).
+                    if (state.DeletedAt is null && state.InUse)
+                        throw new RefusedException(PlatformDefaultRules.InUseCannotBeDeleted);
                     if (state.DeletedAt is not null || state.Version != version)
                         throw new ChangedException();
-                    if (state.InUse)
-                        throw new RefusedException(PlatformDefaultRules.InUseCannotBeDeleted);
                 },
                 [audit],
                 cancellationToken);

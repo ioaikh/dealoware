@@ -16,8 +16,8 @@ namespace Dealoware.Api.Strategies;
 /// type only, never its message, and a summary. A fault elsewhere ends the run, and the next run
 /// tries again. It never stops the engine.</item>
 /// <item>T63c (task document 2.5): the run starts with the seed of the built-in platform default
-/// strategies (<see cref="PlatformDefaultSeed"/>); a fault there is logged by its type and the
-/// fill goes on.</item>
+/// strategies (<see cref="PlatformDefaultSeed"/>); a fault there is one more line at Error, with
+/// its type only, so a run writes at most three; the fill goes on.</item>
 /// <item>The setting <see cref="DisabledSetting"/> set to <c>true</c> turns it off. The test
 /// project sets it for its whole run, so that no test host fills by itself; tests call
 /// <see cref="StrategyFill"/> or <see cref="RunOnceAsync"/> directly. The migrate step's fill is
