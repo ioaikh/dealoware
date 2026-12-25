@@ -194,7 +194,20 @@ public interface IArtifactRepository
     Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
         IReadOnlyList<Guid> ids,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T63d (P4.3, task document 2.11): the intent of a listing a search would show the caller
+    /// (Active, not removed, not the caller's own: T11's rules of who is shown), by a query that
+    /// selects no other column, its owner's included; null for any other listing.
+    /// </summary>
+    Task<ListingIntent?> GetShownIntentAsync(
+        Guid id,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default);
 }
+
+/// <summary>T63d (task document 2.11): a listing's intent, as stored, and nothing else of it.</summary>
+public sealed record ListingIntent(string Intent);
 
 /// <summary>T12 (spec §6.1): a listing's owner and its intent, as stored.</summary>
 public sealed record ListingOwnerAndIntent(string OwnerParticipantId, string Intent);

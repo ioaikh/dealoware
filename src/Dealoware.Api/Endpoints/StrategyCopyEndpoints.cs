@@ -67,8 +67,8 @@ public static class StrategyCopyEndpoints
 
     private static void Map(RouteGroupBuilder group, StrategyTargetKind kind, string name, Type answer)
     {
-        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, AssistantSettings assistant, IEngineSettingRepository settings, CancellationToken ct)
-                => ReadAsync(context, kind, id, copies, resolver, fieldPolicy, assistant, settings, ct))
+        group.MapGet("/{id:guid}/strategy", (HttpContext context, Guid id, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, AssistantSettings assistant, IEngineSettingRepository settings, IDefaultChoicesRepository choices, CancellationToken ct)
+                => ReadAsync(context, kind, id, copies, resolver, fieldPolicy, assistant, settings, choices, ct))
             .WithName($"Get{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces(StatusCodes.Status401Unauthorized)
@@ -106,6 +106,9 @@ public static class StrategyCopyEndpoints
     /// soft-deleted. The other side's copy is never read (S7). T21c: on a negotiation, also which
     /// copy applies to the caller's side (task document 2.5), the resolver asked for the caller's
     /// own sub only; the <c>PUT</c> and <c>PATCH</c> answers carry it too, read after the commit.
+    /// T63d (task document 2.7, 3.2): on a negotiation, the <c>GET</c> also answers the caller's
+    /// own side's <c>goal</c> (<c>fair-value</c>, not picked, for a side with no goal row), with
+    /// Read on StrategyDefaults (left out when denied); never the other side's.
     /// </summary>
     private static async Task<IResult> ReadAsync(
         HttpContext context,
@@ -116,6 +119,7 @@ public static class StrategyCopyEndpoints
         IFieldPolicy fieldPolicy,
         AssistantSettings assistant,
         IEngineSettingRepository settings,
+        IDefaultChoicesRepository choices,
         CancellationToken cancellationToken)
     {
         var sub = await SubAsync(context, cancellationToken);
@@ -131,12 +135,29 @@ public static class StrategyCopyEndpoints
         // T22f (T22 task document 2.6, 3.5; question 9 (a)): the engine-wide "every accept waits",
         // on the GET answer only, so the website can show it (P4.3).
         var everyAcceptWaits = await assistant.EveryAcceptWaitsAsync(settings, cancellationToken);
-        return Results.Ok(Answer(kind, id, live, applies, FieldPrincipal.User(sub), fieldPolicy) switch
+        var principal = FieldPrincipal.User(sub);
+        var goal = kind == StrategyTargetKind.Negotiation
+                   && fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub))
+            ? GoalOf(await choices.GetSideGoalAsync(id, sub, cancellationToken))
+            : null;
+        return Results.Ok(Answer(kind, id, live, applies, principal, fieldPolicy) switch
         {
             ListingStrategyResponse listing => WithSetting(listing, everyAcceptWaits),
-            NegotiationStrategyResponse negotiation => WithSetting(negotiation, everyAcceptWaits),
+            NegotiationStrategyResponse negotiation => WithGoal(WithSetting(negotiation, everyAcceptWaits), goal),
             var other => other
         });
+    }
+
+    /// <summary>T63d (task document 2.7): a side's goal as answered; <c>fair-value</c>, not picked, for a side with no row.</summary>
+    private static NegotiationGoalResponse GoalOf(NegotiationSideGoal? row)
+        => row is null
+            ? new NegotiationGoalResponse { Goal = NegotiationGoals.Default, Picked = false }
+            : new NegotiationGoalResponse { Goal = row.Goal, Picked = row.Picked };
+
+    private static NegotiationStrategyResponse WithGoal(NegotiationStrategyResponse answer, NegotiationGoalResponse? goal)
+    {
+        answer.Goal = goal;
+        return answer;
     }
 
     /// <summary>

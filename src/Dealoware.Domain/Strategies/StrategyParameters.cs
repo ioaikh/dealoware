@@ -71,6 +71,17 @@ public static class StrategyParameters
             .ToList();
 
     /// <summary>
+    /// T63d (task document 2.8, 2.11, 3.2): the names of the parameters not set, as
+    /// <c>guardrails.notSet</c> and <c>atStart.notSet</c> answer them: in the bits' order (the end
+    /// time, the lowest value, the highest value), as the document writes
+    /// <c>["lowestValue", "highestValue"]</c>. <see cref="NamesOf"/> stays ordinal for <c>noLimit</c>.
+    /// </summary>
+    public static List<string> NotSetNamesOf(int bits)
+        => new[] { EndTime, LowestValue, HighestValue }
+            .Where(n => (bits & BitOf(n)) != 0)
+            .ToList();
+
+    /// <summary>
     /// Task document 2.14: a <c>noLimit</c> list as the engine binds it: sorted (ordinal), each
     /// name once, so the same set in another order is the same request. Null stays null.
     /// </summary>

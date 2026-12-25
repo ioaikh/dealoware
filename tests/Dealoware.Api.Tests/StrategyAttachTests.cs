@@ -72,8 +72,10 @@ public class StrategyAttachTests
         Assert.Equal(JsonValueKind.Null, copy.GetProperty("updatedAt").ValueKind);
         var from = copy.GetProperty("copiedFrom");
         // T62 (task document 3.2): listingCopyId, null on a copy made by attaching.
-        Assert.Equal(["strategyId", "version", "state", "listingCopyId"], from.EnumerateObject().Select(p => p.Name).ToArray());
+        // T63d (T63-28): copiedFrom gains default, null on a copy that is not a default copy.
+        Assert.Equal(["strategyId", "version", "state", "listingCopyId", "default"], from.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal(JsonValueKind.Null, from.GetProperty("listingCopyId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, from.GetProperty("default").ValueKind);
         Assert.Equal(original.GetProperty("id").GetGuid(), from.GetProperty("strategyId").GetGuid());
         Assert.Equal(original.GetProperty("version").GetUInt32(), from.GetProperty("version").GetUInt32());
         Assert.Equal("same", from.GetProperty("state").GetString());
