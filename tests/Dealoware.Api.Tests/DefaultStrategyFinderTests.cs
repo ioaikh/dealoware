@@ -169,7 +169,7 @@ public class DefaultStrategyFinderTests
         var currency = lowest is null && highest is null ? null : "USD";
         var found = DefaultCopyParameters.ForOwn(Original().Defaults, Profile(end, lowest, highest, currency), At);
         Assert.Equal(missing, found.NotSet);
-        Assert.Equal(StrategyParameters.NamesOf(missing), found.NotSetNames);
+        Assert.Equal(StrategyParameters.NotSetNamesOf(missing), found.NotSetNames);
         Assert.Equal(end is null ? null : At.AddMinutes(60), found.LatestEndAt);
         Assert.Equal((lowest, highest, currency), (found.LowestValue, found.HighestValue, found.Currency));
     }
@@ -227,7 +227,7 @@ public class DefaultStrategyFinderTests
         var source = DefaultStrategySource.OfPlatform(Platform(NegotiationTypes.Sale, minutes: 20_160));
         var found = DefaultCopyParameters.Of(source, Profile(30, 10, 20, "USD"), At);
         Assert.Equal(new DefaultCopyParameters(At.AddDays(14), null, null, null, StrategyParameters.LowestValueBit | StrategyParameters.HighestValueBit), found);
-        Assert.Equal(["highestValue", "lowestValue"], found.NotSetNames);
+        Assert.Equal(["lowestValue", "highestValue"], found.NotSetNames);
     }
 
     // ---- The factory and the attach rule (2.2, 2.11, 2.17) ---------------------------------------

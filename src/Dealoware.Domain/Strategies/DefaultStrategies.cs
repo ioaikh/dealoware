@@ -153,8 +153,11 @@ public sealed record DefaultCopyParameters(
     string? Currency,
     int NotSet)
 {
-    /// <summary>The names of the parameters not set, as <c>guardrails.notSet</c> answers them.</summary>
-    public IReadOnlyList<string> NotSetNames => StrategyParameters.NamesOf(NotSet);
+    /// <summary>
+    /// The names of the parameters not set, as <c>guardrails.notSet</c> answers them: in the bits'
+    /// order (endTime, lowestValue, highestValue), as <see cref="StrategyParameters.NotSetNamesOf"/>.
+    /// </summary>
+    public IReadOnlyList<string> NotSetNames => StrategyParameters.NotSetNamesOf(NotSet);
 
     /// <summary>The parameters of a copy of <paramref name="source"/>: <see cref="ForOwn"/> or <see cref="ForPlatform"/>.</summary>
     public static DefaultCopyParameters Of(DefaultStrategySource source, ParameterDefaults profile, DateTimeOffset at)
