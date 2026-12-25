@@ -8,7 +8,9 @@ namespace Dealoware.Domain.Doorway;
 /// whether a place or counter's terms name the copy's lowest or highest price as a number.
 /// <list type="bullet">
 /// <item>A <b>number token</b> is a run of digits, <c>.</c> and <c>,</c> that starts and ends with a
-/// digit and holds no two separators side by side; whatever stands around it (a currency sign or
+/// digit and holds no two separators side by side. A digit is any decimal digit, read by its value
+/// (<see cref="char.IsDigit(char)"/>, as the engine's terms check counts digits): the full-width
+/// <c>７０</c> and the Arabic-Indic <c>٧٠</c> are the token <c>70</c>; whatever stands around it (a currency sign or
 /// code, a minus sign, letters) is ignored, so <c>$70</c>, <c>USD70</c> and <c>70usd</c> each hold
 /// the token <c>70</c>.</item>
 /// <item>A token with no separator is read as it stands.</item>
@@ -60,9 +62,9 @@ public static class LimitsInTerms
             while (i < text.Length && IsTokenChar(text[i]))
                 i++;
 
-            // A run of digits and separators: split where two separators stand side by side, and
-            // trim the separators at each end of each piece.
-            foreach (var piece in SplitAtDoubleSeparators(text[start..i]))
+            // A run of digits and separators, each digit by its value in ASCII: split where two
+            // separators stand side by side, and trim the separators at each end of each piece.
+            foreach (var piece in SplitAtDoubleSeparators(AsAscii(text[start..i])))
             {
                 var trimmed = piece.Trim('.', ',');
                 if (trimmed.Length > 0)
@@ -115,7 +117,16 @@ public static class LimitsInTerms
         return readings;
     }
 
-    private static bool IsTokenChar(char c) => c is (>= '0' and <= '9') or '.' or ',';
+    private static bool IsTokenChar(char c) => char.IsDigit(c) || c is '.' or ',';
+
+    /// <summary>The run with each decimal digit written as its ASCII digit.</summary>
+    private static string AsAscii(string run)
+    {
+        var ascii = new StringBuilder(run.Length);
+        foreach (var c in run)
+            ascii.Append(char.IsDigit(c) ? (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(c)) : c);
+        return ascii.ToString();
+    }
 
     private static IEnumerable<string> SplitAtDoubleSeparators(string run)
     {

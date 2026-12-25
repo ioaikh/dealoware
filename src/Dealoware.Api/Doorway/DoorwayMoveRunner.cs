@@ -9,6 +9,7 @@ using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Doorway;
@@ -84,10 +85,10 @@ public sealed class DoorwayMoveRunner
     /// <summary>A collision's wait before trying again (3.4): one second.</summary>
     public static readonly TimeSpan CollisionWait = TimeSpan.FromSeconds(1);
 
-    private const string PrimaryKeyOfFinalMoves = "PK_" + DoorwayFinalMove.TableName;
-    private const string FinalMovesKeyColumns = DoorwayFinalMove.TableName + ".NegotiationId, " + DoorwayFinalMove.TableName + ".Side";
-    private const string PrimaryKeyOfStops = "PK_" + DoorwayStop.TableName;
-    private const string StopsKeyColumns = DoorwayStop.TableName + ".NegotiationId, " + DoorwayStop.TableName + ".Side";
+    public const string PrimaryKeyOfFinalMoves = "PK_" + DoorwayFinalMove.TableName;
+    public const string FinalMovesKeyColumns = DoorwayFinalMove.TableName + ".NegotiationId, " + DoorwayFinalMove.TableName + ".Side";
+    public const string PrimaryKeyOfStops = "PK_" + DoorwayStop.TableName;
+    public const string StopsKeyColumns = DoorwayStop.TableName + ".NegotiationId, " + DoorwayStop.TableName + ".Side";
 
     private static readonly IReadOnlyDictionary<string, FieldClass> Classes = typeof(FieldClass)
         .GetFields(BindingFlags.Public | BindingFlags.Static)
@@ -122,6 +123,35 @@ public sealed class DoorwayMoveRunner
         _db = db;
         _limits = limits;
         _logger = loggerFactory.CreateLogger(AssistantEndpoints.DoorwayLogCategory);
+    }
+
+    /// <summary>
+    /// A clash on the composite primary key of <c>DoorwayFinalMoves</c> or <c>DoorwayStops</c>.
+    /// PostgreSQL names the key, matched by <see cref="DatabaseErrors.IsUniqueViolationOfIndex"/>.
+    /// SQLite gives a primary key's clash its own code (SQLITE_CONSTRAINT_PRIMARYKEY, 1555, not the
+    /// unique index's 2067) with the same message, whose table and columns are matched exactly.
+    /// </summary>
+    public static bool IsKeyClash(Exception exception, string primaryKeyName, string sqliteTableAndColumns)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        if (DatabaseErrors.IsUniqueViolationOfIndex(exception, primaryKeyName, sqliteTableAndColumns))
+            return true;
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException { SqliteErrorCode: 19, SqliteExtendedErrorCode: 1555 } sqlite)
+            {
+                const string Lead = "UNIQUE constraint failed: ";
+                var start = sqlite.Message.IndexOf(Lead, StringComparison.Ordinal);
+                if (start < 0)
+                    return false;
+                var rest = sqlite.Message[(start + Lead.Length)..];
+                var end = rest.IndexOf('\'');
+                return string.Equals((end < 0 ? rest : rest[..end]).TrimEnd('.', ' '), sqliteTableAndColumns, StringComparison.Ordinal);
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The move's fixed text, one per tool and outcome, never data (3.2).</summary>
@@ -175,7 +205,7 @@ public sealed class DoorwayMoveRunner
 
         var state = new DoorwayMoveState();
         DoorwayLimits.DailyStop? dailyStop = null;
-        var origin = MoveOrigin.Doorway(key, caller.BotId) with
+        var origin = MoveOrigin.Doorway(key, caller.BotId, answer => Answer(tool, answer)) with
         {
             // T22e2 (2.7): the side's daily counter, after T16's replay (a repeat answered from its
             // receipt is not counted there) and before the route's own checks.
@@ -203,8 +233,7 @@ public sealed class DoorwayMoveRunner
                 }
 
                 return Task.FromResult<MoveResult?>(null);
-            },
-            AnswerBuilder = answer => Answer(tool, answer)
+            }
         };
 
         MoveResult result;
@@ -226,7 +255,7 @@ public sealed class DoorwayMoveRunner
             };
         }
         catch (Exception exception) when (state.FinalMoveUnder is { } stop
-                                          && DatabaseErrors.IsUniqueViolationOfIndex(exception, PrimaryKeyOfFinalMoves, FinalMovesKeyColumns))
+                                          && IsKeyClash(exception, PrimaryKeyOfFinalMoves, FinalMovesKeyColumns))
         {
             // 2.5, 2.12: another final move of the side committed first; the key is the last word.
             if (key is not null && await key.ReplayStoredAsync(cancellationToken) is { } twin)
@@ -417,7 +446,7 @@ public sealed class DoorwayMoveRunner
                 },
                 cancellationToken);
         }
-        catch (Exception exception) when (DatabaseErrors.IsUniqueViolationOfIndex(exception, PrimaryKeyOfStops, StopsKeyColumns)
+        catch (Exception exception) when (IsKeyClash(exception, PrimaryKeyOfStops, StopsKeyColumns)
                                           || DatabaseErrors.IsUniqueViolationOfIndex(exception, EngineEvent.DedupeIndexName, EngineEvent.DedupeSqliteColumns))
         {
             // Another record of the same stop committed first: it is recorded once, told once.

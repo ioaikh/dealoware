@@ -103,25 +103,96 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         // The person's own full bot, and a participant key (written to the store, as open sign-up
         // made them before the Platform), each with its token.
         var person = await PlatformTestSupport.UnmarkedPartyAsync(_host);
-        var refused = new List<HttpClient> { party.Client, person.Client };
-        foreach (var key in new[] { party.Person.ApiKey, person.ApiKey })
+        var refused = new List<(HttpClient Client, string Sub)> { (party.Client, party.Sub), (person.Client, person.Sub) };
+        foreach (var (key, sub) in new[] { (party.Person.ApiKey, party.Sub), (person.ApiKey, person.Sub) })
         {
             var byToken = _host.CreateClient();
             byToken.DefaultRequestHeaders.Add("Authorization", $"Bearer {await SpeedTokenAsync(key)}");
-            refused.Add(byToken);
+            refused.Add((byToken, sub));
         }
 
-        foreach (var client in refused)
+        // A negotiation on the caller's listing: the caller's offer, then the other party's counter,
+        // which the caller's participant could otherwise accept. Every refused caller sends
+        // accept_offer for that counter: for the caller's full bot key, its participant key and
+        // their tokens it is an accept that would change the history if it got through; the other
+        // person is no party, and the call is refused before any party check.
+        var other = await PartyAsync(_host, "other");
+        var listing = await ListingTestHarness.CreateIdAsync(party.Client);
+        var negotiation = await StartIdAsync(other.Client, listing);
+        await CreatedIdAsync(PlaceAsync(party.Client, negotiation, 500m));
+        var counter = await CreatedIdAsync(PlaceAsync(other.Client, negotiation, 450m));
+        var subs = new[] { party.Sub, person.Sub, other.Sub };
+        var participants = await ListingTestHarness.ReadAsync(_host, db => db.Participants.AsNoTracking()
+            .Where(p => p.Sub == party.Sub || p.Sub == person.Sub)
+            .ToDictionaryAsync(p => p.Sub, p => p.Id.ToString("D")));
+
+        // T22-02: a refused call takes no doorway-safety row of either participant and no
+        // doorway-day row of the negotiation.
+        var doorwaySubjects = participants.Values
+            .Select(id => Dealoware.Domain.Speed.SpeedWindow.DoorwaySafetySubject(Guid.Parse(id)))
+            .Concat(new[] { "a", "b" }.Select(side => Dealoware.Domain.Speed.SpeedWindow.DoorwayDaySubject(negotiation, side)))
+            .ToArray();
+        Task<List<string>> DoorwayRowsAsync() => ListingTestHarness.ReadAsync(_host, async db =>
+            (await db.SpeedWindows.AsNoTracking()
+                .Where(w => Dealoware.Domain.Speed.SpeedWindow.DoorwayKinds.Contains(w.Kind) && doorwaySubjects.Contains(w.Subject))
+                .ToListAsync())
+            .Select(w => $"{w.Kind} {w.Subject} {w.WindowStartedAt:O} {w.Count}")
+            .Order(StringComparer.Ordinal)
+            .ToList());
+
+        Task<int> HistoryAsync() => ListingTestHarness.ReadAsync(_host, db => db.OfferHistory.CountAsync(h => h.NegotiationId == negotiation));
+        Task<int> ReceiptsAsync() => ListingTestHarness.ReadAsync(_host, db => db.RequestReceipts.CountAsync(r => subs.Contains(r.CallerSub)));
+        var historyBefore = await HistoryAsync();
+        var receiptsBefore = await ReceiptsAsync();
+        var doorwayRowsBefore = await DoorwayRowsAsync();
+
+        foreach (var (client, sub) in refused)
         {
+            // T18 counts the refused call as built: the invoke is a changing call of its participant.
+            // The row is compared by its window, so a window's edge between the reads cannot fail it:
+            // in the same window the count went up by one; in a new one the call started it at one.
+            var participant = participants[sub];
+            var before = await ChangesOfAsync(participant);
+
             using var capabilities = await client.GetAsync("/assistant/capabilities");
             await AssertErrorAsync(capabilities, HttpStatusCode.Forbidden, OnlyAnAssistantKey);
-            using var invoke = await InvokeAsync(client, "get_profile");
+            using var invoke = await InvokeAsync(client, "accept_offer", new { offerId = counter });
             await AssertErrorAsync(invoke, HttpStatusCode.Forbidden, OnlyAnAssistantKey);
+
+            var after = await ChangesOfAsync(participant);
+            Assert.NotNull(after.WindowStartedAt);
+            Assert.Equal(after.WindowStartedAt == before.WindowStartedAt ? before.Count + 1 : 1, after.Count);
         }
+
+        // No body read and nothing written: the history, the receipts and the doorway's rows as
+        // they were, and the counter still open.
+        Assert.Equal(historyBefore, await HistoryAsync());
+        Assert.Equal(receiptsBefore, await ReceiptsAsync());
+        Assert.Equal(doorwayRowsBefore, await DoorwayRowsAsync());
+        Assert.Equal(OfferStatus.Open, await ListingTestHarness.ReadAsync(_host, db => db.Offers.AsNoTracking()
+            .Where(o => o.Id == counter).Select(o => o.Status).SingleAsync()));
+
+        // The Platform alone (signed, no pass) and no credential: 401 on both routes.
+        using (var signedCapabilities = await PlatformTestSupport.SignedAsync(_host, HttpMethod.Get, "/assistant/capabilities"))
+            Assert.Equal(HttpStatusCode.Unauthorized, signedCapabilities.StatusCode);
+        using (var signedInvoke = await PlatformTestSupport.SignedAsync(_host, HttpMethod.Post, "/assistant/invoke", new { toolName = "get_profile" }))
+            Assert.Equal(HttpStatusCode.Unauthorized, signedInvoke.StatusCode);
 
         using var none = _host.CreateClient();
         using (var noCredential = await InvokeAsync(none, "get_profile"))
             Assert.Equal(HttpStatusCode.Unauthorized, noCredential.StatusCode);
+        using (var noCredentialCapabilities = await none.GetAsync("/assistant/capabilities"))
+            Assert.Equal(HttpStatusCode.Unauthorized, noCredentialCapabilities.StatusCode);
+    }
+
+    /// <summary>The participant's T18 <c>changes</c> row as stored: its count and its window's start (none: 0 and null).</summary>
+    private async Task<(int Count, DateTimeOffset? WindowStartedAt)> ChangesOfAsync(string participant)
+    {
+        var row = await ListingTestHarness.ReadAsync(_host, db => db.SpeedWindows.AsNoTracking()
+            .Where(w => w.Kind == Dealoware.Domain.Speed.SpeedWindow.ChangesKind && w.Subject == participant)
+            .Select(w => new { w.Count, w.WindowStartedAt })
+            .SingleOrDefaultAsync());
+        return row is null ? (0, null) : (row.Count, row.WindowStartedAt);
     }
 
     private async Task<string> SpeedTokenAsync(string apiKey)
@@ -380,9 +451,11 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         Assert.Equal("Come down a little.", buyers["strategyBody"].Value.GetString());
         Assert.Equal("Hold at the asking price.", ByName(await ReadOkAsync(owner.Assistant, "get_strategy", Target(negotiation)))["strategyBody"].Value.GetString());
 
-        // A strategyId naming a looser original, or the other side's, is ignored (S10, S23).
+        // A strategyId naming a looser original (S10), the seller's original, or the seller's own
+        // copy on this negotiation (S23) is ignored.
         var loose = await StrategyTestSupport.CreateIdAsync(buyer.Client, LooseOriginal);
-        foreach (var named in new[] { loose, original })
+        var sellersCopy = Assert.Single((await CopyRowsAsync(_host, owner.Sub)).Where(c => c.TargetId == negotiation)).Id;
+        foreach (var named in new[] { loose, original, sellersCopy })
         {
             using var withId = await RawAsync(buyer.Assistant,
                 $$$"""{"toolName":"get_strategy","toolParameters":{"negotiationId":"{{{negotiation}}}"},"strategyId":"{{{named}}}"}""");

@@ -238,6 +238,79 @@ public class DoorwayRoundTests : IClassFixture<DoorwayRoundHost>
         Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.DoorwayStopped));
     }
 
+    [Fact]
+    public async Task T22_38_TheRoundLimitFirstReached_AfterTheSidesFinalMoveUnderTheRepeat_SaysTheLastMoveIsMade()
+    {
+        await SetRoundLimitAsync(_host, 2);
+        var deal = await DealAsync(_host);
+
+        // The buyer's assistant makes its two rounds at 90; the owner answers 85 by hand; the
+        // buyer's third 90 by hand.
+        var owners = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 85m);
+        var ours = await CounterOkAsync(deal.Buyer, owners, 90m);
+        owners = await CounterByHandAsync(deal.Owner, ours, 85m);
+        ours = await CounterOkAsync(deal.Buyer, owners, 90m);
+        owners = await CounterByHandAsync(deal.Owner, ours, 85m);
+        var buyersByHand = await CounterByHandAsync(deal.Buyer, owners, 90m);
+
+        // The owner's assistant would make the repeat: refused, the stop of both sides recorded.
+        await AssertRefusedAsync(InvokeAsync(deal.Owner.Assistant, "counter_offer", Counter(buyersByHand, 85m)),
+            DoorwayRefusals.RepeatStopReason, DoorwayRefusals.RepeatOneLeftText);
+
+        // The buyer's side uses its one final move under the repeat: a decline.
+        var ownersPlaced = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 84m);
+        await ListingTestHarness.OkAsync(deal.Buyer.Client.PostAsync($"/offers/{buyersByHand}/withdraw", null));
+        await MoveOkAsync(deal.Buyer.Assistant, "decline_offer", Offer(ownersPlaced));
+        Assert.Single(await FinalMovesAsync(_host, deal.Negotiation));
+
+        // Its next counter first reaches the round limit (rule 7 before rule 8): refused with the
+        // text that says the last move is made; the round-limit stop and its event still recorded.
+        var ownersNext = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 83m);
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(ownersNext, 95m)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitMadeText);
+        var stops = await StopsAsync(_host, deal.Negotiation);
+        Assert.Equal([(DoorwaySide.A, DoorwayStop.RoundLimit), (DoorwaySide.Both, DoorwayStop.Repeat)],
+            stops.OrderBy(s => s.Side, StringComparer.Ordinal).Select(s => (s.Side, s.Reason)).ToArray());
+        Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.DoorwayStopped), e => e.Reason == EngineEvent.ReasonRoundLimit);
+        Assert.Equal((true, false), await StopReadAsync(deal.Buyer, deal.Negotiation));
+    }
+
+    // ---- T22-11: the order of rules 6, 7 and 8 ------------------------------------------------
+
+    [Fact]
+    public async Task T22_11_TheStrategysRounds_AreJudgedBeforeThePlatformsLimit_NoStopRecorded()
+    {
+        await SetRoundLimitAsync(_host, 1);
+        var deal = await DealAsync(_host,
+            buyersOriginal: """{"name":"TEST one round","strategyBody":"One try.","guardrails":{"maxRounds":1}}""");
+        var first = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 100m);
+        var owners = await CounterByHandAsync(deal.Owner, first, 300m);
+
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(owners, 120m)),
+            DoorwayRefusals.RoundsReason, DoorwayRefusals.RoundsText);
+        Assert.Empty(await StopsAsync(_host, deal.Negotiation));
+        Assert.Empty(await EventsAsync(_host, deal.Negotiation, EngineEvent.DoorwayStopped));
+    }
+
+    [Fact]
+    public async Task T22_11_ThePlatformsLimit_IsJudgedBeforeTheRepeat_OnlyTheRoundLimitStopRecorded()
+    {
+        await SetRoundLimitAsync(_host, 2);
+        var deal = await DealAsync(_host);
+        var owners = await PlaceByHandAsync(deal.Owner, deal.Negotiation, 85m);
+        for (var i = 0; i < 2; i++)
+        {
+            var ours = await CounterOkAsync(deal.Buyer, owners, 90m);
+            owners = await CounterByHandAsync(deal.Owner, ours, 85m);
+        }
+
+        // The buyer's third 90 would make the repeat, and its rounds are at the limit.
+        await AssertRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(owners, 90m)),
+            DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitOneLeftText);
+        var stop = Assert.Single(await StopsAsync(_host, deal.Negotiation));
+        Assert.Equal((DoorwaySide.A, DoorwayStop.RoundLimit), (stop.Side, stop.Reason));
+    }
+
     // ---- T22-10: a keyed platformLimit refusal with a committed twin --------------------------
 
     [Fact]

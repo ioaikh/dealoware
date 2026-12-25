@@ -139,6 +139,43 @@ public class DoorwayRacePostgresTests : IClassFixture<DoorwayRaceHost>
         }
     }
 
+    [PostgresOnlyFact]
+    public async Task T22_23_TwoMovesAtTheLastAllowedRound_TheSecondWaits_ThenCountsTheFirstsRound()
+    {
+        // The order forced: the counter at the side's last allowed round holds the negotiation's
+        // row after its writes; the place starts then and waits on the row. Its guard reads the
+        // rounds under the hold, so it counts the counter's round: refused platformLimit (a guard
+        // that read them before the hold would let it reach the open-offer slot, a 400).
+        await SetRoundLimitAsync(_host, 2);
+        var deal = await DealAsync(_host);
+        var first = await PlaceOkAsync(deal.Buyer, deal.Negotiation, 100m);
+        var owners = await CounterByHandAsync(deal.Owner, first, 300m);
+        Task<(HttpStatusCode Status, string Body)>? place = null;
+        await using var hooked = Hooked(async (call, written) =>
+        {
+            if (call == 1 && written && place is null)
+            {
+                place = AnswerOf(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 110m)));
+                await WaitsOnTheRowAsync();
+                Assert.False(place.IsCompleted);
+            }
+        });
+
+        using var client = Assistant(hooked, deal.Buyer);
+        await MoveOkAsync(client, "counter_offer", Counter(owners, 120m));
+        Assert.NotNull(place);
+        var (status, body) = await place;
+        Assert.True(status == HttpStatusCode.Forbidden, body);
+        var refusal = JsonDocument.Parse(body).RootElement;
+        Assert.Equal((DoorwayRefusals.PlatformLimitReason, DoorwayRefusals.PlatformLimitOneLeftText),
+            (refusal.GetProperty("reason").GetString(), refusal.GetProperty("errorMessage").GetString()));
+
+        Assert.Equal(2, await DoorwayRoundsAsync(deal.Negotiation, deal.Buyer.Sub));
+        var stop = Assert.Single(await StopsAsync(_host, deal.Negotiation));
+        Assert.Equal((DoorwaySide.A, DoorwayStop.RoundLimit), (stop.Side, stop.Reason));
+        Assert.Single(await EventsAsync(_host, deal.Negotiation, EngineEvent.DoorwayStopped));
+    }
+
     // ---- The repeat against the other side's place ----------------------------------------------
 
     [PostgresOnlyFact]
