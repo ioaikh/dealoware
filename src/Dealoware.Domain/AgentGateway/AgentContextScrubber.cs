@@ -68,7 +68,9 @@ public sealed class AgentContextScrubber : IAgentContextScrubber
             true,
             null,
             allowedFields.AsReadOnly(),
-            strippedCount);
+            strippedCount,
+            outcome: response.Outcome,
+            responseText: response.ResponseText);
     }
 
     public bool ValidateToolDeclarations(ToolResponse response, AgentTool tool, FieldAction action)

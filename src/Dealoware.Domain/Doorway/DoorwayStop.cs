@@ -48,4 +48,16 @@ public sealed class DoorwayStop
     public DateTimeOffset CreatedAt { get; private set; }
 
     private DoorwayStop() { }
+
+    /// <summary>T22e1 (task document 2.5, 2.8, 2.12): a new stop row, written by the refusal's record.</summary>
+    public static DoorwayStop Record(Guid negotiationId, string side, string reason, DateTimeOffset now)
+    {
+        if (side is not (DoorwaySide.A or DoorwaySide.B or DoorwaySide.Both))
+            throw new ArgumentOutOfRangeException(nameof(side), side, "A stop names side a, b or both.");
+        if (reason is not (RoundLimit or Repeat))
+            throw new ArgumentOutOfRangeException(nameof(reason), reason, "A stop is by the round limit or the repeat.");
+        if ((reason == Repeat) != (side == DoorwaySide.Both))
+            throw new ArgumentException("A repeat stop names both sides; a round-limit stop names one.", nameof(side));
+        return new DoorwayStop { NegotiationId = negotiationId, Side = side, Reason = reason, CreatedAt = now.ToUniversalTime() };
+    }
 }

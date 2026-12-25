@@ -26,6 +26,16 @@ public static class DoorwayParameterReader
 
     private const string NegotiationId = "negotiationId";
     private const string ArtifactId = "artifactId";
+    private const string OfferId = "offerId";
+    private const string Amount = "amount";
+    private const string Currency = "currency";
+    private const string Terms = "terms";
+
+    /// <summary>T22e1 (3.3): an amount of another JSON kind than a number, or one no decimal holds.</summary>
+    public const string AmountMustBeNumber = "amount must be a number.";
+
+    /// <summary>T22e1 (3.3): <c>offerId</c> missing or not a GUID.</summary>
+    public const string OfferIdMustBeId = "offerId must be the ID of an offer.";
 
     /// <summary>The members of <c>GET /search/artifacts</c>, in the task document's order (2.2).</summary>
     public static readonly IReadOnlyList<string> SearchMembers =
@@ -37,6 +47,11 @@ public static class DoorwayParameterReader
         DoorwayTools.GetNegotiation or DoorwayTools.GetStrategy => [NegotiationId],
         DoorwayTools.GetListing => [ArtifactId],
         DoorwayTools.ListArtifacts => SearchMembers,
+        // T22e1 (2.2, the tool table): the moves but the accept.
+        DoorwayTools.CreateOffer => [NegotiationId, Amount, Currency, Terms],
+        DoorwayTools.CounterOffer => [OfferId, Amount, Currency, Terms],
+        DoorwayTools.DeclineOffer or DoorwayTools.WithdrawOffer => [OfferId],
+        DoorwayTools.CloseNegotiation => [NegotiationId],
         _ => []
     };
 
@@ -121,6 +136,31 @@ public static class DoorwayParameterReader
             case DoorwayTools.ListArtifacts:
                 parameters = Search(values, faults);
                 break;
+            case DoorwayTools.CreateOffer:
+            {
+                var placeIn = Id(values, NegotiationId, "negotiation", faults);
+                var (amount, currency, terms) = OfferValues(values, faults);
+                if (placeIn is { } id)
+                    parameters = new PlaceParameters(id, amount, currency, terms);
+                break;
+            }
+            case DoorwayTools.CounterOffer:
+            {
+                var offerId = Id(values, OfferId, "offer", faults);
+                var (amount, currency, terms) = OfferValues(values, faults);
+                if (offerId is { } id)
+                    parameters = new CounterParameters(id, amount, currency, terms);
+                break;
+            }
+            case DoorwayTools.DeclineOffer:
+            case DoorwayTools.WithdrawOffer:
+                if (Id(values, OfferId, "offer", faults) is { } target)
+                    parameters = new OfferTarget(target);
+                break;
+            case DoorwayTools.CloseNegotiation:
+                if (Id(values, NegotiationId, "negotiation", faults) is { } closed)
+                    parameters = new NegotiationTarget(closed);
+                break;
             default:
                 parameters = DoorwayParameters.None;
                 break;
@@ -141,7 +181,38 @@ public static class DoorwayParameterReader
 
         // Sent twice: that fault alone is listed for it.
         if (!faults.ContainsKey("toolParameters." + member))
-            Add(faults, "toolParameters." + member, MustBeIdOf(member, what));
+            Add(faults, "toolParameters." + member, member == OfferId ? OfferIdMustBeId : MustBeIdOf(member, what));
+        return null;
+    }
+
+    /// <summary>
+    /// T22e1 (3.3): a place or counter's amount, currency and terms, each optional (null or left
+    /// out). Only the JSON kind is checked here: an amount a number, the currency and the terms
+    /// text. What the route refuses of their values (a currency with no amount, the terms check)
+    /// it answers itself, after the target is found (3.4's <c>MOVE_REFUSED</c> row).
+    /// </summary>
+    private static (decimal? Amount, string? Currency, string? Terms) OfferValues(Dictionary<string, JsonElement> values, Dictionary<string, List<string>> faults)
+    {
+        decimal? amount = null;
+        if (values.TryGetValue(Amount, out var sentAmount) && sentAmount.ValueKind != JsonValueKind.Null)
+        {
+            if (sentAmount.ValueKind == JsonValueKind.Number && sentAmount.TryGetDecimal(out var number))
+                amount = number;
+            else if (!faults.ContainsKey("toolParameters." + Amount))
+                Add(faults, "toolParameters." + Amount, AmountMustBeNumber);
+        }
+
+        return (amount, OfferText(values, Currency, faults), OfferText(values, Terms, faults));
+    }
+
+    private static string? OfferText(Dictionary<string, JsonElement> values, string member, Dictionary<string, List<string>> faults)
+    {
+        if (!values.TryGetValue(member, out var value) || value.ValueKind == JsonValueKind.Null)
+            return null;
+        if (value.ValueKind == JsonValueKind.String && TryText(value, out var text))
+            return text;
+        if (!faults.ContainsKey("toolParameters." + member))
+            Add(faults, "toolParameters." + member, MustBeText(member));
         return null;
     }
 

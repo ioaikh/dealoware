@@ -292,8 +292,8 @@ public class PlatformContractTests
     /// <c>reason</c> and members. The moves: on one listing a start, an offer, a counter, its
     /// decline, an offer of terms only withdrawn, the owner's material edit with an offer open, an
     /// accept that pauses another buyer's negotiation, the owner's reopen, a second deal and the
-    /// owner's complete; on a second listing a negotiation warned, then expired, then the owner's
-    /// removal.
+    /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
+    /// key), a negotiation warned, then expired, then the owner's removal.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -325,6 +325,24 @@ public class PlatformContractTests
         await ListingTestHarness.OkAsync(NegotiationDealHelper.CompleteAsync(owner, listing));
 
         var removed = await ListingTestHarness.CreateIdAsync(owner, ListingJson);
+
+        // T22e1: the doorway's repeat stop. The seller's 85 by hand, the buyer's assistant's 90
+        // (an assistant key the Platform made, with a copy for the buyer's side), in turn: the
+        // third 90 is refused and the engine tells both parties.
+        var stopped = await ListingTestHarness.StartIdAsync(buyer.Client, removed);
+        var copy = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST neutral","strategyBody":"Talk it through."}""");
+        await StrategyTestSupport.AttachOkAsync(buyer.Client, StrategyTestSupport.OnNegotiation(stopped), copy);
+        var assistant = PlatformTestSupport.KeyClient(host, (await PlatformTestSupport.CreateBotAsync(host, buyer.Sub, "assistant")).ApiKey);
+        var theirs = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, stopped, 85m));
+        for (var i = 0; i < 2; i++)
+        {
+            var ours = DoorwayMoveSupport.OfferIdOf(await DoorwayMoveSupport.MoveOkAsync(assistant, "counter_offer", DoorwayMoveSupport.Counter(theirs, 90m)));
+            theirs = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.CounterAsync(owner, ours, 85m));
+        }
+
+        await DoorwayMoveSupport.AssertRefusedAsync(DoorwayTestSupport.InvokeAsync(assistant, "counter_offer", DoorwayMoveSupport.Counter(theirs, 90m)),
+            Dealoware.Api.Doorway.DoorwayRefusals.RepeatStopReason, Dealoware.Api.Doorway.DoorwayRefusals.RepeatOneLeftText);
+
         var lapsing = await ListingTestHarness.StartIdAsync(other.Client, removed);
         await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddHours(2));
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));

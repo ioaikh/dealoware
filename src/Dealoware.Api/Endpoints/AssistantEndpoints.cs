@@ -6,6 +6,7 @@ using Dealoware.Application.Assistant.Dtos;
 using Dealoware.Application.Assistant.Mapping;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Assistant;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.AspNetCore.Mvc;
@@ -69,6 +70,7 @@ public static class AssistantEndpoints
         AssistantInvokeRequest request,
         IAssistantService assistantService,
         IToolAllowlist allowlist,
+        IRequestReceiptRepository receipts,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -86,6 +88,7 @@ public static class AssistantEndpoints
 
         string? listedName = null;
         var parameters = DoorwayParameters.None;
+        DoorwayRequestKey? requestKey = null;
         var named = !string.IsNullOrWhiteSpace(request.ToolName);
         if (named && allowlist.GetTool(request.ToolName!) is { } tool)
         {
@@ -93,24 +96,55 @@ public static class AssistantEndpoints
             var (read, faults) = DoorwayParameterReader.Read(tool.Name, request.ToolParameters);
             if (faults is not null)
             {
-                LogCall(logger, listedName, botId, null, StatusCodes.Status400BadRequest, started);
+                LogCall(logger, listedName, botId, null, Status(StatusCodes.Status400BadRequest), started);
                 return Results.ValidationProblem(faults);
             }
 
             parameters = read!;
+
+            // T22e1 (2.2, step 1; 3.3): a move reads T16's key, route name InvokeAssistant, with
+            // the listed tool name and the typed parameters as its body: input and strategyId are
+            // not in its hash, nor the order or spelling of the members. A read ignores the key.
+            if (DoorwayTools.IsMove(tool.Name))
+            {
+                var keyBody = new { toolName = tool.Name, toolParameters = (object)parameters };
+                if (DealIdempotency.Begin(context, caller.Sub, keyBody, receipts, out var key) is { } keyRefused)
+                {
+                    LogCall(logger, listedName, botId, parameters.TargetId, Status(StatusCodes.Status400BadRequest), started);
+                    return keyRefused;
+                }
+
+                requestKey = key is null ? null : new DoorwayRequestKey(key);
+            }
         }
 
         var domainRequest = AssistantMapper.ToDomain(
             request,
             listedName ?? request.ToolName,
             parameters,
-            new DoorwayCaller(caller.Sub, caller.ParticipantId, botId));
+            new DoorwayCaller(caller.Sub, caller.ParticipantId, botId),
+            requestKey);
         var result = await assistantService.InvokeAsync(caller.Sub, domainRequest);
 
         var (answer, status) = Answer(context, result);
-        LogCall(logger, listedName ?? (named ? "unknown" : "none"), botId, parameters.TargetId, status, started);
+        LogCall(logger, listedName ?? (named ? "unknown" : "none"), botId, parameters.TargetId, OutcomeOf(result, status), started);
         return answer;
     }
+
+    /// <summary>
+    /// T22e1 (4.5): the outcome a log line names: <c>done</c> for a move that took effect,
+    /// <c>refused</c> with its reason for a refusal by the doorway's rules, otherwise the status.
+    /// </summary>
+    private static string OutcomeOf(AssistantResult result, int status)
+    {
+        if (result.Success && result.ToolResponse?.Outcome is { } outcome)
+            return outcome;
+        if (result.Refusal is { Reason: { } reason })
+            return $"refused {reason}";
+        return Status(status);
+    }
+
+    private static string Status(int status) => status.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>T22 (task document 4.5): the category of the doorway's one line per call.</summary>
     public const string DoorwayLogCategory = "Dealoware.Api.Assistant.Doorway";
@@ -128,9 +162,9 @@ public static class AssistantEndpoints
             if (refusal.Wait is { } wait)
                 context.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
 
-            return refusal.Reason is null
-                ? (Results.Json(new { error = refusal.Text }, statusCode: refusal.Status), refusal.Status)
-                : (Results.Json(AssistantMapper.ToRefusalResponse(refusal), statusCode: refusal.Status), refusal.Status);
+            return refusal.InRefusalShape
+                ? (Results.Json(AssistantMapper.ToRefusalResponse(refusal), statusCode: refusal.Status), refusal.Status)
+                : (Results.Json(new { error = refusal.Text }, statusCode: refusal.Status), refusal.Status);
         }
 
         var response = AssistantMapper.ToResponse(result);
@@ -139,11 +173,14 @@ public static class AssistantEndpoints
             "UNAUTHENTICATED" => (Results.Unauthorized(), StatusCodes.Status401Unauthorized),
             "NOT_AGENT" => (Results.Forbid(), StatusCodes.Status403Forbidden),
             "ACCESS_DENIED" => (Results.Forbid(), StatusCodes.Status403Forbidden),
+            // T22e1 (2.2, step 6; 3.4): a fault in the executor or the gateway is the server's,
+            // 500 with the gateway's fixed text, so a caller never changes a good request for it.
+            "ERROR" => (Results.Json(response, statusCode: StatusCodes.Status500InternalServerError), StatusCodes.Status500InternalServerError),
             _ => (Results.BadRequest(response), StatusCodes.Status400BadRequest)
         };
     }
 
-    private static void LogCall(ILogger logger, string tool, Guid botId, Guid? targetId, int status, long started)
+    private static void LogCall(ILogger logger, string tool, Guid botId, Guid? targetId, string outcome, long started)
     {
         var elapsed = Stopwatch.GetElapsedTime(started);
         logger.LogInformation(
@@ -151,7 +188,7 @@ public static class AssistantEndpoints
             tool,
             botId,
             targetId?.ToString() ?? "none",
-            status,
+            outcome,
             (long)elapsed.TotalMilliseconds);
     }
 

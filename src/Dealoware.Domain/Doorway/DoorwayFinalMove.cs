@@ -42,4 +42,27 @@ public sealed class DoorwayFinalMove
     public DateTimeOffset CreatedAt { get; private set; }
 
     private DoorwayFinalMove() { }
+
+    /// <summary>
+    /// T22e1 (task document 2.5, 2.12): the stopped side's final move, added in the move's own
+    /// transaction after its writes.
+    /// </summary>
+    public static DoorwayFinalMove Record(Guid negotiationId, string side, string move, Guid? offerId, Guid botId, DateTimeOffset now)
+    {
+        if (side is not (DoorwaySide.A or DoorwaySide.B))
+            throw new ArgumentOutOfRangeException(nameof(side), side, "A final move is one side's.");
+        if (move is not (Accept or Decline or Close))
+            throw new ArgumentOutOfRangeException(nameof(move), move, "A final move is an accept, a decline or a close.");
+        if (botId == Guid.Empty)
+            throw new ArgumentException("A final move names its assistant bot.", nameof(botId));
+        return new DoorwayFinalMove
+        {
+            NegotiationId = negotiationId,
+            Side = side,
+            Move = move,
+            OfferId = offerId,
+            BotId = botId,
+            CreatedAt = now.ToUniversalTime()
+        };
+    }
 }

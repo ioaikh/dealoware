@@ -31,14 +31,24 @@ public sealed class ScrubbedToolResponse
     /// </summary>
     public ToolRefusal? Refusal { get; }
 
+    /// <summary>T22e1 (task document 3.2): a move's outcome, carried up unchanged; null on a read.</summary>
+    public string? Outcome { get; }
+
+    /// <summary>T22e1 (3.2): a move's fixed text, carried up unchanged; null on a read.</summary>
+    public string? ResponseText { get; }
+
     private ScrubbedToolResponse(
         string toolName,
         bool success,
         string? errorMessage,
         IReadOnlyList<AgentContextField> allowedFields,
         int strippedFieldCount,
-        ToolRefusal? refusal = null)
+        ToolRefusal? refusal = null,
+        string? outcome = null,
+        string? responseText = null)
     {
+        Outcome = outcome;
+        ResponseText = responseText;
         ToolName = toolName ?? throw new ArgumentNullException(nameof(toolName));
         Success = success;
         ErrorMessage = errorMessage;
@@ -53,9 +63,11 @@ public sealed class ScrubbedToolResponse
         string? errorMessage,
         IReadOnlyList<AgentContextField> allowedFields,
         int strippedFieldCount,
-        ToolRefusal? refusal = null)
+        ToolRefusal? refusal = null,
+        string? outcome = null,
+        string? responseText = null)
     {
-        return new ScrubbedToolResponse(toolName, success, errorMessage, allowedFields, strippedFieldCount, refusal);
+        return new ScrubbedToolResponse(toolName, success, errorMessage, allowedFields, strippedFieldCount, refusal, outcome, responseText);
     }
 
     public static ScrubbedToolResponse Denied(string toolName, string reason)

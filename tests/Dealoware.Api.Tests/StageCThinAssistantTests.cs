@@ -164,7 +164,10 @@ public class StageCThinAssistantTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(result);
-        Assert.Equal(["get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts"], result.AvailableTools.Order(StringComparer.Ordinal));
+        // T22e1: the five moves but the accept join the five reads.
+        Assert.Equal(
+            ["close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "withdraw_offer"],
+            result.AvailableTools.Order(StringComparer.Ordinal));
     }
 
     [Fact]

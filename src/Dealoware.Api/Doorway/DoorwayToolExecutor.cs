@@ -4,10 +4,12 @@ using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Search;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Doorway;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Api.Doorway;
 
@@ -39,19 +41,22 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     private readonly IStrategyResolver _strategies;
     private readonly ListingSearch _search;
     private readonly DealowareDbContext _db;
+    private readonly DoorwayMoveRunner _moves;
 
     public DoorwayToolExecutor(
         INegotiationRepository negotiations,
         IArtifactRepository artifacts,
         IStrategyResolver strategies,
         ListingSearch search,
-        DealowareDbContext db)
+        DealowareDbContext db,
+        DoorwayMoveRunner moves)
     {
         _negotiations = negotiations;
         _artifacts = artifacts;
         _strategies = strategies;
         _search = search;
         _db = db;
+        _moves = moves;
     }
 
     public async Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
@@ -68,6 +73,8 @@ public sealed class DoorwayToolExecutor : IToolExecutor
             DoorwayTools.GetStrategy => await GetStrategyAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
             DoorwayTools.GetListing => await GetListingAsync(tool.Name, caller, Parameters<ListingTarget>(request).ArtifactId, cancellationToken),
             DoorwayTools.ListArtifacts => await ListArtifactsAsync(tool.Name, caller, Parameters<SearchParameters>(request), cancellationToken),
+            // T22e1 (2.2): the moves, through the shared move code with the guard.
+            _ when DoorwayTools.IsMove(tool.Name) => await _moves.RunAsync(tool, caller, request.Parameters, request.RequestKey, cancellationToken),
             _ => throw new InvalidOperationException("The doorway has no such tool.")
         };
     }
@@ -116,6 +123,16 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         }
 
         fields.Add(Field("offersMore", FieldClass.DoorwayFacts, offers.Count > OffersShown));
+
+        // T22e1 (2.5, 2.8, 3.2): whether a stop applies to the caller's side, and whether its one
+        // final move (an accept, a decline or a close) is still left.
+        var side = DoorwayGuard.SideOf(negotiation, caller.Sub);
+        var stopped = await _db.DoorwayStops.AsNoTracking()
+            .AnyAsync(s => s.NegotiationId == negotiation.Id && (s.Side == side || s.Side == DoorwaySide.Both), cancellationToken);
+        var finalMoveUsed = stopped && await _db.DoorwayFinalMoves.AsNoTracking()
+            .AnyAsync(m => m.NegotiationId == negotiation.Id && m.Side == side, cancellationToken);
+        fields.Add(Field("assistantStopped", FieldClass.DoorwayFacts, stopped));
+        fields.Add(Field("finalMoveLeft", FieldClass.DoorwayFacts, stopped && !finalMoveUsed));
         return ToolResponse.Ok(toolName, fields);
     }
 
@@ -274,4 +291,15 @@ public static class DoorwayTools
     public const string GetStrategy = "get_strategy";
     public const string GetListing = "get_listing";
     public const string ListArtifacts = "list_artifacts";
+
+    // T22e1 (task document 2.2): the moves but the accept (T22f).
+    public const string CreateOffer = "create_offer";
+    public const string CounterOffer = "counter_offer";
+    public const string DeclineOffer = "decline_offer";
+    public const string WithdrawOffer = "withdraw_offer";
+    public const string CloseNegotiation = "close_negotiation";
+
+    /// <summary>T22e1: a tool that changes something, which takes T16's request key (3.3).</summary>
+    public static bool IsMove(string toolName)
+        => toolName is CreateOffer or CounterOffer or DeclineOffer or WithdrawOffer or CloseNegotiation;
 }

@@ -1,0 +1,437 @@
+using System.Reflection;
+using System.Text.Json;
+using Dealoware.Api.Endpoints;
+using Dealoware.Api.Moves;
+using Dealoware.Application.Negotiations.Dtos;
+using Dealoware.Domain.AgentGateway;
+using Dealoware.Domain.Doorway;
+using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Negotiations;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dealoware.Api.Doorway;
+
+/// <summary>
+/// T22e1 (task document 2.2, step 1; question 11): T16's request key of a doorway move, over the
+/// API's <see cref="DealKey"/>. The handler's <c>Begin</c> read it with the route name
+/// <c>InvokeAssistant</c> and, as the body, the listed tool name and the typed parameters, so
+/// <c>input</c>, <c>strategyId</c> and the order or spelling of members are not in its hash.
+/// </summary>
+public sealed class DoorwayRequestKey : IDoorwayRequestKey
+{
+    public DoorwayRequestKey(DealKey key)
+    {
+        Key = key ?? throw new ArgumentNullException(nameof(key));
+    }
+
+    public DealKey Key { get; }
+
+    public Task<DoorwayStoredAnswer?> ReplayAsync(CancellationToken cancellationToken) => Key.ReplayStoredAsync(cancellationToken);
+}
+
+/// <summary>
+/// T22e1 (task document 2.2, "the answer builder"): what a doorway move's receipt stores: its
+/// outcome and its field list, each field's name, class and value. Never the route's answer
+/// object, and never a <c>rewrite</c>; a repeat rebuilds the fields from it and sends them through
+/// the gateway's declaration check and scrub again.
+/// </summary>
+public sealed class DoorwayMoveReceipt
+{
+    public string Outcome { get; set; } = string.Empty;
+
+    public List<DoorwayStoredField> Fields { get; set; } = [];
+}
+
+/// <summary>One stored field of a doorway move's receipt.</summary>
+public sealed class DoorwayStoredField
+{
+    public string Name { get; set; } = string.Empty;
+
+    public string FieldClass { get; set; } = string.Empty;
+
+    public object? Value { get; set; }
+}
+
+/// <summary>
+/// T22e1 (E5.3, E5.4; task document 2.2, 2.4, 2.5, 2.8, 2.12): the doorway's place, counter,
+/// decline, withdraw and close, each through <see cref="DealMoves"/>, the code the public route
+/// runs, with the doorway's origin:
+/// <list type="bullet">
+/// <item>the assistant bot written to the history's <c>DoorwayBotId</c>;</item>
+/// <item><b>the guard</b> (<see cref="DoorwayGuard"/>) at the move's fixed point, inside its
+/// transaction after the negotiation's hold (the doorway close takes it first, point L);</item>
+/// <item><b>the final-move write</b>: a stopped side's decline or close adds its
+/// <c>DoorwayFinalMoves</c> row after the move's own writes (question 6);</item>
+/// <item><b>the answer builder</b>: the doorway's field list, checked against the tool's
+/// declarations before the commit, which is what the receipt stores.</item>
+/// </list>
+/// Then, as T16's <c>RunAsync</c> does for a public move (2.2, step 6): a lost race for the key's
+/// claim, a concurrency exception or a transaction collision answers the committed twin's stored
+/// answer; otherwise a lost claim is 409 <c>InProgress</c> and a collision 503. A keyed move
+/// refused (by its route or by the guard) first looks for a committed twin under the same key and
+/// answers it in place of the refusal, recording nothing. With no twin, a refusal of the round
+/// limit's first try or of the repeat records the stop row and stages <c>doorway-stopped</c>, in a
+/// transaction of its own after the move's rolled back (2.12). Any other exception logs its type
+/// only and goes up as the gateway's fixed fault (500).
+/// </summary>
+public sealed class DoorwayMoveRunner
+{
+    /// <summary>T18's text for a call to try again (3.4: a collision with no committed twin, 503).</summary>
+    public const string TryAgainShortly = "Try again shortly.";
+
+    /// <summary>A collision's wait before trying again (3.4): one second.</summary>
+    public static readonly TimeSpan CollisionWait = TimeSpan.FromSeconds(1);
+
+    public const string PrimaryKeyOfFinalMoves = "PK_" + DoorwayFinalMove.TableName;
+    public const string FinalMovesKeyColumns = DoorwayFinalMove.TableName + ".NegotiationId, " + DoorwayFinalMove.TableName + ".Side";
+    public const string PrimaryKeyOfStops = "PK_" + DoorwayStop.TableName;
+    public const string StopsKeyColumns = DoorwayStop.TableName + ".NegotiationId, " + DoorwayStop.TableName + ".Side";
+
+    private static readonly IReadOnlyDictionary<string, FieldClass> Classes = typeof(FieldClass)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(f => f.FieldType == typeof(FieldClass))
+        .Select(f => (FieldClass)f.GetValue(null)!)
+        .ToDictionary(c => c.Name, StringComparer.Ordinal);
+
+    private readonly DealMoves _moves;
+    private readonly DoorwayGuard _guard;
+    private readonly INegotiationRepository _negotiations;
+    private readonly IEngineUnitOfWork _unitOfWork;
+    private readonly IEngineEventLog _eventLog;
+    private readonly DealowareDbContext _db;
+    private readonly ILogger _logger;
+
+    public DoorwayMoveRunner(
+        DealMoves moves,
+        DoorwayGuard guard,
+        INegotiationRepository negotiations,
+        IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
+        DealowareDbContext db,
+        ILoggerFactory loggerFactory)
+    {
+        _moves = moves;
+        _guard = guard;
+        _negotiations = negotiations;
+        _unitOfWork = unitOfWork;
+        _eventLog = eventLog;
+        _db = db;
+        _logger = loggerFactory.CreateLogger(AssistantEndpoints.DoorwayLogCategory);
+    }
+
+    /// <summary>
+    /// A clash on the composite primary key of <c>DoorwayFinalMoves</c> or <c>DoorwayStops</c>.
+    /// PostgreSQL names the key, matched by <see cref="DatabaseErrors.IsUniqueViolationOfIndex"/>.
+    /// SQLite gives a primary key's clash its own code (SQLITE_CONSTRAINT_PRIMARYKEY, 1555, not the
+    /// unique index's 2067) with the same message, whose table and columns are matched exactly.
+    /// </summary>
+    public static bool IsKeyClash(Exception exception, string primaryKeyName, string sqliteTableAndColumns)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        if (DatabaseErrors.IsUniqueViolationOfIndex(exception, primaryKeyName, sqliteTableAndColumns))
+            return true;
+
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException { SqliteErrorCode: 19, SqliteExtendedErrorCode: 1555 } sqlite)
+            {
+                const string Lead = "UNIQUE constraint failed: ";
+                var start = sqlite.Message.IndexOf(Lead, StringComparison.Ordinal);
+                if (start < 0)
+                    return false;
+                var rest = sqlite.Message[(start + Lead.Length)..];
+                var end = rest.IndexOf('\'');
+                return string.Equals((end < 0 ? rest : rest[..end]).TrimEnd('.', ' '), sqliteTableAndColumns, StringComparison.Ordinal);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The move's fixed text, one per tool and outcome, never data (3.2).</summary>
+    public static string ResponseTextOf(string toolName) => toolName switch
+    {
+        DoorwayTools.CreateOffer => "Offer placed.",
+        DoorwayTools.CounterOffer => "Countered.",
+        DoorwayTools.DeclineOffer => "Declined.",
+        DoorwayTools.WithdrawOffer => "Withdrawn.",
+        DoorwayTools.CloseNegotiation => "Closed.",
+        _ => throw new ArgumentOutOfRangeException(nameof(toolName), toolName, "Not a doorway move.")
+    };
+
+    /// <summary>The outcome of a move that took effect (3.2).</summary>
+    public const string Done = "done";
+
+    /// <summary>Runs the move <paramref name="tool"/> for <paramref name="caller"/>.</summary>
+    public async Task<ToolResponse> RunAsync(
+        AgentTool tool,
+        DoorwayCaller caller,
+        DoorwayParameters parameters,
+        IDoorwayRequestKey? requestKey,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await RunMoveAsync(tool, caller, parameters, requestKey, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            // 2.2, step 6; 4.5: the exception's type only, never its message; the gateway answers
+            // its fixed text, 500.
+            _logger.LogWarning("Doorway fault: {ExceptionType}", exception.GetType().FullName);
+            throw;
+        }
+    }
+
+    private async Task<ToolResponse> RunMoveAsync(
+        AgentTool tool,
+        DoorwayCaller caller,
+        DoorwayParameters parameters,
+        IDoorwayRequestKey? requestKey,
+        CancellationToken cancellationToken)
+    {
+        var key = requestKey switch
+        {
+            null => null,
+            DoorwayRequestKey doorwayKey => doorwayKey.Key,
+            _ => throw new InvalidOperationException("A doorway move's key is the doorway's own.")
+        };
+
+        var state = new DoorwayMoveState();
+        var origin = MoveOrigin.Doorway(key, caller.BotId, answer => Answer(tool, answer)) with
+        {
+            Guard = async (point, ct) => await _guard.JudgeAsync(point, state, ct) is { } refusal
+                ? MoveResult.Refused(refusal.Status, refusal)
+                : null,
+            FinalMoveWrite = (point, _) =>
+            {
+                if (state.FinalMoveUnder is not null)
+                {
+                    _db.DoorwayFinalMoves.Add(DoorwayFinalMove.Record(
+                        state.NegotiationId,
+                        state.Side,
+                        point.Move == DealMove.Decline ? DoorwayFinalMove.Decline : DoorwayFinalMove.Close,
+                        point.Move == DealMove.Decline ? point.Offer?.Id : null,
+                        caller.BotId,
+                        DateTimeOffset.UtcNow));
+                }
+
+                return Task.FromResult<MoveResult?>(null);
+            }
+        };
+
+        MoveResult result;
+        try
+        {
+            result = parameters switch
+            {
+                PlaceParameters p when tool.Name == DoorwayTools.CreateOffer
+                    => await _moves.PlaceAsync(origin, caller.Sub, p.NegotiationId, p.Amount, p.Currency, p.Terms, cancellationToken),
+                CounterParameters p when tool.Name == DoorwayTools.CounterOffer
+                    => await _moves.CounterAsync(origin, caller.Sub, p.OfferId, p.Amount, p.Currency, p.Terms, cancellationToken),
+                OfferTarget p when tool.Name == DoorwayTools.DeclineOffer
+                    => await _moves.DeclineAsync(origin, caller.Sub, p.OfferId, cancellationToken),
+                OfferTarget p when tool.Name == DoorwayTools.WithdrawOffer
+                    => await _moves.WithdrawAsync(origin, caller.Sub, p.OfferId, cancellationToken),
+                NegotiationTarget p when tool.Name == DoorwayTools.CloseNegotiation
+                    => await _moves.CloseAsync(origin, caller.Sub, p.NegotiationId, cancellationToken),
+                _ => throw new InvalidOperationException("The call's parameters are not the move's.")
+            };
+        }
+        catch (Exception exception) when (state.FinalMoveUnder is { } stop
+                                          && IsKeyClash(exception, PrimaryKeyOfFinalMoves, FinalMovesKeyColumns))
+        {
+            // 2.5, 2.12: another final move of the side committed first; the key is the last word.
+            if (key is not null && await key.ReplayStoredAsync(cancellationToken) is { } twin)
+                return FromStored(tool, twin);
+            return ToolResponse.Refused(tool.Name, DoorwayRefusals.Stopped(stop, finalMoveUsed: true));
+        }
+        catch (Exception exception) when (DealIdempotency.IsReceiptRace(exception)
+                                          || exception is DbUpdateConcurrencyException
+                                          || DatabaseErrors.IsTransactionCollision(exception))
+        {
+            // As T16's RunAsync maps them for a public move (2.2, step 6).
+            if (key is not null && await key.ReplayStoredAsync(cancellationToken) is { } twin)
+                return FromStored(tool, twin);
+            if (DealIdempotency.IsReceiptRace(exception))
+                return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(StatusCodes.Status409Conflict, DealIdempotency.InProgress));
+            if (DatabaseErrors.IsTransactionCollision(exception))
+                return ToolResponse.Refused(tool.Name, new ToolRefusal(null, StatusCodes.Status503ServiceUnavailable, TryAgainShortly, CollisionWait));
+            // A write that lost to another (the negotiation or the offer changed meanwhile): the
+            // public route's answer, EngineWriteConflictMiddleware's 409 and its text (T22-23: a
+            // place that meets a Closed negotiation after a close).
+            if (exception is DbUpdateConcurrencyException)
+                return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(StatusCodes.Status409Conflict, EngineWriteConflictMiddleware.Message));
+            throw;
+        }
+
+        // T16's replay at the move's start: the stored answer, or a refusal of the key.
+        if (result.Stored is not null)
+        {
+            var stored = key is null ? null : await key.ReplayStoredAsync(cancellationToken);
+            return FromStored(tool, stored ?? throw new InvalidOperationException("A replayed move has a stored answer."));
+        }
+
+        if (result.TookEffect)
+            return Moved(tool, result.Answer as DoorwayMoveReceipt ?? throw new InvalidOperationException("A doorway move answers its receipt."));
+
+        var refused = RefusalOf(result);
+
+        // 2.2, step 6: a refused keyed move answers its committed twin, and records nothing.
+        if (key is not null && await key.ReplayStoredAsync(cancellationToken) is { } committed)
+            return FromStored(tool, committed);
+
+        if (state.StopToRecord is { } toRecord && ReferenceEquals(refused, state.Refusal))
+            await RecordStopAsync(state.NegotiationId, state.Side, caller.Sub, toRecord, cancellationToken);
+
+        return ToolResponse.Refused(tool.Name, refused);
+    }
+
+    /// <summary>The refusal a move answered: the guard's, or its route's (<c>MOVE_REFUSED</c>), or 404.</summary>
+    private static ToolRefusal RefusalOf(MoveResult result)
+    {
+        if (result.Answer is ToolRefusal byRule)
+            return byRule;
+        if (result.StatusCode == StatusCodes.Status404NotFound && result.Error is null)
+            return ToolRefusal.NotFound;
+        if (result.Error is { } error)
+            return ToolRefusal.MoveRefused(result.StatusCode, error);
+        if (result.Errors is { } errors)
+            return ToolRefusal.MoveRefused(result.StatusCode, string.Join(" ", errors));
+        throw new InvalidOperationException("A refused move names its refusal.");
+    }
+
+    /// <summary>
+    /// The answer builder (2.2): the doorway's fields from the route's answer, each checked against
+    /// the tool's declarations before the commit (step 5), so a move never commits with an answer
+    /// the gateway would refuse. 200, no address.
+    /// </summary>
+    private static MoveAnswer Answer(AgentTool tool, MoveAnswer routeAnswer)
+    {
+        var fields = routeAnswer.Answer switch
+        {
+            OfferResponse offer => new List<AgentContextField>
+            {
+                AgentContextField.Create("offerId", FieldClass.DoorwayFacts, offer.Id),
+                AgentContextField.Create("negotiationId", FieldClass.OfferNegotiationId, offer.NegotiationId),
+                AgentContextField.Create("amount", FieldClass.OfferAmount, offer.Amount),
+                AgentContextField.Create("currency", FieldClass.OfferCurrency, offer.Currency),
+                AgentContextField.Create("terms", FieldClass.OfferTerms, offer.Terms),
+                AgentContextField.Create("status", FieldClass.OfferStatus, offer.Status)
+            },
+            NegotiationResponse negotiation => new List<AgentContextField>
+            {
+                AgentContextField.Create("negotiationId", FieldClass.OfferNegotiationId, negotiation.Id),
+                AgentContextField.Create("status", FieldClass.NegotiationStatus, negotiation.Status)
+            },
+            _ => throw new InvalidOperationException("A doorway move answers an offer or a negotiation.")
+        };
+
+        foreach (var field in fields)
+        {
+            if (!tool.DeclaresAccess(field.FieldClass, FieldAction.Read))
+                throw new InvalidOperationException("A doorway move's answer holds a class its tool does not declare.");
+        }
+
+        var receipt = new DoorwayMoveReceipt
+        {
+            Outcome = Done,
+            Fields = fields.Select(f => new DoorwayStoredField { Name = f.Name, FieldClass = f.FieldClass.Name, Value = f.Value }).ToList()
+        };
+        return routeAnswer with { StatusCode = StatusCodes.Status200OK, Answer = receipt, Location = null };
+    }
+
+    private static ToolResponse Moved(AgentTool tool, DoorwayMoveReceipt receipt)
+        => ToolResponse.Moved(
+            tool.Name,
+            receipt.Outcome,
+            ResponseTextOf(tool.Name),
+            receipt.Fields.Select(f => AgentContextField.Create(f.Name, ClassOf(f.FieldClass), f.Value)));
+
+    /// <summary>
+    /// T16's answer of a repeated key, at the doorway: the twin's stored field list rebuilt (it goes
+    /// through the gateway's declaration check and scrub again); 404 with no body; or the key's
+    /// refusal, <c>MOVE_REFUSED</c> with T16's text.
+    /// </summary>
+    private static ToolResponse FromStored(AgentTool tool, DoorwayStoredAnswer stored)
+    {
+        if (stored.IsStored)
+        {
+            using var document = JsonDocument.Parse(stored.Body!);
+            var root = document.RootElement;
+            var fields = root.GetProperty("fields").EnumerateArray()
+                .Select(f => AgentContextField.Create(
+                    f.GetProperty("name").GetString()!,
+                    ClassOf(f.GetProperty("fieldClass").GetString()!),
+                    ValueOf(f.GetProperty("value"))))
+                .ToList();
+            return ToolResponse.Moved(tool.Name, root.GetProperty("outcome").GetString()!, ResponseTextOf(tool.Name), fields);
+        }
+
+        if (stored.Status == StatusCodes.Status404NotFound)
+            return ToolResponse.Refused(tool.Name, ToolRefusal.NotFound);
+
+        return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(stored.Status, stored.Error ?? DealIdempotency.KeyReused));
+    }
+
+    private static FieldClass ClassOf(string name)
+        => Classes.TryGetValue(name, out var fieldClass)
+            ? fieldClass
+            : throw new InvalidOperationException("A stored field names no class.");
+
+    private static object? ValueOf(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number => value.GetDecimal(),
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Null => null,
+        _ => throw new InvalidOperationException("A stored field holds one value.")
+    };
+
+    /// <summary>
+    /// The refusal's record (2.5, 2.8, 2.12): after the move's transaction rolled back, a
+    /// transaction of its own takes the negotiation's row whatever its status, adds the stop row
+    /// when none is there, and stages <c>doorway-stopped</c> when no event has its dedupe key. The
+    /// unique indexes are the last word: a lost race on them is caught and ignored.
+    /// </summary>
+    private async Task RecordStopAsync(Guid negotiationId, string side, string sub, string reason, CancellationToken cancellationToken)
+    {
+        var stopSide = reason == DoorwayStop.Repeat ? DoorwaySide.Both : side;
+        var dedupeKey = reason == DoorwayStop.Repeat
+            ? EngineEvent.RepeatKey(negotiationId)
+            : EngineEvent.RoundLimitKey(negotiationId, side);
+        var actor = reason == DoorwayStop.Repeat ? EngineEvent.ActorEngine : sub;
+        try
+        {
+            await _unitOfWork.ExecuteAsync(
+                async ct =>
+                {
+                    if (await _negotiations.HoldAnyStatusAsync(negotiationId, ct) != 1)
+                        return false;
+
+                    var now = DateTimeOffset.UtcNow;
+                    if (!await _db.DoorwayStops.AsNoTracking().AnyAsync(s => s.NegotiationId == negotiationId && s.Side == stopSide, ct))
+                        _db.DoorwayStops.Add(DoorwayStop.Record(negotiationId, stopSide, reason, now));
+                    if (!await _db.EngineEvents.AsNoTracking().AnyAsync(e => e.DedupeKey == dedupeKey, ct))
+                    {
+                        _eventLog.Stage(EngineEvent.Record(
+                            EngineEvent.DoorwayStopped, now, actor, negotiationId: negotiationId,
+                            reason: reason == DoorwayStop.Repeat ? EngineEvent.ReasonRepeat : EngineEvent.ReasonRoundLimit,
+                            dedupeKey: dedupeKey));
+                    }
+
+                    return true;
+                },
+                cancellationToken);
+        }
+        catch (Exception exception) when (IsKeyClash(exception, PrimaryKeyOfStops, StopsKeyColumns)
+                                          || DatabaseErrors.IsUniqueViolationOfIndex(exception, EngineEvent.DedupeIndexName, EngineEvent.DedupeSqliteColumns))
+        {
+            // Another record of the same stop committed first: it is recorded once, told once.
+        }
+    }
+}

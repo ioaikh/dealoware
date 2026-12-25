@@ -160,6 +160,65 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         Assert.Equal(owner.ContactEmail, negotiationRead.GetProperty("counterpartyContactEmail").GetString());
     }
 
+    [Fact]
+    public async Task T22_07_NoIdentity_InAnyMovesAnswer_NorInItsStoredAnswerReplayedAfterAnAccept_ForBothSides()
+    {
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var values = await IdentityValuesAsync(owner, buyer);
+
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        var closing = await ListingTestHarness.StartIdAsync(buyer.Client, await ListingTestHarness.CreateIdAsync(owner.Client));
+        foreach (var target in new[] { negotiation, closing })
+        {
+            await DoorwayMoveSupport.CopyAsync(owner, target, DoorwayMoveSupport.NeutralOriginal);
+            await DoorwayMoveSupport.CopyAsync(buyer, target, DoorwayMoveSupport.NeutralOriginal);
+        }
+
+        // Every move of T22e1 by each side's assistant, each with a key.
+        var calls = new List<(DoorwayParty Party, string Key, string Tool, object Parameters)>();
+        async Task<string> MoveAsync(DoorwayParty party, string key, string tool, object parameters)
+        {
+            using var response = await DoorwayMoveSupport.KeyedAsync(party.Assistant, key, tool, parameters);
+            await DoorwayMoveSupport.MovedAsync(response, tool);
+            calls.Add((party, key, tool, parameters));
+            return await response.Content.ReadAsStringAsync();
+        }
+
+        var answers = new List<(string Tool, string Text)>();
+        var placed = await MoveAsync(buyer, "p-1", "create_offer", DoorwayMoveSupport.Place(negotiation, 450m));
+        answers.Add(("create_offer", placed));
+        var buyers = DoorwayMoveSupport.OfferIdOf(JsonDocument.Parse(placed).RootElement);
+        var countered = await MoveAsync(owner, "p-2", "counter_offer", DoorwayMoveSupport.Counter(buyers, 500m));
+        answers.Add(("counter_offer", countered));
+        answers.Add(("decline_offer", await MoveAsync(buyer, "p-3", "decline_offer",
+            DoorwayMoveSupport.Offer(DoorwayMoveSupport.OfferIdOf(JsonDocument.Parse(countered).RootElement)))));
+        var again = await MoveAsync(buyer, "p-4", "create_offer", DoorwayMoveSupport.Place(negotiation, 460m));
+        answers.Add(("create_offer", again));
+        answers.Add(("withdraw_offer", await MoveAsync(buyer, "p-5", "withdraw_offer",
+            DoorwayMoveSupport.Offer(DoorwayMoveSupport.OfferIdOf(JsonDocument.Parse(again).RootElement)))));
+        var owners = await MoveAsync(owner, "p-6", "create_offer", DoorwayMoveSupport.Place(negotiation, 480m));
+        answers.Add(("create_offer", owners));
+        answers.Add(("close_negotiation", await MoveAsync(owner, "p-7", "close_negotiation", DoorwayMoveSupport.Target(closing))));
+        AssertNoIdentity(answers, values, "before the accept");
+
+        using (var accept = await ListingTestHarness.AcceptAsync(buyer.Client, DoorwayMoveSupport.OfferIdOf(JsonDocument.Parse(owners).RootElement)))
+            Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+
+        // Each stored answer replayed after the accept: the first answer, and nothing of a party.
+        var replayed = new List<(string Tool, string Text)>();
+        foreach (var (party, key, tool, parameters) in calls)
+        {
+            using var response = await DoorwayMoveSupport.KeyedAsync(party.Assistant, key, tool, parameters);
+            await DoorwayMoveSupport.MovedAsync(response, tool);
+            replayed.Add((tool, await response.Content.ReadAsStringAsync()));
+        }
+
+        Assert.Equal(answers, replayed);
+        AssertNoIdentity(replayed, values, "replayed after the accept");
+    }
+
     // ---- T22-35 -------------------------------------------------------------------------------
 
     private List<string> DoorwayLines() => _host.LogCollector.Lines.Where(l => l.StartsWith(LogCategory, StringComparison.Ordinal)).ToList();
@@ -222,6 +281,68 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
     }
 
     [Fact]
+    public async Task T22_35_EachMove_LogsOneLine_ToolBotTargetAndOutcome_NoValueSubOrKey()
+    {
+        var deal = await DoorwayMoveSupport.DealAsync(_host,
+            buyersOriginal: """{"name":"TEST capped","strategyBody":"Not above the cap.","guardrails":{"highestValue":800,"currency":"USD"}}""");
+        const string Terms = "TEST pick-up on a weekday morning";
+        const string RequestKey = "TEST-request-key-5521";
+
+        using (var refused = await DoorwayMoveSupport.KeyedAsync(deal.Buyer.Assistant, RequestKey, "create_offer",
+                   DoorwayMoveSupport.Place(deal.Negotiation, 913.25m, terms: Terms)))
+            Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        using (var placed = await DoorwayMoveSupport.KeyedAsync(deal.Buyer.Assistant, RequestKey, "create_offer",
+                   DoorwayMoveSupport.Place(deal.Negotiation, 731.5m, terms: Terms)))
+            await DoorwayMoveSupport.MovedAsync(placed, "create_offer");
+        using (var notFound = await InvokeAsync(deal.Buyer.Assistant, "decline_offer", DoorwayMoveSupport.Offer(Guid.NewGuid())))
+            Assert.Equal(HttpStatusCode.NotFound, notFound.StatusCode);
+
+        var lines = DoorwayLines().Where(l => l.Contains(deal.Buyer.BotId.ToString(), StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, lines.Count);
+        Assert.Contains(lines, l => l.Contains($"Doorway call: tool create_offer, assistant bot {deal.Buyer.BotId}, target {deal.Negotiation}, outcome refused guardrails, ", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains($"Doorway call: tool create_offer, assistant bot {deal.Buyer.BotId}, target {deal.Negotiation}, outcome done, ", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains($"Doorway call: tool decline_offer, assistant bot {deal.Buyer.BotId}, target ", StringComparison.Ordinal) && l.Contains(", outcome 404, ", StringComparison.Ordinal));
+        foreach (var line in lines)
+        {
+            Assert.EndsWith(" ms||", line, StringComparison.Ordinal);
+            foreach (var value in new[] { deal.Buyer.Sub, deal.Owner.Sub, deal.Buyer.AssistantKey, "913.25", "731.5", Terms, RequestKey })
+                Assert.False(line.Contains(value, StringComparison.OrdinalIgnoreCase), "A doorway log line holds a value it must not.");
+        }
+
+        foreach (var value in new[] { deal.Buyer.AssistantKey, Terms, RequestKey })
+            Assert.DoesNotContain(_host.LogCollector.Lines, l => l.Contains(value, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task T22_35_AFaultInAMove_Is500WithTheFixedText_NothingCommitted_AndLogsTheExceptionsTypeOnly()
+    {
+        var deal = await DoorwayMoveSupport.DealAsync(_host);
+        var before = await DoorwayMoveSupport.RowsAsync(_host, deal.Negotiation);
+        using var throwing = _host.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddScoped<Dealoware.Infrastructure.Persistence.IEngineUnitOfWork, ThrowingUnitOfWork>()));
+        using var client = throwing.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {deal.Buyer.AssistantKey}");
+
+        using var response = await InvokeAsync(client, "create_offer", DoorwayMoveSupport.Place(deal.Negotiation, 300m));
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.InternalServerError, $"{(int)response.StatusCode} {text}");
+        var body = JsonDocument.Parse(text).RootElement;
+        Assert.Equal("ERROR", body.GetProperty("errorCode").GetString());
+        Assert.Equal(GatewayResult.FaultText, body.GetProperty("errorMessage").GetString());
+        Assert.DoesNotContain(FaultDetail, text, StringComparison.Ordinal);
+        Assert.Equal(before, await DoorwayMoveSupport.RowsAsync(_host, deal.Negotiation));
+
+        Assert.Contains(_host.LogCollector.Lines, l => l.Contains("Doorway fault: System.InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain(_host.LogCollector.Lines, l => l.Contains(FaultDetail, StringComparison.Ordinal));
+    }
+
+    private sealed class ThrowingUnitOfWork : Dealoware.Infrastructure.Persistence.IEngineUnitOfWork
+    {
+        public Task<bool> ExecuteAsync(Func<CancellationToken, Task<bool>> writeAsync, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(FaultDetail);
+    }
+
+    [Fact]
     public async Task T22_35_AKeyRefusedAtTheGate_WritesNoDoorwayLine_AndNoLineHoldsItsKeyOrSub()
     {
         var person = await PlatformTestSupport.UnmarkedPartyAsync(_host);
@@ -262,7 +383,8 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {party.AssistantKey}");
         using var response = await InvokeAsync(client, "get_profile");
         var text = await response.Content.ReadAsStringAsync();
-        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode} {text}");
+        // T22e1 (3.4): a server fault is 500, not 400.
+        Assert.True(response.StatusCode == HttpStatusCode.InternalServerError, $"{(int)response.StatusCode} {text}");
         var body = JsonDocument.Parse(text).RootElement;
         Assert.Equal("ERROR", body.GetProperty("errorCode").GetString());
         Assert.Equal(GatewayResult.FaultText, body.GetProperty("errorMessage").GetString());

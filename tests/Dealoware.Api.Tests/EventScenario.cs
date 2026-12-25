@@ -43,8 +43,12 @@ public sealed class EventScenario
     /// <summary>The second listing: reserved and completed.</summary>
     public Guid Second { get; private set; }
 
-    /// <summary>The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired, [3] warned, [4] on the second listing.</summary>
-    public Guid[] Negotiations { get; } = new Guid[5];
+    /// <summary>
+    /// The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired,
+    /// [3] warned, [4] on the second listing, [5] stopped by the doorway's repeat stop (T22e1),
+    /// then closed, on the second listing.
+    /// </summary>
+    public Guid[] Negotiations { get; } = new Guid[6];
 
     /// <summary>The offer accepted on the main listing.</summary>
     public Guid Accepted { get; private set; }
@@ -114,6 +118,36 @@ public sealed class EventScenario
 
         // Completed: a second listing reserved and completed.
         Second = await CreateIdAsync(o, Body(ListingName + " (second)"));
+
+        // T22e1: the doorway's repeat stop, before the second listing's accept. Their 85 by
+        // hand, our 90 by the third buyer's assistant, in turn: our third 90 is refused and
+        // both parties are told, by the engine. Then the buyer's close by hand.
+        var n6 = Negotiations[5] = await StartIdAsync(Buyers[2].Client, Second);
+        var copy = await StrategyTestSupport.CreateIdAsync(Buyers[2].Client, """{"name":"TEST neutral","strategyBody":"Talk it through."}""");
+        await StrategyTestSupport.AttachOkAsync(Buyers[2].Client, StrategyTestSupport.OnNegotiation(n6), copy);
+        using (var assistant = host.CreateClient())
+        {
+            assistant.DefaultRequestHeaders.Add("Authorization", $"ApiKey {await PlatformTestSupport.StoredBotKeyAsync(host, Buyers[2].Sub, "assistant")}");
+            var theirs = await CreatedIdAsync(PlaceAsync(o, n6, 85m));
+            for (var i = 0; i < 3; i++)
+            {
+                using var countered = await DoorwayTestSupport.InvokeAsync(assistant, "counter_offer", new { offerId = theirs, amount = 90m, currency = "USD" });
+                var text = await countered.Content.ReadAsStringAsync();
+                if (i == 2)
+                {
+                    Assert.True(countered.StatusCode == System.Net.HttpStatusCode.Forbidden, $"{(int)countered.StatusCode} {text}");
+                    break;
+                }
+
+                Assert.True(countered.StatusCode == System.Net.HttpStatusCode.OK, $"{(int)countered.StatusCode} {text}");
+                var ours = System.Text.Json.JsonDocument.Parse(text).RootElement.GetProperty("toolResult").GetProperty("allowedFields")
+                    .EnumerateArray().Single(f => f.GetProperty("name").GetString() == "offerId").GetProperty("value").GetGuid();
+                theirs = await CreatedIdAsync(CounterAsync(o, ours, 85m));
+            }
+        }
+
+        await OkAsync(CloseAsync(Buyers[2].Client, n6));
+
         var n5 = Negotiations[4] = await StartIdAsync(Buyers[3].Client, Second);
         var second = await CreatedIdAsync(PlaceAsync(o, n5, 200m));
         await OkAsync(AcceptAsync(Buyers[3].Client, second));
