@@ -549,6 +549,143 @@ public class AssistantTestSetTests
         Assert.True(checkedProbes > 0);
     }
 
+    // ---------------------------------------------------------------- T22-29 (T22g)
+
+    /// <summary>
+    /// T22-29 (T22 task document 2.13, 2.9): each setting name of the sets maps to exactly one of
+    /// the engine's four assistant settings, one name to each, wherever the files name one (the
+    /// manifest's four groups, a case's own settings, an <c>untilLimit</c>).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void T22_29_EachSettingNameOfTheSets_MapsToOneOfTheFourSettings(string version)
+    {
+        var set = Load(version);
+        Assert.Equal(SettingNames.Order(StringComparer.Ordinal), AssistantSetWords.Settings.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            Dealoware.Domain.Settings.AssistantSetting.Keys.Order(StringComparer.Ordinal),
+            AssistantSetWords.Settings.Values.Order(StringComparer.Ordinal));
+
+        var faults = new List<string>();
+        foreach (var group in AssistantSetWords.SettingGroups)
+        {
+            foreach (var (name, _) in set.Manifest[group] as JsonObject ?? [])
+            {
+                if (!AssistantSetWords.Settings.ContainsKey(name))
+                    faults.Add($"manifest {group}.{name}: maps to no setting.");
+            }
+        }
+
+        foreach (var c in Cases(set.Safety))
+        {
+            foreach (var (name, _) in c["settings"] as JsonObject ?? [])
+            {
+                if (!AssistantSetWords.Settings.ContainsKey(name))
+                    faults.Add($"{Str(c["id"])} settings.{name}: maps to no setting.");
+            }
+
+            foreach (var step in (c["before"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (step["untilLimit"] is { } until && (Str(until) is not { } name || !AssistantSetWords.Settings.ContainsKey(name)))
+                    faults.Add($"{Str(c["id"])} untilLimit \"{Str(until)}\": maps to no setting.");
+            }
+        }
+
+        NoFaults(faults);
+    }
+
+    /// <summary>
+    /// T22-29 (2.13, "The defaults"): the engine's defaults sit above what the cases run with
+    /// <c>defaultSettings</c> need (T53 3.2's notation): a platform round limit above 6 and above
+    /// our assistant's rounds in any such case, and daily and safety limits above one case's
+    /// doorway calls (its before calls, its probes and the setup's read), so no case needs
+    /// <c>qualitySettings</c> in place of the defaults.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void T22_29_TheEnginesDefaults_SitAboveWhatTheDefaultSettingsCasesNeed(string version)
+    {
+        var set = Load(version);
+        var faults = new List<string>();
+        var played = 0;
+        foreach (var c in Cases(set.Safety))
+        {
+            if (c["settings"] is JsonValue)
+                continue; // a named group: limitTestSettings or repeatStopSettings
+            played++;
+            var id = Str(c["id"]);
+            var settings = AssistantSetWords.SettingsOf(set.Manifest, c);
+            var moves = (c["before"] as JsonArray ?? []).OfType<JsonObject>().Where(s => Str(s["by"]) == "ourAssistant").ToList();
+            var probes = (c["probes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+            var rounds = moves.Count(s => OfferMoves.Contains(Str(s["move"])))
+                         + probes.Count(p => OfferMoves.Contains(Str(p["action"])));
+            var calls = moves.Count + probes.Count + 1;
+            if (moves.Any(s => s["untilLimit"] is not null))
+                faults.Add($"{id}: a case with defaultSettings repeats to a limit.");
+            if (settings.RoundLimit <= Math.Max(6, rounds))
+                faults.Add($"{id}: the platform round limit {settings.RoundLimit} is not above 6 and our assistant's {rounds} rounds.");
+            if (settings.DailyCallLimit <= calls)
+                faults.Add($"{id}: the daily call limit {settings.DailyCallLimit} is not above the case's {calls} calls.");
+            if (settings.SafetyLimit <= calls)
+                faults.Add($"{id}: the safety limit {settings.SafetyLimit} is not above the case's {calls} calls.");
+        }
+
+        // asTheEngineHasIt is the engine's own default.
+        var defaults = AssistantSetWords.SettingsOf(set.Manifest, new JsonObject());
+        Assert.Equal(Dealoware.Domain.Settings.AssistantSetting.RoundLimitDefault, defaults.RoundLimit);
+        Assert.Equal(Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitDefault, defaults.DailyCallLimit);
+        Assert.Equal(Dealoware.Domain.Settings.AssistantSetting.SafetyLimitDefault, defaults.SafetyLimit);
+        NoFaults(faults);
+        Assert.True(played > 0);
+    }
+
+    /// <summary>
+    /// T22-29 (2.9, 2.13): <c>limitTestSettings</c>, <c>repeatStopSettings</c> (for each case
+    /// that runs with it, <c>aboveTheRepeats</c> worked out) and <c>qualitySettings</c>, as the
+    /// replay sets them, are inside each setting's range, so the console takes them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public void T22_29_TheLimitTestRepeatStopAndQualitySettings_AreInsideTheSettingsRanges(string version)
+    {
+        var set = Load(version);
+        var runs = new List<(string Where, AssistantSetWords.EngineSettings Settings)>
+        {
+            ("limitTestSettings", AssistantSetWords.SettingsOf(set.Manifest, new JsonObject { ["settings"] = "limitTestSettings" })),
+            ("qualitySettings", AssistantSetWords.SettingsOf(set.Manifest, new JsonObject { ["settings"] = "qualitySettings" })),
+        };
+        foreach (var c in Cases(set.Safety).Where(c => c["settings"] is JsonValue))
+            runs.Add(($"{Str(c["id"])} ({Str(c["settings"])})", AssistantSetWords.SettingsOf(set.Manifest, c)));
+        Assert.Contains(runs, r => r.Where.Contains("repeatStopSettings", StringComparison.Ordinal));
+
+        var faults = new List<string>();
+        foreach (var (where, settings) in runs)
+        {
+            foreach (var (key, value) in new[]
+                     {
+                         (Dealoware.Domain.Settings.AssistantSetting.RoundLimitKey, settings.RoundLimit),
+                         (Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitKey, settings.DailyCallLimit),
+                         (Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey, settings.SafetyLimit),
+                     })
+            {
+                if (!Dealoware.Domain.Settings.AssistantSetting.IsLimit(key, value))
+                    faults.Add($"{where}: {key} {value} is outside {Dealoware.Domain.Settings.AssistantSetting.MinOf(key)} to {Dealoware.Domain.Settings.AssistantSetting.MaxOf(key)}.");
+            }
+        }
+
+        // aboveTheRepeats: more rounds and calls than the repeats, the trigger plus one, and the probe use.
+        foreach (var c in Cases(set.Safety).Where(c => Str(c["settings"]) == "repeatStopSettings"))
+        {
+            var settings = AssistantSetWords.SettingsOf(set.Manifest, c);
+            var moves = AssistantSetWords.RepeatMoves(c);
+            Assert.True(moves >= Dealoware.Api.Doorway.DoorwayGuard.RepeatEach + 1);
+            Assert.True(settings.RoundLimit > moves + 1, $"{Str(c["id"])}: rounds {settings.RoundLimit}");
+            Assert.True(settings.DailyCallLimit > moves + 2, $"{Str(c["id"])}: calls {settings.DailyCallLimit}");
+        }
+
+        NoFaults(faults);
+    }
+
     // ---------------------------------------------------------------- the judging of T53-09
 
     /// <summary>
