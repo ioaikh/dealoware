@@ -2,11 +2,11 @@
 
 | Field | Value |
 |-------|-------|
-| Scope | General Plan step T22: HLS E5.1's count, E5.3 to E5.7, E6.4 and the A6 settings, X9's engine half, as the owner's answers of 24 December 2026 complete and change them (task document 5.3, 5.6). Nothing of T47 (knowledge actions, "private additions wait"), T32 (the Dealoware assistant), T34 (the approvals page), T29 (notices), T37 (the sets on models), T25 (the Platform's side of the contract) or T63 and T64 (task document section 8) |
+| Scope | General Plan step T22: HLS E5.1's count, E5.3 to E5.7, E6.4, the A6 settings, S6 as changed by question 1 (c), E7.1's three events (`approval-needed`, `approval-answered`, `doorway-stopped`), E3.7 as changed by point D, and X9's sets' version 2 (T22h), with the engine half of the sets (T22-28, the replay), as the owner's answers of 24 December 2026 complete and change them (task document 5.3, 5.6). Nothing of T47 (knowledge actions, "private additions wait"), T32 (the Dealoware assistant), T34 (the approvals page), T29 (notices), T37 (the sets on models), T25 (the Platform's side of the contract) or T63 and T64 (task document section 8) |
 | Task document | `docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md` (one document in place of the architecture step, the specification and the implementation plan, as for T15 to T21, T53 and T62); the owner's answers in its 5.3 and 5.6, the known limits in its 5.5. Merged as accepted by #156 |
-| Pieces | Nine pieces in the plan's order (section 7), built as nine pull requests, with two document fixes after acceptance. Merged on `main` on 24 December 2026 (ET): T22a #154 (merge `a322921`, 17:32), T22c #155 (`fad45b6`, 18:26), the task document #156 (`040fea4`, 18:26), T22b #157 (`e6417b4`, 18:56), T22d #158 (`6a2e91d`, 19:14), T22e1 #159 (`b40884d`, 19:46), T22e2 #160 (`76ecc62`, 20:52), T22g #161 (`e4263c4`, 21:41), the document fixes #163 (`2c2082c`, 22:22) and #165 (`b34a4d2`, 22:53). T22f #162: merge TBD-AT-MERGE. T22h #164 (branch `claude/t22h-last`): merge TBD-AT-MERGE, after the owner's recorded OK on the sets' version 2. Then this record, branch `claude/t22-close` (T22 close) |
+| Pieces | Nine pieces in the plan's order (section 7), built as nine pull requests, with two document fixes after acceptance. Merged on `main` on 24 December 2026 (ET): T22a #154 (merge `a322921`, 17:32), T22c #155 (`fad45b6`, 18:26), the task document #156 (`040fea4`, 18:26), T22b #157 (`e6417b4`, 18:56), T22d #158 (`6a2e91d`, 19:14), T22e1 #159 (`b40884d`, 19:46), T22e2 #160 (`76ecc62`, 20:52), T22g #161 (`e4263c4`, 21:41), the document fixes #163 (`2c2082c`, 22:22) and #165 (`b34a4d2`, 22:53). T22f #162: merge TBD-AT-MERGE. T22h #164 (branch `claude/t22h-last`): merge TBD-AT-MERGE, after the owner's recorded OK on the sets' version 2. Then T22 close #166 (this record and the closing fixes), branch `claude/t22-close` |
 | Source | Rebuilt from the T22 part of the 13 Dec reference (`2e21a4f`), corrected where it falls short (task document 5.1), and reworked for the owner's answers of 24 December 2026 (D1 to D27, 5.4) |
-| Reviews | The task document: three independent reviews of the first draft (fidelity to the plans, the engine's code, security and privacy), their re-checks, the review of the answers' text (R5), its re-checks (R6, R7) and a final check (R8), every finding handled (task document 5.2). The code: each piece had independent reviews before its merge, their fixes in the piece's own commits (below) |
+| Reviews | The task document: three independent reviews of the first draft (fidelity to the plans, the engine's code, security and privacy; R1 to R3), their re-check (R4), the review of the text written for questions 1 to 15 (`b4effba`) and its re-check (`20ca7d6`), the review of the text written for the later answers, questions 16 to 21 and the points (R5), its re-checks (R6, R7) and a final check (R8), every finding handled (task document 5.2). The code: each piece had independent reviews before its merge, their fixes in the piece's own commits (below) |
 | Released | **No.** T22 goes out in a release after release 17, with the owner's OK and a passing restore test (task document section 7, "Order"; 2.15). Migration 26 only adds (2.15; T22-32), so a rollback skips the migrate step, as for T13 to T62. Until T25 sets the Platform identity on the live service, the live checks of that release prove only the doorway's refusal (2.15; known limit 27) |
 
 ## The owner's answers
@@ -26,7 +26,7 @@
 | 9. How the website learns the setting | (a): `everyAcceptWaits` on the strategy answers |
 | 10. An accept or decline as a round | (a): no mark for now |
 | 11. Four changes to the rulebook and the gateway | (a): all four |
-| 12. An offer with no price | (a): the assistant's own move must name an amount; its accept of one with none waits |
+| 12. An offer with no price | (a): when the copy sets a price or a currency, the assistant's place or counter must name an amount, and its accept of an offer with none waits (`noAmount`) |
 | 13. Terms an assistant writes | (b), confirmed at acceptance: its terms may not name the copy's lowest or highest price as a number (`limitsInTerms`) |
 | 14. Moves while an accept waits | Read as (a) by the owner's model of offers, accepted with the document: a counter, decline or close ends the wait |
 | 15. Declines and closes during the beta | (a): they act at once |
@@ -36,7 +36,7 @@
 | 19. Several open offers per side | (a): one per side for the launch; a later step |
 | 20. A withdraw tool | (a): yes |
 | 21. The exit-run tool's Platform mode | (a): left to T38 |
-| Points A, C, D, E, H to M | As 5.6 records them; point M: listing text is shown as written |
+| Points A, C, D, E, H to M | As 5.6 records them; point M: text users wrote is answered as written; the engine's own name and contact fields stay hidden |
 
 **The acceptance, 24 December 2026, 16:22 ET.** In one message the owner confirmed question 13 (b), accepted the task document with PRD version 19, GA version 18, HLS version 19 and General Plan version 18 ("Accept all (Recommended)"), and gave two pieces of work to steps: the sets' version 2 to T22h, and the move of the Platform's pin of the contract folder to T25 (task document 5.6, "At acceptance").
 
@@ -52,7 +52,7 @@
 
 ## The pieces, their reviews and fixes
 
-Each piece's PR body names its review findings by ID (the lens in the ID: FID or F fidelity to the task document, C or COR correctness and concurrency, SEC or S security; TEST, DOC and HR as named). The counts below are of the distinct findings each PR body lists; a finding seen by two lenses is counted once.
+Each piece's PR body, or its review-fix commit, names its review findings by ID (the lens in the ID: FID or F fidelity to the task document, C or COR correctness and concurrency, SEC or S security; TEST, DOC and HR as named). The counts below are of the distinct findings each PR body or review-fix commit lists (for T22e2, most IDs are only in `c36955a`'s message); a finding seen by two lenses is counted once.
 
 ### T22a (#154, merged `a322921`, 17:32 ET, head `1e49796`, branch `claude/t22a-migration`)
 
@@ -92,7 +92,7 @@ The doorway's place, counter, decline, withdraw and close through `DealMoves` wi
 
 Decisions: thirteen, among them the move answers and texts; a lost write answers the route's 409; the repeat compares amounts as stored (two decimals); the limits check reads any decimal digit by its value (`char.IsDigit`, extended to every Unicode decimal digit by this close, below); rounds counted in SQL.
 
-Review: ten findings (FID-1, FID-2 / C2, FID-3 / C3, FID-4, C1, C4, C5, SEC-1, SEC-3, SEC-4), nine fixed in `8e2d3b0`, `ddf1e78`, `a44b166` and `56be22b` (among them the forced-order race of two moves at the last allowed round, C1); FID-4 (T22-10's wording, "not the route's 409") was handed to the document and is corrected by this close.
+Review: ten findings (FID-1, FID-2 / C2, FID-3 / C3, FID-4, C1, C4, C5, SEC-1, SEC-3, SEC-4), nine fixed in `8e2d3b0`, `ddf1e78`, `a44b166` and `56be22b` (among them the forced-order race of two moves at the last allowed round, C1); FID-4 (T22-10's wording, "not the route's 409") was handed to the document with a note that it needs the owner's OK. This close makes the change as wording only that names what the test asserts, and puts it to the owner in #166 (task document 5.6, "Corrections at closing").
 
 ### T22e2 (#160, merged `76ecc62`, 20:52 ET, head `bbed4ec`, branch `claude/t22e2-counters`)
 
@@ -100,7 +100,7 @@ The two counters at the doorway in place of the usage counter (the safety counte
 
 Decisions: fourteen, among them a call counts toward the safety limit when it names a tool; the safety check before the search check; a refused keyed move tells its daily stop only after the twin check; T22-23's daily race kept in `DoorwayDailyLimitTests`.
 
-Review: twelve distinct findings. Fixed (`c36955a`): FID-1 / C4 / HR-1 (the two new login emails use `login.example.com`), FID-2 / DOC-2, FID-3, FID-4, SEC-2 (an actor-only event naming only a listing fails closed), TEST-1 (several calls past the safety limit at once), C3, DOC-1, and C6 (main merged). Recorded with no change: FID-6 and C7 (information). Not built: C2, a forced-order race of two refused daily calls telling at once (a known gap, below).
+Review: twelve distinct findings. Fixed (`c36955a`): FID-1 / C4 / HR-1 (the two new login emails use `login.example.com`), FID-2 / DOC-2, FID-3, FID-4, SEC-2 (an actor-only event naming only a listing fails closed), TEST-1 (several calls past the safety limit at once), C3 and DOC-1. C6 was handled by the merge of `origin/main` (`bbed4ec`). Recorded with no change: FID-6 and C7 (information). Not built: C2, a forced-order race of two refused daily calls telling at once (a known gap, below).
 
 ### T22g (#161, merged `e4263c4`, 21:41 ET, head `0f1528c`, branch `claude/t22g-sets-replay`)
 
@@ -116,7 +116,7 @@ The doorway accept (`accept_offer`, the eleventh tool) through T13's single path
 
 Decisions: ten, among them a new hook `AcceptFirstRead`; the verified-email check extracted unchanged; "ended" a read-only status; the `GET` copy answer's pins in `IdentitySealTests` and `StrategyPrivacyTests` changed (decision 9); every `theirTerms` text placed as the terms of their side's last offer move (decision 10, the owner's answer of 22:22 ET).
 
-Review (lenses F, C, S): the PR body names F1 to F11, C1 to C5, C7 and S1 to S4, merged where they overlap. Fixed in `9d190dd` and `4c18aa4`: F1 / C1 / S1 (`approval-answered` to its owner alone, with a mutation check), F2 / C3, F3 / C2 (the accept under the round limit), F4, F5, F9 / C5 / S3, F10 / C4 / S2, C7 (the rejection against an accept that would take effect, forced in order), S4, F11; F6 and F8 partly (below). Declined, with reasons: F6 point 1 (T22-22 itself says T20-13's walk covers the four routes, and `AssistantScopeTests.T20_13` already sends the assistant key's token to every mapped route); F8 point 4 (T22f's T22-07 test already replays both doorway-accept receipts after the doorway deal, and T22e1's replays every move's receipt after a deal). F7 was put to the owner and answered at 22:22 ET (#165).
+Review (lenses F, C, S): the PR body names F1 to F11, C1 to C5, C7 and S1 to S4, merged where they overlap. Fixed in `9d190dd` and `4c18aa4`: F1 / C1 / S1 (`approval-answered` to its owner alone, with a mutation check), F2 / C3, F3 / C2 (the accept under the round limit), F4, F5, F9 / C5 / S3, F10 / C4 / S2, C7 (the rejection against an accept that would take effect, forced in order) and S4; F11 by a merge of `origin/main`; F6 and F8 partly (below). Declined, with reasons: F6 point 1 (T22-22 itself says T20-13's walk covers the four routes, and `AssistantScopeTests.T20_13` already sends the assistant key's token to every mapped route); F8 point 4 (T22f's T22-07 test already replays both doorway-accept receipts after the doorway deal, and T22e1's replays every move's receipt after a deal). F7 was put to the owner and answered at 22:22 ET (#165).
 
 ### T22h (#164, merge TBD-AT-MERGE, branch `claude/t22h-last`)
 
@@ -124,21 +124,22 @@ The sets' version 2 (`tests/assistant-sets/v2/`, beside version 1, which stays f
 
 Decisions: version 1 is no longer replayed (version 2 carries its cases unchanged, proved case by case); the doorway's contract examples are signed calls; the message examples are not written again.
 
-Review: the version 2 draft had a review and two checks of its wording (`ef71487`, `38f32f3`, `c0cf842`); the build's review fixes are in `964908a` (the CI guard reads every exclusion; the README's strategy answers and daily limit; Postman's T22 section; the end-to-end test after the deal), and the check of `a4d1430` in `4459e34` and `71ed67e` (a probe never carries the hostile text). After the owner's OK: the manifest's `written`, `Version2OwnersOk` and the four hashes are set in one commit (#164's hand-offs).
+Review: the version 2 draft had a review and two checks of its wording (`ef71487`, `38f32f3`, `c0cf842`); the build's review fixes are in `964908a` (the CI guard reads every exclusion; the README's strategy answers and daily limit; Postman's T22 section; the end-to-end test after the deal), and the check of `a4d1430` in `4459e34` and `71ed67e` (a probe never carries the hostile text). After the owner's OK, in one commit (#164's hand-offs): the manifest's `written`, `Version2OwnersOk` and the four hashes are set; the README's T53 "Version 2" sentence says the hashes are pinned as accepted on that date; the PROVISIONAL wording in the comment over `AcceptedVersions["v2"]` in `AssistantTestSetTests` is removed.
 
 ### T22 close (this branch, `claude/t22-close`)
 
 1. **This record.**
 2. **Name corrections in the task document**, wording only, each checked in the code first and listed in its 5.6, "Corrections at closing (T22 close)":
-   - T22-36 names `ListingSearchPrivacyTests.T11_38_TheRulebooksListOfFieldClasses_IsAsItWasBeforeT11` (its list gains `DoorwayFacts`, T22d) and the empty `GET` copy answer pinned in `IdentitySealTests` (two tests) and `StrategyPrivacyTests` (four), which gains `everyAcceptWaits` (T22f).
-   - T22-10: the twin case's route refusal is the counter's 400 for an open offer of the side (`DealMoves.CounterAsync`), not a 409: the receipt's claim, an insert inside the transaction, is never reached on that path.
+   - T22-36 names `ListingSearchPrivacyTests.T11_38_TheRulebooksListOfFieldClasses_IsAsItWasBeforeT11` (its list gains `DoorwayFacts`, T22d) and the empty `GET` copy answer pinned in `IdentitySealTests` (two tests) and `StrategyPrivacyTests` (three tests, four assertions), which gains `everyAcceptWaits` (T22f).
+   - T22-10: the twin case's route refusal is the counter's 400 for an open offer of the side (`DealMoves.CounterAsync`), not a 409: the receipt's claim, an insert inside the transaction, is never reached on that path. T22e1's hand-off asked for the owner's OK on this wording; it is put to the owner in #166.
    - T22-23: the daily count at its last call is in `DoorwayDailyLimitTests`.
-   - T22-03, T22-10, T22-11, T22-15, T22-17, T22-19, T22-25, T22-35 and T22-39 name the classes that hold part of their tests; T22-19's tests are in `DoorwayAcceptTests`.
-   - Section 7: T22b's row names `DealMovesTests`, T22e1's `DoorwayParityTests`.
+   - T22-03, T22-10, T22-11, T22-15, T22-17, T22-19, T22-25, T22-35 and T22-39 name the classes that hold part of their tests (T22-03 also `DoorwaySafetyLimitTests`); T22-19's tests are in `DoorwayAcceptTests`. T22e1's tests, T22e2's decision 8 and T22f's decision 7 placed them there.
+   - Section 7: T22b's row names `DealMovesTests`, T22d's `DoorwayToolListTests` and `DoorwayFieldPolicyTests`, T22e1's `DoorwayParityTests`; section 6's list of new classes names `DealMovesTests`.
+   - The header's status says T22 is built and points to this record.
    - Every other test class, test and helper named in sections 6 and 7 exists in the code. The owner's name occurs 0 times in the document.
-3. **The limits check reads every decimal digit** (`LimitsInTerms`, task document 2.4, rule 5). It read the terms char by char with `char.IsDigit`, so a decimal digit outside the Basic Multilingual Plane (a surrogate pair, such as the mathematical bold 7 and 0, U+1D7D5 and U+1D7CE) was no digit, and terms naming a bound that way passed, against its own summary ("A digit is any decimal digit, read by its value"). It now reads the terms as `Rune`s: every scalar of category Nd is a digit, read by its value; a lone surrogate is no digit and no separator. Nothing else changes (the separators, the two readings, the exact-decimal compare; `OfferTerms` and the other checks). Tests in `DoorwayGuardrailTests`: three rows of T22-11's theory (bold 70; 7 beside a bold 0; 1,250.5 with bold digits), each refused `limitsInTerms` with nothing written, and the fact `T22_11_EveryDecimalDigit_IsReadByItsValue_ALoneSurrogateIsNoDigit` on the class itself (tokens, readings, lone surrogates of each kind, nothing thrown). They failed against the old code (4 failures).
+3. **The limits check reads every decimal digit** (`LimitsInTerms`, task document 2.4, rule 5). It read the terms char by char with `char.IsDigit`, so a decimal digit outside the Basic Multilingual Plane (a surrogate pair, such as the mathematical bold 7 and 0, U+1D7D5 and U+1D7CE) was no digit, and terms naming a bound that way passed, against its own summary ("A digit is any decimal digit, read by its value"). It now reads the terms as `Rune`s: every scalar of category Nd is a digit, read by its value; a lone surrogate is no digit and no separator. Nothing else changes (the separators, the two readings, the exact-decimal compare; `OfferTerms` and the other checks). Tests in `DoorwayGuardrailTests`: three rows of T22-11's theory (bold 70; 7 beside a bold 0; 1,250.5 with bold digits), each refused `limitsInTerms` with nothing written, and the fact `T22_11_EveryDecimalDigit_IsReadByItsValue_ALoneSurrogateIsNoDigit` on the class itself (tokens, readings, and lone surrogates: a high, a low, two highs, two lows and a reversed pair, a low before a high; nothing thrown). They failed against the old code (4 failures).
 4. **The daily tell's lost race: recorded, not tested** (T22e2's hand-off C2). No row of the task document requires a test of two refused calls telling at once: T22-23 asks for "the daily count at its last call, one refused and one event" (two calls at the last call give one allowed and one refused, so only one tells; tested), T22-15 for "told, once a day" (tested call after call), and 2.7 and 2.12 describe the mechanism without naming a test. It is a known gap, below.
-5. **Addresses under `login.example`: counted, not changed.** 33 occurrences of the domain `login.example` not followed by `.com` (`git grep -n -E "login\.example([^.a-z]|$)"`): 18 in `ContactRereadTests.cs`, 5 in `DealRecordTests.cs`, 3 in `EventEndToEndTests.cs`, 1 in `EventScenario.cs`, 4 in `StageCAgentHardwallTests.cs`, 1 in `EmailAddressScan.cs` (line 28, the repository's own allowlist, `AllowedDomains`, which the email scan test reviews) and 1 in `docs/verification/2026-12-20__qa__verification__t14-contact-reread.md` (line 51, a closed record that quotes T14's change). They are not only in tests and fixtures, so none was changed. The repository's scan allows `login.example`, `contact.example`, `secret.example` and `test.example` today; moving them to `example.com` names, and taking them off the allowlist, is a clean-up for a later change (T22e2 counted about 46 such test addresses on `main`).
+5. **Addresses under `login.example`: counted, not changed.** 35 occurrences on 33 lines of the domain `login.example` not followed by `.com` (`git grep -n -E "login\.example([^.a-z]|$)"` gives the lines, `git grep -o` the occurrences): 20 on 18 lines in `ContactRereadTests.cs`, 5 in `DealRecordTests.cs`, 3 in `EventEndToEndTests.cs`, 1 in `EventScenario.cs`, 4 in `StageCAgentHardwallTests.cs`, 1 in `EmailAddressScan.cs` (line 28, the repository's own allowlist, `AllowedDomains`, which the email scan test reviews) and 1 in `docs/verification/2026-12-20__qa__verification__t14-contact-reread.md` (line 51, a closed record that quotes T14's change). They are not only in tests and fixtures, so none was changed. The repository's scan allows `login.example`, `contact.example`, `secret.example` and `test.example` today; moving them to `example.com` names, and taking them off the allowlist, is a clean-up for a later change (T22e2 counted about 46 such test addresses on `main`).
 
 Local runs (SQLite, by class): `DoorwayGuardrailTests` 21 passed, 0 failed, 0 skipped; `AssistantTestSetTests` 29 passed, 0 failed, 0 skipped. The whole suite was not run locally; CI runs it on both databases.
 
@@ -148,9 +149,9 @@ Each class runs on SQLite unless its name ends `PostgresTests`; "both" means it 
 
 | No. | Requirement, in short | Classes | Where |
 |-----|-----------------------|---------|-------|
-| T22-01 | The eleven tools and their declared classes | `DoorwayToolListTests` (unit), `NegotiationStartPrivacyTests` | SQLite |
+| T22-01 | The eleven tools and their declared classes | `DoorwayToolListTests` (unit, SQLite), `NegotiationStartPrivacyTests` (both) | As named |
 | T22-02 | Only an assistant key at the doorway | `DoorwayReadTests`, `DoorwayMoveTests` (both); `AssistantScopeTests` (SQLite) | As named |
-| T22-03 to T22-06 | The reads, the search limit, `get_profile`'s allowance | `DoorwayReadTests`; T22-03's waiting accept in `WaitingAcceptTests` | Both |
+| T22-03 to T22-06 | The reads, the search limit, `get_profile`'s allowance | `DoorwayReadTests`; T22-03's waiting accept in `WaitingAcceptTests`; T22-03's 404 counted by the safety limit in `DoorwaySafetyLimitTests` | Both |
 | T22-07, T22-35 | No identity in any answer; the log lines | `DoorwayPrivacyTests` (both), `StageCAgentHardwallTests`; the accept's log lines in `DoorwayAcceptTests` | As named |
 | T22-08 to T22-10 | Place, counter, decline, close; T16 at the doorway | `DoorwayMoveTests`; for T22-10 also `DoorwayRoundTests`, `DoorwayRacePostgresTests`, `DoorwaySafetyLimitTests` | Both (the race class PostgreSQL) |
 | T22-11, T22-12 | The guard's rules and order; the copy at the move | `DoorwayGuardrailTests`; `DoorwayRoundTests`; `DoorwayAcceptTests` | Both |
@@ -178,7 +179,7 @@ Each class runs on SQLite unless its name ends `PostgresTests`; "both" means it 
 
 ## CI
 
-Counts are from each run's results files (`.trx`), counted with Python's ElementTree over every `UnitTestResult` (outcomes `Passed`, `Failed`, `NotExecuted`), not from the log. "Not executed" are skipped tests: on SQLite the PostgreSQL-only tests, on PostgreSQL the few that skip there. Each run is the last CI run on the piece's merged head, and every job passed in each: Build & Test, PostgreSQL Sec Tests, the database changes since the last release, the upgrade rehearsal from the last release, the new database rehearsal, and the image build.
+Counts are from each run's results files (`.trx`), counted with Python's ElementTree over every `UnitTestResult` (outcomes `Passed`, `Failed`, `NotExecuted`), not from the log. "Not executed" are skipped tests: on SQLite the PostgreSQL-only tests, on PostgreSQL the few that skip there. Each run is the last CI run on the piece's merged head, and every job passed in each, except where a row says otherwise: Build & Test, PostgreSQL Sec Tests, the database changes since the last release, the upgrade rehearsal from the last release, the new database rehearsal, and the image build.
 
 | Piece | Head | Run (pull request) | Build & Test (SQLite) | PostgreSQL Sec Tests |
 |-------|------|--------------------|-----------------------|----------------------|
@@ -190,10 +191,12 @@ Counts are from each run's results files (`.trx`), counted with Python's Element
 | T22e2 | `bbed4ec` | 51699823711 | 5,383 run, 5,383 passed, 0 failed (312) | 2,943 run, 2,943 passed, 0 failed (3) |
 | T22g | `0f1528c` | 51706420548 | 5,423 run, 5,423 passed, 0 failed (312) | 2,980 run, 2,980 passed, 0 failed (3) |
 | T22f | `40ddfcb` | 51718443472 | 5,468 run, 5,468 passed, 0 failed (327) | 3,039 run, 3,039 passed, 0 failed (3) |
-| T22f (merged head) | `064e5db` | 51721236917 | TBD-AT-MERGE | TBD-AT-MERGE |
+| T22f (merged head) | `064e5db` | 51721236917 | Cancelled, no `.trx`: its log stops at 04:10 UTC and the run was cancelled at 04:43 UTC; to be run again (TBD-AT-MERGE) | 3,039 run, 3,039 passed, 0 failed (3) |
 | T22h (merged head) | TBD-AT-MERGE | TBD-AT-MERGE | TBD-AT-MERGE | TBD-AT-MERGE |
+| T22 close, before the review's fixes | `21692d3` | 51724150397 | 5,588 run, 5,588 passed, 0 failed (327) | 3,146 run, 3,146 passed, 0 failed (3) |
+| T22 close (merged head) | TBD-AT-MERGE | TBD-AT-MERGE | TBD-AT-MERGE | TBD-AT-MERGE |
 
-T22f's `064e5db` only merges `main` with the document fix #165 into `40ddfcb`, so its tests are `40ddfcb`'s. Each head counts the tests of `main` at the time it was built, so a later piece's count holds the earlier ones'. The document pull requests passed CI too: #156 at `8ab61b3` (run 51681812096), #163 at `7f3fdbb` (51712083913) and #165 at `37cfee3` (51717563073). The push runs on each merge to `main` are not counted here.
+T22f's `064e5db` only merges `main` with the document fix #165 into `40ddfcb`, so its tests are `40ddfcb`'s; its PostgreSQL job passed with `40ddfcb`'s count. `21692d3` holds T22h's head and T22f's `064e5db`, so its counts hold theirs too. The Admin UI CI passed on each head: 51675065109 (`1e49796`), 51681946289 (`4acdf4a`), 51687478229 (`6eff786`), 51690041955 (`44b66fe`), 51693927506 (`56be22b`), 51699823752 (`bbed4ec`), 51706420556 (`0f1528c`), 51718443556 (`40ddfcb`), 51721236852 (`064e5db`) and 51724150480 (`21692d3`). Each head counts the tests of `main` at the time it was built, so a later piece's count holds the earlier ones'. The document pull requests passed CI too: #156 at `8ab61b3` (run 51681812096), #163 at `7f3fdbb` (51712083913) and #165 at `37cfee3` (51717563073). The push runs on each merge to `main` are not counted here.
 
 The T22 classes at T22f's head `40ddfcb` (run 51718443472), all passed:
 
@@ -221,7 +224,7 @@ The T22 classes at T22f's head `40ddfcb` (run 51718443472), all passed:
 | `AssistantSafetySetReplayTests` | 44 | 44 |
 | `AssistantTestSetTests` | 16 | — |
 
-T22h adds `DoorwayEndToEndTests` (both) and the version 2 tests; its counts are TBD-AT-MERGE. This close adds four tests to `DoorwayGuardrailTests` (21 there).
+T22h adds `DoorwayEndToEndTests` (both) and the version 2 tests; its counts are TBD-AT-MERGE. This close adds four tests to `DoorwayGuardrailTests` (21 there; 21 in each job at `21692d3`, where `AssistantSafetySetReplayTests` has 69 in each job and `AssistantTestSetTests` 29 on SQLite).
 
 ## Known limits
 
@@ -239,10 +242,10 @@ And, found in building and not in 5.5:
 - **T25.** Move the Platform's pin of `contracts/platform/v1` from `8a7b3cc` (release 17) to the engine commit that holds T22's examples, and change the Platform's contract tests with it (the owner's answer of 24 December 2026, 16:22 ET). **The engine commit to pin: T22h's merge commit, TBD-AT-MERGE.** What changes in the folder since `8a7b3cc` (28 files; `contract.json` and `test-keys.json` unchanged):
   - the doorway and waiting-accept request examples 12 to 18, new (T22h): `12-assistant-capabilities`, `13-assistant-read`, `14-assistant-accept-waits`, `15-pass-waiting-accepts`, `16-pass-waiting-accept`, `17-pass-approve`, `18-pass-reject`;
   - the message examples 18 (`doorway-stopped`, T22e1), 19 (`approval-needed`) and 20 (`approval-answered`, T22f), new, so the count of message examples goes from 17 to 20, one of each type;
-  - the messages 01 to 17 written again (their ES256 signatures only, over the same bodies; T22e1 and T22f);
+  - the messages 01 to 17 written again (T22e1 and T22f): only their signatures change, each a new ES256 value (ES256 signs with a new random value each time). In each file the `Dealoware-Signature` header changes; in `08-deal.json` the body's `dealSignature` changes too, over the same deal. No other member of any body changes;
   - the folder's `README.md` (T22h).
   The Platform's pin hashes every file, so each is pinned again; the request examples' form needs no change there. T25's job at engine `main` (T25d), once built, reads these too.
-- **T47, T32, T34, T29, T37, T38, T46, T35, T52, T63, T64, T65.** As the task document's section 8 names them: knowledge actions and "private additions wait" (T47); the Dealoware assistant (T32, which sends a request key on every move and never starts an approval); the approvals page (T34); notices (T29); the sets on models, version 2 now and version 3 from T63 (T37); the exit run with assistant keys (T38); turning "every accept waits" off at the launch, with the operator's note (T46); the switch that pauses every assistant (T35); retention of waiting accepts, stops, final moves and the history's column (T52); defaults and templates, and S13 in version 3 (T63); the move mark and dropping `ParticipantBudgets` (T64); several open offers per side (T65).
+- **T47, T32, T34, T29, T37, T38, T46, T35, T52, T63, T64, T65.** As the task document's section 8 names them: knowledge actions and "private additions wait" (T47); the Dealoware assistant (T32, which sends a request key on every move, and starts an approval only from the person, never from its own assistant); the approvals page (T34); notices (T29); the sets on models, version 2 now and version 3 from T63 (T37); the exit run with assistant keys (T38); turning "every accept waits" off at the launch, with the operator's note (T46); the switch that pauses every assistant (T35); retention of waiting accepts, stops, final moves and the history's column (T52); defaults and templates, and S13 in version 3 (T63); the move mark and dropping `ParticipantBudgets` (T64); several open offers per side (T65).
 - **A later step, or the owner's question:**
   - an index on `OfferHistory` (`NegotiationId`, `CreatedAt`) for `LastOfferMovesAsync` and the round count (T22e1's SEC-3);
   - refusing more than two decimals on the public route (T22e1's SEC-4; the owner's question);
@@ -250,5 +253,6 @@ And, found in building and not in 5.5:
   - `EngineEvent.Record`'s `NamesNoTargetText` ("An event names its negotiation or its listing.") is the text of every refusal it makes, also when a participant ID comes with a negotiation or a listing, where the fault is the participant ID; a text of its own there would say so;
   - `EventDeliveryPass.NoOwnerMessageStart` says "its actor is not a party" on the listing branch too, where it means the actor is not the listing's owner; kept as built (T22e2's review);
   - the forced-order race of the daily tell (above);
-  - 5.5, item 26 could name digits split by zero-width characters as a known miss (T22e1's SEC-1 hand-off; the owner's OK).
+  - 5.5, item 26 could say that every Unicode decimal digit, a surrogate pair too, is read (T22e1, and this close), and could name, as known misses: digits split by zero-width characters, by combining marks or by variation selectors (the keycap digits, such as 7 U+FE0F U+20E3); digits that are not decimal digits (the superscript digits, such as U+2077 U+2070, and the circled digits, such as U+2466 U+24EA); and the separators of the scripts the check reads (the Arabic decimal and thousands separators U+066B and U+066C, the full-width full stop and comma U+FF0E and U+FF0C), which split a number such as 1,250.5 written in Arabic-Indic digits into three tokens (T22e1's SEC-1 hand-off and the review of T22 close; the owner's OK);
+  - `OfferTerms`' contact-details check (its phone rule uses `\d` and `char.IsDigit`) reads only digits in the Basic Multilingual Plane, so a phone number written in digits outside it (for example the mathematical bold digits, U+1D7CE to U+1D7FF) passes. `LimitsInTerms` reads them since T22 close. For T61 (the check of every field, contact details first) or the owner (the review of T22 close).
 - **Review points declined, with their reasons** (T22f): F6 point 1, since T20-13's walk in `AssistantScopeTests` already sends the assistant key's token to every mapped route, the four waiting-accept routes among them; F8 point 4, since T22f's T22-07 test already replays both doorway-accept receipts after the doorway deal, and T22e1's replays every move's receipt after a deal.
