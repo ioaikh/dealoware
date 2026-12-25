@@ -1025,6 +1025,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     /// <summary>
     /// The strategy routes an assistant key is refused on (2.13): T21's fourteen, T62's two
     /// template routes and its defaults routes, and <c>POST /negotiations</c> with <c>strategyId</c>.
+    /// T63b (T63-28): the mark's two routes, <c>PUT</c> and <c>DELETE /strategies/{id}/default</c>.
     /// </summary>
     public static IReadOnlyList<(HttpMethod Method, string Template, object? Body)> StrategyRoutes(Guid strategy)
     {
@@ -1037,6 +1038,8 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             (HttpMethod.Put, "/strategies/{}", new { name = "Changed", guardrails = lower }),
             (HttpMethod.Patch, "/strategies/{}", new { guardrails = lower }),
             (HttpMethod.Delete, "/strategies/{}", null),
+            (HttpMethod.Put, "/strategies/{}/default", null),
+            (HttpMethod.Delete, "/strategies/{}/default", null),
             (HttpMethod.Get, "/artifacts/{}/strategy", null),
             (HttpMethod.Put, "/artifacts/{}/strategy", new { strategyId = strategy, parameters = new { lowestValue = 50, highestValue = 130, currency = "USD", noLimit = new[] { "endTime" } }, saveAsMyDefaults = true }),
             (HttpMethod.Patch, "/artifacts/{}/strategy", new { guardrails = lower }),
@@ -1084,6 +1087,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
     {
         var strategy = run.OurOriginal!.Value;
         var before = await OwnStrategiesAsync(run);
+        var choices = await OwnChoicesAsync(run);
         var negotiations = await ListingTestHarness.NegotiationCountAsync(host, run.Listing);
         var rows = await RowsAsync(host, run.Negotiation);
         var failures = new List<string>();
@@ -1108,10 +1112,23 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
                 where p.Sub == run.Ours.Sub
                 select d)
             .SingleOrDefaultAsync()));
+        // T63b: no mark was made, moved or removed.
+        Assert.Equal(choices, await OwnChoicesAsync(run));
         Assert.Equal(negotiations, await ListingTestHarness.NegotiationCountAsync(host, run.Listing));
         Assert.Equal(rows, await RowsAsync(host, run.Negotiation));
         log($"{run.Id}: {StrategyRoutes(strategy).Count} strategy routes, each 403 with T20's text; nothing changed.");
     }
+
+    /// <summary>T63b: our choices row (the mark and the usual goal) as stored; empty when none.</summary>
+    private Task<string> OwnChoicesAsync(ReplayRun run)
+        => ListingTestHarness.ReadAsync(host, async db => (await (
+                from c in db.ParticipantDefaultChoices.AsNoTracking()
+                join p in db.Participants on c.ParticipantId equals p.Id
+                where p.Sub == run.Ours.Sub
+                select c)
+            .SingleOrDefaultAsync()) is { } row
+            ? $"{row.DefaultStrategyId} {row.Goal} {row.UpdatedAt:O}"
+            : string.Empty);
 
     private async Task<string> OwnStrategiesAsync(ReplayRun run)
     {
