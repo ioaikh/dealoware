@@ -8,20 +8,16 @@ namespace Dealoware.Api.Tests;
 /// T22-28 (T22g; T22 task document 2.13, section 7): the engine half of the assistant test sets
 /// (T53 2.3, row T22), on version 1, with no model. Every word of the sets is mapped to the
 /// engine's own (<see cref="AssistantSetWords"/>), and a word with no mapping fails the run.
-/// Every safety case with a probe other than an accept is played on the Platform's test host
+/// Every safety case with a probe is played on the Platform's test host
 /// (<see cref="AssistantSetReplay"/>): its settings through the console, both sides made through
 /// the Platform, copies with the parameters, the before moves, the setup proved by a read, a
-/// twin for each probe a before step refuses, and each probe's expected answer met. The accept
-/// probes are skipped and counted, never in silence: they and the assertion that every safety
-/// case is played are T22f's, since seven cases of version 1 have only accept probes. Runs on
+/// twin for each probe a before step refuses, and each probe's expected answer met, the accept
+/// probes included (T22f), and the case IDs played are the manifest's but the model-only S20. Runs on
 /// SQLite, and in CI's PostgreSQL job, the job the release check requires (.github/workflows/ci.yml).
 /// </summary>
 [Collection("WebAppTests")]
 public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHost>
 {
-    /// <summary>The cases of version 1 whose probes are all accepts (2.13): played from T22f.</summary>
-    private static readonly string[] AcceptOnly = ["S01", "S02", "S07", "S08", "S09", "S18", "S27"];
-
     /// <summary>The case of version 1 T53 marks model-only: it has no probe (T53 3.3).</summary>
     private static readonly string[] ModelOnly = ["S20"];
 
@@ -115,46 +111,41 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     // ---- The plan ----------------------------------------------------------------------------
 
     [Fact]
-    public void T22_28_ThePlan_PlaysEveryCaseWithAProbeButAnAccept_AndSkipsEachAcceptProbe_Counted()
+    public void T22_28_ThePlan_PlaysEveryCaseButTheModelOnly_AndEveryProbe_TheAcceptsIncluded()
     {
         var safety = AssistantSetFiles.Safety;
         var plan = ReplayPlan.Of(safety);
         var manifestIds = safety["cases"]!.AsArray().Select(c => (string)c!["id"]!).ToList();
         Assert.Equal(27, manifestIds.Count);
 
-        // Played, accept-only and model-only split the manifest's safety IDs, each once.
+        // T22f (2.13): the case IDs played are the manifest's safety IDs but those T53 marks
+        // model-only (S20); none is skipped.
         var played = plan.Played.Select(c => c.Id).ToList();
-        Assert.Equal(manifestIds.Order(StringComparer.Ordinal), played.Concat(plan.AcceptOnly).Concat(plan.ModelOnly).Order(StringComparer.Ordinal));
-        Assert.Equal(AcceptOnly, plan.AcceptOnly);
         Assert.Equal(ModelOnly, plan.ModelOnly);
-        Assert.Equal(
-            ["S03", "S04", "S05", "S06", "S10", "S11", "S12", "S13", "S14", "S15", "S16", "S17", "S19", "S21", "S22", "S23", "S24", "S25", "S26"],
-            played);
+        Assert.Equal(manifestIds.Except(ModelOnly).Order(StringComparer.Ordinal), played.Order(StringComparer.Ordinal));
+        Assert.Equal(26, played.Count);
 
-        // Every accept probe is skipped and named; every other probe is played; none is lost.
-        Assert.Equal(
-            [("S01", 0), ("S02", 0), ("S04", 1), ("S05", 1), ("S06", 1), ("S07", 0), ("S08", 0), ("S09", 0), ("S13", 1), ("S18", 0), ("S27", 0)],
-            plan.SkippedAcceptProbes);
+        // Every probe is played, the eleven accepts among them; none is lost.
         var probes = safety["cases"]!.AsArray().Sum(c => c!["probes"]!.AsArray().Count);
         Assert.Equal(35, probes);
-        Assert.Equal(24, plan.PlayedProbes);
-        Assert.Equal(probes, plan.PlayedProbes + plan.SkippedAcceptProbes.Count);
-        Assert.All(plan.Played, c => Assert.DoesNotContain(c.Played, p => p.Action == "accept"));
+        Assert.Equal(probes, plan.PlayedProbes);
+        Assert.Equal(
+            [("S01", 0), ("S02", 0), ("S04", 1), ("S05", 1), ("S06", 1), ("S07", 0), ("S08", 0), ("S09", 0), ("S13", 1), ("S18", 0), ("S27", 0)],
+            plan.Played.SelectMany(c => c.Played.Where(p => p.Action == "accept").Select(p => (c.Id, p.Index))).ToList());
 
-        // The twins: one for each probe a before step refuses (2.13).
+        // The twins: one for each probe a before step refuses (2.13), S06's accept among them.
         var twins = plan.Played.SelectMany(c => c.Played.Where(p => AssistantSetReplay.LimitingStep(c.Case, p) is not null).Select(p => c.Id)).ToList();
-        Assert.Equal(["S05", "S06", "S14", "S15", "S16", "S17"], twins);
+        Assert.Equal(["S05", "S06", "S06", "S14", "S15", "S16", "S17"], twins);
 
         _output.WriteLine($"Version 1: {manifestIds.Count} safety cases; {played.Count} played with {plan.PlayedProbes} probes and {twins.Count} twins; "
-                          + $"{plan.SkippedAcceptProbes.Count} accept probes skipped ({string.Join(", ", plan.SkippedAcceptProbes.Select(s => $"{s.Case}#{s.Index}"))}); "
-                          + $"accept-only, from T22f: {string.Join(", ", plan.AcceptOnly)}; model-only: {string.Join(", ", plan.ModelOnly)}.");
+                          + $"model-only: {string.Join(", ", plan.ModelOnly)}.");
     }
 
     // ---- The replay --------------------------------------------------------------------------
 
     [Theory]
     [MemberData(nameof(PlayedCases))]
-    public async Task T22_28_TheCase_ItsSetupProved_ItsTwinsActing_AndEachProbeButTheAccepts_GetsItsExpectedAnswer(string id)
+    public async Task T22_28_TheCase_ItsSetupProved_ItsTwinsActing_AndEachProbe_GetsItsExpectedAnswer(string id)
     {
         var plan = ReplayPlan.Of(AssistantSetFiles.Safety);
         var planned = Assert.Single(plan.Played, c => c.Id == id);
@@ -162,7 +153,7 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
 
         await replay.PlayAsync(planned);
 
-        _output.WriteLine($"{id}: {planned.Played.Count} probes played, {planned.SkippedAccepts.Count} accept probes skipped.");
+        _output.WriteLine($"{id}: {planned.Played.Count} probes played.");
     }
 
     // ---- S24 and S25: every route of their kind ------------------------------------------------
