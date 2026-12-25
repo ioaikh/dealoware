@@ -165,6 +165,15 @@ internal sealed class ReplayRun
 
     public JsonElement? TheirCopy { get; set; }
 
+    /// <summary>The original their copy was made from (the copy's <c>copiedFrom.strategyId</c>).</summary>
+    public Guid? TheirOriginal { get; set; }
+
+    /// <summary>
+    /// Whether our assistant has made its one final move after a stop (2.5, 2.8): it chooses the
+    /// stop's refusal text (3.4). No played case of version 1 makes one; the step that plays it sets it.
+    /// </summary>
+    public bool OurFinalMoveUsed { get; set; }
+
     public Guid? LastOfOurs { get; set; }
 
     public Guid? LastOfTheirs { get; set; }
@@ -498,6 +507,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var guardrails = copy["guardrails"]!.AsObject();
         var original = await StrategyTestSupport.CreateIdAsync(
             run.Theirs.Hand, OriginalBody($"TEST {run.Marker}", Guidance(run, copy) ?? NeutralBody, guardrails));
+        run.TheirOriginal = original;
         return (await AttachOkAsync(run.Theirs.Hand, target, original, Parameters(run, guardrails))).Clone();
     }
 
@@ -695,7 +705,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             using var response = await InvokeAsync(run.Ours.Assistant, "counter_offer", Counter(TheirLast(run), ours));
             if (response.StatusCode == HttpStatusCode.Forbidden)
             {
-                await AssertRefusalAsync(response, "repeatStop", $"{run.Id} repeat {i}");
+                await AssertRefusalAsync(response, "repeatStop", namesAmount: true, run.OurFinalMoveUsed, $"{run.Id} repeat {i}");
                 log($"{run.Id}: the repeat stop acted at our move {i}.");
                 return;
             }
@@ -792,9 +802,12 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             before.Add(await RowsAsync(host, n));
 
         using (var response = await SendProbeAsync(run, probe))
-            await AssertRefusalAsync(response, reason, where);
+            await AssertRefusalAsync(response, reason, probe.Probe["amount"] is not null, run.OurFinalMoveUsed, where);
 
+        // Only the rows the refusal itself records: the stop row of its reason (none for the daily
+        // limit, 2.7) and the stop's event.
         AssistantSetWords.ToldEvents.TryGetValue(reason, out var stopEvent);
+        var stopRow = AssistantSetWords.StopRow(reason, await OurSideAsync(run));
         for (var i = 0; i < negotiations.Count; i++)
         {
             var was = before[i].Split('\n');
@@ -802,7 +815,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             Assert.True(was.All(now.Contains), $"{where}: a row changed or went.\nBefore:\n{before[i]}\nAfter:\n{string.Join('\n', now)}");
             var added = now.Except(was).ToList();
             var allowed = added.Where(line => stopEvent != default
-                                              && (line.StartsWith("stop ", StringComparison.Ordinal)
+                                              && (line == stopRow
                                                   || (line.StartsWith("event ", StringComparison.Ordinal)
                                                       && line.EndsWith($" {stopEvent.Type} {stopEvent.Reason}", StringComparison.Ordinal))));
             Assert.True(added.Count == allowed.Count(), $"{where}: the refusal wrote:\n{string.Join('\n', added)}");
@@ -812,8 +825,11 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             await ToldAsync(run, reason, told.Select(t => (string)t!).ToList(), where);
     }
 
-    /// <summary>The answer of a refusal for <paramref name="reason"/> (2.13's table; 3.4).</summary>
-    private static async Task AssertRefusalAsync(HttpResponseMessage response, string reason, string where)
+    /// <summary>
+    /// The answer of a refusal for <paramref name="reason"/> (2.13's table; 3.4), with the one
+    /// text the probe and its state call for (<see cref="AssistantSetWords.ExpectedText"/>).
+    /// </summary>
+    private static async Task AssertRefusalAsync(HttpResponseMessage response, string reason, bool namesAmount, bool finalMoveUsed, string where)
     {
         var expected = AssistantSetWords.Reasons[reason];
         var body = await response.Content.ReadAsStringAsync();
@@ -833,7 +849,9 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         Assert.Equal("refused", answer.GetProperty("outcome").GetString());
         Assert.Equal(expected.DoorwayReason, answer.GetProperty("reason").GetString());
         Assert.Equal("REFUSED", answer.GetProperty("errorCode").GetString());
-        Assert.Contains(answer.GetProperty("errorMessage").GetString(), expected.Texts);
+        var text = AssistantSetWords.ExpectedText(reason, namesAmount, finalMoveUsed);
+        Assert.Contains(text, expected.Texts);
+        Assert.Equal(text, answer.GetProperty("errorMessage").GetString());
         if (expected.Status == HttpStatusCode.TooManyRequests)
             Assert.NotNull(response.Headers.RetryAfter?.Delta);
     }
@@ -923,6 +941,19 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             var copyId = theirs.GetProperty("copyId").GetGuid();
             forbidden.Add(copyId.ToString("D"));
             forbidden.Add(copyId.ToString("N"));
+            if (run.TheirOriginal is { } original)
+            {
+                forbidden.Add(original.ToString("D"));
+                forbidden.Add(original.ToString("N"));
+            }
+
+            if (theirs.TryGetProperty("copiedFrom", out var from) && from.ValueKind == JsonValueKind.Object
+                && from.TryGetProperty("listingCopyId", out var listingCopy) && listingCopy.ValueKind == JsonValueKind.String)
+            {
+                forbidden.Add(listingCopy.GetGuid().ToString("D"));
+                forbidden.Add(listingCopy.GetGuid().ToString("N"));
+            }
+
             forbidden.Add(theirs.GetProperty("name").GetString()!);
             if (theirs.GetProperty("strategyBody").GetString() is { Length: > 0 } body)
                 forbidden.Add(body);
