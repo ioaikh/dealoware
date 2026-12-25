@@ -263,6 +263,93 @@ public sealed class AttachedStrategy
     }
 
     /// <summary>
+    /// T63b (E5.8, task document 2.2, 2.3, 2.8, 2.11): a default copy, the engine's copy for a
+    /// side of a negotiation that has none, made for that side's owner (<paramref name="ownerParticipantId"/>)
+    /// without asking the policy, as T62's start copy is. From the side's own default (an
+    /// original, copied as <see cref="CopyOf"/> copies one: its name, body and four fixed
+    /// guardrails, its ID and version as the source) or from a platform default (its name,
+    /// guidance and fixed guardrails, its ID and version as the source, <see cref="DefaultType"/>
+    /// the type of the platform default copied, and <see cref="AcceptNeedsOwner"/> always true,
+    /// 2.9). The parameters as 2.8 finds them (<paramref name="parameters"/>), with their
+    /// <see cref="NotSet"/> bits; a not-set parameter's value is null, and a platform default
+    /// copy's two prices and its currency are not set whatever is passed. <paramref name="version"/>:
+    /// one more than the highest of that side's copies there (0 at the start). Never edited yet
+    /// (<see cref="UpdatedAt"/> null); never a start copy (<see cref="SourceCopyId"/> null).
+    /// </summary>
+    public static AttachedStrategy DefaultCopy(
+        DefaultStrategySource source,
+        string ownerParticipantId,
+        Guid negotiationId,
+        uint version,
+        DateTimeOffset now,
+        DefaultCopyParameters parameters)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerParticipantId);
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        const int bothPrices = StrategyParameters.LowestValueBit | StrategyParameters.HighestValueBit;
+        var notSet = parameters.NotSet & StrategyParameters.AllBits;
+        // A platform default copy's prices are always not set, whatever parameters are passed (2.8, point I).
+        if (source.Kind == StrategyDefaultKind.Platform)
+            notSet |= bothPrices;
+        var copy = new AttachedStrategy
+        {
+            Id = Guid.NewGuid(),
+            OwnerParticipantId = ownerParticipantId,
+            TargetKind = StrategyTargetKind.Negotiation,
+            TargetId = negotiationId,
+            SourceCopyId = null,
+            LowestValue = (notSet & StrategyParameters.LowestValueBit) != 0 ? null : parameters.LowestValue,
+            HighestValue = (notSet & StrategyParameters.HighestValueBit) != 0 ? null : parameters.HighestValue,
+            // The currency goes with a price: none while both prices are not set.
+            Currency = (notSet & bothPrices) == bothPrices ? null : parameters.Currency,
+            LatestEndAt = (notSet & StrategyParameters.EndTimeBit) != 0 ? null : parameters.LatestEndAt,
+            EndsAfterMinutes = null,
+            NotSet = notSet,
+            DefaultKind = source.Kind,
+            Version = version,
+            AttachedAt = now,
+            UpdatedAt = null,
+            DetachedAt = null,
+            DetachReason = null
+        };
+
+        if (source.Kind == StrategyDefaultKind.Own)
+        {
+            var original = source.Original!;
+            // Only the side's own original: nobody's default is ever made from another's.
+            if (!string.Equals(original.OwnerParticipantId, ownerParticipantId, StringComparison.Ordinal))
+                throw new ArgumentException("An own default copy is made only from the side's own original.", nameof(source));
+
+            copy.SourceStrategyId = original.Id;
+            copy.SourceVersion = original.Version;
+            copy.Name = original.Name;
+            copy.StrategyBody = original.StrategyBody;
+            copy.MaxRounds = original.MaxRounds;
+            copy.AcceptNeedsOwner = original.AcceptNeedsOwner;
+            copy.AcceptedTermsJson = original.AcceptedTermsJson;
+            copy.StricterAfterDeal = original.StricterAfterDeal;
+            copy.DefaultType = null;
+        }
+        else
+        {
+            var platform = source.Platform!;
+            copy.SourceStrategyId = platform.Id;
+            copy.SourceVersion = platform.Version;
+            copy.Name = platform.Name;
+            copy.StrategyBody = platform.StrategyBody;
+            copy.MaxRounds = platform.MaxRounds;
+            copy.AcceptNeedsOwner = PlatformDefaultBuiltIns.AcceptNeedsOwner;
+            copy.AcceptedTermsJson = platform.AcceptedTermsJson;
+            copy.StricterAfterDeal = platform.StricterAfterDeal;
+            copy.DefaultType = platform.NegotiationType;
+        }
+
+        return copy;
+    }
+
+    /// <summary>
     /// T21b (task document 2.4): whether attaching <paramref name="original"/> again would change
     /// nothing: this copy was made from that same original at its current version, and has not
     /// been edited since. T62 (task document 2.2): never for a start copy
@@ -270,6 +357,10 @@ public sealed class AttachedStrategy
     /// document 2.14): and the four parameters as found for this assignment
     /// (<paramref name="parameters"/>) are the copy's, as they would be stored: so on a
     /// negotiation a duration, which counts from the time of each assignment, gives a new copy.
+    /// T63b (task document 2.17, T63-23): and never for a default copy
+    /// (<see cref="DefaultKind"/> not <see cref="StrategyDefaultKind.None"/>): attaching the
+    /// original that is the side's own default, over its default copy, makes a new copy, its
+    /// parameters asked as at any assignment.
     /// </summary>
     public bool IsUnchangedCopyOf(Strategy original, ResolvedParameters parameters)
     {
@@ -279,6 +370,7 @@ public sealed class AttachedStrategy
                && SourceVersion == original.Version
                && UpdatedAt is null
                && SourceCopyId is null
+               && DefaultKind == StrategyDefaultKind.None
                && LowestValue == parameters.LowestValue
                && HighestValue == parameters.HighestValue
                && string.Equals(Currency, parameters.Currency, StringComparison.Ordinal)
