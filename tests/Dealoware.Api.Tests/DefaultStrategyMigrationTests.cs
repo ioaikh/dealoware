@@ -227,8 +227,9 @@ public class DefaultStrategyMigrationTests
 
         // The fill sets the new marker without moving UpdatedAt (task document 3.7): left out of the hash.
         Assert.Contains("StrategyDefaultsGiven", DatabaseCheck.UnhashedColumns["Negotiations"]);
-        // Hashed as 3.7 lists them; whether the migrate step's NotSet clearing (2.13) moves UpdatedAt is T63f's to settle.
-        Assert.False(DatabaseCheck.UnhashedColumns.ContainsKey("AttachedStrategies"));
+        // T63f: the migrate step's full pass clears a NotSet bit beside a value (2.8, 2.13) without
+        // moving UpdatedAt, as the fill sets the marker: the column is left out of the hash.
+        Assert.Equal(["NotSet"], DatabaseCheck.UnhashedColumns["AttachedStrategies"]);
 
         (string, string)[] times =
         [

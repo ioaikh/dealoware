@@ -128,6 +128,12 @@ public static class DatabaseCheck
         {
             // T18 (task document §2.13): and the three stored-size columns, written by the same pass.
             [ListingSearchRules.Table] = ListingSearchRules.RefilledColumns,
+            // T63f (task document 2.8, 2.13): the migrate step's full pass clears a copy's not-set
+            // bit beside a value the person wrote (with the previous release's edit, which set
+            // UpdatedAt then), and moves neither Version nor UpdatedAt: the person changed nothing,
+            // and an UpdatedAt would read as an edit. So a copy cleared after the cutoff would
+            // otherwise differ from a copy restored to it.
+            ["AttachedStrategies"] = ["NotSet"],
             // T62 (task document 2.9, 3.7): the strategy fill sets the marker without moving
             // UpdatedAt, so a negotiation filled after the cutoff would otherwise differ from a
             // copy restored to it.

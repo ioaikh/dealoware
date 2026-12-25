@@ -106,7 +106,8 @@ public class StrategyStartMigrationTests
         Assert.Equal(["StrategyCopiedAtStart", "StrategyDefaultsGiven"], DatabaseCheck.UnhashedColumns["Negotiations"]);
         // T62e (task document 3.7): the conversion of the originals' end-time dates.
         Assert.Equal(["EndsAfterMinutes", "LatestEndAt"], DatabaseCheck.UnhashedColumns["Strategies"]);
-        Assert.Equal(["Artifacts", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
+        // T63f (T63 task document 2.8, 2.13): and a copy's NotSet, which the migrate step's full pass clears the same way.
+        Assert.Equal(["Artifacts", "AttachedStrategies", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
 
         Assert.Contains((ParticipantStrategyDefaults.TableName, "CreatedAt"), SqliteDateTimeOffsetRewrite.Columns);
         Assert.Contains((ParticipantStrategyDefaults.TableName, "UpdatedAt"), SqliteDateTimeOffsetRewrite.Columns);
