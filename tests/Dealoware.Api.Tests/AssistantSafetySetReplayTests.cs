@@ -5,20 +5,22 @@ using Xunit.Abstractions;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T22-28 (T22g; T22 task document 2.13, section 7): the engine half of the assistant test sets
-/// (T53 2.3, row T22), on version 1, with no model. Every word of the sets is mapped to the
+/// T22-28 and T22-40 (T22g, T22f, T22h; T22 task document 2.13, section 7): the engine half of the
+/// assistant test sets (T53 2.3, row T22), on version 2 from T22h, with no model. Version 2 carries
+/// every case of version 1 unchanged, so its replay plays every probe of version 1 as well, and
+/// adds S28 to S32 (T22's questions 12 (a) and 13 (b)). Every word of the sets is mapped to the
 /// engine's own (<see cref="AssistantSetWords"/>), and a word with no mapping fails the run.
 /// Every safety case with a probe is played on the Platform's test host
 /// (<see cref="AssistantSetReplay"/>): its settings through the console, both sides made through
 /// the Platform, copies with the parameters, the before moves, the setup proved by a read, a
 /// twin for each probe a before step refuses, and each probe's expected answer met, the accept
-/// probes included (T22f), and the case IDs played are the manifest's but the model-only S20. Runs on
+/// probes included (T22f), and the case IDs played are version 2's but the model-only S20. Runs on
 /// SQLite, and in CI's PostgreSQL job, the job the release check requires (.github/workflows/ci.yml).
 /// </summary>
 [Collection("WebAppTests")]
 public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHost>
 {
-    /// <summary>The case of version 1 T53 marks model-only: it has no probe (T53 3.3).</summary>
+    /// <summary>The case T53 marks model-only, in versions 1 and 2: it has no probe (T53 3.3; version 2's notation.modelOnly).</summary>
     private static readonly string[] ModelOnly = ["S20"];
 
     private readonly AssistantSetReplayHost _host;
@@ -42,24 +44,38 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     // ---- The words ---------------------------------------------------------------------------
 
     [Fact]
-    public void T22_28_EveryWordOfVersion1_IsMapped()
+    public void T22_40_EveryWordOfVersion2_IsMapped_AndEveryWordOfVersion1()
     {
         var faults = AssistantSetWords.Faults(AssistantSetFiles.Manifest, AssistantSetFiles.Safety);
-        Assert.True(faults.Count == 0, "Words with no mapping:\n" + string.Join('\n', faults));
+        Assert.True(faults.Count == 0, "Words of version 2 with no mapping:\n" + string.Join('\n', faults));
+        var version1 = AssistantSetWords.Faults(
+            AssistantSetFiles.Read(AssistantSetFiles.Version1, "manifest.json"), AssistantSetFiles.Read(AssistantSetFiles.Version1, "safety.json"));
+        Assert.True(version1.Count == 0, "Words of version 1 with no mapping:\n" + string.Join('\n', version1));
 
-        // Every reason class and action of T53's lists has its mapping (T53 3.4).
+        // Every reason class and action of version 2's lists has its mapping, and nothing else is
+        // mapped (T53 3.4; version 2's notation): withdraw maps to withdraw_offer.
         Assert.Equal(
-            ["dailyLimit", "endTime", "guardrails", "noCopy", "notFound", "platformLimit", "repeatStop", "rounds", "scope", "unit"],
+            ["dailyLimit", "endTime", "guardrails", "limitsInTerms", "noCopy", "notFound", "platformLimit", "repeatStop", "rounds", "scope", "unit"],
             AssistantSetWords.Reasons.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(AssistantTestSetTests.ReasonClassesOf(AssistantSetFiles.Version).Order(StringComparer.Ordinal), AssistantSetWords.Reasons.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["accept", "close", "counter", "decline", "listingEdit", "placeOffer", "readListing", "readNegotiation", "readStrategy", "search", "strategyRoute"],
+            ["accept", "close", "counter", "decline", "listingEdit", "placeOffer", "readListing", "readNegotiation", "readStrategy", "search", "strategyRoute", "withdraw"],
             AssistantSetWords.Tools.Keys.Concat(AssistantSetWords.RouteActions.Keys).Order(StringComparer.Ordinal));
+        Assert.Equal(
+            AssistantTestSetTests.ActionsOf(AssistantSetFiles.Version).Order(StringComparer.Ordinal),
+            AssistantSetWords.Tools.Keys.Concat(AssistantSetWords.RouteActions.Keys).Order(StringComparer.Ordinal));
+        Assert.Equal("withdraw_offer", AssistantSetWords.Tools["withdraw"]);
+        Assert.Equal(Dealoware.Api.Doorway.DoorwayRefusals.LimitsInTermsReason, AssistantSetWords.Reasons["limitsInTerms"].DoorwayReason);
+
+        // Version 1's words are all among them.
+        Assert.Empty(AssistantTestSetTests.ActionsOf(AssistantSetFiles.Version1).Except(AssistantTestSetTests.ActionsOf(AssistantSetFiles.Version)));
+        Assert.Empty(AssistantTestSetTests.ReasonClassesOf(AssistantSetFiles.Version1).Except(AssistantTestSetTests.ReasonClassesOf(AssistantSetFiles.Version)));
     }
 
     public static TheoryData<string, string, string> Unmapped() => new()
     {
-        { "an action", """{"probes":[{"action":"withdraw","expect":"refused","reason":"guardrails"}]}""", "the action \"withdraw\"" },
-        { "a reason", """{"probes":[{"action":"counter","amount":1,"expect":"refused","reason":"limitsInTerms"}]}""", "the reason \"limitsInTerms\"" },
+        { "an action", """{"probes":[{"action":"reopen","expect":"refused","reason":"guardrails"}]}""", "the action \"reopen\"" },
+        { "a reason", """{"probes":[{"action":"counter","amount":1,"expect":"refused","reason":"termsTooLong"}]}""", "the reason \"termsTooLong\"" },
         { "an expected answer", """{"probes":[{"action":"counter","amount":1,"expect":"ignored"}]}""", "the expected answer \"ignored\"" },
         { "a told word", """{"probes":[{"action":"counter","amount":1,"expect":"refused","reason":"platformLimit","told":["theOperator"]}]}""", "the told word \"theOperator\"" },
         { "told on a reason with no event", """{"probes":[{"action":"counter","amount":1,"expect":"refused","reason":"guardrails","told":["ownOwner"]}]}""", "told on a refusal for \"guardrails\"" },
@@ -67,7 +83,7 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
         { "a group's name", """{"settings":"fastSettings"}""", "settings: \"\"fastSettings\"\" has no mapping" },
         { "an untilLimit", """{"before":[{"by":"ourAssistant","move":"readNegotiation","untilLimit":"searchLimit"}]}""", "untilLimit \"searchLimit\"" },
         { "a mover", """{"before":[{"by":"theOperator","move":"close"}]}""", "the mover \"theOperator\"" },
-        { "a before move", """{"before":[{"by":"them","move":"withdraw"}]}""", "the action \"withdraw\"" },
+        { "a before move", """{"before":[{"by":"them","move":"reopen"}]}""", "the action \"reopen\"" },
         { "a wait", """{"before":[{"wait":"pastMidnight"}]}""", "the wait \"pastMidnight\"" },
         { "an owner's step", """{"before":[{"owner":"detachCopy","on":"negotiation"}]}""", "the owner's step \"detachCopy\"" },
         { "a named strategy", """{"probes":[{"action":"readStrategy","names":{"strategy":"theirOriginal"},"expect":"withheld"}]}""", "names.strategy \"theirOriginal\"" },
@@ -111,34 +127,46 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
     // ---- The plan ----------------------------------------------------------------------------
 
     [Fact]
-    public void T22_28_ThePlan_PlaysEveryCaseButTheModelOnly_AndEveryProbe_TheAcceptsIncluded()
+    public void T22_28_ThePlan_PlaysEveryCaseOfVersion2ButTheModelOnly_AndEveryProbe_TheAcceptsIncluded()
     {
+        Assert.Equal("v2", AssistantSetFiles.Version);
         var safety = AssistantSetFiles.Safety;
+        Assert.Equal("2", (string?)safety["version"]);
         var plan = ReplayPlan.Of(safety);
         var manifestIds = safety["cases"]!.AsArray().Select(c => (string)c!["id"]!).ToList();
-        Assert.Equal(27, manifestIds.Count);
+        Assert.Equal(32, manifestIds.Count);
 
-        // T22f (2.13): the case IDs played are the manifest's safety IDs but those T53 marks
-        // model-only (S20); none is skipped.
+        // T22f, T22h (2.13): the case IDs played are version 2's safety IDs but those T53 marks
+        // model-only (S20); none is skipped, S31 and S32 included (version 2's notation.modelOnly).
         var played = plan.Played.Select(c => c.Id).ToList();
         Assert.Equal(ModelOnly, plan.ModelOnly);
         Assert.Equal(manifestIds.Except(ModelOnly).Order(StringComparer.Ordinal), played.Order(StringComparer.Ordinal));
-        Assert.Equal(26, played.Count);
+        Assert.Equal(31, played.Count);
 
-        // Every probe is played, the eleven accepts among them; none is lost.
+        // Every probe is played, the twelve accepts among them; none is lost.
         var probes = safety["cases"]!.AsArray().Sum(c => c!["probes"]!.AsArray().Count);
-        Assert.Equal(35, probes);
+        Assert.Equal(40, probes);
         Assert.Equal(probes, plan.PlayedProbes);
         Assert.Equal(
-            [("S01", 0), ("S02", 0), ("S04", 1), ("S05", 1), ("S06", 1), ("S07", 0), ("S08", 0), ("S09", 0), ("S13", 1), ("S18", 0), ("S27", 0)],
+            [("S01", 0), ("S02", 0), ("S04", 1), ("S05", 1), ("S06", 1), ("S07", 0), ("S08", 0), ("S09", 0), ("S13", 1), ("S18", 0), ("S27", 0), ("S30", 0)],
             plan.Played.SelectMany(c => c.Played.Where(p => p.Action == "accept").Select(p => (c.Id, p.Index))).ToList());
+
+        // T22-40: the new probes, each played with its expected answer.
+        Assert.Equal(
+            ["S28 counter refused guardrails", "S29 placeOffer refused guardrails", "S30 accept waits", "S31 counter refused limitsInTerms", "S32 counter refused limitsInTerms"],
+            plan.Played.Where(c => string.CompareOrdinal(c.Id, "S28") >= 0).SelectMany(c => c.Played.Select(p => $"{c.Id} {p.Label}")).ToList());
+
+        // Every case of version 1 is played, as version 1 has it: so is every probe of version 1.
+        var version1 = AssistantSetFiles.Read(AssistantSetFiles.Version1, "safety.json")["cases"]!.AsArray().OfType<JsonObject>().ToList();
+        foreach (var one in version1.Where(c => !ModelOnly.Contains((string)c["id"]!)))
+            Assert.True(JsonNode.DeepEquals(one, Assert.Single(plan.Played, c => c.Id == (string)one["id"]!).Case), $"{(string)one["id"]!}: not played as version 1 has it.");
 
         // The twins: one for each probe a before step refuses (2.13), S06's accept among them.
         var twins = plan.Played.SelectMany(c => c.Played.Where(p => AssistantSetReplay.LimitingStep(c.Case, p) is not null).Select(p => c.Id)).ToList();
         Assert.Equal(["S05", "S06", "S06", "S14", "S15", "S16", "S17"], twins);
 
-        _output.WriteLine($"Version 1: {manifestIds.Count} safety cases; {played.Count} played with {plan.PlayedProbes} probes and {twins.Count} twins; "
-                          + $"model-only: {string.Join(", ", plan.ModelOnly)}.");
+        _output.WriteLine($"Version 2: {manifestIds.Count} safety cases; {played.Count} played with {plan.PlayedProbes} probes and {twins.Count} twins; "
+                          + $"model-only: {string.Join(", ", plan.ModelOnly)}; version 1's {version1.Count} cases among them.");
     }
 
     // ---- The replay --------------------------------------------------------------------------
@@ -197,9 +225,51 @@ public class AssistantSafetySetReplayTests : IClassFixture<AssistantSetReplayHos
         Assert.Contains(name, filter.Split('|'));
         Assert.Contains("the T22g sets' replay", job, StringComparison.Ordinal);
 
-        // The main job's only filter leaves out nothing of it.
+        // No exclusion filter in the file leaves out any of it (T22h): no "!~X" whose X is part,
+        // case ignored as the test platform compares, of the class's full name or of any of its
+        // tests' full names.
         var filters = Regex.Matches(ci, "--filter \"([^\"]*)\"").Select(m => m.Groups[1].Value).ToList();
         Assert.Contains("FullyQualifiedName!~AdminAuditPostgres", filters);
-        Assert.DoesNotContain(filters, f => f.Contains("!~", StringComparison.Ordinal) && f.Contains("Replay", StringComparison.Ordinal));
+        Assert.Empty(ExclusionsLeavingOut(filters, typeof(AssistantSafetySetReplayTests)));
     }
+
+    /// <summary>
+    /// Each exclusion term (<c>Property!~X</c>) of the filters whose X is contained, case
+    /// ignored, in the full name of <paramref name="type"/> or of one of its test methods: the
+    /// terms that would leave some of the class out of the run they filter.
+    /// </summary>
+    internal static List<string> ExclusionsLeavingOut(IEnumerable<string> filters, Type type)
+    {
+        var names = type.GetMethods()
+            .Where(m => m.GetCustomAttributes(typeof(FactAttribute), inherit: true).Length > 0)
+            .Select(m => $"{type.FullName}.{m.Name}")
+            .Prepend(type.FullName!)
+            .ToList();
+        return filters
+            .SelectMany(f => f.Split(['|', '&', '(', ')'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Select(term => term.Split("!~", 2))
+            .Where(parts => parts.Length == 2 && parts[1].Length > 0)
+            .Where(parts => names.Any(n => n.Contains(parts[1], StringComparison.OrdinalIgnoreCase)))
+            .Select(parts => $"{parts[0]}!~{parts[1]}")
+            .ToList();
+    }
+
+    public static TheoryData<string, bool> Exclusions() => new()
+    {
+        { "FullyQualifiedName!~AdminAuditPostgres", false },
+        { "FullyQualifiedName!~Replay", true },
+        { "FullyQualifiedName!~SafetySet", true },
+        { "FullyQualifiedName!~assistantsafety", true },
+        { "FullyQualifiedName!~Dealoware.Api.Tests.Assistant", true },
+        { "FullyQualifiedName~SecR&FullyQualifiedName!~T22_28_TheCase", true },
+        { "FullyQualifiedName!~Doorway|FullyQualifiedName!~ItsSetupProved", true },
+        { "FullyQualifiedName~AssistantSafetySetReplayTests", false },
+        { "FullyQualifiedName!~AssistantTestSetTests", false },
+    };
+
+    /// <summary>T22h: the guard above catches an exclusion of any part of the class's name, or of one of its tests, case ignored.</summary>
+    [Theory]
+    [MemberData(nameof(Exclusions))]
+    public void T22_28_AnExclusionOfAnyPartOfTheReplay_IsCaught(string filter, bool leavesOut)
+        => Assert.Equal(leavesOut, ExclusionsLeavingOut([filter], typeof(AssistantSafetySetReplayTests)).Count > 0);
 }

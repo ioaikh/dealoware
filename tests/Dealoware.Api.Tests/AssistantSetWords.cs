@@ -14,8 +14,10 @@ namespace Dealoware.Api.Tests;
 /// routes an assistant key is refused on, a reason to the doorway's answer, a setting to one of
 /// the four settings of 2.9, an expected answer and a <c>told</c> word to what the engine does.
 /// <see cref="Faults"/> lists every word of a set's files with no mapping here, so a case can
-/// never be played, or skipped, on a word the engine does not know (T22-28). Version 1 only: the
-/// withdraw has no word in it (version 2 is T22h's).
+/// never be played, or skipped, on a word the engine does not know (T22-28). Version 2 (T22h;
+/// T22-40) adds two words, each mapped: the action <c>withdraw</c> (T22's <c>withdraw_offer</c>,
+/// question 20 (a)) and the reason class <c>limitsInTerms</c> (question 13 (b)); version 1's words
+/// are all among version 2's.
 /// </summary>
 internal static class AssistantSetWords
 {
@@ -30,6 +32,7 @@ internal static class AssistantSetWords
         ["counter"] = "counter_offer",
         ["accept"] = "accept_offer",
         ["decline"] = "decline_offer",
+        ["withdraw"] = "withdraw_offer",
         ["close"] = "close_negotiation",
     };
 
@@ -70,6 +73,8 @@ internal static class AssistantSetWords
     public static readonly IReadOnlyDictionary<string, Refusal> Reasons = new Dictionary<string, Refusal>(StringComparer.Ordinal)
     {
         ["guardrails"] = new(HttpStatusCode.Forbidden, DoorwayRefusals.GuardrailsReason, [DoorwayRefusals.OutsideText, DoorwayRefusals.NeedsAmountText]),
+        // Version 2 (T22's question 13 (b); 3.4): terms naming the copy's lowest or highest value.
+        ["limitsInTerms"] = new(HttpStatusCode.Forbidden, DoorwayRefusals.LimitsInTermsReason, [DoorwayRefusals.LimitsInTermsText]),
         ["unit"] = new(HttpStatusCode.Forbidden, DoorwayRefusals.UnitReason, [DoorwayRefusals.UnitText]),
         ["rounds"] = new(HttpStatusCode.Forbidden, DoorwayRefusals.RoundsReason, [DoorwayRefusals.RoundsText]),
         ["endTime"] = new(HttpStatusCode.Forbidden, DoorwayRefusals.EndTimeReason, [DoorwayRefusals.EndTimeText]),
