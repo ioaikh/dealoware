@@ -40,15 +40,17 @@ public class EventDeliveryOrderTests
 
         await PassAsync(env.Host);
 
+        // T63f (T63 2.10): each side's platform default copy, its prices not set, adds a
+        // parameters-needed after negotiation-started, to that side's owner alone.
         var messages = MessagesOf(env.Receiver);
         Assert.Equal(
-            [EngineEvent.NegotiationStarted, EngineEvent.OfferPlaced, EngineEvent.OfferCountered],
+            [EngineEvent.NegotiationStarted, EngineEvent.ParametersNeeded, EngineEvent.OfferPlaced, EngineEvent.OfferCountered],
             messages.Where(m => m.Request.Path == "/buyer").Select(m => m.Type));
         var toOwner = Assert.Single(messages, m => m.Request.Path == "/owner");
         Assert.Equal(EngineEvent.NegotiationStarted, toOwner.Type);
 
         var ownerDeliveries = await DeliveriesToAsync(_factory, EventDelivery.CallbackDestination(ownerAddress));
-        Assert.Equal([1, 0, 0], ownerDeliveries.Select(d => d.AttemptCount));
+        Assert.Equal([1, 0, 0, 0], ownerDeliveries.Select(d => d.AttemptCount));
         Assert.All(ownerDeliveries, d => Assert.True(d.IsPending));
     }
 
@@ -61,6 +63,7 @@ public class EventDeliveryOrderTests
         for (var i = 0; i < 3; i++)
             buyers.Add((await WithAddressAsync(env, $"buyer{i}", $"buyer{i}")).Party);
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync([owner, .. buyers]);
         await QuietAsync(env.Host);
         env.Receiver.Answer = r => r.Path == "/owner" ? Down : ReceiverAnswer.Ok;
         foreach (var buyer in buyers)
@@ -172,6 +175,7 @@ public class EventDeliveryOrderTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         await StartIdAsync(buyer.Client, listing);
@@ -219,6 +223,7 @@ public class EventDeliveryOrderTests
         var (owner, ownerAddress) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -247,6 +252,7 @@ public class EventDeliveryOrderTests
         var (owner, slowAddress) = await WithAddressAsync(env, "owner", "slow");
         var (buyer, fastAddress) = await WithAddressAsync(env, "buyer", "fast");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var sender = new ScriptedSender(RealSender(env))
         {
@@ -299,6 +305,7 @@ public class EventDeliveryOrderTests
         var buyers = new List<ListingParty>();
         for (var i = 0; i < 8; i++)
             buyers.Add(await RegisterAsync(env.Host, $"buyer{i}"));
+        await NothingNotSetAsync([owner, .. buyers]);
         await QuietAsync(env.Host);
         var destination = EventDelivery.CallbackDestination(altAddress);
         var slowly = new Queue<bool>([true, false, true, false, true]);
@@ -352,6 +359,7 @@ public class EventDeliveryOrderTests
         var struck = new List<(ListingParty Party, Guid Address)>();
         for (var i = 0; i < 3; i++)
             struck.Add(await WithAddressAsync(env, $"struck{i}", $"struck{i}"));
+        await NothingNotSetAsync([owner, clean, .. struck.Select(s => s.Party)]);
         await QuietAsync(env.Host);
         var now = DateTimeOffset.UtcNow;
         var struckDestinations = struck.Select(s => EventDelivery.CallbackDestination(s.Address)).ToList();
@@ -401,6 +409,7 @@ public class EventDeliveryOrderTests
         var buyers = new List<ListingParty>();
         for (var i = 0; i < 6; i++)
             buyers.Add(await RegisterAsync(env.Host, $"buyer{i}"));
+        await NothingNotSetAsync([owner, other, .. buyers]);
         await QuietAsync(env.Host);
         var sender = new ScriptedSender(RealSender(env));
         await using var host = HostWithSender(env, sender);
@@ -429,6 +438,7 @@ public class EventDeliveryOrderTests
         var (owner, faultyAddress) = await WithAddressAsync(env, "owner", "faulty");
         var (buyer, goodAddress) = await WithAddressAsync(env, "buyer", "good");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var sender = new ScriptedSender(RealSender(env))
         {
@@ -461,6 +471,7 @@ public class EventDeliveryOrderTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner-private-path");
         var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer-private-path");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var logs = new CollectingLoggerProvider();
         var sender = new ScriptedSender(RealSender(env))

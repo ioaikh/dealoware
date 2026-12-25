@@ -83,6 +83,7 @@ public class DeliveryLeasePostgresTests
         var (owner, address) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var stealing = new StealingSender(
             new PinnedHttpsSender(env.Resolver, new AddressRuleSettings([]), env.Receiver.Hooks),
@@ -119,6 +120,7 @@ public class DeliveryLeasePostgresTests
         var (owner, address) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var other = env.NewHost();
         var otherHolder = other.Services.GetRequiredService<DeliveryLease>().Holder;

@@ -163,6 +163,26 @@ internal static class DeliveryTestSupport
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    /// <summary>
+    /// T63f (T63 2.8, 2.10): marks an original of each party with every parameter "no limit" as
+    /// its own default, so a start gives each party's side an own default copy with nothing not
+    /// set, and records no <c>parameters-needed</c>: a start then records only
+    /// <c>negotiation-started</c>, as T17 pinned. For the delivery tests whose subject is the
+    /// delivery pass, not the start, and which count a start's messages. A plain start's
+    /// <c>parameters-needed</c> is proved by T17-01, the pins T63-28 names and T63-10.
+    /// </summary>
+    public static async Task NothingNotSetAsync(params ListingParty[] parties)
+    {
+        foreach (var party in parties)
+        {
+            var original = await StrategyTestSupport.CreateIdAsync(
+                party.Client,
+                """{"name":"TEST every parameter no limit","guardrails":{"noLimit":["lowestValue","highestValue","endTime"]}}""");
+            using var marked = await party.Client.PutAsync($"/strategies/{original}/default", null);
+            Assert.Equal(HttpStatusCode.OK, marked.StatusCode);
+        }
+    }
+
     /// <summary>The message's signature checks with the published key, over the exact bytes received, with the headers sent.</summary>
     public static void AssertSigned(WebApplicationFactory<Program> host, ReceivedMessage message)
     {

@@ -86,7 +86,8 @@ public class EventEndToEndTests
 
         async Task<List<string>> RecipientsAsync(EngineEvent e)
         {
-            // T22f (task document 2.10): an approval event goes to its owner (the actor) only.
+            // T22f (task document 2.10): an approval event goes to its owner (the actor) only;
+            // T63f (T63 2.10): so does parameters-needed, one for each side of each plain start.
             // Named by type and reason, not read from the rule under test.
             if (WaitingAcceptSupport.IsToItsOwnerAlone(e.Type, e.Reason))
                 return [e.ActorSub!];

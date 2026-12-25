@@ -53,9 +53,13 @@ public class EventWriteTests
                 var buyer = await RegisterAsync(_factory, "buyer");
                 var listing = await CreateIdAsync(owner.Client, Body());
                 var negotiation = await StartIdAsync(buyer.Client, listing);
+                // T63f (T63 2.10): each side's platform default copy, its prices not set, asks its
+                // owner after negotiation-started: the buyer's first, then the seller's.
                 AssertEvents(
                     await EventsOfListingAsync(_factory, listing),
-                    new Ev(EngineEvent.NegotiationStarted, negotiation, null, null, null, buyer.Sub));
+                    new Ev(EngineEvent.NegotiationStarted, negotiation, null, null, null, buyer.Sub),
+                    new Ev(EngineEvent.ParametersNeeded, negotiation, null, null, EngineEvent.ReasonPlatformDefault, buyer.Sub),
+                    new Ev(EngineEvent.ParametersNeeded, negotiation, null, null, EngineEvent.ReasonPlatformDefault, owner.Sub));
                 break;
             }
             case "place":
@@ -64,6 +68,8 @@ public class EventWriteTests
                 AssertEvents(
                     await EventsOfListingAsync(_factory, deal.Listing),
                     new Ev(EngineEvent.NegotiationStarted, deal.Negotiation, null, null, null, deal.Buyer.Sub),
+                    new Ev(EngineEvent.ParametersNeeded, deal.Negotiation, null, null, EngineEvent.ReasonPlatformDefault, deal.Buyer.Sub),
+                    new Ev(EngineEvent.ParametersNeeded, deal.Negotiation, null, null, EngineEvent.ReasonPlatformDefault, deal.Owner.Sub),
                     new Ev(EngineEvent.OfferPlaced, deal.Negotiation, deal.Offer, null, null, deal.Owner.Sub, 500m, "USD"));
                 break;
             }

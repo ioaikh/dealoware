@@ -31,6 +31,7 @@ public class EventRetryTests
         var (owner, address) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         await StartIdAsync(buyer.Client, listing);
@@ -75,6 +76,7 @@ public class EventRetryTests
         var address = await CallbackTestSupport.ProvedAsync(env, owner.Client, "https://moving.receiver.test/owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         await StartIdAsync(buyer.Client, listing);
 
@@ -95,6 +97,7 @@ public class EventRetryTests
         var (owner, address) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -123,6 +126,7 @@ public class EventRetryTests
         var (owner, address) = await WithAddressAsync(env, "owner", "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -156,6 +160,7 @@ public class EventRetryTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner");
         var (buyer, _) = await WithAddressAsync(env, "buyer", "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = _ => Down;
 

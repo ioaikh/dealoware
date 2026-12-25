@@ -36,6 +36,7 @@ public class AdminUndeliveredEventsTests
         var (owner, address) = await WithAddressAsync(env, "owner", secretPath + "?token=" + TestIds.Letters(8));
         var (buyer, buyerAddress) = await WithAddressAsync(env, "buyer", "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         env.Receiver.Answer = r => r.Path.StartsWith("/" + secretPath, StringComparison.Ordinal) || r.Host == PlatformHost
             ? new ReceiverAnswer.Status(500)

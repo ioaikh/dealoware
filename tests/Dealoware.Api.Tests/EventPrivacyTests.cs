@@ -40,7 +40,9 @@ public class EventPrivacyTests
         [EngineEvent.DoorwayStopped] = ["negotiationId", "reason"],
         // T22f (task document 2.10): a waiting accept, and the owner's answer to it.
         [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"]
+        [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
+        // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
+        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -180,6 +182,30 @@ public class EventPrivacyTests
         Assert.Equal(EventMessages.ByEngine, ByOf(stopped, owner));
         Assert.Equal(EventMessages.ByEngine, ByOf(stopped, third));
         Assert.All(messages.Where(m => m.EventId == stopped.Id), m => Assert.Equal(EngineEvent.ReasonRepeat, m.Body.GetProperty("reason").GetString()));
+
+        // T63f (T63 2.10, 4.3): parameters-needed, one for each side of each start that gave the
+        // side a platform default copy (its prices not set), to that side's owner alone, by
+        // "you", with its reason: never to the other party of the negotiation.
+        var needed = events.Where(e => e.Type == EngineEvent.ParametersNeeded).ToList();
+        foreach (var negotiation in s.Negotiations)
+        {
+            var ofThis = needed.Where(e => e.NegotiationId == negotiation).ToList();
+            Assert.Equal(2, ofThis.Count);
+            Assert.Contains(ofThis, e => e.ActorSub == owner.Sub);
+        }
+
+        foreach (var e in needed)
+        {
+            var told = messages.Where(m => m.EventId == e.Id).ToList();
+            Assert.Equal(2, told.Count);
+            Assert.Equal(1, told.Count(m => m.ToPlatform));
+            Assert.All(told, m =>
+            {
+                Assert.Equal(e.ActorSub, m.Recipient);
+                Assert.Equal(EventMessages.ByYou, m.By);
+                Assert.Equal(EngineEvent.ReasonPlatformDefault, m.Body.GetProperty("reason").GetString());
+            });
+        }
 
         // The warning, with its end time.
         var expiring = events.Single(e => e.Type == EngineEvent.NegotiationExpiring);

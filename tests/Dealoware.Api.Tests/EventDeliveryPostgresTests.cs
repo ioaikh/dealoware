@@ -32,6 +32,7 @@ public class EventDeliveryPostgresTests
         var copies = new[] { env.Host, env.NewHost(), env.NewHost() };
         var (owner, _) = await WithAddressAsync(env, "owner", "owner");
         var (buyer, _) = await WithAddressAsync(env, "buyer", "buyer");
+        await NothingNotSetAsync(owner, buyer);
         for (var round = 0; round < Rounds; round++)
         {
             var listing = await CreateIdAsync(owner.Client, Body());
@@ -57,6 +58,7 @@ public class EventDeliveryPostgresTests
         var (owner, _) = await WithAddressAsync(env, "owner", "owner");
         var (buyer, _) = await WithAddressAsync(env, "buyer", "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         Assert.True((await PassAsync(env.Host)).Held);
         var negotiation = await StartIdAsync(buyer.Client, listing);
@@ -82,6 +84,7 @@ public class EventDeliveryPostgresTests
         var owner = await RegisterAsync(env.Host, "owner");
         var buyer = await RegisterAsync(env.Host, "buyer");
         var listing = await CreateIdAsync(owner.Client, Body());
+        await NothingNotSetAsync(owner, buyer);
         await QuietAsync(env.Host);
         var negotiation = await StartIdAsync(buyer.Client, listing);
         env.Receiver.Answer = _ => new ReceiverAnswer.Status(500);
