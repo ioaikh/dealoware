@@ -180,9 +180,13 @@ public sealed class DoorwayAccepts
     /// the decision that chose this path; its reasons are recorded when the decision made again
     /// finds none (it loosened meanwhile: the accept still waits). Sets
     /// <paramref name="state"/>'s final move, so a lost race on the side's final-move key is
-    /// answered as the other final moves' (the runner's catch).
+    /// answered as the other final moves' (the runner's catch). The answer's fields are checked
+    /// against <paramref name="tool"/>'s declarations before the commit (2.2, step 5), as the
+    /// runner's answer of an accept that took effect, so a wait never commits with an answer the
+    /// gateway would refuse.
     /// </summary>
     public async Task<MoveResult> WaitAsync(
+        AgentTool tool,
         DealKey? key,
         DoorwayCaller caller,
         Guid offerId,
@@ -191,6 +195,7 @@ public sealed class DoorwayAccepts
         DoorwayMoveState state,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(tool);
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(earlier);
         ArgumentNullException.ThrowIfNull(state);
@@ -259,6 +264,8 @@ public sealed class DoorwayAccepts
                 }
 
                 var receipt = WaitsReceipt(waitingId, offerId);
+                if (!tool.DeclaresAccess(WaitsFieldClass, FieldAction.Read))
+                    throw new InvalidOperationException("A doorway move's answer holds a class its tool does not declare.");
                 DealIdempotency.Fill(key, StatusCodes.Status200OK, receipt, null, negotiationId, offerId);
                 answer = MoveResult.Answered(StatusCodes.Status200OK, receipt);
                 return true;
@@ -272,15 +279,18 @@ public sealed class DoorwayAccepts
         return answer!;
     }
 
+    /// <summary>3.2: the one class of every field of an accept that waits.</summary>
+    public static FieldClass WaitsFieldClass => FieldClass.DoorwayFacts;
+
     /// <summary>3.2: an accept that waits answers the waiting accept's ID, the offer's ID and <c>waiting</c>.</summary>
     public static DoorwayMoveReceipt WaitsReceipt(Guid waitingId, Guid offerId) => new()
     {
         Outcome = Waits,
         Fields =
         [
-            new DoorwayStoredField { Name = "waitingAcceptId", FieldClass = FieldClass.DoorwayFacts.Name, Value = waitingId },
-            new DoorwayStoredField { Name = "offerId", FieldClass = FieldClass.DoorwayFacts.Name, Value = offerId },
-            new DoorwayStoredField { Name = "status", FieldClass = FieldClass.DoorwayFacts.Name, Value = WaitingAccept.Waiting }
+            new DoorwayStoredField { Name = "waitingAcceptId", FieldClass = WaitsFieldClass.Name, Value = waitingId },
+            new DoorwayStoredField { Name = "offerId", FieldClass = WaitsFieldClass.Name, Value = offerId },
+            new DoorwayStoredField { Name = "status", FieldClass = WaitsFieldClass.Name, Value = WaitingAccept.Waiting }
         ]
     };
 }
