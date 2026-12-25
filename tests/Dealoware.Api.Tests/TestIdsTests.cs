@@ -24,11 +24,12 @@ public class TestIdsTests
     [Fact]
     public void WithoutGuids_KeepsTheValueOutsideAGuid_ARealLeakIsStillFound()
     {
-        var body = $$"""{"listingId":"{{IdHoldingTheValue}}","copy":{"endsAfterMinutes":4321},"note":"4321-{{IdHoldingTheValue}}"}""";
+        // Also right against a GUID, with no separator, before or after it.
+        var body = $$"""{"listingId":"{{IdHoldingTheValue}}","copy":{"endsAfterMinutes":4321},"note":"4321-{{IdHoldingTheValue}}","before":"x4321{{IdHoldingTheValue}}","after":"{{IdHoldingTheValue}}4321"}""";
 
         var without = TestIds.WithoutGuids(body);
 
-        Assert.Equal("""{"listingId":"<id>","copy":{"endsAfterMinutes":4321},"note":"4321-<id>"}""", without);
+        Assert.Equal("""{"listingId":"<id>","copy":{"endsAfterMinutes":4321},"note":"4321-<id>","before":"x4321<id>","after":"<id>4321"}""", without);
         Assert.Contains("4321", without, StringComparison.Ordinal);
     }
 

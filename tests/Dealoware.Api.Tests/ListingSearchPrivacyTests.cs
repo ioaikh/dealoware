@@ -498,7 +498,10 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
     /// The formatter's lines without the values of the two members it fills from no request:
     /// <c>Time</c>, the clock with seven digits of fraction, which equals a seven-digit form such
     /// as 4718293 by chance once in ten million lines, and <c>TraceId</c>, 32 random hex digits.
-    /// Message, Category and the exception members are searched as written.
+    /// Message, Category and the exception members are searched as written. This holds because the
+    /// formatter writes flat lines, with no state or scopes as nested members: a quote inside
+    /// Message is written escaped, so the pattern cannot reach into it. If the formatter ever
+    /// writes nested members, a nested <c>Time</c> or <c>TraceId</c> would be blanked too.
     /// </summary>
     private static string WithoutClockAndTraceIds(string text)
         => Regex.Replace(text, "\"(Time|TraceId)\":\"[^\"]*\"", "\"$1\":\"\"", RegexOptions.CultureInvariant);
