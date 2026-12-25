@@ -86,4 +86,14 @@ public class CreateNegotiationRequest
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SaveAsMyDefaults { get; set; }
+
+    /// <summary>
+    /// T63f (answer Q3's follow-ups, task document 2.7, 3.3): optional, the caller's goal for this
+    /// negotiation, one of the seven codes; stored for the caller's side only, the profile not
+    /// changed. Left out, the caller's profile goal. A value that is not a string is refused by
+    /// the web framework. Left out of T16's hash when null, so a start without it hashes as before
+    /// T63.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Goal { get; set; }
 }

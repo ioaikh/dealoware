@@ -50,6 +50,11 @@ namespace Dealoware.Api.Endpoints;
 /// start time once it is known (400, T62d); the caller's copy made after the negotiation, in the same
 /// transaction, and the save to the profile last. The 201 carries <c>defaultsNotSaved</c> only
 /// when a save asked for was skipped.
+/// T63f (E5.8, task document 2.2, 2.3, 2.7, 3.3): after T62's copies, each side left without one
+/// (the seller with no live listing copy, the buyer who named no strategy) gets its default copy,
+/// and each side its goal row (the buyer's from the optional <c>goal</c>, else its profile goal);
+/// the negotiation holds the new marker. None of it changes the start's answer or its refusals;
+/// <c>goal</c>'s fault is one of the body's.
 /// </summary>
 public static class NegotiationEndpoints
 {
@@ -101,6 +106,9 @@ public static class NegotiationEndpoints
 
     /// <summary>T62 (task document 3.3): <c>strategyParameters</c> or <c>saveAsMyDefaults</c> sent without <c>strategyId</c>.</summary>
     public const string StrategyMembersNeedId = "strategyParameters and saveAsMyDefaults need strategyId.";
+
+    /// <summary>T63f (task document 3.3): the key of <c>goal</c>'s fault.</summary>
+    public const string GoalField = "goal";
 
     public static void MapNegotiationEndpoints(this WebApplication app)
     {
@@ -199,6 +207,7 @@ public static class NegotiationEndpoints
         IEngineEventLog eventLog,
         IStrategyCopyRepository strategyCopies,
         IStrategyDefaultsRepository strategyDefaults,
+        DefaultStrategyCopies defaultCopies,
         IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         Dealoware.Api.Platform.PlatformSettings platform,
@@ -218,7 +227,7 @@ public static class NegotiationEndpoints
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
             request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, strategyDefaults,
-            fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
+            defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -232,6 +241,7 @@ public static class NegotiationEndpoints
         IEngineEventLog eventLog,
         IStrategyCopyRepository strategyCopies,
         IStrategyDefaultsRepository strategyDefaults,
+        DefaultStrategyCopies defaultCopies,
         IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         bool verifiedEmailRule,
@@ -392,7 +402,8 @@ public static class NegotiationEndpoints
                 // own: every writer of that copy takes the listing row first, which the claim above
                 // holds, so it is one committed state. Made after every check, so the start's
                 // answer and refusals never depend on it (4.3).
-                if (await strategyCopies.GetLiveCopyAsync(listing.OwnerParticipantId, StrategyTargetKind.Listing, request.ArtifactId, ct) is { } listingCopy)
+                var listingCopy = await strategyCopies.GetLiveCopyAsync(listing.OwnerParticipantId, StrategyTargetKind.Listing, request.ArtifactId, ct);
+                if (listingCopy is not null)
                     await strategyCopies.AddAsync(AttachedStrategy.CopyAtStart(listingCopy, negotiation.Id, 0u, startedAt, startedAt), ct);
 
                 // T62 (task document 2.4, 2.14): the caller's copy of the named original on the new
@@ -420,8 +431,23 @@ public static class NegotiationEndpoints
                     defaultsNotSaved = notSaved;
                 }
 
+                // T63f (E5.8, task document 2.2, 2.3, 2.7, 2.15): each side the steps above left
+                // without a copy gets its default copy (the seller with no live listing copy; the
+                // buyer who named no strategy), version 0, made at the start's time; then each
+                // side's goal row. Plain inserts of what is read here with no lock, after every
+                // check, so the start's answer and refusals never depend on them (4.3); the seller's
+                // default is read after the listing's claim and never held (T21's lock order).
+                var withoutCopy = new List<string>(2);
+                if (original is null)
+                    withoutCopy.Add(sub);
+                if (listingCopy is null)
+                    withoutCopy.Add(listing.OwnerParticipantId);
+                var defaults = await defaultCopies.GiveAsync(negotiation.Id, NegotiationTypes.Of(negotiation), withoutCopy, startedAt, ct);
+                await defaultCopies.AddStartGoalsAsync(negotiation.Id, sub, request.Goal, listing.OwnerParticipantId, startedAt, ct);
+
                 eventLog.Stage(EngineEvent.Record(
                     EngineEvent.NegotiationStarted, DateTimeOffset.UtcNow, sub, negotiationId: negotiation!.Id));
+                await defaultCopies.StageParametersNeededAsync(defaults, ct);
                 response = NegotiationMapper.ToResponse<StartNegotiationResponse>(negotiation!, includeOffers: false);
                 response.DefaultsNotSaved = defaultsNotSaved;
                 DealIdempotency.Fill(key, StatusCodes.Status201Created, response, $"/negotiations/{negotiation!.Id}", negotiation.Id, null);
@@ -591,6 +617,10 @@ public static class NegotiationEndpoints
         var (given, parameterErrors) = StrategyParameters.CheckForm(StrategyMapper.ToInput(request.StrategyParameters), requestedAt);
         if (parameterErrors.Count > 0)
             errors[StrategyParametersField] = parameterErrors.ToArray();
+
+        // T63f (task document 3.3): goal, when sent, one of the seven codes.
+        if (request.Goal is { } goal && !NegotiationGoals.All.Contains(goal, StringComparer.Ordinal))
+            errors[GoalField] = new[] { NegotiationGoalEndpoints.GoalNotInList };
 
         return (errors, given);
     }
