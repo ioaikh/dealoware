@@ -19,7 +19,7 @@ namespace Dealoware.Api.Tests;
 /// T22-03 (<c>get_negotiation</c>, without the stop and the waiting accept), T22-04
 /// (<c>get_strategy</c>), T22-05 (<c>get_listing</c> and <c>list_artifacts</c>; the search limit
 /// at the doorway from T22e2), T22-06 (<c>get_profile</c>'s safety allowance, T22e2), and the
-/// body's one read (3.3). Runs on SQLite, and in the PostgreSQL CI job,
+/// body's one read (3.3). T63d: T63-16 (<c>get_strategy</c> on a default copy). Runs on SQLite, and in the PostgreSQL CI job,
 /// which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -514,6 +514,84 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         var stranger = await PartyAsync(_host, "stranger");
         using var notParty = await InvokeAsync(stranger.Assistant, "get_strategy", Target(unmarked));
         await AssertNotFoundAsync(notParty);
+    }
+
+    // ---- T63-16: get_strategy on a default copy -------------------------------------------------
+
+    /// <summary>
+    /// T63-16 (T63 task document 2.11, 2.14, 3.2; T63d): on a default copy, <c>get_strategy</c>
+    /// answers <c>default</c> and <c>defaultType</c> (StrategyAttachment) and
+    /// <c>guardrails.notSet.N</c> (StrategyGuardrails), classes the tool declares; never the goal,
+    /// never the other side's copy. Nothing makes default copies or goal rows before T63f: they
+    /// are written to the store as its start will write them.
+    /// </summary>
+    [Fact]
+    public async Task T63_16_GetStrategy_OnADefaultCopy_TheDefaultItsTypeAndWhatIsNotSet_NeverTheGoal_NeverTheOtherSides()
+    {
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        var negotiation = await StartIdAsync(buyer.Client, listing);
+        var original = await StrategyTestSupport.CreateIdAsync(owner.Client,
+            """{"name":"TEST the owner's default","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":40,"highestValue":90,"currency":"USD","maxRounds":4}}""");
+        var buyersCopy = await DefaultStrategyStore.DefaultCopyAsync(_host,
+            Dealoware.Domain.Strategies.DefaultStrategySource.OfPlatform(Dealoware.Domain.Strategies.PlatformDefaultSource.From(
+                Dealoware.Domain.Strategies.PlatformDefaultBuiltIns.For(NegotiationTypes.Sale))),
+            buyer.Sub, negotiation);
+        var ownersCopy = await DefaultStrategyStore.DefaultCopyAsync(_host,
+            Dealoware.Domain.Strategies.DefaultStrategySource.Own((await StoredAsync(_host, original))!), owner.Sub, negotiation);
+        await DefaultStrategyStore.SideGoalAsync(_host, negotiation, Dealoware.Domain.Strategies.NegotiationSideGoal.SideA, Dealoware.Domain.Strategies.NegotiationGoals.MaxValue, picked: true);
+        await DefaultStrategyStore.SideGoalAsync(_host, negotiation, Dealoware.Domain.Strategies.NegotiationSideGoal.SideB, Dealoware.Domain.Strategies.NegotiationGoals.FewOffers, picked: true);
+
+        // The buyer's platform default copy: its kind and type, its two prices not set.
+        var buyers = await ReadOkAsync(buyer.Assistant, "get_strategy", Target(negotiation));
+        Assert.Equal(
+            [
+                ("applies", "DoorwayFacts"), ("from", "StrategyAttachment"), ("default", "StrategyAttachment"), ("defaultType", "StrategyAttachment"),
+                ("name", "StrategyBody"), ("strategyBody", "StrategyBody"),
+                ("guardrails.lowestValue", "StrategyGuardrails"), ("guardrails.highestValue", "StrategyGuardrails"),
+                ("guardrails.currency", "StrategyGuardrails"), ("guardrails.maxRounds", "StrategyGuardrails"),
+                ("guardrails.latestEndAt", "StrategyGuardrails"), ("guardrails.acceptNeedsOwner", "StrategyGuardrails"),
+                ("guardrails.stricterAfterDeal", "StrategyGuardrails"),
+                ("guardrails.notSet.0", "StrategyGuardrails"), ("guardrails.notSet.1", "StrategyGuardrails"),
+                ("version", "StrategyAttachment")
+            ],
+            FieldsOf(buyers).Select(f => (f.Name, f.Class)).ToArray());
+        var b = ByName(buyers);
+        Assert.Equal(("platform", "sale"), (b["default"].Value.GetString(), b["defaultType"].Value.GetString()));
+        Assert.Equal(("lowestValue", "highestValue"), (b["guardrails.notSet.0"].Value.GetString(), b["guardrails.notSet.1"].Value.GetString()));
+        Assert.Equal(JsonValueKind.Null, b["guardrails.lowestValue"].Value.ValueKind);
+        Assert.Equal(Dealoware.Domain.Strategies.PlatformDefaultBuiltIns.SaleName, b["name"].Value.GetString());
+        Assert.Equal(buyersCopy.LatestEndAt, b["guardrails.latestEndAt"].Value.GetDateTimeOffset());
+
+        // The owner's own default copy: kind own, no type; its end time not set.
+        var owners = await ReadOkAsync(owner.Assistant, "get_strategy", Target(negotiation));
+        var o = ByName(owners);
+        Assert.Equal("own", o["default"].Value.GetString());
+        Assert.Equal(JsonValueKind.Null, o["defaultType"].Value.ValueKind);
+        Assert.Equal("endTime", Assert.Single(FieldsOf(owners), f => f.Name.StartsWith("guardrails.notSet.", StringComparison.Ordinal)).Value.GetString());
+        Assert.Equal(40m, o["guardrails.lowestValue"].Value.GetDecimal());
+
+        // Never the goal of either side, never the other side's copy, its kind or what it lacks.
+        foreach (var (answer, theirs) in new[] { (buyers, ownersCopy), (owners, buyersCopy) })
+        {
+            var text = answer.GetRawText();
+            Assert.DoesNotContain("goal", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Dealoware.Domain.Strategies.NegotiationGoals.MaxValue, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(Dealoware.Domain.Strategies.NegotiationGoals.FewOffers, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(theirs.Id.ToString(), text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(theirs.Name!, text, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("platform", owners.GetRawText(), StringComparison.OrdinalIgnoreCase);
+
+        // A value written over a not-set bit counts as set: the bit is no longer named.
+        await ListingTestHarness.ReadAsync(_host, db => db.AttachedStrategies.Where(a => a.Id == buyersCopy.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(a => a.HighestValue, 120m).SetProperty(a => a.Currency, "USD")));
+        var filled = await ReadOkAsync(buyer.Assistant, "get_strategy", Target(negotiation));
+        Assert.Equal(
+            ["lowestValue"],
+            FieldsOf(filled).Where(f => f.Name.StartsWith("guardrails.notSet.", StringComparison.Ordinal)).Select(f => f.Value.GetString()).ToArray());
     }
 
     // ---- T22-05: get_listing ------------------------------------------------------------------

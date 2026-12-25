@@ -729,7 +729,8 @@ public class IdentitySealTests
             else
             {
                 // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
-                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null,"everyAcceptWaits":true}""", json);
+                // T63d (T63-28): and the caller's own side's goal, fair-value not picked with no goal row.
+                Assert.Equal($$$"""{"negotiationId":"{{{negotiation}}}","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""", json);
             }
 
             foreach (var secret in secrets)
@@ -799,7 +800,8 @@ public class IdentitySealTests
             else
             {
                 // T22f (3.5, question 9 (a)): the GET copy answer gains everyAcceptWaits, true with the setting's row missing.
-                Assert.Equal($$"""{"negotiationId":"{{negotiation}}","attached":null,"applies":null,"everyAcceptWaits":true}""", json);
+                // T63d (T63-28): and the caller's own side's goal, fair-value not picked with no goal row.
+                Assert.Equal($$$"""{"negotiationId":"{{{negotiation}}}","attached":null,"applies":null,"everyAcceptWaits":true,"goal":{"goal":"fair-value","picked":false}}""", json);
             }
 
             foreach (var secret in secrets)

@@ -33,4 +33,19 @@ public interface IDefaultChoicesRepository
     /// is deleted.
     /// </summary>
     Task<int> SetGoalAsync(string sub, string? goal, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T63d (task document 2.3, item 1, 2.11, 2.15): the original the caller marked, read with the
+    /// mark in one statement with no lock, while it is still the caller's and not deleted; null
+    /// when the caller marked none or the original is gone. The default finder's first source.
+    /// </summary>
+    Task<Strategy?> GetMarkedOriginalAsync(string sub, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T63d (task document 2.7, 3.5): the caller's own side's goal in a negotiation the caller is
+    /// a party to, read in one statement (the side found from the negotiation's parties); null
+    /// when that side has no goal row (a negotiation started before T63) or the caller is not a
+    /// party. Never the other side's.
+    /// </summary>
+    Task<NegotiationSideGoal?> GetSideGoalAsync(Guid negotiationId, string sub, CancellationToken cancellationToken = default);
 }

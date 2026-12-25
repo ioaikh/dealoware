@@ -108,7 +108,9 @@ public class StrategyStartCopyTests
         Assert.Equal(0u, copy.GetProperty("version").GetUInt32());
         Assert.Equal(JsonValueKind.Null, copy.GetProperty("updatedAt").ValueKind);
         var from = copy.GetProperty("copiedFrom");
-        Assert.Equal(["strategyId", "version", "state", "listingCopyId"], from.EnumerateObject().Select(p => p.Name).ToArray());
+        // T63d (T63-28): copiedFrom gains default, null on a start copy.
+        Assert.Equal(["strategyId", "version", "state", "listingCopyId", "default"], from.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(JsonValueKind.Null, from.GetProperty("default").ValueKind);
         Assert.Equal(original, from.GetProperty("strategyId").GetGuid());
         Assert.Equal(listingCopy.GetProperty("copiedFrom").GetProperty("version").GetUInt32(), from.GetProperty("version").GetUInt32());
         Assert.Equal(listingCopy.GetProperty("copiedFrom").GetProperty("state").GetString(), from.GetProperty("state").GetString());

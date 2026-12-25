@@ -91,7 +91,10 @@ public class StrategyCopyRepository : IStrategyCopyRepository
 
     public async Task<StrategyCopyView?> GetLiveAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default)
     {
-        // One statement: the live copy, left-joined to the owner's own original, deleted or not.
+        // One statement: the live copy, left-joined to the owner's own original, deleted or not,
+        // and (T63d, task document 2.11) to the platform default of that ID, deleted or not. A
+        // platform default's ID never equals an original's, so at most one of the two is found;
+        // the copy's DefaultKind says which one its state is read against.
         var row = await (
                 from a in _context.AttachedStrategies.AsNoTracking()
                 where a.OwnerParticipantId == ownerParticipantId
@@ -101,12 +104,27 @@ public class StrategyCopyRepository : IStrategyCopyRepository
                 join s in _context.Strategies.AsNoTracking().Where(s => s.OwnerParticipantId == ownerParticipantId)
                     on a.SourceStrategyId equals s.Id into originals
                 from s in originals.DefaultIfEmpty()
-                select new { Copy = a, Kept = (bool?)s!.IsActive, Version = (uint?)s!.Version })
+                join p in _context.PlatformDefaultStrategies.AsNoTracking()
+                    on a.SourceStrategyId equals p.Id into platforms
+                from p in platforms.DefaultIfEmpty()
+                select new
+                {
+                    Copy = a,
+                    Kept = (bool?)s!.IsActive,
+                    Version = (uint?)s!.Version,
+                    PlatformId = (Guid?)p!.Id,
+                    PlatformDeletedAt = p!.DeletedAt,
+                    PlatformVersion = (uint?)p!.Version
+                })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return row is null
-            ? null
-            : new StrategyCopyView(row.Copy, StrategyCopyView.StateOf(row.Copy, row.Kept, row.Version));
+        if (row is null)
+            return null;
+
+        var state = row.Copy.DefaultKind == StrategyDefaultKind.Platform
+            ? StrategyCopyView.StateOf(row.Copy, row.PlatformId is not null && row.PlatformDeletedAt is null, row.PlatformVersion)
+            : StrategyCopyView.StateOf(row.Copy, row.Kept, row.Version);
+        return new StrategyCopyView(row.Copy, state);
     }
 
     public Task<AttachedStrategy?> GetLiveCopyAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default)
@@ -188,9 +206,11 @@ public class StrategyCopyRepository : IStrategyCopyRepository
         var ids = strategyIds.ToList();
         // T62 (task document 3.5, 2.13): a start copy is listed only while its negotiation is
         // live, so the list does not grow with every negotiation ever started on a listing.
+        // T63d (task document 2.17, 3.5): so is a default copy, made from the original that is
+        // its owner's own default.
         return await _context.AttachedStrategies.AsNoTracking()
             .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DetachedAt == null && ids.Contains(a.SourceStrategyId))
-            .Where(a => a.SourceCopyId == null
+            .Where(a => (a.SourceCopyId == null && a.DefaultKind == StrategyDefaultKind.None)
                         || _context.Negotiations.Any(n => n.Id == a.TargetId
                                                           && n.DeletedAt == null
                                                           && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)))

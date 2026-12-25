@@ -79,7 +79,8 @@ public class StrategyResolverTests
     {
         var answer = await ReadTargetAsync(client, OnNegotiation(negotiation));
         // T22f (question 9 (a)): the GET answer also carries everyAcceptWaits; the attach and edit answers do not.
-        Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+        // T63d (T63-28): and the caller's side's goal.
+        Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits", "goal"], answer.EnumerateObject().Select(p => p.Name).ToArray());
         return answer.GetProperty("applies");
     }
 

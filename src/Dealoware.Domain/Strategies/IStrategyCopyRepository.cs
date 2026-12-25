@@ -55,7 +55,11 @@ public interface IStrategyCopyRepository
     /// </summary>
     Task<bool> IsVisibleTargetAsync(StrategyTargetKind targetKind, Guid targetId, string participantId, CancellationToken cancellationToken = default);
 
-    /// <summary>The side's live copy on the target, with its original's state, read in one statement; null when none.</summary>
+    /// <summary>
+    /// The side's live copy on the target, with its original's state, read in one statement; null
+    /// when none. T63d (task document 2.11): a platform default copy's state is read against its
+    /// platform default's row (the same version, another, or deleted or missing).
+    /// </summary>
     Task<StrategyCopyView?> GetLiveAsync(string ownerParticipantId, StrategyTargetKind targetKind, Guid targetId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -96,7 +100,8 @@ public interface IStrategyCopyRepository
     /// The live copies of the owner's originals named, in one query, ordered by the time they
     /// were attached (then by ID). For the originals' <c>copies</c>. T62 (task document 3.5): a
     /// start copy (<see cref="AttachedStrategy.SourceCopyId"/> set) only while its negotiation is
-    /// Open or Paused and not soft-deleted; every other live copy as in T21.
+    /// Open or Paused and not soft-deleted; every other live copy as in T21. T63d (task document
+    /// 2.17): a default copy (<see cref="AttachedStrategy.DefaultKind"/> not none) as a start copy.
     /// </summary>
     Task<IReadOnlyList<AttachedStrategy>> GetLiveCopiesOfAsync(
         string ownerParticipantId,

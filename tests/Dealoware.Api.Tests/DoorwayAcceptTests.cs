@@ -331,7 +331,8 @@ public class DoorwayAcceptTests : IClassFixture<DoorwayAcceptHost>
             await AttachOkAsync(deal.Owner.Client, OnListing(deal.Listing), listingCopy);
 
             var onNegotiation = await ReadTargetAsync(deal.Buyer.Client, OnNegotiation(deal.Negotiation));
-            Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits"], onNegotiation.EnumerateObject().Select(p => p.Name).ToArray());
+            // T63d (T63-28): the negotiation's GET also answers the caller's side's goal.
+            Assert.Equal(["negotiationId", "attached", "applies", "everyAcceptWaits", "goal"], onNegotiation.EnumerateObject().Select(p => p.Name).ToArray());
             var onListing = await ReadTargetAsync(deal.Owner.Client, OnListing(deal.Listing));
             Assert.Equal(["listingId", "copy", "everyAcceptWaits"], onListing.EnumerateObject().Select(p => p.Name).ToArray());
             return (onNegotiation.GetProperty("everyAcceptWaits").GetBoolean(), onListing.GetProperty("everyAcceptWaits").GetBoolean());
