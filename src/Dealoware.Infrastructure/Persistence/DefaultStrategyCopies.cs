@@ -1,3 +1,4 @@
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
@@ -27,7 +28,9 @@ namespace Dealoware.Infrastructure.Persistence;
 /// <para>
 /// <see cref="StageParametersNeededAsync"/> is the one place where the copies just made reach
 /// the event that asks a person for what is not set (2.10). Each of the three points calls it
-/// once, with the copies it made, after its own events are staged.
+/// once, with the copies it made, after its own events are staged. It stages on the same context
+/// as the write (<see cref="EngineEventLog"/>), so the write's save commits the copies and their
+/// events together.
 /// </para>
 /// </summary>
 public sealed class DefaultStrategyCopies
@@ -36,6 +39,7 @@ public sealed class DefaultStrategyCopies
     private readonly DefaultChoicesRepository _choices;
     private readonly PlatformDefaultStrategyRepository _platform;
     private readonly StrategyDefaultsRepository _profiles;
+    private readonly EngineEventLog _events;
 
     public DefaultStrategyCopies(DealowareDbContext db)
     {
@@ -43,6 +47,7 @@ public sealed class DefaultStrategyCopies
         _choices = new DefaultChoicesRepository(db);
         _platform = new PlatformDefaultStrategyRepository(db);
         _profiles = new StrategyDefaultsRepository(db);
+        _events = new EngineEventLog(db);
     }
 
     /// <summary>
@@ -156,14 +161,38 @@ public sealed class DefaultStrategyCopies
 
     /// <summary>
     /// The default copies just made by one write (the start, a detach or the fill), in its
-    /// transaction, after that write's own events are staged (at the start, after
-    /// <c>negotiation-started</c>): the place where <c>parameters-needed</c> (task document 2.10)
-    /// is staged for each copy with a parameter not set, to that side's owner only. The switch
-    /// itself stages nothing here.
+    /// transaction and under its hold of the negotiation's row, after that write's own events are
+    /// staged (at the start, after <c>negotiation-started</c>, so the event follows it in the
+    /// order staged): <c>parameters-needed</c> (task document 2.10) staged for each copy with a
+    /// parameter not set, none for a copy with all set. Its actor the side's owner
+    /// (<see cref="AttachedStrategy.OwnerParticipantId"/>), so it goes to that owner alone
+    /// (<see cref="EngineEvent.IsToItsActorOnly"/>); its reason the copy's source; it names the
+    /// negotiation and nothing else: no value, no parameter name, no type. Its time the copy's
+    /// <see cref="AttachedStrategy.AttachedAt"/>: it is recorded when the copy is made. Once per
+    /// copy: its dedupe key (<see cref="EngineEvent.ParametersNeededKey"/>) read before it is
+    /// staged; T17's unique index is the last word.
     /// </summary>
-    public Task StageParametersNeededAsync(IReadOnlyList<AttachedStrategy> made, CancellationToken cancellationToken = default)
+    public async Task StageParametersNeededAsync(IReadOnlyList<AttachedStrategy> made, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(made);
-        return Task.CompletedTask;
+        foreach (var copy in made)
+        {
+            if (copy.NotSetInForce == 0
+                || copy.TargetKind != StrategyTargetKind.Negotiation
+                || copy.DefaultKind == StrategyDefaultKind.None)
+                continue;
+
+            var dedupeKey = EngineEvent.ParametersNeededKey(copy.Id);
+            if (await _db.EngineEvents.AsNoTracking().AnyAsync(e => e.DedupeKey == dedupeKey, cancellationToken).ConfigureAwait(false))
+                continue;
+
+            _events.Stage(EngineEvent.Record(
+                EngineEvent.ParametersNeeded,
+                copy.AttachedAt,
+                copy.OwnerParticipantId,
+                negotiationId: copy.TargetId,
+                reason: copy.DefaultKind == StrategyDefaultKind.Platform ? EngineEvent.ReasonPlatformDefault : EngineEvent.ReasonOwnDefault,
+                dedupeKey: dedupeKey));
+        }
     }
 }
