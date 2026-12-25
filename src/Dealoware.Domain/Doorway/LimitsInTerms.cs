@@ -8,8 +8,11 @@ namespace Dealoware.Domain.Doorway;
 /// whether a place or counter's terms name the copy's lowest or highest price as a number.
 /// <list type="bullet">
 /// <item>A <b>number token</b> is a run of digits, <c>.</c> and <c>,</c> that starts and ends with a
-/// digit and holds no two separators side by side. A digit is any decimal digit, read by its value
-/// (<see cref="char.IsDigit(char)"/>, as the engine's terms check counts digits): the full-width
+/// digit and holds no two separators side by side. A digit is any decimal digit, read by its value:
+/// the terms are read as Unicode scalars (<see cref="Rune"/>), and every scalar of category Nd
+/// (<see cref="Rune.IsDigit(Rune)"/>) is a digit, one outside the Basic Multilingual Plane, written
+/// as a surrogate pair, too (the mathematical bold <c>𝟕𝟎</c>, T22 close); a lone surrogate is no
+/// digit. The full-width
 /// <c>７０</c> and the Arabic-Indic <c>٧٠</c> are the token <c>70</c>; whatever stands around it (a currency sign or
 /// code, a minus sign, letters) is ignored, so <c>$70</c>, <c>USD70</c> and <c>70usd</c> each hold
 /// the token <c>70</c>.</item>
@@ -49,27 +52,40 @@ public static class LimitsInTerms
     /// <summary>The number tokens of <paramref name="text"/>, in order.</summary>
     public static IEnumerable<string> Tokens(string text)
     {
-        var i = 0;
-        while (i < text.Length)
+        // Read scalar by scalar: a surrogate pair is one scalar, and a lone surrogate is read as
+        // U+FFFD, which is no digit and no separator, so it ends a run.
+        var run = new StringBuilder();
+        foreach (var rune in text.EnumerateRunes())
         {
-            if (!IsTokenChar(text[i]))
+            if (AsAscii(rune) is { } ascii)
             {
-                i++;
+                run.Append(ascii);
                 continue;
             }
 
-            var start = i;
-            while (i < text.Length && IsTokenChar(text[i]))
-                i++;
+            foreach (var token in TokensOfRun(run))
+                yield return token;
+            run.Clear();
+        }
 
-            // A run of digits and separators, each digit by its value in ASCII: split where two
-            // separators stand side by side, and trim the separators at each end of each piece.
-            foreach (var piece in SplitAtDoubleSeparators(AsAscii(text[start..i])))
-            {
-                var trimmed = piece.Trim('.', ',');
-                if (trimmed.Length > 0)
-                    yield return trimmed;
-            }
+        foreach (var token in TokensOfRun(run))
+            yield return token;
+    }
+
+    /// <summary>
+    /// A run of digits and separators, each digit by its value in ASCII: split where two separators
+    /// stand side by side, and trim the separators at each end of each piece.
+    /// </summary>
+    private static IEnumerable<string> TokensOfRun(StringBuilder run)
+    {
+        if (run.Length == 0)
+            yield break;
+
+        foreach (var piece in SplitAtDoubleSeparators(run.ToString()))
+        {
+            var trimmed = piece.Trim('.', ',');
+            if (trimmed.Length > 0)
+                yield return trimmed;
         }
     }
 
@@ -117,15 +133,15 @@ public static class LimitsInTerms
         return readings;
     }
 
-    private static bool IsTokenChar(char c) => char.IsDigit(c) || c is '.' or ',';
-
-    /// <summary>The run with each decimal digit written as its ASCII digit.</summary>
-    private static string AsAscii(string run)
+    /// <summary>
+    /// A scalar of a number token as ASCII: a decimal digit (category Nd) as its ASCII digit, a
+    /// <c>.</c> or <c>,</c> as itself; null for any other scalar.
+    /// </summary>
+    private static char? AsAscii(Rune rune)
     {
-        var ascii = new StringBuilder(run.Length);
-        foreach (var c in run)
-            ascii.Append(char.IsDigit(c) ? (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(c)) : c);
-        return ascii.ToString();
+        if (rune.Value is '.' or ',')
+            return (char)rune.Value;
+        return Rune.IsDigit(rune) ? (char)('0' + (int)Rune.GetNumericValue(rune)) : null;
     }
 
     private static IEnumerable<string> SplitAtDoubleSeparators(string run)
