@@ -1,4 +1,4 @@
-import { test, expect, type Page, type Locator } from '@playwright/test';
+import { test, expect, type Page, type Locator, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
 import { authenticatorCode, seedOwner, type Owner } from '../sign-in/owner';
 import { answerCloudflare } from '../signed-out/cloudflare';
@@ -11,9 +11,9 @@ import { answerCloudflare } from '../signed-out/cloudflare';
  * tests (AdminPlatformDefaultsTests, PlatformDefaultTextsTests, DefaultStrategyMigrationTests);
  * these prove what the browser adds: the page from the nav, in its policy, with the five
  * built-ins the seed wrote; Add, its one POST and "Default strategy added."; a row's Edit with
- * the server's sentence under the field; "Use for its type" and its one PATCH; the delete
- * dialog and its one DELETE; axe on the view, the create form, the error state and the dialog;
- * and 320 px. Each test leaves the built-ins in use and deletes what it added, so the suites
+ * the server's sentence under the field, then its one PATCH with If-Match and "Changes saved.";
+ * "Use for its type" and its one PATCH; the delete dialog and its one DELETE; axe on the view,
+ * the create form, the error state, the saved state and the dialog; and 320 px. Each test leaves the built-ins in use and deletes what it added, so the suites
  * after this one find the seeded rows.
  */
 
@@ -39,6 +39,7 @@ const ADDED = 'Default strategy added. It is not in use until you choose it.';
 const CHOSEN = 'This default is now in use for its type.';
 const DELETED = 'Default strategy deleted.';
 const NOT_SAVED = 'Your changes were not saved. Check the fields marked.';
+const SAVED = 'Changes saved.';
 
 let owner: Owner;
 let cspMessages: string[] = [];
@@ -173,9 +174,11 @@ test('S-E2 from the nav after Engine settings: a section per type, the five buil
   await shot(page, 'default_strategies_320');
 });
 
-test('S-E2: Add a service default; its end time refused under the field; Use it, then the built-in again; Delete it in the dialog; axe on each state', async ({ page }) => {
-  const prefix = `e2e ${engine()} ${Date.now()}`;
-  const name = `${prefix} service`;
+test('S-E2: Add a service default; its end time refused under the field, then a change saved; Use it, then the built-in again; Delete it in the dialog; axe on each state', async ({ page }) => {
+  // Base 36: no run of ten digits, which the name's contact-details rule would read as a phone number.
+  const prefix = `e2e ${engine()} ${Date.now().toString(36)}`;
+  const first = `${prefix} service`;
+  const name = `${prefix} service, renamed`;
   await signIn(page);
   await page.goto(PAGE);
   await expectStyled(page);
@@ -191,30 +194,57 @@ test('S-E2: Add a service default; its end time refused under the field; Use it,
     const form = page.locator('#pd-new-form');
     await expect(form.getByLabel('Type', { exact: true })).toBeFocused();
     await form.getByLabel('Type', { exact: true }).selectOption('service');
-    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel('Name', { exact: true }).fill(first);
     await form.getByLabel('Guidance', { exact: true }).fill('Agree the scope first, then the price, one point at a time.');
     await expect(form.getByLabel('Ends after', { exact: true })).toHaveValue('20160');
     await expectNoSeriousAxeFindings(page, 'default_strategies_create');
     await form.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(live(page)).toHaveText(ADDED);
     expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ type: 'service', name, guardrails: { endsAfterMinutes: 20160, stricterAfterDeal: false } });
+    expect(posts[0]).toMatchObject({ type: 'service', name: first, guardrails: { endsAfterMinutes: 20160, stricterAfterDeal: false } });
 
-    const record = recordNamed(page, name);
-    await expect(record.locator('.badges')).toHaveText('Not in use');
+    const added = recordNamed(page, first);
+    await expect(added.locator('.badges')).toHaveText('Not in use');
 
     // Edit: an end time of 0 is refused, the server's sentence under the field, the focus on it.
-    await record.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
-    const minutes = record.getByLabel('Ends after', { exact: true });
+    await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+    const minutes = added.getByLabel('Ends after', { exact: true });
     await minutes.fill('0');
-    await record.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(record.locator('.field-error').filter({ hasText: MUST_END })).toBeVisible();
+    await added.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(added.locator('.field-error').filter({ hasText: MUST_END })).toBeVisible();
     await expect(minutes).toHaveAttribute('aria-invalid', 'true');
     await expect(minutes).toBeFocused();
     await expect(live(page)).toHaveText(NOT_SAVED);
     await expectNoSeriousAxeFindings(page, 'default_strategies_error');
     await shot(page, 'default_strategies_error');
-    await record.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await added.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    // Edit again: a new name and a day's end time; one PATCH of every field with the row's
+    // edit token, then the page loads itself anew and says so.
+    const etag = await added.getAttribute('data-etag');
+    expect(etag).toBeTruthy();
+    const edits: { body: unknown; request: Request }[] = [];
+    page.on('request', (r) => {
+      if (r.method() === 'PATCH') edits.push({ body: r.postDataJSON(), request: r });
+    });
+    await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+    await added.getByLabel('Name', { exact: true }).fill(name);
+    await added.getByLabel('Ends after', { exact: true }).fill('1440');
+    await added.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(live(page)).toHaveText(SAVED);
+    expect(edits).toHaveLength(1);
+    expect((await edits[0].request.allHeaders())['if-match']).toBe(etag);
+    expect(edits[0].body).toMatchObject({
+      name,
+      guardrails: { endsAfterMinutes: 1440, acceptedTerms: [], stricterAfterDeal: false },
+    });
+    expect(edits[0].body).not.toHaveProperty('inUse');
+    expect(edits[0].body).not.toHaveProperty('type');
+    const record = recordNamed(page, name);
+    await expect(record.locator('h3.pd-name')).toHaveText(name);
+    await expect(record.locator('dd').filter({ hasText: '1,440 minutes (1 day)' })).toHaveCount(1);
+    await expect(record.locator('.pd-form')).toBeHidden();
+    await expectNoSeriousAxeFindings(page, 'default_strategies_saved');
 
     // Use it: one PATCH {"inUse": true}; it is now the service's, the built-in offers Use and Delete.
     const patches: unknown[] = [];
