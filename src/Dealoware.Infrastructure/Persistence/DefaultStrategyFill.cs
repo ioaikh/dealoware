@@ -151,13 +151,24 @@ public static class DefaultStrategyFill
             return (false, 0, 0);
         }
 
+        // The parties, read after the hold. Every read and write of the copies below names them,
+        // so each is served by an index that leads with the owner (IX_AttachedStrategies_Side,
+        // IX_AttachedStrategies_Live), not by a scan of every copy.
+        var negotiation = await db.Negotiations.AsNoTracking()
+            .Where(n => n.Id == negotiationId)
+            .Select(n => new { n.PartyAParticipantId, n.PartyBParticipantId, n.PartyBIntent })
+            .SingleAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var parties = new[] { negotiation.PartyAParticipantId, negotiation.PartyBParticipantId };
+
         // The full pass: a not-set bit beside a value the person wrote is no longer in force
-        // (task document 2.8), so it is cleared, on this negotiation's copies.
+        // (task document 2.8), so it is cleared, on the parties' copies on this negotiation.
         var cleared = 0;
         if (full)
         {
             cleared = await db.AttachedStrategies
-                .Where(a => a.TargetKind == StrategyTargetKind.Negotiation
+                .Where(a => parties.Contains(a.OwnerParticipantId)
+                            && a.TargetKind == StrategyTargetKind.Negotiation
                             && a.TargetId == negotiationId
                             && (((a.NotSet & StrategyParameters.EndTimeBit) != 0 && (a.LatestEndAt != null || a.EndsAfterMinutes != null))
                                 || ((a.NotSet & StrategyParameters.LowestValueBit) != 0 && a.LowestValue != null)
@@ -173,13 +184,7 @@ public static class DefaultStrategyFill
                 .ConfigureAwait(false);
         }
 
-        // The parties and their live copies, read after the hold.
-        var negotiation = await db.Negotiations.AsNoTracking()
-            .Where(n => n.Id == negotiationId)
-            .Select(n => new { n.PartyAParticipantId, n.PartyBParticipantId, n.PartyBIntent })
-            .SingleAsync(cancellationToken)
-            .ConfigureAwait(false);
-        var parties = new[] { negotiation.PartyAParticipantId, negotiation.PartyBParticipantId };
+        // The parties' live copies.
         var withCopy = await db.AttachedStrategies.AsNoTracking()
             .Where(a => a.TargetKind == StrategyTargetKind.Negotiation
                         && a.TargetId == negotiationId

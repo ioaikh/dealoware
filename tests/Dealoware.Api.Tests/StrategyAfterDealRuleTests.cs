@@ -111,7 +111,9 @@ public class StrategyAfterDealRuleTests
         await AssertNotReservedAsync(_factory, deal, other, mark);
     }
 
-    // A stricter copy detached before the accept: nothing applies, not reserved.
+    // A stricter copy detached before the accept: on the listing nothing applies; on the
+    // negotiation the detach gives the side its default copy (T63 task document 2.12), the
+    // platform's, whose flag is false. Not reserved either way.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

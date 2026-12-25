@@ -165,6 +165,7 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
         Assert.True(service.Disabled);
 
         var result = await service.RunOnceAsync(CancellationToken.None);
+        Assert.NotNull(result);
         Assert.Equal((1, 1), (result.Negotiations, result.Copies));
 
         var sellers = Assert.Single(await SideRowsAsync(_host, made.Seller.Sub, made.Negotiation));
@@ -215,6 +216,11 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
         var again = new StringWriter(CultureInfo.InvariantCulture);
         Assert.Equal(0, await WithDbAsync(db => DatabaseMigrateCommand.GiveStrategyDefaultsAsync(db, again)));
         Assert.EndsWith("Copies=0" + Environment.NewLine, again.ToString(), StringComparison.Ordinal);
+        // And no bit is left to clear: a third pass changes no copy.
+        var third = await FillAsync(full: true);
+        Assert.Equal((0, 0), (third.Copies, third.Cleared));
+        var after = Assert.Single(await SideRowsAsync(_host, buyer.Sub, edited));
+        Assert.Equal((StrategyParameters.HighestValueBit, copy.Version, copy.UpdatedAt), (after.NotSet, after.Version, after.UpdatedAt));
     }
 
     [Fact]
