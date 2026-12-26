@@ -181,6 +181,10 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => {
   clearTimeout(dog);
+  if (test.info().status === test.info().expectedStatus && test.info().repeatEachIndex % 10 === 0 && events.length) {
+    const from = events.findIndex((e) => e.endsWith(' line 255')); const to = events.findIndex((e) => e.endsWith(' line 274'));
+    console.log('PROBE PASSED\n  ' + events.slice(from, to).join('\n  '));
+  }
   if (test.info().status !== test.info().expectedStatus && !noisy) console.log('PROBE FAILED\n  ' + events.join('\n  '));
   expect(cspMessages).toEqual([]);
   expect(pageErrors).toEqual([]);
