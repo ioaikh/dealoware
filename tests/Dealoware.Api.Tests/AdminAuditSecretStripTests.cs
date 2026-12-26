@@ -725,6 +725,11 @@ public class AdminAuditSecretStripTests
     [InlineData("password1\uFE0F\u20E3new: {0}")]
     [InlineData("session5\u20E3id= {0}")]
     [InlineData("password\u2139_old: {0}")]
+    [InlineData("token1\uFE0F\u20E3new:\n{0}")]
+    [InlineData("Bearer\u2139x:\n{0}")]
+    [InlineData("{0} " + MidJwtSecret + " and " + MidJwtSecret)]
+    [InlineData("Hi. " + MidJwtSecret + " is mine. a. b. c. d. e. {0}")]
+    [InlineData(MidJwtSecret + "\u05E9: {0}")]
     public void ASecretBesideAnEmoji_IsStillTakenOut(string text)
     {
         const string secret = "LEAK-emoji-v1";
