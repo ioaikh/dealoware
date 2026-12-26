@@ -21,6 +21,12 @@ public sealed class KnowledgeSuggestion
     /// <summary>A private addition made at once, with no decision of the owner.</summary>
     public const string Added = "added";
 
+    /// <summary>
+    /// Read, never stored: a <see cref="Waiting"/> suggestion for a listing its owner no longer owns
+    /// or has removed, or for a cancelled bot (2.7).
+    /// </summary>
+    public const string Ended = "ended";
+
     /// <summary>The longest status stored.</summary>
     public const int StatusMax = 12;
 
@@ -83,6 +89,18 @@ public sealed class KnowledgeSuggestion
     public static KnowledgeSuggestion AddedAtOnce(
         Guid participantId, string subjectKind, Guid subjectId, string lines, Guid botId, Guid? negotiationId, DateTimeOffset now)
         => Make(participantId, subjectKind, subjectId, KnowledgeAudience.Private, lines, botId, negotiationId, Added, now);
+
+    /// <summary>
+    /// The file's body with a suggestion's lines added (2.7): after it, with one line break between,
+    /// only when the body is not empty and does not already end with one. The one join, for an
+    /// approval and for an addition made at once; the break counts toward the file's size.
+    /// </summary>
+    public static string JoinTo(string body, string lines)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentNullException.ThrowIfNull(lines);
+        return body.Length == 0 || body[^1] is '\n' or '\r' ? body + lines : body + '\n' + lines;
+    }
 
     private static KnowledgeSuggestion Make(
         Guid participantId, string subjectKind, Guid subjectId, string audience, string lines, Guid botId, Guid? negotiationId, string status, DateTimeOffset now)

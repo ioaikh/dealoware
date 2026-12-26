@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Events;
 using Dealoware.Api.Platform;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
@@ -373,12 +374,19 @@ public class PlatformContractTests
         await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
         await FieldCheckTestSupport.ReleaseOkAsync(host, held);
 
+        // T47: what the buyer's assistant learned waits for the buyer.
+        var helper = await host.ReadAsync(db => db.Bots.AsNoTracking().SingleAsync(
+            b => b.Scope == Dealoware.Domain.Participants.Bot.ScopeAssistant && db.Participants.Any(p => p.Id == b.ParticipantId && p.Sub == buyer.Sub)));
+        await KnowledgeTestSupport.TellAsync(host, await KnowledgeTestSupport.StoreAsync(host, KnowledgeSuggestion.Waits(
+            helper.ParticipantId, KnowledgeSubjectKind.Participant, helper.ParticipantId, KnowledgeAudience.Private, "Pays on collection.", helper.Id, first, DateTimeOffset.UtcNow)));
+
         // T24: last, the operator suspends the other buyer.
         await SuspensionTestSupport.SuspendAsync(host, other.Sub);
 
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, held))
+            .Concat(await KnowledgeTestSupport.EventsNamingOnlyAsync(host, buyer.Sub))
             .Concat(await SuspensionTestSupport.EventsAsync(host, other.Sub))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
@@ -1077,7 +1085,7 @@ public class PlatformContractTests
         };
     }
 
-    /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, or a listing's owner.</summary>
+    /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, a listing's owner, or the one participant it names.</summary>
     private static Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(PlatformTestHost host, EngineEvent engineEvent)
         => host.ReadAsync(async db =>
         {
@@ -1096,6 +1104,10 @@ public class PlatformContractTests
             // T24 (T24 3.6): the participant it is about, alone.
             if (engineEvent.Type == EngineEvent.ParticipantSuspended)
                 return new List<(string, string?)> { (engineEvent.ParticipantSub!, null) };
+
+            // T47 (T47 2.10): the owner whose assistant suggested, alone.
+            if (engineEvent.Type == EngineEvent.KnowledgeWaiting)
+                return new List<(string, string?)> { (engineEvent.ActorSub!, null) };
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();
             return new List<(string, string?)> { (listingOwner!, null) };

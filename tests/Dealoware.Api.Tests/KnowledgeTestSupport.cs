@@ -1,7 +1,8 @@
 using System.Net;
 using System.Text.Json;
-using Dealoware.Api.Endpoints;
+using Dealoware.Api.Knowledge;
 using Dealoware.Domain.Doorway;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,8 +17,8 @@ public sealed class KnowledgeHost : PlatformTestHost;
 
 /// <summary>
 /// T47's shared steps (task document 3.1 to 3.4): the paths of the files, a read, a rewrite and
-/// their answers, the rows as stored, and a change made by the one writer of the files for what no
-/// owner's call makes.
+/// their answers, the rows as stored, a change made by the one writer of the files for what no
+/// owner's call makes, and a suggestion stored as its domain makes it, for the owner's decisions.
 /// </summary>
 internal static class KnowledgeTestSupport
 {
@@ -37,6 +38,11 @@ internal static class KnowledgeTestSupport
     public static string BesideListing(Guid listing) => $"/artifacts/{listing}/knowledge";
 
     public static string InNegotiation(Guid negotiation) => $"/negotiations/{negotiation}/knowledge";
+
+    /// <summary>The caller's suggestions that wait.</summary>
+    public const string Suggestions = "/knowledge/suggestions";
+
+    public static string SuggestionOf(Guid id) => $"{Suggestions}/{id}";
 
     public static string Rewrite(string body, uint version) => JsonSerializer.Serialize(new { body, version });
 
@@ -110,6 +116,34 @@ internal static class KnowledgeTestSupport
         });
         return written!;
     }
+
+    /// <summary>The suggestions stored and committed, in one write; the first of them.</summary>
+    public static async Task<KnowledgeSuggestion> StoreAsync(WebApplicationFactory<Program> host, params KnowledgeSuggestion[] suggestions)
+    {
+        await ListingTestHarness.ReadAsync(host, db =>
+        {
+            db.KnowledgeSuggestions.AddRange(suggestions);
+            return db.SaveChangesAsync();
+        });
+        return suggestions[0];
+    }
+
+    public static Task<KnowledgeSuggestion> StoredSuggestionAsync(WebApplicationFactory<Program> host, Guid id)
+        => ListingTestHarness.ReadAsync(host, db => db.KnowledgeSuggestions.AsNoTracking().SingleAsync(s => s.Id == id));
+
+    /// <summary>The owner told of a stored suggestion, in a request's own scope, as the code that stored it asks once it has committed.</summary>
+    public static async Task TellAsync(WebApplicationFactory<Program> host, KnowledgeSuggestion stored)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<KnowledgeWaitingTeller>().TellAsync(stored);
+    }
+
+    /// <summary>The events of a participant that name neither a negotiation nor a listing, in number order.</summary>
+    public static Task<List<EngineEvent>> EventsNamingOnlyAsync(WebApplicationFactory<Program> host, string sub)
+        => ListingTestHarness.ReadAsync(host, db => db.EngineEvents.AsNoTracking()
+            .Where(e => e.NegotiationId == null && e.ArtifactId == null && e.ActorSub == sub)
+            .OrderBy(e => e.Sequence)
+            .ToListAsync());
 
     /// <summary>Marks a participant inactive, or deleted, in the store, as the operator's moves do.</summary>
     public static Task SetStateAsync(WebApplicationFactory<Program> host, string sub, bool active, DateTimeOffset? deletedAt = null)

@@ -1,5 +1,6 @@
 using Dealoware.Api.Negotiations;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Knowledge;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DeliveryTestSupport;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -19,8 +20,9 @@ public sealed record ScenarioParty(ListingParty Party, Guid Callback, string Cal
 /// T17 (T17-08, T17-24): one run through the engine that writes every event type of the task
 /// document's 2.2, among an owner and four buyers, each with a proved callback address, a
 /// contact email and a login email. The owner's listings carry a name the owner wrote, and
-/// every offer carries the harness's terms text. T24: a sixth participant, with the same, who does
-/// nothing and is suspended at the end.
+/// every offer carries the harness's terms text. T47: the owner has an assistant, whose suggestion for
+/// a knowledge file waits. T24: a sixth participant, with the same, who does nothing and is suspended
+/// at the end.
 /// </summary>
 public sealed class EventScenario
 {
@@ -56,6 +58,9 @@ public sealed class EventScenario
     /// then closed, on the second listing.
     /// </summary>
     public Guid[] Negotiations { get; } = new Guid[6];
+
+    /// <summary>T47: the owner's assistant bot, which suggests one knowledge line and does nothing else.</summary>
+    public Guid OwnersAssistant { get; private set; }
 
     /// <summary>The offer accepted on the main listing.</summary>
     public Guid Accepted { get; private set; }
@@ -183,14 +188,27 @@ public sealed class EventScenario
         // Removed: the main listing, closing the warned negotiation.
         await RemoveOkAsync(o, Main);
 
+        // T47: what the owner's assistant learned in the first negotiation waits for the owner's
+        // private file: knowledge-waiting, to the owner only.
+        await PlatformTestSupport.StoredBotKeyAsync(host, Owner.Sub, "assistant");
+        var helper = await ReadAsync(host, db => db.Bots.AsNoTracking().SingleAsync(b => db.Participants.Any(p => p.Id == b.ParticipantId && p.Sub == Owner.Sub)));
+        OwnersAssistant = helper.Id;
+        await KnowledgeTestSupport.TellAsync(host, await KnowledgeTestSupport.StoreAsync(host, KnowledgeSuggestion.Waits(
+            helper.ParticipantId, KnowledgeSubjectKind.Participant, helper.ParticipantId, KnowledgeAudience.Private,
+            ListingName + ": it was serviced in May.", helper.Id, n1, DateTimeOffset.UtcNow)));
+
         // T24: the suspension.
         await SuspensionTestSupport.SuspendAsync(host, Suspended.Sub);
     }
 
-    /// <summary>Every event of the scenario's listings and their negotiations, and the suspension's, in number order.</summary>
+    /// <summary>
+    /// Every event of the scenario's listings and their negotiations, the owner's that name only their
+    /// participant (T47), and the suspension's, in number order.
+    /// </summary>
     public async Task<List<EngineEvent>> EventsAsync(CallbackEnvironment env)
         => (await EventTestSupport.EventsOfListingAsync(env.Host, Main))
             .Concat(await EventTestSupport.EventsOfListingAsync(env.Host, Second))
+            .Concat(await KnowledgeTestSupport.EventsNamingOnlyAsync(env.Host, Owner.Sub))
             .Concat(await SuspensionTestSupport.EventsAsync(env.Host, Suspended.Sub))
             .OrderBy(e => e.Sequence)
             .ToList();

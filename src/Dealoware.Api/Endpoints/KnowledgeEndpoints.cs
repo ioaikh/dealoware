@@ -26,7 +26,8 @@ namespace Dealoware.Api.Endpoints;
 /// </list>
 /// Which file a caller reaches is <see cref="KnowledgeAccess"/>'s to say, and the rulebook judges
 /// each body again by the owner on its row; either refusal is 404 with no body. No route is marked
-/// for the assistant doorway, so T20's gate refuses an assistant key (403). No body is logged.
+/// for the assistant doorway, so T20's gate refuses an assistant key (403). No body is logged. The
+/// owner's decisions on what their assistant suggested are <see cref="KnowledgeSuggestionEndpoints"/>'s.
 /// </summary>
 public static class KnowledgeEndpoints
 {
@@ -367,7 +368,7 @@ public static class KnowledgeEndpoints
     private static bool MayRead(KnowledgeAccess access, KnowledgeReader reader, KnowledgeRead? read)
         => read is null || access.May(FieldPrincipal.User(reader.Sub), read);
 
-    private static async Task<CheckedCaller?> CallerAsync(HttpContext context, CancellationToken cancellationToken)
+    internal static async Task<CheckedCaller?> CallerAsync(HttpContext context, CancellationToken cancellationToken)
     {
         var caller = await AuthHelper.GetCallerAsync(context, cancellationToken);
         return caller is null || string.IsNullOrWhiteSpace(caller.Sub) ? null : caller;
@@ -452,6 +453,6 @@ public static class KnowledgeEndpoints
         }
     }
 
-    private static IResult Invalid(params string[] errors)
+    internal static IResult Invalid(params string[] errors)
         => Results.ValidationProblem(new Dictionary<string, string[]> { ["errors"] = errors });
 }

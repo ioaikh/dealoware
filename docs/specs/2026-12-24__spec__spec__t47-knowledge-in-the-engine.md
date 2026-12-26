@@ -184,12 +184,13 @@ The filter makes no claim that a kept line is true or harmless: knowledge is wei
 - **Approve**: outside any transaction, the suggestion and the file are read, the new body computed, and for a public file the checks of 2.6 run on it. Then in one transaction: the suggestion row moves from `waiting` to `approved` only if it is still waiting; the size is checked; the file is written only if its version is still the one read (or inserted, for version 0); the revision is added (source `suggestion`, with its ID); the trim. Nothing commits unless all of it does.
 - **The join**: the lines are added after the body with one line break between, only when the body is not empty and does not already end with one; the line breaks added count toward the size.
 - **Reject**: the row moves from `waiting` to `rejected`, if still waiting. The file is not touched. An `ended` suggestion can be rejected too.
-- **Repeats**: approving an approved suggestion, or rejecting a rejected one, answers 200 with the row as it is; the other decision on a decided row is 409 `This suggestion is no longer waiting.`
+- **Repeats**: approving an approved suggestion, or rejecting a rejected one, answers 200 with the row as it is, also when the two are sent at one moment; the other decision on a decided row is 409 `This suggestion is no longer waiting.` A repeated approval's `file` is the file as it is now, null when the caller no longer reaches it (a listing removed or moved since).
 - **Ended on read**: a waiting suggestion for a listing its owner no longer owns or has removed, or for a cancelled bot, reads `ended` and cannot be approved (409); nothing writes it.
 - **A suggestion from a cancelled assistant** for the participant's or a listing's file stays waiting, marked `fromCancelledBot: true`; the owner decides.
 - **Who decides**: any of the owner's own keys or the pass, never an assistant key, as T22's approvals (its point E). The owner approves or rejects a suggestion as it stands, and may rewrite the file at once.
 - **"Private additions wait" changed**: turning it off adds no waiting suggestion; those stay for the owner. Turning it on acts at the next suggestion.
 - **Public suggestions always wait**: no setting, route or key makes one take effect without the owner (KNO-8).
+- **As built**: `KnowledgeSuggestionEndpoints`; the join is one method, `KnowledgeSuggestion.JoinTo`, for an approval and for an addition at once. The list's `status` is `waiting` or `all`; any other is 400 `status must be waiting or all.` The rulebook's List and Read are asked for the list, Read for one and for a rejection, Read and Write for an approval; its refusal is the 404.
 
 ### 2.8 The connection to the secure store (E9.7, KNO-4, KNO-15, GA C9)
 
@@ -215,9 +216,9 @@ The filter makes no claim that a kept line is true or harmless: knowledge is wei
 
 - **`knowledge-waiting`**, to the owner only, when a suggestion starts waiting and no such event has gone to that owner this UTC day. It is E7.1's "approval needed" for knowledge, and names no negotiation, no file and no text; the website (T48) shows what waits, and T29 or T48 tells the person (a notice of a waiting approval cannot be switched off, NTF-6).
 - **On T22's path for an event that names only its participant**: `EngineEvent.Record` allows it beside `doorway-stopped`/`safety-limit`; `IsToItsActorOnly` gains the type; its actor is the owner, its order group the participant's; its dedupe key `KnowledgeWaitingKey` is `knowledge-waiting:{participantId:N}:{yyyy-MM-dd}`. `EventDeliveryPass.PartiesOfAsync` and `EventMessages` need no change.
-- **Staged on its own, after the suggestion commits**, as `DoorwayLimits.TellSafetyAsync`: the key read with no lock; only when absent, a transaction of its own; a lost race on `IX_EngineEvents_DedupeKey` ignored. A fault in staging is logged by type and never changes the suggestion's answer.
+- **Staged on its own, after the suggestion commits**, as `DoorwayLimits.TellSafetyAsync`: the key read with no lock; only when absent, a transaction of its own; a lost race on `IX_EngineEvents_DedupeKey` ignored. A fault in staging is logged by type and never changes the suggestion's answer. As built, `KnowledgeWaitingTeller.TellAsync`, which whoever stores a suggestion calls once it has committed (inside a transaction it refuses to run); it tells the owner the row names, and does nothing for one added at once.
 - No event for a rewrite, an approval, a rejection or an addition made at once.
-- **The contract stays version 1**, as for T22's three types and T63's one: the next `messages/NN-knowledge-waiting.json` (22 today), one line in its README, and one request example of a knowledge call with the pass. The Platform's own contract tests take the new type in its repository.
+- **The contract stays version 1**, as for T22's three types and T63's one: `messages/26-knowledge-waiting.json` (25 examples before it), one line in its README, and one request example of a knowledge call with the pass. The Platform's own contract tests take the new type in its repository.
 
 ### 2.11 The sets, and how T47 is judged by them (T53)
 

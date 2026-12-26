@@ -97,9 +97,10 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
     [Fact]
     public void T64_01_Record_RefusesTheMark_OnEveryOtherType_AndOnACloseThatIsNotAPartys()
     {
-        // T24's participant-suspended names no negotiation, so it is recorded in its own form below.
-        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended]).ToList();
-        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 1, others.Count);
+        // T24's participant-suspended and T47's knowledge-waiting name no negotiation, so each is
+        // recorded in its own form below.
+        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended, EngineEvent.KnowledgeWaiting]).ToList();
+        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 2, others.Count);
         foreach (var type in others)
         {
             foreach (var reason in new[] { null, EngineEvent.ReasonParty })
@@ -116,9 +117,14 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
         EngineEvent Suspended(Guid? bot) => EngineEvent.Record(
             EngineEvent.ParticipantSuspended, DateTimeOffset.UtcNow, EngineEvent.ActorOperator,
             participantId: Guid.NewGuid(), participantSub: "sub-a", doorwayBotId: bot);
-        var refused = Assert.Throws<ArgumentException>(() => Suspended(Guid.NewGuid()));
-        Assert.StartsWith(EngineEvent.TakesNoMarkText, refused.Message, StringComparison.Ordinal);
-        Assert.Null(Suspended(null).DoorwayBotId);
+        EngineEvent Waiting(Guid? bot) => EngineEvent.Record(
+            EngineEvent.KnowledgeWaiting, DateTimeOffset.UtcNow, "sub-a", participantId: Guid.NewGuid(), doorwayBotId: bot);
+        foreach (var record in new Func<Guid?, EngineEvent>[] { Suspended, Waiting })
+        {
+            var refused = Assert.Throws<ArgumentException>(() => record(Guid.NewGuid()));
+            Assert.StartsWith(EngineEvent.TakesNoMarkText, refused.Message, StringComparison.Ordinal);
+            Assert.Null(record(null).DoorwayBotId);
+        }
     }
 
     private static EngineEvent RecordOf(string type, string? reason, string actor, Guid? bot)

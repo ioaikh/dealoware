@@ -260,6 +260,8 @@ catch (InvalidOperationException ex)
 builder.Services.AddPlatformKnowledge(platformKnowledge);
 // T47 (E9.2, E9.5, task document 2.3): the one place that says who reads and writes which file.
 builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeAccess>();
+// T47 (E7.1, task document 2.10): tells the owner, once a UTC day, that a suggestion waits.
+builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeWaitingTeller>();
 
 var jwtSettings = new JwtSettings
 {
@@ -617,6 +619,8 @@ app.MapStandingEndpoints();
 app.MapDealFeedbackEndpoints();
 // T47: the owner's calls on their knowledge files, and the public files others may read
 app.MapKnowledgeEndpoints();
+// T47: the owner's decisions on what their assistant suggested for those files
+app.MapKnowledgeSuggestionEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();
