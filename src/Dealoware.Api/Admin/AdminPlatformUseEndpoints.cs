@@ -7,7 +7,9 @@ namespace Dealoware.Api.Admin;
 /// T20 (E6.1, question 7 (a), task document 2.9, 3.3): the operator's read of the Platform's uses.
 /// Behind the admin session gate, the CoreOwner only, as T17's list of undelivered events. The
 /// newest <see cref="MostListed"/>, optionally of one participant (its sub). A read: no audit row.
-/// No console page. The rows hold no email, key, pass, signature or session reference.
+/// No console page. The rows hold no email, key, pass, signature or session reference. T49: a
+/// rating's set names its participant, its bot or its listing (<c>listingId</c>), never its score,
+/// level or reasons.
 /// </summary>
 public static class AdminPlatformUseEndpoints
 {
@@ -60,6 +62,7 @@ public static class AdminPlatformUseEndpoints
                 u.ParticipantId,
                 Sub = db.Participants.Where(p => p.Id == u.ParticipantId).Select(p => p.Sub).FirstOrDefault(),
                 u.BotId,
+                u.ArtifactId,
                 u.PassJti,
                 u.PlatformKeyId,
                 u.RequestId
@@ -76,6 +79,7 @@ public static class AdminPlatformUseEndpoints
                 outcome = r.Outcome,
                 participant = r.Sub,
                 botId = r.BotId,
+                listingId = r.ArtifactId,
                 passJti = r.PassJti,
                 platformKeyId = r.PlatformKeyId,
                 requestId = r.RequestId
