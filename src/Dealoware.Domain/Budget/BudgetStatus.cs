@@ -66,21 +66,4 @@ public sealed class BudgetStatus
             usedUnits >= limitUnits,
             percentage);
     }
-
-    /// <summary>
-    /// Creates a BudgetStatus from a ParticipantBudget entity.
-    /// </summary>
-    public static BudgetStatus FromBudget(ParticipantBudget budget)
-    {
-        var percentage = budget.LimitUnits > 0
-            ? (int)Math.Min(100, (budget.UsedUnits * 100) / budget.LimitUnits)
-            : 100;
-
-        return new BudgetStatus(
-            budget.LimitUnits,
-            budget.UsedUnits,
-            budget.RemainingUnits,
-            budget.IsExhausted,
-            percentage);
-    }
 }

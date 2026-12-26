@@ -5,7 +5,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Auth;
 using Dealoware.Domain;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Platform;
@@ -130,8 +129,7 @@ public static partial class PlatformEndpoints
 
                 var participant = Participant.CreateForPlatform(platformRef, body.ContactEmail!, body.DisplayName, now);
                 power.Db.Participants.Add(participant);
-                // A budget provisioned as register provisions one; no key is made (task document 2.12).
-                power.Db.ParticipantBudgets.Add(ParticipantBudget.Create(participant.Sub, 1000));
+                // No key is made (task document 2.12).
 
                 return new Outcome(
                     Results.Created((string?)null, new

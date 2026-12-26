@@ -2,7 +2,6 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Assistant;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
@@ -152,12 +151,6 @@ public static class DependencyInjection
         // Mandatory bind to #67 gateway; OwnAgent 1:1 only; no LoginEmail
         services.AddScoped<IAssistantService, AssistantService>();
         
-        // Stage C #68: Per-Participant meters + hard budgets (cutoff)
-        // A8-minimum: hard cutoff fail-closed; cross-tenant isolation
-        // Primary consumer: #66; metered path wall-bound (#67)
-        services.AddScoped<IBudgetRepository, BudgetRepository>();
-        services.AddScoped<IBudgetService, BudgetService>();
-
         services.AddScoped<IAdminSessionRepository, AdminSessionRepository>();
         services.AddScoped<IAdminAuditRepository, AdminAuditRepository>();
         services.AddScoped<IAdminCoreOwnerAccountRepository, AdminCoreOwnerAccountRepository>();

@@ -46,7 +46,8 @@ public class DealowareDbContext : DbContext
     public DbSet<NegotiationSideGoal> NegotiationSideGoals => Set<NegotiationSideGoal>();
 
     /// <summary>
-    /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
+    /// Stage C #68's usage counter. T64 (E6.4): no code reads or writes it; T64's second pull
+    /// request drops the table.
     /// </summary>
     public DbSet<ParticipantBudget> ParticipantBudgets => Set<ParticipantBudget>();
 

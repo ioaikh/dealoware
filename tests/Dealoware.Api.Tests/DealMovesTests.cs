@@ -18,8 +18,9 @@ namespace Dealoware.Api.Tests;
 /// (T22-27: <c>NegotiationDeal…</c>, <c>DealRetryKeyTests</c>, <c>OfferHistory…</c>,
 /// <c>Event…</c>, <c>Strategy…</c>). Here: <see cref="INegotiationRepository.HoldAnyStatusAsync"/>
 /// holds a negotiation whatever its status, not a soft-deleted one, and changes no value; the
-/// public moves write the history's <c>DoorwayBotId</c> null; a doorway origin writes its bot on
-/// the mover's entries and leaves the engine's null; the hooks run at their points, pinned in one
+/// public moves write the history's <c>DoorwayBotId</c> null, and every event's (T64-02); a
+/// doorway origin writes its bot on the mover's entries and leaves the engine's null, and (T64-02)
+/// on each move's own event, never on an event that follows from one; the hooks run at their points, pinned in one
 /// list with the moves' repository calls (the guard under the negotiation's hold, the doorway
 /// close's <c>HoldAnyStatusAsync</c>, the after-replay hook after T16's replay and never on a
 /// repeat, the decision right after <c>AgreeAsync</c>); a hook's refusal rolls the move back and is
@@ -98,6 +99,16 @@ public class DealMovesTests
         ];
         Assert.Equal(expected.Order(StringComparer.Ordinal), rows.Select(r => r.Action).Order(StringComparer.Ordinal));
         Assert.All(rows, r => Assert.Null(r.DoorwayBotId));
+
+        // T64-02: nor does any event: the six moves' own, nor those that followed.
+        var events = await EventTestSupport.EventsOfListingAsync(_factory, deal.Listing);
+        string[] moves =
+        [
+            EngineEvent.OfferPlaced, EngineEvent.OfferCountered, EngineEvent.OfferDeclined,
+            EngineEvent.OfferWithdrawn, EngineEvent.OfferAccepted, EngineEvent.NegotiationClosed
+        ];
+        Assert.Empty(moves.Except(events.Select(e => e.Type)));
+        Assert.All(events, e => Assert.Null(e.DoorwayBotId));
     }
 
     [Fact]
@@ -137,6 +148,22 @@ public class DealMovesTests
         // The close's cancel is the closer's, with the closer's bot.
         var closerCancel = Assert.Single(rows, r => r.OfferId == second.Offer && r.Action == OfferHistoryEntry.Cancelled);
         Assert.Equal((second.Buyer.Sub, (Guid?)BotC), (closerCancel.Actor, closerCancel.DoorwayBotId));
+
+        // T64-02: each move's own event names its bot; what followed from the accept and the close
+        // (the cancelled offers, the pause, the reservation, the deal) names none.
+        var events = await EventTestSupport.EventsOfListingAsync(_factory, deal.Listing);
+        Assert.Equal(
+            [
+                (EngineEvent.OfferCountered, (Guid?)counter, BotA),
+                (EngineEvent.OfferPlaced, (Guid?)placed, BotB),
+                (EngineEvent.OfferWithdrawn, (Guid?)placed, BotB),
+                (EngineEvent.OfferPlaced, (Guid?)open, BotB),
+                (EngineEvent.OfferAccepted, (Guid?)counter, BotB),
+                (EngineEvent.NegotiationClosed, (Guid?)null, BotC)
+            ],
+            events.Where(e => e.DoorwayBotId is not null).Select(e => (e.Type, e.OfferId, e.DoorwayBotId!.Value)).ToArray());
+        string[] followed = [EngineEvent.OfferCancelled, EngineEvent.NegotiationPaused, EngineEvent.ListingReserved, EngineEvent.Deal];
+        Assert.Empty(followed.Except(events.Where(e => e.DoorwayBotId is null).Select(e => e.Type)));
         Assert.Equal(nameof(NegotiationStatus.Closed), await StatusReadAsync(second.Buyer.Client, second.Negotiation));
     }
 
