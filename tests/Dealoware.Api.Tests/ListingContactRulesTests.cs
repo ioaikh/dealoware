@@ -15,7 +15,7 @@ public class ListingContactRulesTests
     [Theory]
     // Email addresses.
     [InlineData("write to seller@example.com")]
-    [InlineData("SELLER+bike@mail.example.org, evenings")]
+    [InlineData("SELLER+bike@mail.example.test, evenings")]
     [InlineData("(a.b-c_d%e@example.net)")]
     // Links.
     [InlineData("see https://example.com/bike")]
