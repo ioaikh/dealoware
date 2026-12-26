@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs';
 import { test, expect, type Page, type Locator, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
 import { authenticatorCode, seedOwner, type Owner } from '../sign-in/owner';
@@ -181,6 +182,7 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => {
   clearTimeout(dog);
+  if (process.env.PROBE_DIR) appendFileSync(`${process.env.PROBE_DIR}/durations.jsonl`, JSON.stringify({ title: test.info().title, start: t0, end: Date.now(), status: test.info().status }) + '\n');
   if (test.info().status === test.info().expectedStatus && Math.random() < 0.1 && events.length) {
     const from = events.findIndex((e) => e.endsWith(' line 255')); const to = events.findIndex((e) => e.endsWith(' line 274'));
     console.log('PROBE PASSED\n  ' + events.slice(from, to).join('\n  '));

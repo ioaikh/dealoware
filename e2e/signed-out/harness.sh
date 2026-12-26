@@ -137,8 +137,8 @@ stop_process() {
 }
 
 cleanup() {
-  echo "PROBE api.log: errors and warnings"
-  grep -n -E "locked|^(fail|warn|crit)|Exception" "$WORKDIR/api.log" 2>/dev/null | cut -d: -f2- | sort | uniq -c | sort -rn | head -60 || true
+  "$PY" "$ROOT/e2e/signed-out/probe_slow.py" "$WORKDIR" || true
+  stop_process "${SAMPLER_PID:-}"
   stop_process "${PROXY_PID:-}"
   stop_process "${VERIFY_PID:-}"
   stop_process "${API_PID:-}"
@@ -286,6 +286,9 @@ ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 PY
   VERIFY_PID=$!
 
+  bash "$ROOT/e2e/signed-out/probe_sampler.sh" "$WORKDIR" & SAMPLER_PID=$!
+  export PROBE_DIR="$WORKDIR"
+  env "Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Information" "Logging__LogLevel__Microsoft.AspNetCore.Hosting.Diagnostics=Information" \
   dotnet run --project "$ROOT/src/Dealoware.Api/Dealoware.Api.csproj" --no-launch-profile \
     >"$WORKDIR/api.log" 2>&1 &
   API_PID=$!
