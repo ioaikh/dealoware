@@ -19,6 +19,11 @@ namespace Dealoware.Api.Events;
 /// users wrote. It is written only after an accept, and goes only to the two parties' proved
 /// callback addresses and to the Platform (task document 2.3, 2.8).
 /// </para>
+/// <para>
+/// T49 (E10.2, T49 task document 2.6): the <c>deal-feedback</c> message carries its giver's own two
+/// answers, a yes or no and a thumb. It goes to the giver and to the Platform for the giver, never
+/// to the other party.
+/// </para>
 /// </summary>
 public static class EventMessages
 {
@@ -31,6 +36,9 @@ public static class EventMessages
 
     /// <summary>The signed deal a <c>deal</c> message carries.</summary>
     public sealed record SignedDealText(string Body, string Signature, string KeyId);
+
+    /// <summary>T49: the giver's own answers a <c>deal-feedback</c> message carries.</summary>
+    public sealed record FeedbackAnswers(bool WentThrough, string Thumb);
 
     /// <summary>
     /// <c>by</c> for <paramref name="recipient"/>: the recipient's own sub is <c>you</c>; the
@@ -54,7 +62,9 @@ public static class EventMessages
     /// <summary>The message body for <paramref name="recipient"/>.</summary>
     /// <param name="otherParty">The recipient's other party in the event's negotiation; null for a listing event.</param>
     /// <param name="deal">The signed deal, on a <c>deal</c> event.</param>
-    public static string Build(Guid messageId, EngineEvent engineEvent, string recipient, string? otherParty, SignedDealText? deal)
+    /// <param name="feedback">T49: the giver's answers, on a <c>deal-feedback</c> event; null on any other, or when its row is missing (the message then goes without them).</param>
+    public static string Build(
+        Guid messageId, EngineEvent engineEvent, string recipient, string? otherParty, SignedDealText? deal, FeedbackAnswers? feedback = null)
     {
         ArgumentNullException.ThrowIfNull(engineEvent);
         ArgumentException.ThrowIfNullOrWhiteSpace(recipient);
@@ -93,6 +103,12 @@ public static class EventMessages
                 json.WriteString("deal", deal.Body);
                 json.WriteString("dealSignature", deal.Signature);
                 json.WriteString("dealKeyId", deal.KeyId);
+            }
+
+            if (engineEvent.Type == EngineEvent.DealFeedback && feedback is not null)
+            {
+                json.WriteBoolean("wentThrough", feedback.WentThrough);
+                json.WriteString("thumb", feedback.Thumb);
             }
 
             json.WriteEndObject();

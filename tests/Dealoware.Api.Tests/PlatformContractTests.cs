@@ -176,6 +176,10 @@ public class PlatformContractTests
         await using var host = new PlatformTestHost();
         var world = await ContractWorld.MakeAsync(host);
 
+        // T49: feedback is given after an accept, so the example's negotiation is agreed first.
+        if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
+            await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
+
         var call = world.Call(host, example);
         var sent = $"{call.Target}\n{Utf8(call.Body)}\n{call.Authorization}";
         Assert.All(world.Values, v => Assert.DoesNotContain(v.Example, sent, StringComparison.Ordinal));
@@ -296,7 +300,8 @@ public class PlatformContractTests
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
-    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side.
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T49:
+    /// the buyer gives its feedback after the first deal, and the seller the opposite one.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -321,6 +326,8 @@ public class PlatformContractTests
         var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
         var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
         await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
+        await DealFeedbackSupport.GivenAsync(buyer.Client, first, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(owner, first, wentThrough: false, "down");
         await ListingTestHarness.OkAsync(NegotiationDealHelper.ReopenAsync(owner, listing));
         var last = await ListingTestHarness.StartIdAsync(third.Client, listing);
         var secondDeal = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, last, 429.99m));
@@ -378,8 +385,15 @@ public class PlatformContractTests
             var sent = new List<string>();
             foreach (var engineEvent in events.Where(e => e.Type == spec.Type))
             {
-                if ((await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
-                    sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal)));
+                if (!(await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
+                    continue;
+                var feedback = engineEvent.Type == EngineEvent.DealFeedback
+                    ? await DealFeedbackSupport.AnswersAsync(host, engineEvent.NegotiationId!.Value, engineEvent.ActorSub!)
+                    : null;
+                sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal, feedback)));
+                // T49: the answers sent are the example's, the giver's own.
+                if (feedback is not null)
+                    Assert.Equal(spec.Feedback, feedback);
             }
 
             Assert.True(
@@ -863,6 +877,14 @@ public class PlatformContractTests
                         Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
                         break;
                 }
+            }
+
+            // T49: the feedback given is the buyer's side's one row, and the other side has none.
+            if (path.EndsWith("/feedback", StringComparison.Ordinal))
+            {
+                Assert.Equal(["given", "wentThrough", "thumb", "givenAt"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+                var row = Assert.Single(await host.ReadAsync(db => db.DealFeedbacks.AsNoTracking().Where(f => f.NegotiationId == world.Negotiation).ToListAsync()));
+                Assert.Equal((DealFeedback.SideA, true, DealFeedback.ThumbUp), (row.Side, row.WentThrough, row.Thumb));
             }
 
             return;

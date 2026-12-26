@@ -395,6 +395,11 @@ internal static class PlatformContractExamples
         new("22-pass-standing",
             "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
             "GET", "/profile/standing", "", Pass, null, 200),
+        new("23-pass-feedback",
+            "T49: the user's feedback after a deal, with a pass: did the deal go through (true or false), and a thumb about the other party (up or down). Once for each side of an agreed negotiation: "
+            + "the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
+            "POST", $"/negotiations/{Negotiation}/feedback",
+            """{"wentThrough":true,"thumb":"up"}""", Pass, null, 201),
     ];
 
     /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
@@ -413,7 +418,8 @@ internal static class PlatformContractExamples
         Guid? Replaces = null,
         decimal? Amount = null,
         string? Currency = null,
-        DateTimeOffset? EndsAt = null)
+        DateTimeOffset? EndsAt = null,
+        EventMessages.FeedbackAnswers? Feedback = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -430,7 +436,7 @@ internal static class PlatformContractExamples
         }
 
         /// <summary>The body, as the engine writes it for the recipient.</summary>
-        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal);
+        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal, Feedback);
     }
 
     public static IReadOnlyList<MessageSpec> Messages { get; } =
@@ -483,6 +489,11 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
+        new("22-deal-feedback",
+            "The buyer gave its feedback on the deal: it went through, and a thumb up about the seller; to the buyer only, never to the other party. "
+            + "Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
+            EngineEvent.DealFeedback, At.AddHours(48), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Listing: Listing,
+            Feedback: new EventMessages.FeedbackAnswers(WentThrough: true, Thumb: "up")),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>
