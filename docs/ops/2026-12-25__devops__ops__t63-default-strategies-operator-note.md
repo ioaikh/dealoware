@@ -80,7 +80,7 @@ T22's note lists the doorway's settings, waits and log lines as T22 left them. T
 - The owner's recorded OK on this release (task document section 7, "Order"; point P).
 - A release with the admin console on needs a passing restore test no older than 35 days.
 - Run T63's migrate step only while no outside user exists (the hosted service holds test data only until the invite beta), or after the previous release's tasks have stopped. The migrate step records `parameters-needed` for the default copies it makes, and a delivery pass of the previous release, if it holds the delivery lease, would send them to both parties: release 17 sends every negotiation event to both (2.18; 5.4, item 11).
-- A detach by the previous release leaves that side with no copy on a negotiation already marked as given its defaults: one T63's migrate step went over, or one T63 started. The engine's run reads unmarked negotiations only, so the side keeps T22's fallback (`noCopy`, `noStrategy`) until the next release's migrate step (5.4, item 1). Running the migrate step only after the previous release's tasks have stopped, or running it again then (a run again is safe, and its full pass reads every Open or Paused negotiation), closes the gap.
+- A detach by the previous release leaves that side with no copy on a negotiation already marked as given its defaults: one T63 started, or one T63's migrate step or the engine's run gave its defaults. The engine's run reads unmarked negotiations only, so the side keeps T22's fallback (`noCopy`, `noStrategy`) until the next release's migrate step (5.4, item 1). Running the migrate step only after the previous release's tasks have stopped, or running it again then (a run again is safe, and its full pass reads every Open or Paused negotiation), closes the gap.
 - Migration 27 only adds (3.7), so the previous release still runs on the migrated database.
 
 **The migrate step's lines**, in the order it prints them (each a count only; a fault prints its type only and stops the step with exit 1, and a run again is safe):
@@ -122,7 +122,7 @@ SELECT COUNT(*) AS not_expanded FROM "EngineEvents" WHERE "ExpandedAt" IS NULL;
 SELECT "Type", COUNT(*) AS not_expanded FROM "EngineEvents" WHERE "ExpandedAt" IS NULL GROUP BY "Type";
 ```
 
-   A `parameters-needed`, or a doorway or approval event, means an outside write got through: find it, stop it and wait again. Deliveries already expanded are kept per recipient, so the previous release sends a `parameters-needed` only to its owner.
+   Only `negotiation-expiring`, `negotiation-expired`, `negotiation-closed` and `offer-cancelled` come from the engine's passes and the console. A `parameters-needed` can also come from the engine's own fill, on an Open or Paused negotiation an earlier release started; it then logs `Strategy defaults given: Negotiations=n, Copies=m`. Any other type means an outside write got through: find it, stop it and wait again. Deliveries already expanded are kept per recipient, so the previous release sends a `parameters-needed` only to its owner.
 4. Roll back skipping the migrate step, as for T13 to T22: the previous release's migrate step refuses a database that holds a migration it does not know (2.18).
 
 After the rollback, the next release with T63 fills every side the previous release left without a copy in its migrate step's full pass, before it serves (2.13).
