@@ -426,6 +426,23 @@ public class FieldCheckRunnerTests
         Assert.Equal("ring me", Assert.Single(refused.Suggestions).Word);
     }
 
+    /// <summary>With the listing contact check off no service is asked about contact details, so nothing says which text hides one.</summary>
+    [Fact]
+    public async Task T61_20_NoWordIsKept_WhileTheListingContactCheckIsOff()
+    {
+        var bench = new Bench();
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Description, Hold, Step(Model));
+        bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "janesbikes");
+        var text = Text(FieldKinds.Description, "find me as janesbikes on the usual app");
+
+        // The word has the form of one that may wait: with the check on, and nothing found, it does.
+        Assert.Equal("janesbikes", Assert.Single((await bench.CheckAsync(text)).Suggestions).Word);
+        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
+        Assert.Empty((await bench.CheckAsync(text)).Suggestions);
+        Assert.Equal([true, false], bench.Calls.Select(c => c.Call.AskAboutContactDetails));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

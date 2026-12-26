@@ -218,13 +218,15 @@ public sealed class FieldCheckRunner
 
         for (var i = 0; i < sent.Count; i++)
             sent[i].Take(answer is null ? FieldFinding.NotSure(FieldCheckReasons.Error) : answer.Findings[i]);
-        if (answer?.Proposal is { } word && sent.Any(p => p.Position == word.Position))
+        // With the contact check off nobody was asked whether a text hides a contact detail, so no word is taken from any.
+        if (switches.ListingContactCheck && answer?.Proposal is { } word && sent.Any(p => p.Position == word.Position))
             outside.Proposals.Add((adapter, word));
     }
 
     /// <summary>
     /// The proposed words that may wait for the operator (2.7), by the engine's own rules
-    /// (<see cref="ProposedWords"/>). None from a text an adapter denied for a hidden contact detail.
+    /// (<see cref="ProposedWords"/>). None from a text an adapter denied for a hidden contact detail,
+    /// and none at all while the listing contact check is off (<see cref="AskAsync"/>).
     /// </summary>
     private static List<FieldTermSuggestion> Kept(List<(string Adapter, ProposedWord Word)> proposals, List<TextPath> paths)
     {
