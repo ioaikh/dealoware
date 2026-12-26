@@ -1170,6 +1170,11 @@ button.danger {
   background: var(--card);
 }
 
+/* The end rule, after the error line the steps share. */
+.fc-form > .field-error + .edit-field {
+  margin-top: 0.75rem;
+}
+
 /* One step: its check, then what follows each of the three answers, side by side where they fit. */
 .fc-step {
   display: grid;

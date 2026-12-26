@@ -447,7 +447,7 @@ test('a listing on hold: the list\'s filter and its chip; Release asks first, se
   await expect(page.locator('.details .badge')).toHaveText(['Paused']);
   await expect(page.locator('#hold-why')).toHaveCount(0);
   await open(page, '/admin/artifacts?onHold=true');
-  await expect(page.locator('#list-table tbody tr')).toHaveCount(0);
+  await expect(page.locator('#list-miss')).toHaveText('No results match these filters.');
 });
 
 test('the field check seeding script works on this run\'s own database only', async () => {
