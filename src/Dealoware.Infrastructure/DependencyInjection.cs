@@ -4,6 +4,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Assistant;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -131,6 +132,11 @@ public static class DependencyInjection
         // T21c: the copy that applies to one side of one negotiation (task document 2.5)
         services.AddScoped<IStrategyResolver, StrategyResolver>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
+
+        // T47 (task document 2.6): the listing checks of a public knowledge text. The default one
+        // passes; the prohibited list and the field check are registered beside it.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicKnowledgeCheck, PassingPublicKnowledgeCheck>());
+        services.TryAddScoped<PublicKnowledgeChecks>();
 
         // T10: one transaction for an engine write that claims its listing first.
         services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();
