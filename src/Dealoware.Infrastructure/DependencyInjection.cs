@@ -130,6 +130,9 @@ public static class DependencyInjection
         services.AddScoped<DefaultStrategyCopies>();
         // T21c: the copy that applies to one side of one negotiation (task document 2.5)
         services.AddScoped<IStrategyResolver, StrategyResolver>();
+        // T49: the ratings the Platform sets, and the feedback after a deal
+        services.AddScoped<Dealoware.Domain.Ratings.IRatingRepository, RatingRepository>();
+        services.AddScoped<Dealoware.Domain.Ratings.IDealFeedbackRepository, DealFeedbackRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.

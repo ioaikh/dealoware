@@ -1921,6 +1921,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("ArtifactId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("At")
                         .HasColumnType("TEXT");
 
@@ -1971,6 +1974,79 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_PlatformUses_PlatformKeyId_Nonce");
 
                     b.ToTable("PlatformUses", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Ratings.DealFeedback", b =>
+                {
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(1)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Thumb")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("WentThrough")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("NegotiationId", "Side");
+
+                    b.ToTable("DealFeedbacks", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DealFeedbacks_Side", "\"Side\" IN ('a', 'b')");
+
+                            t.HasCheckConstraint("CK_DealFeedbacks_Thumb", "\"Thumb\" IN ('up', 'down')");
+                        });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Ratings.Rating", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReasonsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Kind", "SubjectId");
+
+                    b.ToTable("Ratings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Ratings_Kind", "\"Kind\" IN ('participant', 'bot', 'listing')");
+
+                            t.HasCheckConstraint("CK_Ratings_Score", "\"Score\" >= 0 AND \"Score\" <= 1000");
+                        });
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Settings.EngineSetting", b =>

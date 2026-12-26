@@ -266,6 +266,9 @@ public class PlatformSignatureTests
         { "POST", $"/platform/bots/{Guid.Empty}/cancel" },
         { "POST", "/platform/passes" },
         { "POST", "/platform/sessions/end" },
+        { "PUT", "/platform/participants/participant:x/rating" },
+        { "PUT", $"/platform/bots/{Guid.Empty}/rating" },
+        { "PUT", $"/platform/listings/{Guid.Empty}/rating" },
     };
 
     [Theory]

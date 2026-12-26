@@ -379,6 +379,22 @@ internal static class PlatformContractExamples
         new("18-pass-reject",
             "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
+        new("19-set-participant-rating",
+            "T49, power 4: set a participant's rating: the score (a whole number from 0 to 1000, never shown to anyone), the level (low, new, known or trusted) and 1 to 5 reasons, which the participant reads. "
+            + "The answer gives back the score and the level, with repeat true when the stored rating already was this one. A participant's lower level lowers its bots that stand above it.",
+            "PUT", $"/platform/participants/{SellerSub}/rating",
+            """{"score":720,"level":"known","reasons":["Most of your deals went through.","You answer most offers within a day."]}""", null, null, 200),
+        new("20-set-bot-rating",
+            "T49, power 4: set a bot's rating. Its level is never above its participant's (409); a participant with no rating stands at new.",
+            "PUT", $"/platform/bots/{Bot}/rating",
+            """{"score":410,"level":"new","reasons":["This bot has made few deals so far."]}""", null, null, 200),
+        new("21-set-listing-rating",
+            "T49, power 4: set a listing's rating, in any status of the listing but removed.",
+            "PUT", $"/platform/listings/{Listing}/rating",
+            """{"score":655,"level":"known","reasons":["The listing's description is complete."]}""", null, null, 200),
+        new("22-pass-standing",
+            "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
+            "GET", "/profile/standing", "", Pass, null, 200),
     ];
 
     /// <summary>An event message to write as an example: its event, recipient and other party.</summary>

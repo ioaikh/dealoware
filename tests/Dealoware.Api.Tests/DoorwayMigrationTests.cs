@@ -33,15 +33,16 @@ public class DoorwayMigrationTests
     private static readonly string[] NewTables = [DoorwayFinalMove.TableName, DoorwayStop.TableName, WaitingAccept.TableName];
 
     [Fact]
-    public void T22_32_TheMigration_Is26th_FollowedOnlyByT63s_SortsAfterT62s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T22_32_TheMigration_Is26th_FollowedOnlyByT63sAndT49s_SortsAfterT62s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T63's migration (27) comes after it.
-        Assert.Equal(27, ordered.Count);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^1]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^2]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^3]);
+        // T63's migration (27) and T49's (28) come after it.
+        Assert.Equal(28, ordered.Count);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^1]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
         Assert.EndsWith("_T22AssistantDoorway", T22AssistantDoorway.MigrationId, StringComparison.Ordinal);
         // Its ID was made when it was written: after T62's, never the 13 Dec draft's, which sorts before T62's.
         Assert.True(string.CompareOrdinal(T22AssistantDoorway.MigrationId, T62StrategyCopyAtStart.MigrationId) > 0);

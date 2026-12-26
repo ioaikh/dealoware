@@ -5,7 +5,8 @@ namespace Dealoware.Domain.Platform;
 /// route, written in the same transaction as the change it records, with its final outcome.
 /// Append-only (a trigger on PostgreSQL; the engine never updates or deletes a row). The key ID
 /// and the call's nonce are unique together, so no power call runs twice. It never holds an
-/// email, a key, a pass, a signature or a session reference.
+/// email, a key, a pass, a signature or a session reference. T49: a rating's set names its
+/// participant, its bot or its listing, never its score, level or reasons.
 /// </summary>
 public sealed class PlatformUse
 {
@@ -29,13 +30,16 @@ public sealed class PlatformUse
     public const string PassIssue = "pass-issue";
     public const string SessionEnd = "session-end";
 
+    /// <summary>T49 (E6.1 power 4): the rating of a participant, a bot or a listing set.</summary>
+    public const string RatingSet = "rating-set";
+
     // The outcomes.
     public const string Done = "done";
     public const string Repeat = "repeat";
     public const string Refused = "refused";
     public const string NotFound = "not-found";
 
-    public static readonly IReadOnlyList<string> Powers = [ParticipantCreate, ContactSet, BotCreate, BotKeyReplace, BotCancel, PassIssue, SessionEnd];
+    public static readonly IReadOnlyList<string> Powers = [ParticipantCreate, ContactSet, BotCreate, BotKeyReplace, BotCancel, PassIssue, SessionEnd, RatingSet];
 
     public static readonly IReadOnlyList<string> Outcomes = [Done, Repeat, Refused, NotFound];
 
@@ -50,6 +54,9 @@ public sealed class PlatformUse
     public Guid? ParticipantId { get; private set; }
 
     public Guid? BotId { get; private set; }
+
+    /// <summary>T49: the listing a rating's set was about; null on every other row.</summary>
+    public Guid? ArtifactId { get; private set; }
 
     public string? PassJti { get; private set; }
 
@@ -70,7 +77,8 @@ public sealed class PlatformUse
         Guid? participantId = null,
         Guid? botId = null,
         string? passJti = null,
-        string? requestId = null)
+        string? requestId = null,
+        Guid? artifactId = null)
     {
         if (!Powers.Contains(power))
             throw new ArgumentException("Not a power.", nameof(power));
@@ -88,6 +96,7 @@ public sealed class PlatformUse
             Outcome = outcome,
             ParticipantId = participantId,
             BotId = botId,
+            ArtifactId = artifactId,
             PassJti = passJti,
             PlatformKeyId = platformKeyId,
             Nonce = nonce,

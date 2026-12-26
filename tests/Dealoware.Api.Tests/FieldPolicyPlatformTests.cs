@@ -12,7 +12,7 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T20-26 (GA C2, task document 2.2, 3.6): the privacy rules with the Platform. The Platform
 /// reads nothing and writes only its classes (the contact email with its mark, a bot's name and
-/// scope); <c>ContactEmailVerified</c> and the bot classes for every caller type; the registered
+/// scope, T49: a rating's score, level and reasons); <c>ContactEmailVerified</c> and the bot classes for every caller type; the registered
 /// list holds the new classes; under the rule a participant no longer writes its contact email.
 /// </summary>
 public class FieldPolicyPlatformTests
@@ -38,10 +38,15 @@ public class FieldPolicyPlatformTests
         FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment,
         // T62: nor the profile defaults.
         FieldClass.StrategyDefaults,
+        // T49: a rating, which the Platform writes and never reads back.
+        FieldClass.RatingScore, FieldClass.RatingLevel, FieldClass.RatingReasons,
     ];
 
     private static readonly FieldClass[] PlatformWrites =
-        [FieldClass.ContactEmail, FieldClass.ContactEmailVerified, FieldClass.BotName, FieldClass.BotScope];
+    [
+        FieldClass.ContactEmail, FieldClass.ContactEmailVerified, FieldClass.BotName, FieldClass.BotScope,
+        FieldClass.RatingScore, FieldClass.RatingLevel, FieldClass.RatingReasons,
+    ];
 
     [Fact]
     public void T20_26_TheRegisteredList_HoldsTheNewClasses()
@@ -160,6 +165,9 @@ public class FieldPolicyPlatformTests
     [Theory]
     [InlineData("ContactEmailVerified")]
     [InlineData("BotName")]
+    [InlineData("RatingScore")]
+    [InlineData("RatingLevel")]
+    [InlineData("RatingReasons")]
     public async Task T20_26_ThePlatformsRoutes_AskTheRulebook_ARefusedWriteIs403_AndChangesNothing(string denied)
     {
         await using var host = new PlatformTestHost();
@@ -172,15 +180,19 @@ public class FieldPolicyPlatformTests
         }));
         using var client = denying.CreateClient();
 
-        var call = denied == "BotName"
-            ? Sign(host, HttpMethod.Post, $"/platform/participants/{sub}/bots", new { platformRef = NewRef("bot"), name = "Denied", scope = "full" })
-            : Sign(host, HttpMethod.Put, $"/platform/participants/{sub}/contact", new { contactEmail = NewEmail() });
+        var call = denied switch
+        {
+            "BotName" => Sign(host, HttpMethod.Post, $"/platform/participants/{sub}/bots", new { platformRef = NewRef("bot"), name = "Denied", scope = "full" }),
+            "ContactEmailVerified" => Sign(host, HttpMethod.Put, $"/platform/participants/{sub}/contact", new { contactEmail = NewEmail() }),
+            _ => Sign(host, HttpMethod.Put, $"/platform/participants/{sub}/rating", new { score = 500, level = "known", reasons = new[] { "Denied" } }),
+        };
         using var request = call.ToRequest();
         using var response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Equal($"{{\"error\":\"{PlatformEndpoints.NotThePlatformsField}\"}}", await response.Content.ReadAsStringAsync());
         Assert.Equal(0, await host.ReadAsync(db => db.Bots.CountAsync(b => b.ParticipantId == id)));
+        Assert.Equal(0, await host.ReadAsync(db => db.Ratings.CountAsync(r => r.SubjectId == id)));
         Assert.Equal(email, await host.ReadAsync(db => db.Participants.Where(p => p.Id == id).Select(p => p.ContactEmail).SingleAsync()));
         var nonce = call.Header.Split(',').Single(p => p.StartsWith("n=", StringComparison.Ordinal))[2..];
         Assert.Equal(0, await host.ReadAsync(db => db.PlatformUses.CountAsync(u => u.Nonce == nonce)));

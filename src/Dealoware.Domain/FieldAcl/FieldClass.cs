@@ -154,6 +154,24 @@ public sealed class FieldClass
     /// the guidance only in the copy made from it.
     /// </summary>
     public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
+
+    /// <summary>
+    /// T49 (RAT-6, RAT-9, task document 2.7): the score of a rating. Platform writes; every other
+    /// caller type, the person it is about and CoreOwner included, denied. Nobody reads it.
+    /// </summary>
+    public static readonly FieldClass RatingScore = new("RatingScore");
+
+    /// <summary>
+    /// T49 (E10.1, E10.3, task document 2.7): the level of a rating. Platform writes; User reads its
+    /// own; every other caller type, CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass RatingLevel = new("RatingLevel");
+
+    /// <summary>
+    /// T49 (E10.1, E10.3, task document 2.7): the reasons of a rating, shown to the person it is
+    /// about. The same rule as <see cref="RatingLevel"/>.
+    /// </summary>
+    public static readonly FieldClass RatingReasons = new("RatingReasons");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Events;
 using Dealoware.Api.Platform;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
 using Microsoft.AspNetCore.Http;
@@ -84,7 +85,7 @@ public class PlatformContractTests
 
         // The powers' routes, a pass, a request key and an encoded target are all among the calls.
         var requests = PlatformContract.Names("requests").Select(RequestExample.Read).ToList();
-        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end" })
+        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end", "/rating" })
             Assert.Contains(requests, r => r.Target.Contains(route, StringComparison.Ordinal));
         Assert.Contains(requests, r => r.Authorization is not null && r.IdempotencyKey is not null);
         Assert.Contains(requests, r => r.Target.Contains('%', StringComparison.Ordinal) && r.Target.Contains('?', StringComparison.Ordinal));
@@ -841,6 +842,23 @@ public class PlatformContractTests
                         Assert.Equal(HttpStatusCode.Unauthorized, read.StatusCode);
                         break;
                     }
+                    // T49: the answer never gives the reasons back; the rating stored for the subject
+                    // the path names holds them, with the score and the level sent.
+                    case "reasons" when path.EndsWith("/rating", StringComparison.Ordinal):
+                    {
+                        var sent = JsonDocument.Parse(body).RootElement;
+                        var (kind, subject) = path.Split('/')[2] switch
+                        {
+                            "participants" => (Rating.KindParticipant, await host.ReadAsync(db => db.Participants.Where(p => p.Sub == world.Seller.Sub).Select(p => p.Id).SingleAsync())),
+                            "bots" => (Rating.KindBot, world.Bot),
+                            _ => (Rating.KindListing, world.Listing)
+                        };
+                        var stored = await host.ReadAsync(db => db.Ratings.AsNoTracking().SingleAsync(r => r.Kind == kind && r.SubjectId == subject));
+                        Assert.Equal(member.Value.EnumerateArray().Select(r => r.GetString()), stored.Reasons);
+                        Assert.Equal((sent.GetProperty("score").GetInt32(), sent.GetProperty("level").GetString()), (stored.Score, stored.Level));
+                        Assert.False(answer.GetProperty("repeat").GetBoolean());
+                        break;
+                    }
                     default:
                         Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
                         break;
@@ -874,6 +892,11 @@ public class PlatformContractTests
             Assert.True(
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else if (path == "/profile/standing")
+        {
+            // T49: the buyer has no rating in this world, so its standing is new with no reasons.
+            Assert.Equal("""{"level":"new","reasons":[]}""", answerText);
         }
         else if (path == "/waiting-accepts")
         {

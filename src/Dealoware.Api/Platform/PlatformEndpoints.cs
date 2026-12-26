@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Auth;
 using Dealoware.Domain;
@@ -9,6 +10,7 @@ using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Platform;
+using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -31,6 +33,10 @@ namespace Dealoware.Api.Platform;
 /// The two create races (a participant's or a bot's <c>platformRef</c>) roll back and form their
 /// answer, with the row, in a second transaction.
 /// </para>
+/// <para>
+/// T49 (E6.1 power 4, E10.1, E10.4, T49 task document 2.3): the three <c>PUT .../rating</c> routes set
+/// the rating of a participant, a bot or a listing, in the same way.
+/// </para>
 /// </summary>
 public static partial class PlatformEndpoints
 {
@@ -41,6 +47,9 @@ public static partial class PlatformEndpoints
     public const string BotCancelled = "The bot is cancelled.";
     public const string NotThePlatformsField = "The Platform may not write this field.";
 
+    /// <summary>T49 (E10.4): a bot's rating above its participant's, refused and not lowered.</summary>
+    public const string BotAboveItsParticipant = "A bot's level cannot be higher than its participant's.";
+
     /// <summary>
     /// The field classes each power writes, checked with the one rulebook (GA C2) as the Platform's
     /// writes before any change (task document 3.6). A participant's display name given at create
@@ -49,6 +58,9 @@ public static partial class PlatformEndpoints
     internal static readonly FieldClass[] ContactWrites = [FieldClass.ContactEmail, FieldClass.ContactEmailVerified];
 
     internal static readonly FieldClass[] BotWrites = [FieldClass.BotName, FieldClass.BotScope];
+
+    /// <summary>T49: what power 4 writes, of a participant, a bot or a listing.</summary>
+    internal static readonly FieldClass[] RatingWrites = [FieldClass.RatingScore, FieldClass.RatingLevel, FieldClass.RatingReasons];
 
     /// <summary>The Platform is not remapped by ownership; its writes are judged under the rule.</summary>
     private static readonly FieldResourceContext WritesContext = new() { ContactEmailSetByPlatformOnly = true };
@@ -59,6 +71,9 @@ public static partial class PlatformEndpoints
 
     /// <summary>The SQLite form of the nonce index's columns, for <see cref="DatabaseErrors.IsUniqueViolationOfIndex"/>.</summary>
     private const string NonceColumns = "PlatformUses.PlatformKeyId, PlatformUses.Nonce";
+
+    /// <summary>T49: the SQLite form of the ratings' key, the same way.</summary>
+    private const string RatingKeyColumns = "Ratings.Kind, Ratings.SubjectId";
 
     private static readonly JsonSerializerOptions BodyJson = new(JsonSerializerDefaults.Web);
 
@@ -76,6 +91,9 @@ public static partial class PlatformEndpoints
         group.MapPost("/bots/{botId}/cancel", CancelBotAsync).WithName("PlatformCancelBot");
         group.MapPost("/passes", IssuePassAsync).WithName("PlatformIssuePass");
         group.MapPost("/sessions/end", EndSessionAsync).WithName("PlatformEndSession");
+        group.MapPut("/participants/{sub}/rating", SetParticipantRatingAsync).WithName("PlatformSetParticipantRating");
+        group.MapPut("/bots/{botId}/rating", SetBotRatingAsync).WithName("PlatformSetBotRating");
+        group.MapPut("/listings/{id}/rating", SetListingRatingAsync).WithName("PlatformSetListingRating");
     }
 
     /// <summary>The services the Platform's routes take (one <c>Power</c> per request).</summary>
@@ -436,6 +454,175 @@ public static partial class PlatformEndpoints
         }
     }
 
+    // ---- Power 4: a rating (T49 task document 2.3) ----
+
+    /// <summary>
+    /// The body of the three sets, every member required. The score is read as a decimal, so a
+    /// number that is not whole gets the score's own sentence; a number in quotes is not a number.
+    /// </summary>
+    private sealed record RatingBody(
+        [property: JsonNumberHandling(JsonNumberHandling.Strict)] decimal? Score,
+        string? Level,
+        List<string?>? Reasons);
+
+    /// <summary>
+    /// What a set is about: its kind, its ID and its participant, as first read. Not
+    /// <see cref="Reached"/>: the participant is deleted, or not one the Platform made (404).
+    /// </summary>
+    private sealed record RatedSubject(string Kind, Guid Id, Guid? ParticipantId, bool Reached)
+    {
+        public Guid? BotId => Kind == Rating.KindBot ? Id : null;
+
+        public Guid? ListingId => Kind == Rating.KindListing ? Id : null;
+    }
+
+    private static Task<IResult> SetParticipantRatingAsync(
+        HttpContext context, string sub, Power power, IParticipantRepository participants, IRatingRepository ratings)
+        => SetRatingAsync(
+            context,
+            power,
+            participants,
+            ratings,
+            findAsync: async ct => await power.PlatformParticipantIdAsync(sub, ct) is { } id
+                ? new RatedSubject(Rating.KindParticipant, id, id, Reached: true)
+                : null,
+            againAsync: null,
+            answer: (_, score, level, repeat) => new { participant = sub, score, level, repeat });
+
+    private static Task<IResult> SetBotRatingAsync(
+        HttpContext context, string botId, Power power, IParticipantRepository participants, IRatingRepository ratings)
+        => SetRatingAsync(
+            context,
+            power,
+            participants,
+            ratings,
+            findAsync: async ct =>
+            {
+                if (await power.BotAsync(botId, ct) is not { } bot)
+                    return null;
+                var reached = await power.Db.Participants.AsNoTracking()
+                    .AnyAsync(p => p.Id == bot.ParticipantId && p.PlatformRef != null && p.DeletedAt == null, ct);
+                return new RatedSubject(Rating.KindBot, bot.Id, bot.ParticipantId, reached);
+            },
+            againAsync: async (subject, ct) =>
+                await power.Db.Bots.AsNoTracking().AnyAsync(b => b.Id == subject.Id && b.CancelledAt == null, ct)
+                    ? null
+                    : Outcome.Refused(Results.Conflict(new { error = BotCancelled })),
+            answer: (subject, score, level, repeat) => new { botId = subject.Id, score, level, repeat });
+
+    private static Task<IResult> SetListingRatingAsync(
+        HttpContext context, string id, Power power, IParticipantRepository participants, IRatingRepository ratings)
+        => SetRatingAsync(
+            context,
+            power,
+            participants,
+            ratings,
+            findAsync: async ct =>
+            {
+                if (!Guid.TryParse(id, out var listingId))
+                    return null;
+                var owner = await power.Db.Artifacts.AsNoTracking()
+                    .Where(a => a.Id == listingId && a.DeletedAt == null)
+                    .Select(a => a.OwnerParticipantId)
+                    .FirstOrDefaultAsync(ct);
+                if (owner is null)
+                    return null;
+                var participantId = await power.PlatformParticipantIdAsync(owner, ct);
+                return new RatedSubject(Rating.KindListing, listingId, participantId, Reached: participantId is not null);
+            },
+            // The operator can remove the listing, or move it to another owner, with no hold on a
+            // participant: only a listing still of the held participant is rated. The Platform sends
+            // again, and the new owner is then found and held.
+            againAsync: async (subject, ct) =>
+                await power.Db.Artifacts.AsNoTracking().AnyAsync(
+                    a => a.Id == subject.Id
+                         && a.DeletedAt == null
+                         && power.Db.Participants.Any(p => p.Id == subject.ParticipantId && p.Sub == a.OwnerParticipantId),
+                    ct)
+                    ? null
+                    : Outcome.NotFound(),
+            answer: (subject, score, level, repeat) => new { listingId = subject.Id, score, level, repeat });
+
+    /// <summary>
+    /// One set of power 4, in this order (task document 2.3): the subject and its participant found
+    /// (404); the participant's row held, not deleted (404), so every set on a participant, its bots
+    /// and its listings runs one after the other; a bot or a listing read again under the hold
+    /// (<paramref name="againAsync"/>); a bot above its participant refused (409, E10.4); the rating
+    /// written, or nothing when it is already exactly this one; for a participant, its bots that
+    /// stand above it lowered; the row of the use. So no bot's stored level is above its
+    /// participant's at any commit.
+    /// <para>
+    /// Two first sets of one listing whose owner is moved between them can hold two participants.
+    /// The second insert then meets the ratings' key, and the set is run once more, where it finds
+    /// the first one's row and changes it.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> SetRatingAsync(
+        HttpContext context,
+        Power power,
+        IParticipantRepository participants,
+        IRatingRepository ratings,
+        Func<CancellationToken, Task<RatedSubject?>> findAsync,
+        Func<RatedSubject, CancellationToken, Task<Outcome?>>? againAsync,
+        Func<RatedSubject, int, string, bool, object> answer)
+    {
+        if (await power.BeginAsync<RatingBody>(context, PlatformUse.RatingSet, Validate, RatingWrites) is { } early)
+            return early.Answer;
+
+        var body = power.Body<RatingBody>();
+        var score = (int)body.Score!.Value;
+        var level = body.Level!;
+        var reasons = Rating.ToStored(body.Reasons!);
+
+        return await power.RunAsync(SetAsync, race: new Race(Rating.KeyName, RatingKeyColumns, SetAsync));
+
+        async Task<Outcome> SetAsync(DateTimeOffset now, CancellationToken ct)
+        {
+            if (await findAsync(ct) is not { } subject)
+                return Outcome.NotFound();
+
+            Outcome Of(Outcome outcome)
+                => outcome with { ParticipantId = subject.ParticipantId, BotId = subject.BotId, ArtifactId = subject.ListingId };
+
+            if (!subject.Reached || subject.ParticipantId is not { } participantId || await participants.HoldAsync(participantId, ct) == 0)
+                return Of(Outcome.NotFound());
+
+            if (againAsync is not null && await againAsync(subject, ct) is { } gone)
+                return Of(gone);
+
+            if (subject.Kind == Rating.KindBot)
+            {
+                var own = await ratings.GetAsync(Rating.KindParticipant, participantId, ct);
+                if (!RatingLevels.BotMayStandAt(level, own?.Level))
+                    return Of(Outcome.Refused(Results.Conflict(new { error = BotAboveItsParticipant })));
+            }
+
+            var stored = await ratings.GetAsync(subject.Kind, subject.Id, ct);
+            var repeat = stored is not null && stored.Is(score, level, reasons);
+            if (stored is null)
+                await ratings.AddAsync(Rating.Create(subject.Kind, subject.Id, score, level, body.Reasons!, now), ct);
+            else if (!repeat)
+                await ratings.ReplaceAsync(subject.Kind, subject.Id, score, level, reasons, now, ct);
+
+            if (subject.Kind == Rating.KindParticipant)
+                await ratings.LowerBotsAsync(participantId, level, now, ct);
+
+            return Of(new Outcome(Results.Ok(answer(subject, score, level, repeat)), repeat ? PlatformUse.Repeat : PlatformUse.Done));
+        }
+
+        static Dictionary<string, string[]> Validate(RatingBody body)
+        {
+            var errors = new Dictionary<string, string[]>();
+            if (!Rating.IsScore(body.Score))
+                errors["score"] = [Rating.ScoreFault];
+            if (!RatingLevels.IsLevel(body.Level))
+                errors["level"] = [Rating.LevelFault];
+            if (Rating.FaultOf(body.Reasons) is { } fault)
+                errors["reasons"] = [fault];
+            return errors;
+        }
+    }
+
     // ---- Body rules (task document 3.2) ----
 
     private static void CheckPlatformRef(string? value, Dictionary<string, string[]> errors)
@@ -476,7 +663,8 @@ public static partial class PlatformEndpoints
         Guid? ParticipantId = null,
         Guid? BotId = null,
         string? PassJti = null,
-        Action? AfterCommit = null)
+        Action? AfterCommit = null,
+        Guid? ArtifactId = null)
     {
         public bool Commits => Kind is PlatformUse.Done or PlatformUse.Repeat;
 
@@ -487,7 +675,10 @@ public static partial class PlatformEndpoints
             => new(answer, PlatformUse.Refused, participantId, botId);
     }
 
-    /// <summary>A create race: the unique index whose refusal sends the call to a second transaction that forms the answer.</summary>
+    /// <summary>
+    /// A create race: the unique index (T49: or the ratings' primary key) whose refusal sends the
+    /// call to a second transaction that forms the answer.
+    /// </summary>
     private sealed record Race(string Index, string SqliteColumns, Func<DateTimeOffset, CancellationToken, Task<Outcome>> AnswerAsync);
 
     private sealed record Early(IResult Answer);
@@ -679,7 +870,7 @@ public static partial class PlatformEndpoints
             var requestId = Activity.Current?.TraceId.ToHexString() ?? _context!.TraceIdentifier;
             if (requestId.Length > PlatformUse.RequestIdMax)
                 requestId = requestId[..PlatformUse.RequestIdMax];
-            return PlatformUse.Record(_power, outcome.Kind, call.KeyId, call.Nonce, now, outcome.ParticipantId, outcome.BotId, outcome.PassJti, requestId);
+            return PlatformUse.Record(_power, outcome.Kind, call.KeyId, call.Nonce, now, outcome.ParticipantId, outcome.BotId, outcome.PassJti, requestId, outcome.ArtifactId);
         }
 
         private Early Replay()

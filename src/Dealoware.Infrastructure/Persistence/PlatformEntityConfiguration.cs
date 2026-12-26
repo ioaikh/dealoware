@@ -76,6 +76,7 @@ public class PlatformUseEntityConfiguration : IEntityTypeConfiguration<PlatformU
         builder.Property(u => u.Outcome).IsRequired().HasMaxLength(PlatformUse.OutcomeMax);
         builder.Property(u => u.ParticipantId);
         builder.Property(u => u.BotId);
+        builder.Property(u => u.ArtifactId);
         builder.Property(u => u.PassJti).HasMaxLength(PlatformUse.PassJtiMax);
         builder.Property(u => u.PlatformKeyId).IsRequired().HasMaxLength(PlatformUse.KeyIdMax);
         builder.Property(u => u.Nonce).IsRequired().HasMaxLength(PlatformUse.NonceMax);

@@ -44,6 +44,11 @@ public class ParticipantRepository : IParticipantRepository
             .Where(p => p.Sub == sub && p.DeletedAt == null && p.IsActive)
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), cancellationToken);
 
+    public Task<int> HoldAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Participants
+            .Where(p => p.Id == id && p.DeletedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), cancellationToken);
+
     public Task<int?> GetListingLimitOverrideAsync(string sub, CancellationToken cancellationToken = default)
         => _context.Participants
             .AsNoTracking()

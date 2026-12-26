@@ -60,6 +60,8 @@ public static class DatabaseCheck
             ["Bots"] = "CreatedAt",
             ["CallbackAddresses"] = "CreatedAt",
             ["CallbackChallengeWindows"] = null,
+            // T49: a side's feedback after a deal, written once.
+            ["DealFeedbacks"] = "CreatedAt",
             ["DealRecords"] = "CreatedAt",
             ["DeliveryAttempts"] = "At",
             ["DeliveryDestinations"] = null,
@@ -90,6 +92,8 @@ public static class DatabaseCheck
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
+            // T49: a rating's first set stamps CreatedAt; UpdatedAt moves with every change.
+            ["Ratings"] = "CreatedAt",
             ["RequestReceipts"] = "CreatedAt",
             ["RevokedTokens"] = "RevokedAt",
             // T18: a counter has no creation time of its own, as AdminResetIpCounters.
@@ -179,6 +183,8 @@ public static class DatabaseCheck
             // T63: the console's change and in-use choice set UpdatedAt, its soft delete DeletedAt,
             // as on Artifacts.
             ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
+            // T49: every change of a rating, a bot's lowering with its participant's included.
+            ["Ratings"] = ["UpdatedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],

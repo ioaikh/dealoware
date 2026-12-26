@@ -289,6 +289,45 @@ public class DatabaseRolesPostgresTests
         Assert.Equal("{}", await ScalarAsync<string>(super, $"SELECT \"Body\" FROM \"DealRecords\" WHERE \"Id\" = '{deal}'"));
     }
 
+    // T49 (task document 2.2, T49-33): a side's feedback is given once, so the API's login reads and
+    // adds it and can neither change nor delete it; a rating is changed in place.
+    [PostgresOnlyFact]
+    public async Task T49_33_ADealsFeedback_IsReadAndAddOnly_ARatingMayChange()
+    {
+        var setup = await NewDatabaseAsync();
+        Assert.True((await ApplyAsync(setup)).Ok);
+        Assert.True((await MigrateAsync(setup)).Ok);
+
+        var negotiation = Guid.NewGuid();
+        var subject = Guid.NewGuid();
+        await using (var app = new NpgsqlConnection(setup.ConnectionString(DatabaseRoles.AppRole, setup.AppPassword)))
+        {
+            await app.OpenAsync();
+            await RunAsync(app,
+                "INSERT INTO \"DealFeedbacks\" (\"NegotiationId\", \"Side\", \"WentThrough\", \"Thumb\", \"CreatedAt\") "
+                + $"VALUES ('{negotiation}', 'a', TRUE, 'up', now())");
+            foreach (var sql in new[]
+                     {
+                         $"UPDATE \"DealFeedbacks\" SET \"Thumb\" = 'down' WHERE \"NegotiationId\" = '{negotiation}'",
+                         $"DELETE FROM \"DealFeedbacks\" WHERE \"NegotiationId\" = '{negotiation}'",
+                         "TRUNCATE TABLE \"DealFeedbacks\""
+                     })
+            {
+                var refused = Assert.IsType<PostgresException>(await Record.ExceptionAsync(() => RunAsync(app, sql)));
+                Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+            }
+
+            await RunAsync(app,
+                "INSERT INTO \"Ratings\" (\"Kind\", \"SubjectId\", \"Score\", \"Level\", \"ReasonsJson\", \"CreatedAt\") "
+                + $"VALUES ('participant', '{subject}', 500, 'known', '[\"TEST\"]', now())");
+            await RunAsync(app, $"UPDATE \"Ratings\" SET \"Level\" = 'low' WHERE \"SubjectId\" = '{subject}'");
+        }
+
+        await using var super = await OpenSuperAsync(Database);
+        Assert.Equal("up", await ScalarAsync<string>(super, $"SELECT \"Thumb\" FROM \"DealFeedbacks\" WHERE \"NegotiationId\" = '{negotiation}' AND \"Side\" = 'a'"));
+        Assert.Equal("low", await ScalarAsync<string>(super, $"SELECT \"Level\" FROM \"Ratings\" WHERE \"SubjectId\" = '{subject}'"));
+    }
+
     private static string[] ChangesOf(Guid id) =>
     [
         $"UPDATE \"OfferHistory\" SET \"Terms\" = 'changed' WHERE \"Id\" = '{id}'",
