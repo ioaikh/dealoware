@@ -45,7 +45,7 @@ public class StrategyMigrationTests
         Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^6]);
         Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^7]);
         Assert.Equal("20261213204731_T21StrategyGuardrails", T21StrategyGuardrails.MigrationId);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^7]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^8]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

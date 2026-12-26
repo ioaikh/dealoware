@@ -502,7 +502,7 @@ public static class AdminAuditSnapshots
                 }
             }
 
-            if (TryRedactJwtsInWord(text, word, nameStart, builder, ref copyFrom))
+            if (TryRedactJwtsInWord(text, name, nameStart, builder, ref copyFrom))
             {
                 i = nameEnd;
                 continue;
@@ -576,8 +576,8 @@ public static class AdminAuditSnapshots
         }
 
         // Half of a character outside the first plane (an emoji): none of them is a separator, and
-        // half of one cannot be normalized.
-        if (char.IsSurrogate(span[index]))
+        // half of one, like U+FFFE, cannot be normalized.
+        if (char.IsSurrogate(span[index]) || span[index] == '\uFFFE')
             return false;
 
         var nfkc = span[index].ToString().Normalize(NormalizationForm.FormKC);
@@ -763,6 +763,9 @@ public static class AdminAuditSnapshots
         if (IsLookalikeColon(text[index]))
             return false;
         var rune = Rune.GetRuneAt(text, index);
+        // A keycap begins with a digit, and the information sign is a letter to Unicode.
+        if (!IsIgnorableRune(rune) && PictureLength(text, index) > 0)
+            return false;
         return Rune.IsLetterOrDigit(rune)
                || IsIgnorableRune(rune)
                || rune.Value is '_' or '-' or '.';

@@ -766,6 +766,8 @@ public class AdminAuditSecretStripTests
     [InlineData("Basic {1}: {0}")]
     [InlineData("Digest {1}{0}")]
     [InlineData("Token {1}\n{0}")]
+    [InlineData("Bearer{1}{0}")]
+    [InlineData("step{1}Bearer {0}")]
     [InlineData("https://example.com/?a={1}&token{1}={0}&b=1")]
     public void ASecretBesideAnyKindOfEmoji_IsStillTakenOut(string text)
     {
@@ -778,6 +780,34 @@ public class AdminAuditSecretStripTests
             Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
             Assert.Equal(stored, AdminAuditSnapshots.Truncate(stored));
         });
+    }
+
+    /// <summary>
+    /// T24: a signed token is taken out when an emoji of any kind stands directly before or after it.
+    /// </summary>
+    [Fact]
+    public void ASignedTokenBesideAnyKindOfEmoji_IsStillTakenOut()
+    {
+        Assert.All(Pictures, picture =>
+        {
+            foreach (var written in new[] { $"note {MidJwtSecret}{picture}", $"note {picture}{MidJwtSecret}{picture} end" })
+            {
+                var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = written, ["state"] = false });
+                Assert.DoesNotContain("eyJ", stored, StringComparison.Ordinal);
+                Assert.DoesNotContain("dGVzdHNpZ25hdHVyZQ", stored, StringComparison.Ordinal);
+                Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
+            }
+        });
+    }
+
+    /// <summary>
+    /// T24: a character that is none (U+FFFE) after a name does not cost the row its other values.
+    /// </summary>
+    [Fact]
+    public void ACharacterThatIsNone_LosesNoRow()
+    {
+        var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = "password\uFFFE and token\uFFFE", ["state"] = false });
+        Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
     }
 
     /// <summary>

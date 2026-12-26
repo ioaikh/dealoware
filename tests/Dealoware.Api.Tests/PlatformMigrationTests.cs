@@ -39,7 +39,7 @@ public class PlatformMigrationTests
         Assert.Equal(T20PlatformCaller.MigrationId, ordered[^8]);
         Assert.Equal(22, ordered.IndexOf(T20PlatformCaller.MigrationId));
         Assert.Equal("20261213175511_T20PlatformCaller", T20PlatformCaller.MigrationId);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^8]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^9]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

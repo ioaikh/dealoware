@@ -6,7 +6,7 @@
 | Task document | `docs/specs/2026-12-26__spec__spec__t24-reports-suspension-blocking.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in one pull request from the branch `claude/t24-reports-suspension`. **T24 closes when that pull request is merged** |
 | Built from | `main` at `701bcf8` (T63's close, release 18); `main` at `eca45fd` (T64's first pull request) merged in with `1652e00`, and at `c0d2fa0` (T49) with the merge after `7cd07b7` |
-| Reviews | The task document: two independent reviews on 26 December 2026, their eighteen findings applied in `3962c7c`. The code: three independent reviews on 26 December 2026, security and correctness at `ed6d8f6` (parts 1 and 2) and fidelity at `7cd07b7` (the whole step, with an extra look at the console), all three approved. Three small findings, all fixed ("The findings of the code's reviews", below) |
+| Reviews | The task document: two independent reviews on 26 December 2026, their eighteen findings applied in `3962c7c`. The code: three independent reviews on 26 December 2026, security and correctness at `ed6d8f6` (parts 1 and 2) and fidelity at `7cd07b7` (the whole step, with an extra look at the console), all three approved. Three small findings, and those of a re-check after T49 was merged in, all fixed ("The findings of the code's reviews", below) |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md` |
 
 ## The owner's answers
@@ -60,14 +60,16 @@ No question waits for the owner.
 | Run | What failed | Cause | Fixed in |
 |-----|-------------|-------|----------|
 | 51967955545, PostgreSQL | Both T24-24 tests of `AdminReportQueueTests` | The tests expected an empty queue; on PostgreSQL the test database is shared, and 66 reports of other classes were open. The engine was right | `66c22db`: the tests empty the queue first |
+| 51976610440, SQLite | `T20_28_…` of `PlatformMigrationTests` and `T21_30_…` of `StrategyMigrationTests` | The merge with T49 moved every position pin by one but the last in each of these two tests. The migrations were right | The commit after `45c0c07`: the two pins |
 | 51972286502, the three browsers | `audit.spec.ts`, the list of record types; `reports.spec.ts`, "Remove listing" | The first spec's list had no `Report`. The second read the removed listing's "Deleted" badge as the negotiation's status. The pages were right | `e776bbb` |
 
 ## The findings of the code's reviews
 
 | Finding | What was wrong | Fixed in |
 |---------|----------------|----------|
-| SEC-1, minor | The audit's redaction kept a secret typed beside some emoji (joined emoji, first-plane signs, an emoji before a closing quote, one right after `Bearer` or `Basic`). Before this step such a text lost its whole row instead | `AdminAuditSnapshots`: a picture counts as white space around a name, its separator and its value; `AdminAuditSecretStripTests` has the review's forms and more, and ordinary texts that must stay as written |
+| SEC-1, minor | The audit's redaction kept a secret typed beside some emoji (joined emoji, first-plane signs, an emoji before a closing quote, one right after `Bearer` or `Basic`). Before this step a text with an emoji outside Unicode's first plane lost its whole row instead; one with a first-plane sign already kept the secret | `AdminAuditSnapshots`: a picture counts as white space around a name, its separator and its value; `AdminAuditSecretStripTests` has the review's forms and more, and ordinary texts that must stay as written |
 | T24-COR-1, minor | No test sent different targets together at the limits of 100 open reports and 1,000 blocks. The code was right | Two tests of `ReportRacePostgresTests` (T24-20, T24-30): one more is made, the others get the limit's answer. They fail when the count is read before the participant's row is held |
+| Re-check, minor | A signed token (JWT) followed directly by a keycap, the information sign or a mark of direction and an emoji was kept whole; so was a value with one of them right after `Bearer` | `AdminAuditSnapshots`: such a picture ends a word; two more forms, and the token's own, in `AdminAuditSecretStripTests` |
 | FID-1, nit | On the Reports page, unticking the only ticked state left its box empty over the same list | `console-audit.js` ticks it again; `reports.spec.ts` checks it |
 
 ## Tests

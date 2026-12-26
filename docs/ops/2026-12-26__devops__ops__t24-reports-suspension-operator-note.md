@@ -66,6 +66,8 @@ One Information line each, with IDs only: `Participant <id> suspended by the ope
 
 An ordinary release: the migrate step, then the new copies. It needs the owner's recorded OK, as every release does. There is no new setting, secret or alarm.
 
+**It also carries T49**, which is on `main` and in no release yet, so that step's release rule holds (`docs/ops/2026-12-26__devops__ops__t49-ratings-operator-note.md`, "The release"): run it only while no outside user exists, or after the old copies have stopped.
+
 - **Migration 30** (`20261226163000_T24ReportsSuspensionBlocking`) only adds: columns that may be empty, two tables (`Reports`, `ParticipantBlocks`) and their indexes. Release 18 runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
 - **Suspend and reinstate nobody until the old copies have stopped.** An old copy's console page asks for no reason, and an old copy may take up the message to the person and drop it.
 - **After the switch, look at the suspended people**: `/admin/participants?status=Suspended`. Anyone suspended before T24 has no reason; their record page shows a dash. They are told only that the account is suspended. To give one, reinstate the person and suspend them again with a reason.
