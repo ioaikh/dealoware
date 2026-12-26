@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Dealoware.Api.Auth;
+using Dealoware.Api.Doorway;
 using Dealoware.Domain;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
@@ -71,7 +72,10 @@ public static partial class PlatformEndpoints
     /// <summary>The SQLite form of the nonce index's columns, for <see cref="DatabaseErrors.IsUniqueViolationOfIndex"/>.</summary>
     private const string NonceColumns = "PlatformUses.PlatformKeyId, PlatformUses.Nonce";
 
-    /// <summary>T49: the SQLite form of the ratings' key, the same way.</summary>
+    /// <summary>
+    /// T49: the SQLite form of the ratings' key. It is the table's primary key, which SQLite refuses
+    /// with a code of its own, so it is matched by <see cref="DoorwayMoveRunner.IsKeyClash"/>.
+    /// </summary>
     private const string RatingKeyColumns = "Ratings.Kind, Ratings.SubjectId";
 
     private static readonly JsonSerializerOptions BodyJson = new(JsonSerializerDefaults.Web);
@@ -675,7 +679,9 @@ public static partial class PlatformEndpoints
 
     /// <summary>
     /// A create race: the unique index (T49: or the ratings' primary key) whose refusal sends the
-    /// call to a second transaction that forms the answer.
+    /// call to a second transaction that forms the answer. Matched by
+    /// <see cref="DoorwayMoveRunner.IsKeyClash"/>, which takes a unique index as
+    /// <see cref="DatabaseErrors.IsUniqueViolationOfIndex"/> does, and SQLite's primary-key code too.
     /// </summary>
     private sealed record Race(string Index, string SqliteColumns, Func<DateTimeOffset, CancellationToken, Task<Outcome>> AnswerAsync);
 
@@ -791,7 +797,7 @@ public static partial class PlatformEndpoints
             {
                 return Replay().Answer;
             }
-            catch (Exception ex) when (race is not null && DatabaseErrors.IsUniqueViolationOfIndex(ex, race.Index, race.SqliteColumns))
+            catch (Exception ex) when (race is not null && DoorwayMoveRunner.IsKeyClash(ex, race.Index, race.SqliteColumns))
             {
                 raced = true;
             }

@@ -6,7 +6,10 @@ using Dealoware.Api.Platform;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Platform;
 using Dealoware.Domain.Ratings;
+using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.PlatformTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -18,12 +21,13 @@ public sealed class PlatformRatingHost : PlatformTestHost
 }
 
 /// <summary>
-/// T49-02 to T49-09 and T49-31 (E6.1 power 4, E10.1, E10.4, T49 task document 2.3, 2.8): the
-/// Platform sets the rating of a participant, a bot or a listing. A first set, a change and a repeat;
-/// every refusal of the body, naming its member; the subjects that are not found; a cancelled bot
-/// and a suspended participant; the signature; the one row of each use, with no rating in it; the
-/// cap on a bot, and the lowering of the bots when their participant falls. No log line holds a
-/// score, a level or a reason. Runs on both databases (the PostgreSQL CI job runs it by name).
+/// T49-02 to T49-09, T49-11's refused key and T49-31 (E6.1 power 4, E10.1, E10.4, T49 task document
+/// 2.3, 2.8): the Platform sets the rating of a participant, a bot or a listing. A first set, a
+/// change and a repeat; every refusal of the body, naming its member; the subjects that are not
+/// found; a cancelled bot and a suspended participant; the signature; the one row of each use, with
+/// no rating in it; the cap on a bot, and the lowering of the bots when their participant falls; a
+/// first row the key refuses. No log line holds a score, a level or a reason. Runs on both databases
+/// (the PostgreSQL CI job runs it by name).
 /// </summary>
 [Collection("WebAppTests")]
 public class PlatformRatingTests : IClassFixture<PlatformRatingHost>
@@ -641,6 +645,64 @@ public class PlatformRatingTests : IClassFixture<PlatformRatingHost>
         // Set again by the Platform, it caps as before.
         Assert.False(await SetOkAsync(host, rated.Participant, 990, RatingLevels.Trusted));
         Assert.False(await SetOkAsync(host, rated.Bot, 1, RatingLevels.Trusted));
+    }
+
+    // ---- T49-11: a first set that meets a stored row at the key (the races are RatingPostgresTests') ----
+
+    /// <summary>
+    /// 2.3, "One case has no common row": the call's own look finds no row (as if another set's first
+    /// row were stored after it), so its insert meets the stored one at the table's primary key. The
+    /// set is run once more and changes that row: 200, never 500. By force, since on SQLite no two
+    /// sets overlap; its primary key's own code must be matched all the same.
+    /// </summary>
+    [Fact]
+    public async Task T49_11_ASetWhoseFirstRowTheKeyRefuses_IsRunOnceMore_200_WithOneRowAndOneUse()
+    {
+        var host = _host;
+        var rated = await SubjectsAsync(host);
+        Assert.False(await SetOkAsync(host, rated.Listing, 111, RatingLevels.Low));
+        await using var blind = host.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+        {
+            services.Remove(services.Single(d => d.ServiceType == typeof(IRatingRepository)));
+            services.AddScoped<IRatingRepository>(provider =>
+                new FirstLookFindsNone(new RatingRepository(provider.GetRequiredService<DealowareDbContext>())));
+        }));
+        using var client = blind.CreateClient();
+
+        var call = Sign(host, HttpMethod.Put, rated.Listing.Target, Body(500, RatingLevels.Known));
+        using (var request = call.ToRequest())
+        using (var response = await client.SendAsync(request))
+            Assert.False((await JsonOf(response, HttpStatusCode.OK)).GetProperty("repeat").GetBoolean());
+
+        var row = (await RowAsync(host, rated.Listing))!;
+        Assert.Equal((500, RatingLevels.Known, 1u), (row.Score, row.Level, row.Version));
+        var use = (await UseOfAsync(host, call))!;
+        Assert.Equal((PlatformUse.Done, (Guid?)rated.Listing.Id), (use.Outcome, use.ArtifactId));
+    }
+
+    /// <summary>The real repository, but that a request's first look finds no row.</summary>
+    private sealed class FirstLookFindsNone(IRatingRepository real) : IRatingRepository
+    {
+        private bool _looked;
+
+        public Task<Rating?> GetAsync(string kind, Guid subjectId, CancellationToken cancellationToken = default)
+        {
+            if (_looked)
+                return real.GetAsync(kind, subjectId, cancellationToken);
+            _looked = true;
+            return Task.FromResult<Rating?>(null);
+        }
+
+        public Task<Rating?> GetOfParticipantAsync(string sub, CancellationToken cancellationToken = default)
+            => real.GetOfParticipantAsync(sub, cancellationToken);
+
+        public Task AddAsync(Rating rating, CancellationToken cancellationToken = default) => real.AddAsync(rating, cancellationToken);
+
+        public Task<int> ReplaceAsync(string kind, Guid subjectId, int score, string level, string reasonsJson, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => real.ReplaceAsync(kind, subjectId, score, level, reasonsJson, now, cancellationToken);
+
+        public Task<int> LowerBotsAsync(Guid participantId, string level, DateTimeOffset now, CancellationToken cancellationToken = default)
+            => real.LowerBotsAsync(participantId, level, now, cancellationToken);
     }
 
     // ---- T49-31: the logs ----

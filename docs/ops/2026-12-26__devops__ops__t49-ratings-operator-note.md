@@ -18,7 +18,7 @@ This can happen only while the previous release runs on a database that T49 has 
 ## The release
 
 1. Run it only while no outside user exists, or after the previous version's tasks have stopped. This is T63's rule for `parameters-needed` (its note, "Before the release"), for the same reason.
-2. The migrate step applies one migration more, `20261226112752_T49Ratings`, which only adds. T49 adds no line to what the step prints. The previous version runs on the new schema.
+2. The migrate step applies `20261226112752_T49Ratings`, which only adds, after the migration of any earlier step not yet released (T64's `20261226110454_T64DoorwayMoveMark`, which also only adds). T49 adds no line to what the step prints. The previous version runs on the new schema.
 3. No setting is needed. With no Platform identity set, power 4 stays closed.
 
 ## A rollback past T49
@@ -41,7 +41,7 @@ After a rollback the previous version answers 404 on the standing, the feedback 
 
 ## After the Platform's key has leaked
 
-Whoever held the key could set ratings on the participants the Platform made, their bots and their listings. With a pass, or with the key of a `full` bot, they could also read those people's level and reasons and give their feedback in their name.
+Whoever held the key could set ratings on the participants the Platform made, their bots and their listings. With a pass, or with the key of a `full` bot, they could also read those people's level and reasons, give their feedback in their name, and add a callback address that keeps receiving those people's events.
 
 1. **Replace the Platform's key** (`DEALOWARE_PLATFORM_KEYS`; two entries allow it without a pause) and remove the old one. That stops the ratings and the passes, since a pass works only on a call the Platform signs.
 2. **Have the Platform replace the key of every bot made or re-keyed with the leaked key, or cancel the bot.** A bot's key works without the Platform's signature, so replacing the Platform's key does not stop it. The bots:
@@ -55,8 +55,44 @@ WHERE u."PlatformKeyId" = '<the leaked key ID>'
   AND u."At" >= '<when the leak may have begun>';
 ```
 
-3. **Have the Platform set the ratings again**, every subject's: a set replaces the whole rating, so a forged one is gone. A participant's comes before its bots', since a bot is refused above its participant's level.
-4. **Find the feedback that may be forged.** Feedback cannot be changed in the engine, so the Platform leaves it out of its scoring. This lists every feedback given for a person after the leaked key made a pass or a bot's key for them. It holds true feedback too, since the Platform's own calls carried the same key ID; the times and the Platform's own records tell them apart.
+3. **Remove the callback addresses that may be the leaked key's.** A pass or a `full` bot can add and prove a callback address. The address belongs to the person, so neither step before this one removes it, and it keeps getting that person's events: signed deals with both contact emails, and their own feedback answers, among them. This lists the addresses added or proved after the leaked key made a pass or a bot's key for their person, true ones too. The Platform asks each person about those listed and removes the ones that are not theirs (`DELETE /callbacks/{id}` with a new pass of that person). A removed address gets nothing more, what was still waiting to be sent to it included.
+
+```sql
+SELECT c."Id"        AS callback_id,
+       c."OwnerSub"  AS owner,
+       c."Host"      AS host,
+       c."Status"    AS status,
+       c."CreatedAt" AS added_at
+FROM "CallbackAddresses" c
+JOIN "Participants" p ON p."Sub" = c."OwnerSub"
+WHERE c."RemovedAt" IS NULL
+  AND EXISTS (
+    SELECT 1
+    FROM "PlatformUses" u
+    WHERE u."ParticipantId" = p."Id"
+      AND u."PlatformKeyId" = '<the leaked key ID>'
+      AND u."Power" IN ('pass-issue', 'bot-create', 'bot-key-replace')
+      AND u."Outcome" = 'done'
+      AND u."At" >= '<when the leak may have begun>'
+      AND u."At" <= COALESCE(c."ProvedAt", c."CreatedAt"))
+ORDER BY c."CreatedAt";
+```
+
+4. **Have the Platform set again every subject rated with the leaked key**, also those it never rated itself. A set replaces the whole rating, but the engine has no call that removes one, so a forged rating stays until its subject is set again. The subjects:
+
+```sql
+SELECT DISTINCT u."ParticipantId" AS participant_id,
+                u."BotId"         AS bot_id,
+                u."ArtifactId"    AS listing_id
+FROM "PlatformUses" u
+WHERE u."PlatformKeyId" = '<the leaked key ID>'
+  AND u."Power" = 'rating-set'
+  AND u."Outcome" = 'done'
+  AND u."At" >= '<when the leak may have begun>';
+```
+
+   A row with a bot or a listing is about that bot or listing; a row with neither is about the participant. A subject the Platform has a rating for gets that one. A subject it has none for is set to where it would stand with no rating: a participant at `new`, a bot or a listing at its participant's level. Such a bot or listing now has a rating of its own, so the Platform sets it again when its participant's level changes. A participant set lower with the leaked key took its rated bots down with it, so every rated bot of each participant in the list is set again too. A participant's set comes before its bots', since a bot is refused above its participant's level. A cancelled bot (409) and a removed listing (404) can no longer be set.
+5. **Find the feedback that may be forged.** Feedback cannot be changed in the engine, so the Platform leaves it out of its scoring. This lists every feedback given for a person after the leaked key made a pass or a bot's key for them. It holds true feedback too, since the Platform's own calls carried the same key ID; the times and the Platform's own records tell them apart.
 
 ```sql
 SELECT e."NegotiationId" AS negotiation_id,
@@ -77,7 +113,9 @@ WHERE e."Type" = 'deal-feedback'
 ORDER BY e."CreatedAt";
 ```
 
-Both queries read IDs and times only. Use a read-only session.
+The four queries read IDs, times, and the host and status of a callback address, and no rating, answer or contact detail. Use a read-only session.
+
+These steps cover the ratings, the feedback and who receives it. The leaked key could also make participants and set contact emails (T20): the Platform checks the `participant-create` and `contact-set` rows of that key against its own records.
 
 ## The log line
 
