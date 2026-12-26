@@ -145,7 +145,7 @@ public static class DependencyInjection
         services.AddScoped<IListingHoldRepository, ListingHoldRepository>();
 
         // T47 (task document 2.6): the listing checks of a public knowledge text. The default one
-        // passes; the prohibited list and the field check are registered beside it.
+        // passes; the field check is registered beside it by the API project, the prohibited list later.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicKnowledgeCheck, PassingPublicKnowledgeCheck>());
         services.TryAddScoped<PublicKnowledgeChecks>();
 

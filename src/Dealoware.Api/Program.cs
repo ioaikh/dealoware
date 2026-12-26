@@ -128,6 +128,9 @@ builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>()
 // given its key. The second lock, its switch, is an engine setting and starts off.
 var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
 builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
+// T47 (E9.6, task document 2.6): the same check for a public knowledge text, behind T47's seam.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeFieldCheck>();
 
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
