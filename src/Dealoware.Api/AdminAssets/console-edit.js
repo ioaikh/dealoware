@@ -5,7 +5,7 @@
  *
  * The server writes the page as text, with every control it allows hidden:
  * the Edit button, the actions (Close and Expire on an open negotiation,
- * Cancel on an open offer) and, beside the text of each editable field, its
+ * Cancel on an open offer, Release on a listing on hold) and, beside the text of each editable field, its
  * input. Without this script the page only reads.
  *
  * Edit is a mode of the same address. "Edit" shows the inputs, Save and
@@ -39,8 +39,10 @@
  * dialog handles Escape itself, in a capture-phase keydown on the document
  * while it is open (an Escape that ends text composition is left alone), and
  * a press on its backdrop closes it too; neither sends anything. Its confirm
- * button shows "Expiring…" (or "Closing…", "Cancelling…") and is disabled
- * while the one request is out. A 400 keeps it open with "Nothing was
+ * button shows "Expiring…" (or "Closing…", "Cancelling…", "Releasing…") and is
+ * disabled while the one request is out: the PATCH of the status or, for a
+ * button with data-post (T61's Release), one POST with no body to that address
+ * under the record's, with the same tokens. A 400 keeps it open with "Nothing was
  * changed." and Retry; a 409 with the server's sentence and Reload. Closed,
  * the focus goes back to the button that opened it, if it is adrift.
  *
@@ -113,7 +115,7 @@
   var BAD_REQUEST = "BadRequest";
   var SIGNED_IN_AS = "CoreOwner";
   var FRESH = "#fresh";
-  var NOTES = ["saved", "closed", "expired", "cancelled"];
+  var NOTES = ["saved", "closed", "expired", "cancelled", "released"];
   var TIMEOUT_MS = 15000;
   var PAUSE_MS = 300;
   var MATCHES = 10;
@@ -168,18 +170,26 @@
     }
   }
 
+  /** One PATCH of this record with the changes. */
+  function patch(changes) {
+    return send("PATCH", api, changes);
+  }
+
   /**
-   * One PATCH of this record, as admin-request.js sends a POST: same origin,
-   * no redirect followed, no cache, no mode set, 15 seconds at most.
+   * One write of this record, as admin-request.js sends a POST: same origin,
+   * no redirect followed, no cache, no mode set, 15 seconds at most, with the
+   * record's edit token. Without a payload the request has no body.
    * Resolves with { status, body }; rejects when there was no reply.
    */
-  function patch(changes) {
+  function send(method, address, payload) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
-    return fetch(api, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", "X-CSRF-TOKEN": csrfToken(), "If-Match": etag },
-      body: JSON.stringify(changes),
+    var headers = { "X-CSRF-TOKEN": csrfToken(), "If-Match": etag };
+    if (payload !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(address, {
+      method: method,
+      headers: headers,
+      body: payload === undefined ? undefined : JSON.stringify(payload),
       credentials: "same-origin",
       redirect: "error",
       cache: "no-store",
@@ -1096,12 +1106,14 @@
       if (busy || !current) return;
       var status = current.getAttribute("data-status") || "";
       var note = current.getAttribute("data-note") || "";
+      var post = current.getAttribute("data-post") || "";
       AdminDom.setText(actionAlert, "");
       setActionBusy(true);
-      patch({ status: status }).then(function (reply) {
+      (post ? send("POST", api + post) : patch({ status: status })).then(function (reply) {
         if (leaving) return;
         var body = reply.body || {};
-        if (isThisRecord(reply) && text(body.status) === status) {
+        // A release leaves no open hold: a listing that is not Held keeps its status, so that alone says nothing.
+        if (isThisRecord(reply) && text(body.status) === status && (!post || body.hold === null)) {
           done(note);
           return;
         }

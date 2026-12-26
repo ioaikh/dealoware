@@ -47,6 +47,13 @@ namespace Dealoware.Api.Admin;
 /// (<see cref="AssistantSetting.MinOf"/> to <see cref="AssistantSetting.MaxOf"/>) and read as the
 /// limit in force (the default for a missing or bad row).
 /// </para>
+/// <para>
+/// T61 (task document 2.2, 2.4, 3.3; A6): the five field check settings at <c>BasePath/{key}</c>
+/// (<see cref="FieldCheckPaths"/>), built the same way, none seeded: the two contact checks and the
+/// two outside services take the text <c>on</c> or <c>off</c> and read as the one in force; the daily
+/// cap takes a whole number from 0 to 100,000. An outside service is turned on only while the
+/// engine has its key: without one, 400 with a sentence, and nothing changes.
+/// </para>
 /// </summary>
 public static class AdminEngineSettingsEndpoints
 {
@@ -64,6 +71,10 @@ public static class AdminEngineSettingsEndpoints
     public static readonly IReadOnlyDictionary<string, string> AssistantPaths =
         AssistantSetting.Keys.ToDictionary(key => key, key => BasePath + "/" + key, StringComparer.Ordinal);
 
+    /// <summary>T61 (task document 3.3): each field check setting's read and change, by its key.</summary>
+    public static readonly IReadOnlyDictionary<string, string> FieldCheckPaths =
+        FieldCheckSetting.Keys.ToDictionary(key => key, key => BasePath + "/" + key, StringComparer.Ordinal);
+
     /// <summary>The audit row's record type, as the audit viewer offers it.</summary>
     public const string AuditEntityType = "EngineSetting";
 
@@ -79,12 +90,17 @@ public static class AdminEngineSettingsEndpoints
     /// T18: set for a setting with no seeded row; a missing row then reads as the default and the
     /// first change stores it under this id. Null: a missing row is 404, as before.
     /// </param>
+    /// <param name="Refuse">
+    /// T61: the sentence that refuses a value the rule allows, for what the engine has or has not
+    /// (a service's key); null when nothing is in its way.
+    /// </param>
     private sealed record Kind(
         string Key,
         Func<JsonElement, string?> Parse,
         string Invalid,
         Func<EngineSetting, IFieldPolicy, FieldPrincipal, IServiceProvider, Dictionary<string, object?>> Project,
-        Guid? MissingRowId = null);
+        Guid? MissingRowId = null,
+        Func<string, IServiceProvider, string?>? Refuse = null);
 
     private static readonly Kind ListingLimit = new(
         EngineSetting.ListingLimitKey,
@@ -143,6 +159,48 @@ public static class AdminEngineSettingsEndpoints
                 AssistantSetting.RowIds[key]),
         StringComparer.Ordinal);
 
+    /// <summary>
+    /// T61 (task document 2.2, 2.4, 3.3): the five field check settings, by key: four that take the
+    /// JSON text <c>on</c> or <c>off</c>, exactly, and the daily cap, a whole number in its range.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, Kind> FieldCheckKinds = FieldCheckSetting.Keys.ToDictionary(
+        key => key,
+        key => key == FieldCheckSetting.DailyCallsKey
+            ? new Kind(
+                key,
+                value => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var calls)
+                         && calls is >= FieldCheckSetting.DailyCallsMin and <= FieldCheckSetting.DailyCallsMax
+                    ? calls.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : null,
+                AdminEditCopy.FieldCheckDailyCallsInvalid,
+                (setting, policy, principal, _) => AdminReadProjection.AssistantLimitSetting(
+                    setting, FieldCheckSetting.DailyCallsFrom(setting.Value), policy, principal),
+                FieldCheckSetting.RowIds[key])
+            : new Kind(
+                key,
+                value => value.ValueKind == JsonValueKind.String && FieldCheckSetting.IsValue(key, value.GetString())
+                    ? value.GetString()
+                    : null,
+                AdminEditCopy.FieldCheckSwitchInvalid,
+                (setting, policy, principal, _) => AdminReadProjection.TextSetting(
+                    setting, SwitchFrom(key, setting.Value) ? FieldCheckSetting.On : FieldCheckSetting.Off, policy, principal),
+                FieldCheckSetting.RowIds[key],
+                (value, services) => FieldCheckSetting.IsServiceKey(key) && value == FieldCheckSetting.On
+                                     && !AdminFieldChecksEndpoints.HasKey(services, AdapterOf(key))
+                    ? AdminEditCopy.FieldCheckNoKey
+                    : null),
+        StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether a field check switch is on, as a write reads it: the contact checks unless "off", the
+    /// services only when "on". A row not stored yet has the empty value, which is the default of each.
+    /// </summary>
+    internal static bool SwitchFrom(string key, string value)
+        => FieldCheckSetting.IsServiceKey(key) ? FieldCheckSetting.ServiceFrom(value) : FieldCheckSetting.ContactCheckFrom(value);
+
+    private static string AdapterOf(string key)
+        => Dealoware.Domain.FieldChecks.FieldCheckAdapters.Outside.Single(adapter => AdminFieldChecksEndpoints.SwitchOf(adapter) == key);
+
     public static void MapAdminEngineSettings(this WebApplication app)
     {
         var api = app.MapGroup(BasePath)
@@ -154,8 +212,9 @@ public static class AdminEngineSettingsEndpoints
         api.MapGet("/pause-limit", GetPauseLimit).WithName("AdminGetPauseLimit");
         api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
 
-        // T18 (task document §2.12): the five speed limits; T22 (task document 2.9): the assistant's four.
-        foreach (var kind in SpeedKinds.Values.Concat(AssistantKinds.Values))
+        // T18 (task document §2.12): the five speed limits; T22 (task document 2.9): the assistant's
+        // four; T61 (task document 3.3): the field checks' five.
+        foreach (var kind in SpeedKinds.Values.Concat(AssistantKinds.Values).Concat(FieldCheckKinds.Values))
         {
             api.MapGet("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)
                     => GetAsync(kind, context, db, fieldPolicy, cancellationToken))
@@ -234,6 +293,16 @@ public static class AdminEngineSettingsEndpoints
         CancellationToken cancellationToken)
         => (await ReadAsync(AssistantKinds[key], db, fieldPolicy, principal, services, cancellationToken))!;
 
+    /// <summary>T61 (task document 3.3): a field check setting, as <see cref="ReadSpeedLimitAsync"/>; never null.</summary>
+    internal static async Task<AdminReadEndpoints.Detail> ReadFieldCheckSettingAsync(
+        string key,
+        DealowareDbContext db,
+        IFieldPolicy fieldPolicy,
+        FieldPrincipal principal,
+        IServiceProvider services,
+        CancellationToken cancellationToken)
+        => (await ReadAsync(FieldCheckKinds[key], db, fieldPolicy, principal, services, cancellationToken))!;
+
     private static async Task<AdminReadEndpoints.Detail?> ReadAsync(
         Kind kind,
         DealowareDbContext db,
@@ -293,6 +362,14 @@ public static class AdminEngineSettingsEndpoints
             return AdminDeny.ValidationResult(new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["value"] = kind.Invalid
+            });
+        }
+
+        if (kind.Refuse?.Invoke(value, context.RequestServices) is { } refused)
+        {
+            return AdminDeny.ValidationResult(new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["value"] = refused
             });
         }
 

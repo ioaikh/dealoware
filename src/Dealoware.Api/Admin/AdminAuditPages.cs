@@ -193,6 +193,7 @@ public static class AdminAuditPages
     /// The entity types an entry can name, with the list each one's record page is under.
     /// An engine setting (T10) has no page of its own: its entries link to S-E1, which holds it.
     /// T63c: nor has a platform default strategy: its entries link to S-E2, which lists them all.
+    /// T61: nor have a field check chain, an entry of the word lists and a proposed word: S-E3 holds them.
     /// </summary>
     public static readonly IReadOnlyList<(string Type, string RecordPath)> EntityTypes =
     [
@@ -201,7 +202,10 @@ public static class AdminAuditPages
         ("Negotiation", AdminSignedInPage.Negotiations),
         ("Offer", AdminSignedInPage.Offers),
         (AdminEngineSettingsEndpoints.AuditEntityType, AdminSignedInPage.EngineSettings),
-        (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies)
+        (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies),
+        (AdminFieldChecksEndpoints.ChainEntityType, AdminSignedInPage.FieldChecks),
+        (AdminFieldChecksEndpoints.TermEntityType, AdminSignedInPage.FieldChecks),
+        (AdminFieldChecksEndpoints.ProposalEntityType, AdminSignedInPage.FieldChecks)
     ];
 
     public static readonly IReadOnlyList<string> EntityTypeNames = EntityTypes.Select(t => t.Type).ToArray();
@@ -324,6 +328,15 @@ public static class AdminAuditPages
                 // T63c: a platform default is soft-deleted, as the four records are.
                 AdminPlatformDefaultsEndpoints.AuditEntityType => await db.PlatformDefaultStrategies.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct),
+                // T61: a chain is never deleted; an entry is deleted for good, so it is not found; a
+                // proposed word is on S-E3 only while it waits.
+                AdminFieldChecksEndpoints.ChainEntityType => await db.FieldCheckChains.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                AdminFieldChecksEndpoints.TermEntityType => await db.FieldCheckTerms.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                AdminFieldChecksEndpoints.ProposalEntityType => await db.FieldTermProposals.AsNoTracking()
+                    .Where(x => ids.Contains(x.Id) && x.State == Dealoware.Domain.FieldChecks.FieldTermProposal.Pending)
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
                 _ => await db.Offers.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct)
             };
@@ -469,12 +482,14 @@ public static class AdminAuditPages
         var type = row.EntityType ?? string.Empty;
         var path = EntityTypes.FirstOrDefault(t => t.Type == type).RecordPath;
         // A setting's entries open the settings page, which holds every setting; T63c: a platform
-        // default's open the default strategies page at its row.
+        // default's open the default strategies page at its row; T61: a field check's the field checks page at its row.
         if (path is not null && records.Live.Contains((type, id)))
             return type switch
             {
                 AdminEngineSettingsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}\">{id:D}</a>",
                 AdminPlatformDefaultsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}#{AdminPlatformDefaultsPage.RowId(id)}\">{id:D}</a>",
+                AdminFieldChecksEndpoints.ChainEntityType or AdminFieldChecksEndpoints.TermEntityType or AdminFieldChecksEndpoints.ProposalEntityType
+                    => $"<a class=\"id\" href=\"{path}#{AdminFieldChecksPage.RowId(id)}\">{id:D}</a>",
                 _ => $"<a class=\"id\" href=\"{path}/{id:D}\">{id:D}</a>"
             };
         var text = $"<span class=\"id\">{id:D}</span>";

@@ -168,9 +168,9 @@ public partial class AdminListPageTests
         },
         {
             "/admin/artifacts",
-            ["Name", "Owner participant", "Created", "Updated"],
+            ["Name", "Owner participant", "Status", "Created", "Updated"],
             ["name", "created", "updated"],
-            [],
+            ["Active", "Held", "Paused", "Reserved", "Completed"],
             "Search by artifact name"
         },
         {
@@ -231,6 +231,8 @@ public partial class AdminListPageTests
         Assert.Equal(path != "/admin/participants", html.Contains("id=\"participant-picker\" role=\"combobox\"", StringComparison.Ordinal));
         Assert.Equal(path is "/admin/negotiations" or "/admin/offers", html.Contains("id=\"artifact-picker\" role=\"combobox\"", StringComparison.Ordinal));
         Assert.Equal(path is "/admin/negotiations" or "/admin/offers", html.Contains("id=\"negotiationId\" name=\"negotiationId\"", StringComparison.Ordinal));
+        // T61: "Has an open hold" on the listings alone.
+        Assert.Equal(path == "/admin/artifacts", html.Contains("id=\"onHold\"", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -281,6 +283,7 @@ public partial class AdminListPageTests
         var artifact = Assert.Single(Rows(html), r => r.Contains($"/admin/artifacts/{g.Artifact.Id:D}", StringComparison.Ordinal));
         Assert.Contains($">{prefix}-Widget</a>", artifact, StringComparison.Ordinal);
         Assert.Contains($"<td>{prefix}-Alpha</td>", artifact, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"badge badge-active\">Active</span>", artifact, StringComparison.Ordinal);
         Assert.DoesNotContain($"{prefix} first line", html, StringComparison.Ordinal);
 
         foreach (var path in new[] { "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers" })

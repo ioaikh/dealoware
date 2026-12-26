@@ -73,6 +73,15 @@ public static class AdminEditCopy
         => $"This limit must be a whole number from {Dealoware.Domain.Settings.AssistantSetting.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} "
            + $"to {Dealoware.Domain.Settings.AssistantSetting.MaxOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.";
 
+    /// <summary>T61 (task document 2.2, 2.4): each of the four field check switches takes on or off.</summary>
+    public const string FieldCheckSwitchInvalid = "This setting must be on or off.";
+
+    /// <summary>T61 (task document 2.4): the rule of the daily cap of outside calls.</summary>
+    public const string FieldCheckDailyCallsInvalid = "The calls in a day must be a whole number from 0 to 100,000.";
+
+    /// <summary>T61 (task document 3.3): an outside service cannot be turned on while the engine has no key for it.</summary>
+    public const string FieldCheckNoKey = "No key is set for this service.";
+
     /// <summary>T22 (task document 2.9, 3.3): "every accept waits" takes on or off.</summary>
     public const string EveryAcceptWaitsInvalid = "Every accept waits must be on or off.";
 

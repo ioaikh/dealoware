@@ -38,7 +38,8 @@ public sealed record AdminListDefinition(
     string? ParticipantFilter,
     bool ArtifactFilter,
     bool NegotiationIdFilter,
-    bool AmountFilter)
+    bool AmountFilter,
+    bool HoldFilter = false)
 {
     /// <summary>The sort keys a header offers. Any other sort in the address is dropped.</summary>
     public IReadOnlyList<string> SortKeys => Columns.Where(c => c.Sort is not null).Select(c => c.Sort!).ToArray();
@@ -59,6 +60,8 @@ public sealed record AdminListDefinition(
             keys.AddRange(["createdFrom", "createdTo", "updatedFrom", "updatedTo"]);
             if (Kind != AdminListKind.Participants && Statuses.Count > 0)
                 keys.Add("status");
+            if (HoldFilter)
+                keys.Add(AdminListQuery.OnHoldKey);
             if (ArtifactFilter)
                 keys.Add("artifact");
             if (NegotiationIdFilter)
@@ -90,6 +93,10 @@ public sealed record AdminListState
     public int Limit { get; init; } = AdminListQuery.DefaultLimit;
     public bool IncludeDeleted { get; init; }
     public IReadOnlyList<string> Statuses { get; init; } = [];
+
+    /// <summary>T61 (task document 3.3): only the listings with an open hold, whatever their status.</summary>
+    public bool OnHold { get; init; }
+
     public string? Participant { get; init; }
     public Guid? Artifact { get; init; }
     public Guid? NegotiationId { get; init; }
@@ -102,7 +109,7 @@ public sealed record AdminListState
 
     /// <summary>Any search or filter set: an empty result is then a filter miss, not an empty table (TD-ADM-UI-na-B14).</summary>
     public bool HasFilters
-        => !string.IsNullOrEmpty(Q) || Statuses.Count > 0 || Participant is not null || Artifact is not null
+        => !string.IsNullOrEmpty(Q) || Statuses.Count > 0 || OnHold || Participant is not null || Artifact is not null
            || NegotiationId is not null || AmountMin is not null || AmountMax is not null
            || CreatedFrom is not null || CreatedTo is not null || UpdatedFrom is not null || UpdatedTo is not null;
 
@@ -176,6 +183,7 @@ public sealed record AdminListState
             Offset = offset / limit * limit,
             IncludeDeleted = One("includeDeleted") == "true",
             Statuses = One("status") is { } s ? s.Split(',') : [],
+            OnHold = One(AdminListQuery.OnHoldKey) == "true",
             Participant = One("participant"),
             Artifact = Guid.TryParse(One("artifact"), out var a) ? a : null,
             NegotiationId = Guid.TryParse(One("negotiationId"), out var n) ? n : null,
@@ -209,6 +217,8 @@ public sealed record AdminListState
             values["includeDeleted"] = "true";
         if (Statuses.Count > 0)
             values["status"] = string.Join(',', Statuses);
+        if (OnHold)
+            values[AdminListQuery.OnHoldKey] = "true";
         if (Participant is not null)
             values["participant"] = Participant;
         if (Artifact is { } artifact)
@@ -248,6 +258,7 @@ public sealed record AdminListState
         IncludeDeleted = IncludeDeleted,
         Status = Statuses.Count == 0 ? null : string.Join(',', Statuses),
         Statuses = Statuses,
+        OnHold = OnHold,
         Participant = Participant,
         ArtifactId = Artifact,
         NegotiationId = NegotiationId,
@@ -344,14 +355,16 @@ public static class AdminListPages
         [
             new("name", AdminConsoleCopy.ColumnName, "name"),
             new("owner", AdminConsoleCopy.ColumnOwner),
+            new("status", AdminConsoleCopy.ColumnStatus),
             new("created", AdminConsoleCopy.ColumnCreated, "created"),
             new("updated", AdminConsoleCopy.ColumnUpdated, "updated")
         ],
-        [],
+        AdminReadEndpoints.ListingStatuses,
         ParticipantFilter: AdminConsoleCopy.FilterOwner,
         ArtifactFilter: false,
         NegotiationIdFilter: false,
-        AmountFilter: false);
+        AmountFilter: false,
+        HoldFilter: true);
 
     public static readonly AdminListDefinition Negotiations = new(
         AdminListKind.Negotiations,
@@ -571,6 +584,13 @@ public static class AdminListPages
             html.Append("</ul></fieldset>");
         }
 
+        if (list.HoldFilter)
+        {
+            html.Append("<div class=\"check hold-filter\">");
+            html.Append($"<input type=\"checkbox\" id=\"{AdminListQuery.OnHoldKey}\" name=\"{AdminListQuery.OnHoldKey}\" value=\"true\"{(state.OnHold ? " checked" : string.Empty)} data-auto>");
+            html.Append($"<label for=\"{AdminListQuery.OnHoldKey}\">{E(AdminConsoleCopy.FilterOnHold)}</label></div>");
+        }
+
         if (list.ParticipantFilter is not null)
         {
             html.Append(Picker("participant", list.ParticipantFilter, "/admin/api/participants", "sub", "displayName",
@@ -727,6 +747,8 @@ public static class AdminListPages
             chips.Add((AdminConsoleCopy.ChipSearch, state.Q, page1 with { Q = null }, false));
         if (state.Statuses.Count > 0)
             chips.Add((AdminConsoleCopy.FilterStatus, string.Join(", ", state.Statuses.Select(StatusLabel)), page1 with { Statuses = [] }, false));
+        if (state.OnHold && list.HoldFilter)
+            chips.Add((AdminConsoleCopy.ChipHold, AdminConsoleCopy.ChipHoldOpen, page1 with { OnHold = false }, false));
         if (state.Participant is not null && list.ParticipantFilter is not null)
             chips.Add((list.ParticipantFilter, names.Participant ?? state.Participant, page1 with { Participant = null }, names.ParticipantDeleted));
         if (state.Artifact is { } artifact)
@@ -940,6 +962,9 @@ public static class AdminListPages
         else if (row.TryGetValue("status", out var s) && s is string status)
         {
             html.Append(Badge(StatusLabel(status), status.ToLowerInvariant()));
+            // T61: a listing in another status than Held can have an open hold; its owner's resume makes it Held.
+            if (status != nameof(Domain.Artifacts.ListingStatus.Held) && row.GetValueOrDefault("hold") is not null)
+                html.Append(Badge(AdminConsoleCopy.OnHold, "on-hold"));
         }
 
         if (row.TryGetValue("deletedAt", out var d) && d is DateTimeOffset deletedAt)
@@ -1138,6 +1163,8 @@ public static class AdminListPages
 
         // The status badge, with "Deleted" and the deleted time beside it for a soft-deleted record.
         Item(AdminConsoleCopy.ColumnStatus, StatusCell(list, record), edit is null ? null : AdminEditPage.Active(edit, record));
+        if (record.GetValueOrDefault("hold") is Dictionary<string, object?> hold)
+            Item(AdminConsoleCopy.Hold, HoldText(hold));
         Item(AdminConsoleCopy.ColumnCreated, Time(record, "createdAt"));
         Item(AdminConsoleCopy.ColumnUpdated, UpdatedTime(record));
         html.Append("</dl>");
@@ -1148,6 +1175,11 @@ public static class AdminListPages
             html.Append(AdminDeletePage.Dialog(list.Kind, state.Url(list)));
         return html.ToString();
     }
+
+    /// <summary>T61 (task document 2.6): a listing's open hold: which check, which kind of field, why, and since when.</summary>
+    private static string HoldText(Dictionary<string, object?> hold)
+        => $"<span id=\"hold-why\">{E(AdminConsoleCopy.HoldWhy(hold["source"] as string, hold["field"] as string, hold["reason"] as string))}</span> "
+           + $"<span class=\"sub\">{E(AdminConsoleCopy.HoldSince)} {TimeHtml((DateTimeOffset)hold["since"]!)}</span>";
 
     /// <summary>A participant's own listing limit, or that the engine setting applies.</summary>
     private static string ListingLimitText(Dictionary<string, object?> record)

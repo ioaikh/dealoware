@@ -17,6 +17,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/audit/22222222-2222-2222-2222-222222222222")]
     [InlineData("/admin/settings/engine")]
     [InlineData("/admin/settings/default-strategies")]
+    [InlineData("/admin/settings/field-checks")]
     public void TdAdm023_C6_AllowsRemappedInventory(string input)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -57,6 +58,16 @@ public class AdminReturnPathTests
     public void T10_TheEngineSettingsPage_IsOnTheList_AsOneExactPath(string input, string expected)
         => Assert.Equal(expected, AdminReturnPath.Resolve(input));
 
+    // T61, S-E3: the same for the field checks page.
+    [Theory]
+    [InlineData("/admin/settings/field-checks", "/admin/settings/field-checks")]
+    [InlineData("/admin/settings/field-checks?kind=intent", "/admin/settings/field-checks")]
+    [InlineData("/admin/settings/field-checks/intent", "/admin/")]
+    [InlineData("/admin/settings/field-checks/", "/admin/")]
+    [InlineData("/admin/api/field-checks", "/admin/")]
+    public void T61_18_TheFieldChecksPage_IsOnTheList_AsOneExactPath(string input, string expected)
+        => Assert.Equal(expected, AdminReturnPath.Resolve(input));
+
     [Fact]
     public void TdAdm023_C6_NormalizesBareAdminToStats()
     {
@@ -91,7 +102,11 @@ public class AdminReturnPathTests
     [InlineData("/admin/offers?status=withdrawn,OPEN,Deleted,open", "/admin/offers?status=Open%2CWithdrawn")]
     [InlineData("/admin/negotiations?status=Withdrawn,Accepted", "/admin/negotiations")]
     [InlineData("/admin/participants?status=suspended", "/admin/participants?status=Suspended")]
+    // T61: a listing's own statuses, and "has an open hold", which is true or left out.
     [InlineData("/admin/artifacts?status=Open&participant=sub-1", "/admin/artifacts?participant=sub-1")]
+    [InlineData("/admin/artifacts?onHold=TRUE&status=held,Removed,paused", "/admin/artifacts?status=Paused%2CHeld&onHold=true")]
+    [InlineData("/admin/artifacts?onHold=false", "/admin/artifacts")]
+    [InlineData("/admin/negotiations?onHold=true", "/admin/negotiations")]
     // A date filter as the pages write it (an ET calendar date) stays a date.
     [InlineData("/admin/negotiations?createdFrom=2026-10-05&updatedTo=2026-13-40", "/admin/negotiations?createdFrom=2026-10-05")]
     // A date outside the years 1900 to 2999 is dropped (an end of day past the last date cannot be worked out).
@@ -158,7 +173,9 @@ public class AdminReturnPathTests
         Assert.Contains("status", AdminReturnQuery.KeysFor("/admin/participants"));
         Assert.DoesNotContain("participant", AdminReturnQuery.KeysFor("/admin/participants"));
         Assert.DoesNotContain("artifact", AdminReturnQuery.KeysFor("/admin/artifacts"));
-        Assert.DoesNotContain("status", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.Contains("status", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.Contains("onHold", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.DoesNotContain("onHold", AdminReturnQuery.KeysFor("/admin/negotiations"));
     }
 
     [Fact]

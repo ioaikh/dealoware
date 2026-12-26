@@ -17,6 +17,8 @@ import path from 'node:path';
  *   - 31 negotiations, Open, Closed, Expired, and on Pine bookcase one
  *     Agreed (with its holding reservation) and one Paused; one soft-deleted;
  *   - 1,236 offers in five statuses (none Withdrawn), one soft-deleted.
+ * With `holds` (T61): Garden tools is Held and Vintage camera is Paused, each
+ * with an open hold.
  */
 
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
@@ -32,10 +34,15 @@ export type Seeded = {
 
 type Table = 'Participants' | 'Artifacts' | 'Negotiations' | 'Offers';
 
-/** `edit`: also the rows edit.spec.ts changes (seed_entities.py, EDIT ROWS). */
-export function seedEntities(options: { empty?: Table[]; edit?: boolean } = {}): Seeded {
+/**
+ * `edit`: also the rows edit.spec.ts changes (seed_entities.py, EDIT ROWS); `holds`: two
+ * listings on hold, for field-checks.spec.ts (HOLD ROWS).
+ */
+export function seedEntities(options: { empty?: Table[]; edit?: boolean; holds?: boolean } = {}): Seeded {
   if (!DB || !PYTHON) throw new Error('SIGN_IN_E2E_DB and SIGN_IN_E2E_PYTHON are not set: start the suite with e2e/console/run.sh');
-  const run = runEntitySeedScript({ db: DB, empty: options.empty ?? [], ...(options.edit ? { edit: true } : {}) });
+  const run = runEntitySeedScript({
+    db: DB, empty: options.empty ?? [], ...(options.edit ? { edit: true } : {}), ...(options.holds ? { holds: true } : {}),
+  });
   if (run.status !== 0) throw new Error(`seeding the entities failed: ${run.stderr}`);
   return JSON.parse(run.stdout) as Seeded;
 }

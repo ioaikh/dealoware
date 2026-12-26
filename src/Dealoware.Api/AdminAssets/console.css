@@ -171,11 +171,12 @@ p, .lede {
 
 /*
  * A list says its count here a moment after load, and S-E2 (Default
- * strategies) its note a moment after a change has loaded the page anew:
+ * strategies) and S-E3 (Field checks) their note a moment after a change
+ * has loaded the page anew:
  * the banner's height (one line, its padding and its border) and its margin
  * are kept from the start, so nothing below moves when the count or the
- * note arrives (S-E2 keeps two lines on a narrow screen: its rule is at the
- * end of this file). Empty, it is blank space, with no border to draw (not
+ * note arrives (S-E2 and S-E3 keep two lines on a narrow screen: their rule is
+ * at the end of this file). Empty, it is blank space, with no border to draw (not
  * even a forced-colours one). Only with scripts on: with JavaScript off no
  * count or note ever comes, so no space is kept.
  */
@@ -1132,8 +1133,84 @@ button.danger {
   flex-basis: 100%;
 }
 
+/* ---- S-E3 Field checks (T61, AdminFieldChecksPage and console-field-checks.js) ---- */
+
+.fc-section > h2 {
+  font-size: 1.35rem;
+  margin: 1.5rem 0 0.75rem;
+}
+
+.fc-section h3 {
+  font-size: 1.1rem;
+  margin: 1.25rem 0 0.35rem;
+}
+
+.fc-chain {
+  margin: 0 0 1.5rem;
+}
+
+.fc-chain .badges {
+  margin: 0 0 0.5rem;
+}
+
+.fc-chain .details {
+  margin: 0 0 0.75rem;
+}
+
+.fc-steps {
+  margin: 0;
+  padding: 0 0 0 1.25rem;
+}
+
+.fc-form {
+  margin: 0 0 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: var(--card);
+}
+
+/* One step: its check, then what follows each of the three answers, side by side where they fit. */
+.fc-step {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+}
+
+.fc-form .fc-step .edit-field + .edit-field {
+  margin-top: 0;
+}
+
+.fc-word {
+  overflow-wrap: anywhere;
+}
+
+.field-checks .table-wrap {
+  margin: 0 0 1rem;
+}
+
+.field-checks .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.fc-intents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /*
- * S-E2: the note said a moment after a change loads the page anew keeps its
+ * S-E2 and S-E3: the note said a moment after a change loads the page anew keeps its
  * space (live-reserved, one line). The longest, "Default strategy added. It
  * is not in use until you choose it.", takes two lines below about 460 px
  * with the console's fonts: on a narrow screen two lines are kept, with room
@@ -1143,11 +1220,13 @@ button.danger {
  * two-line banner, not on its top line.
  */
 @media (scripting: enabled) and (max-width: 36rem) {
-  .console-main:has(> #pd-root) > .live.live-reserved {
+  .console-main:has(> #pd-root) > .live.live-reserved,
+  .console-main:has(> #fc-root) > .live.live-reserved {
     min-height: calc(3rem + 1.5rem + 2px);
   }
 
-  .console-main:has(> #pd-root) > .live.live-reserved:not(:empty) {
+  .console-main:has(> #pd-root) > .live.live-reserved:not(:empty),
+  .console-main:has(> #fc-root) > .live.live-reserved:not(:empty) {
     display: flex;
     align-items: center;
   }

@@ -1,10 +1,14 @@
 using System.Net;
 using System.Text.Json;
+using Dealoware.Api.Admin;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Settings;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -75,11 +79,24 @@ internal static class FieldCheckTestSupport
             return db.SaveChangesAsync();
         });
 
-    /// <summary>The setup as on a new engine: no stored chain, no entry, no setting. Holds are left as they are.</summary>
+    /// <summary>A word that waits in the queue, as the AI model's adapter stores one.</summary>
+    public static Task<FieldTermProposal> AddProposalAsync(
+        WebApplicationFactory<Program> host, string word, string kind = FieldKinds.Description, string list = FieldTermLists.Refuse)
+        => ReadAsync(host, async db =>
+        {
+            var proposal = FieldTermProposal.Propose(kind, list, word, FieldCheckAdapters.Model, DateTimeOffset.UtcNow);
+            db.FieldTermProposals.Add(proposal);
+            await db.SaveChangesAsync();
+            // As the database keeps it: PostgreSQL's times have microseconds, and the edit token holds the time.
+            return await db.FieldTermProposals.AsNoTracking().SingleAsync(p => p.Id == proposal.Id);
+        });
+
+    /// <summary>The setup as on a new engine: no stored chain, no entry, no proposed word, no setting. Holds are left as they are.</summary>
     public static Task ResetAsync(WebApplicationFactory<Program> host) => ReadAsync(host, async db =>
     {
         await db.FieldCheckChains.ExecuteDeleteAsync();
         await db.FieldCheckTerms.ExecuteDeleteAsync();
+        await db.FieldTermProposals.ExecuteDeleteAsync();
         await db.EngineSettings.Where(s => FieldCheckSetting.Keys.Contains(s.Key)).ExecuteDeleteAsync();
         return 0;
     });
@@ -125,6 +142,79 @@ internal static class FieldCheckTestSupport
         using var response = await ReleaseAsync(host, session, listing);
         var text = await response.Content.ReadAsStringAsync();
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"release: {(int)response.StatusCode} {text}");
+    }
+
+    // ---- The console's answers ----
+
+    /// <summary>
+    /// The same engine with a client for these outside services, as if their keys had been given: a
+    /// stand-in that is there to be found and that no test asks.
+    /// </summary>
+    public static WebApplicationFactory<Program> WithServices(WebApplicationFactory<Program> host, params string[] adapters)
+        => host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            foreach (var adapter in adapters)
+                services.AddSingleton<IOutsideFieldCheck>(new NeverAsked(adapter));
+        }));
+
+    private sealed class NeverAsked(string name) : IOutsideFieldCheck
+    {
+        public string Name => name;
+
+        public Task<IReadOnlyList<FieldFinding>> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("No test asks this service.");
+    }
+
+    /// <summary>The body of an answer with this status, or the test fails with the answer.</summary>
+    public static async Task<JsonElement> JsonOfAsync(HttpResponseMessage response, HttpStatusCode status)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == status, $"{(int)response.StatusCode}: {text}");
+        return JsonDocument.Parse(text).RootElement.Clone();
+    }
+
+    /// <summary>The console's 400 with a fields map: each field's sentence.</summary>
+    public static async Task<Dictionary<string, string>> FieldsAsync(HttpResponseMessage response)
+    {
+        var body = await JsonOfAsync(response, HttpStatusCode.BadRequest);
+        Assert.True(body.TryGetProperty("fields", out var fields), body.GetRawText());
+        return fields.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
+    }
+
+    /// <summary>The console's 400 that says nothing but that.</summary>
+    public static async Task AssertGenericAsync(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode}: {text}");
+        Assert.Equal("""{"error":"BadRequest"}""", text);
+    }
+
+    /// <summary>The owner pauses, resumes or completes the listing: 200, and its new state.</summary>
+    public static async Task<JsonElement> MoveOkAsync(HttpClient owner, Guid listing, string move)
+    {
+        using var response = await owner.PostAsync($"/artifacts/{listing}/{move}", null);
+        return await PlatformTestSupport.JsonOf(response, HttpStatusCode.OK);
+    }
+
+    /// <summary>The console's 409 with this sentence.</summary>
+    public static async Task AssertSentenceAsync(HttpResponseMessage response, string sentence)
+    {
+        var body = await JsonOfAsync(response, HttpStatusCode.Conflict);
+        Assert.Equal((AdminDeny.GenericConflict, sentence), (body.GetProperty("error").GetString(), body.GetProperty("message").GetString()));
+    }
+
+    /// <summary>What an audit row keeps of a chain, an entry or a proposed word.</summary>
+    public static JsonElement SetupOf(string? snapshot)
+    {
+        Assert.NotNull(snapshot);
+        return JsonDocument.Parse(snapshot).RootElement.GetProperty("FieldCheckSetup").Clone();
+    }
+
+    /// <summary>The version an audit row names.</summary>
+    public static int VersionOf(string? snapshot)
+    {
+        Assert.NotNull(snapshot);
+        return JsonDocument.Parse(snapshot).RootElement.GetProperty("EntityVersion").GetInt32();
     }
 
     /// <summary>A 400 of the validator's shape with these lines under <c>errors</c>, in this order, and no other.</summary>

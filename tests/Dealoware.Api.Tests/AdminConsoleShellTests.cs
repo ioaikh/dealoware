@@ -48,12 +48,12 @@ public partial class AdminConsoleShellTests
     private static readonly string[] NavOrder =
     [
         "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/audit",
-        "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/security"
+        "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/settings/security"
     ];
 
     private static readonly string[] NavLabels =
     [
-        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Default strategies", "Security settings"
+        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Default strategies", "Field checks", "Security settings"
     ];
 
     // ---- the shell ----
@@ -93,7 +93,7 @@ public partial class AdminConsoleShellTests
         Assert.Contains("</head><body><a class=\"skip-link\" href=\"#main\">Skip to main content</a>", html, StringComparison.Ordinal);
         Assert.Contains("<main id=\"main\" class=\"console-main\" tabindex=\"-1\"><h1 ", html, StringComparison.Ordinal);
 
-        // The nav: the nine pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
+        // The nav: the ten pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
         var links = NavLinks().Matches(html).Select(m => (Href: m.Groups["href"].Value, Current: m.Groups["current"].Success, Label: m.Groups["label"].Value)).ToArray();
         Assert.Equal(NavOrder, links.Select(l => l.Href).ToArray());
         Assert.Equal(NavLabels, links.Select(l => WebUtility.HtmlDecode(l.Label)).ToArray());
@@ -118,7 +118,7 @@ public partial class AdminConsoleShellTests
 
         // One polite live region in the page, empty until a script fills it. A list keeps the space
         // of the count it says after a move, so nothing jumps; any other page here has no empty box
-        // (S-E2, not here, keeps the space of its note too: AdminPlatformDefaultsTests).
+        // (S-E2 and S-E3, not here, keep the space of their note too: AdminPlatformDefaultsTests, AdminFieldChecksPageTests).
         var liveClass = isList ? "live live-reserved" : "live";
         Assert.Contains($"<p id=\"console-status\" class=\"{liveClass}\" role=\"status\" aria-live=\"polite\"></p>", html, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(html, "aria-live="));
@@ -166,11 +166,12 @@ public partial class AdminConsoleShellTests
             Assert.Contains("<h1 id=\"page-heading\">We can't find that page.</h1>", text, StringComparison.Ordinal);
             Assert.Contains("<a id=\"go-to-stats\" href=\"/admin/\">Go to Stats</a>", text, StringComparison.Ordinal);
             Assert.Contains("<title>Page not found · Dealoware admin</title>", text, StringComparison.Ordinal);
-            // The page names nothing of what was asked for (the nav's three settings links aside).
+            // The page names nothing of what was asked for (the nav's four settings links aside).
             var named = text
                 .Replace("href=\"/admin/settings/security\"", string.Empty, StringComparison.Ordinal)
                 .Replace("href=\"/admin/settings/engine\"", string.Empty, StringComparison.Ordinal)
-                .Replace("href=\"/admin/settings/default-strategies\"", string.Empty, StringComparison.Ordinal);
+                .Replace("href=\"/admin/settings/default-strategies\"", string.Empty, StringComparison.Ordinal)
+                .Replace("href=\"/admin/settings/field-checks\"", string.Empty, StringComparison.Ordinal);
             Assert.DoesNotContain(path, named, StringComparison.Ordinal);
         }
 

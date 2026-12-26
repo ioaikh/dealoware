@@ -8,7 +8,7 @@
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; the owner's answers of 25 December 2026 on offer terms ([T22's document](2026-12-23__spec__spec__t22-assistant-doorway-actions.md), "After acceptance", 05:25 to 05:37 ET); PRD decisions 80, 86, 88, 89, 125 and 130; General architecture, version 19, C17, section 6 and open point O16; `main` at `701bcf8` |
 | Reference only | The 13 December build (`2e21a4f`). Its idea of a chain is kept; its code is not (2.1) |
-| Status | Written 26 December 2026; the findings of its two independent reviews applied the same day. Building goes ahead on the recommended answers of section 9. Nothing merges before the owner has answered |
+| Status | Written 26 December 2026; the findings of its two independent reviews applied the same day. The owner's answers of 26 December 2026 settle the three questions of section 9, each as recommended: a contact detail in a listing is refused, with a switch that starts on; no refused words on the first day; no accept while a listing is on hold |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 **Short names.** **The owner** is the owner of the product; **a listing's owner** is the participant who made it; **the operator** is the signed-in user of the admin console. A **kind** is a kind of field (2.3). An **adapter** answers one question about a text: allow, deny or not sure. An **outside adapter** calls another company's service. A **hold** is a listing taken out of view until the operator looks at it.
@@ -49,7 +49,7 @@ Two engine settings, `on` or `off`, read once per write, so a change acts on the
 | Key | Covers | Default |
 |-----|--------|---------|
 | `offer-terms-contact-check` | The terms of every offer and counter, by hand or by an assistant, and a strategy's accepted terms | `on`, as today |
-| `listing-contact-check` | Every checked field of a listing (2.3) and `callerIntent` | `on` (question 1) |
+| `listing-contact-check` | Every checked field of a listing (2.3) and `callerIntent` | `on` (the owner's answer to question 1) |
 
 - **Offers.** `OfferTerms.Refusal`, `Offer.Create` and `StrategyGuardrails`' validators take a `checkContact` argument with no default value, so each caller has to say it. The callers that read the switch are `DealMoves.cs:140` and `:276`, `StrategyEndpoints.cs:176` and `:353`, and `StrategyCopyEndpoints.cs:385`; the profile defaults (`StrategyDefaultsEndpoints.cs:90`, `StrategyParameters.cs:315`) hold no accepted terms. The rule, its sentence `Terms cannot contain contact details.` and the 400 stay byte for byte. With the switch off, terms are stored exactly as sent (the spaces around them taken off, as built); the length limit and the U+0000 refusal stay, as storage limits.
 - **A platform default strategy** written by the operator is always checked, whatever the switch says: it reaches every participant.
@@ -73,7 +73,7 @@ Two engine settings, `on` or `off`, read once per write, so a change acts on the
 
 Fields that hold no free text are checked by their type or fixed list, as built: amounts, time periods, state, ZIP, listing kind, category, an offer's amount, a negotiation's dates. An offer's currency is any three characters, checked for length only; three characters cannot carry a contact detail, and no chain runs on an offer (deviation D1).
 
-**Starting setup** (used while a kind has no stored chain): one step, the term list, then the end rule **allow**. It cannot be hold or refuse with lists only, because an ordinary description is on no list and would be "not sure". The refused list starts empty (question 2). The 44 words of the intents table are accepted by the code; the console shows them read-only, and an intent among them never reaches an outside service.
+**Starting setup** (used while a kind has no stored chain): one step, the term list, then the end rule **allow**. It cannot be hold or refuse with lists only, because an ordinary description is on no list and would be "not sure". The refused list starts empty (the owner's answer to question 2). The 44 words of the intents table are accepted by the code; the console shows them read-only, and an intent among them never reaches an outside service.
 
 ### 2.4 The chain and its adapters
 
@@ -128,7 +128,7 @@ Listings already stored are not read again until someone edits them, the rule A5
 - **Resume and reopen** claim the listing's row first and read the open hold after that claim, inside the transaction. A release at the same moment therefore comes wholly before or wholly after. A reopen should never find an open hold, since a listing on hold takes no accept; if it finds one, the listing becomes Held too.
 - **An edit of a Held listing** is checked as any other: refused text is refused, otherwise it is stored and the listing stays Held (T10's rule). Only the operator ends a hold, or the listing's removal: a removal, by the owner or in the console, ends the open hold in its own transaction (`EndedBy` `removal`).
 - **A new doubt** updates the open hold if there is one, in every status, and adds a row otherwise.
-- **No accept while a hold is open.** The open hold decides, not the status: a listing Held with no hold row, which no route makes, keeps T13's built refusal. Right after the accept has claimed and read the listing, and before the after-deal rule is asked, it answers 409 `This listing is on hold, so the offer cannot be accepted now.` This is so for single and repeatable listings, Held and Paused, by hand, at the doorway and at the approval of a waiting accept (question 3, shared with T23; deviation D8). At the doorway an accept that would wait for its owner is refused too, before anything waits, so that no owner is asked to approve what the engine would then refuse. The offer stays open until its own end. Everything else in a running negotiation goes on as T13 built it, and a Held listing takes no new start.
+- **No accept while a hold is open.** The open hold decides, not the status: a listing Held with no hold row, which no route makes, keeps T13's built refusal. Right after the accept has claimed and read the listing, and before the after-deal rule is asked, it answers 409 `This listing is on hold, so the offer cannot be accepted now.` This is so for single and repeatable listings, Held and Paused, by hand, at the doorway and at the approval of a waiting accept (the owner's answer to question 3, shared with T23; deviation D8). At the doorway an accept that would wait for its owner is refused too, before anything waits, so that no owner is asked to approve what the engine would then refuse. The offer stays open until its own end. Everything else in a running negotiation goes on as T13 built it, and a Held listing takes no new start.
 - **Release.** `POST /admin/api/artifacts/{id}/release`. A Held listing becomes Active, with or without an open hold row; a Paused or Reserved listing with an open hold keeps its status and loses the hold. Only a listing that is neither gives 409. A release always moves the listing's `Version` and `UpdatedAt`, also when the status stays. T61 builds it because T61 can go live before T23, and a hold must have a way out. T23 builds its queue page and the removal with a reason on the same rows (deviation D4).
 - **What the owner sees.** The listing's answers to its owner gain `hold`: `null`, or `{ "source": "field-check", "field": "description", "reason": "not-sure", "since": "..." }`. The reason is always `not-sure`; the stored code (2.4) is for the operator, since it tells whether a service was off or over its cap. No other reader gets `hold`: not search, not the other side, not the doorway.
 - **For T23.** `ListingHolds.Source`, `Artifact.Hold`, `Artifact.Release`, the two events and `FieldTextMatcher` are written so that T23 adds the sources `prohibited-list` and `photo-check` and calls them. T23's prohibited list is a table of its own with hold or block for each term; it is not a chain step. When both checks speak on one write, refused wins over held, and held over allowed. If T23 merges first, T61 uses T23's hold rows instead of adding its own.
@@ -146,7 +146,7 @@ The model adapter may return one proposed word with a list (accept or refuse). I
 
 ### 2.9 Concurrency
 
-The edit's claim on the listing at its version comes after the check, so a listing changed during an outside call gives the built 409. A filtered unique index allows one open hold per listing. Hold, release, resume, reopen and accept all claim the listing's row before they read the hold, so no order of them leaves a Held listing without a way out or a deal on a listing with an open hold. The release claims the listing at the version in `If-Match`. Two operators on one chain or proposal: the second gets 409. An entry added twice: the unique index answers 409.
+The edit's claim on the listing at its version comes after the check, so a listing changed during an outside call gives the built 409. A filtered unique index allows one open hold per listing. Hold, release, resume, reopen and accept all claim the listing's row before they read the hold, so no order of them leaves a Held listing without a way out or a deal on a listing with an open hold. The release claims the listing at the version in `If-Match`. Two operators on one chain or proposal: the second gets 409. An entry added twice: the unique index answers 409. The count of the 1,000 entries is read inside the add's transaction and locks nothing, so two different words added at the same moment can pass it by one.
 
 ## 3. Specification
 
@@ -181,20 +181,20 @@ Four new tables, nothing else: no change to an existing table, no seeded row, no
 
 ### 3.3 The admin console
 
-All routes ask for the signed-in session, the origin check and the anti-forgery token, as the others do. Every write stores one audit row in the same transaction. `If-Match` (428 without it, 409 when stale) is for a chain's PUT, approve, reject and release; a chain that was never stored has the token of version 0. Adding an entry needs none, since a double add is a 409 by the unique index; deleting one uses its ID and is a 404 when it is already gone. The audit row of an added, deleted or approved entry holds its kind, list and word.
+All routes ask for the signed-in session, the origin check and the anti-forgery token, as the others do. Every write stores one audit row in the same transaction. `If-Match` (428 without it, 409 when stale) is for a chain's PUT, approve, reject and release; a chain that was never stored has the token of version 0. Adding an entry needs none, since a double add is a 409 by the unique index; deleting one uses its ID and is a 404 when it is already gone. The audit row of an added, deleted or approved entry holds its kind, list and word. An approve stores two audit rows, the proposal's and the entry's, under one correlation ID. The audit row of a reject holds the kind and the list and not the word, so that a rejected word is kept nowhere but in its hash.
 
 | Route | Does |
 |-------|------|
-| `GET /admin/api/field-checks` | The six chains (stored or starting), the accepted intents, each adapter's state (`ready`, `off`, `no-key`), the counts |
-| `PUT /admin/api/field-checks/chains/{kind}` | Replaces a chain; 400 with field errors by the rules of 2.4. Audit `entity_edit`, `FieldCheckChain` |
-| `GET`, `POST /admin/api/field-checks/terms`, `DELETE .../terms/{id}` | The entries, in pages by kind and list. Audit `entity_create`, `entity_delete`, `FieldCheckTerm` |
-| `GET /admin/api/field-checks/proposals`, `POST .../proposals/{id}/approve`, `.../reject` | The queue. Audit `entity_edit`, `FieldTermProposal`, and `entity_create` for the entry |
+| `GET /admin/api/field-checks` | The six chains (stored or starting), each with its token, the accepted intents, each outside adapter's state (`ready`, `off`, `no-key`), the counts of the two lists and of the waiting words. A stored chain that breaks the rules, which only a hand edit of the database can make, is `readable: false` and shown as the starting setup, which is then in use; the next save replaces it |
+| `PUT /admin/api/field-checks/chains/{kind}` | Replaces a chain; 400 with field errors by the rules of 2.4 under `steps` and `endRule`; 404 for a kind there is not; the same chain again is the console's 400 for no change, with no audit row. Audit `entity_edit`, `FieldCheckChain` |
+| `GET`, `POST /admin/api/field-checks/terms`, `DELETE .../terms/{id}` | The entries, in pages by kind and list (50 a page, 200 at most, as the other lists). 409 with a sentence when the word is on a list for that kind already, or the lists hold 1,000. Audit `entity_create`, `entity_delete`, `FieldCheckTerm` |
+| `GET /admin/api/field-checks/proposals`, `POST .../proposals/{id}/approve`, `.../reject` | The queue: the words that wait, the oldest first. An approve is a 409 with a sentence when the word is an entry by then, or the lists are full; the proposal still waits. Audit `entity_edit`, `FieldTermProposal`, and `entity_create` for the entry |
 | `POST /admin/api/artifacts/{id}/release` | 2.6. 409 when the listing is neither Held nor has an open hold. Audit `entity_edit`, `Artifact` |
 | `PATCH /admin/api/settings/engine/{key}` | The five settings, by the built route. Turning an outside adapter on without its key: 400 `No key is set for this service.` |
 
-- **The page "Field checks"** (`/admin/settings/field-checks`, in the menu after "Default strategies"): a block per kind with its steps and end rule, the two lists, the queue, and a line for each outside service saying whether it is on. When an outside service is on and the end rule of a kind is allow, the block says: "Texts too long or not checked are accepted." Built as T63's page: `AdminFieldChecksPage`, `...Copy`, `...Endpoints` and `AdminAssets/console-field-checks.js`; without JavaScript it only reads.
-- **The engine settings page** gains the heading "Field checks" with the five settings. Beside each outside switch it says what is sent and to whom: the words of a listing, its locations included, and the intent of a start. Beside `listing-contact-check` it says that off also turns off the search for hidden contact details.
-- **The listings list** gains a Status column, the status filter the other lists have, and the filter "has an open hold"; **a listing's page** shows its status and hold, and the Release button.
+- **The page "Field checks"** (`/admin/settings/field-checks`, in the menu after "Default strategies"): a block per kind with its steps and end rule, the two lists, the queue, and a line for each outside service saying whether it is on. When an outside service is on and the end rule of a kind is allow, the block says: "Texts too long or not checked are accepted." Built as T63's page: `AdminFieldChecksPage`, `...Copy`, `...Endpoints` and `AdminAssets/console-field-checks.js`; without JavaScript it only reads. A stored chain that cannot be read says so on its block. In the audit log an entry about a chain, a word or a proposal links to its place on this page while it is there.
+- **The engine settings page** gains the heading "Field checks" with the five settings. Beside each outside switch it says what is sent and to whom: the words of a listing, its locations included, and the intent of a start. Beside `listing-contact-check` it says that off also turns off the search for hidden contact details. A switch takes `on` or `off`, the daily cap a whole number from 0 to 100,000.
+- **The listings list** gains a Status column, the status filter the other lists have, and the filter "has an open hold" (`onHold=true`, in the read API too), which the way back from a listing's page keeps. A listing in another status than Held with an open hold shows "On hold" beside its status. **A listing's page** shows its status and hold, with the check, the kind of field, the reason in words and since when, and the Release button, which asks first and says what the listing becomes.
 
 ### 3.4 README, Postman, contract
 
@@ -264,7 +264,7 @@ New classes run on SQLite; those marked * also run in CI's PostgreSQL list. The 
 | T61-15 | Events: once each, to the owner only, no text; contract messages 22 and 23 | `EventWriteTests`, `EventPrivacyTests`, `PlatformContractTests` |
 | T61-16 | Privacy: `hold` for the owner and the operator only; the two classes denied to everyone else; no text, entry or key in the logs | `FieldCheckPrivacyTests`* |
 | T61-17 | Console API: chains, entries, queue, settings, errors, `ETag` and which writes ask for it, audit rows with the fixed chain ID and with the kind, list and word; each route refused without a session, origin or token | `AdminFieldChecksTests`*, `AdminRouteDenialTests` |
-| T61-18 | Console pages: read without JavaScript, menu, return path, Status column, Release button | `AdminFieldChecksPageTests`, `AdminConsoleShellTests` |
+| T61-18 | Console pages: read without JavaScript, menu, return path, Status column and the hold filter, the five settings, Release button; in the browser, on three engines: each form and dialog with its one request, the errors under their fields, 320 px, the accessibility check | `AdminFieldChecksPageTests`, `AdminConsoleShellTests`, `AdminReturnPathTests`, `AdminListPageTests`; `e2e/console/field-checks.spec.ts` (Admin UI CI) |
 | T61-19 | Jev adapter: the exact request with one question for each text, each option with its reason, low confidence on one text only, another model version, 4xx, 5xx, slow, not JSON; no retry; a 307 to another host makes no second request; the contact question left out with the switch off | `JevAdapterTests` (unit) |
 | T61-20 | Model adapter: the same, and each stop reason, a text missing or twice in the answer; the SDK's own address and key variables change nothing; the proposal's rules, none from a text with hidden contact details; only texts, positions and kinds in the request | `ModelAdapterTests` (unit) |
 | T61-21 | The locks: no key, switch off, both; the switch refused without a key; the default host makes no outside call; with `listing-contact-check` off, a text with a contact detail is not sent | `FieldCheckLockTests`* |
@@ -274,7 +274,7 @@ New classes run on SQLite; those marked * also run in CI's PostgreSQL list. The 
 | T61-25 | The set: hashes, counts of the five groups, only allowed addresses and numbers, each kind present, whole listings among the cases; the tool's scoring for each text and its pass mark, offline | `FieldCheckSetTests` |
 | T61-26 | README and Postman examples answer what they say | `PostmanCollectionHygieneTests`, `ListingFieldCheckTests`* |
 
-**Existing tests that change.** T22_07 (`DoorwayPrivacyTests.cs:124`) and T11_16 (`ListingSearchWordRulesTests.cs:270`) create listings with contact details on purpose; each turns `listing-contact-check` off on its host before the create, and keeps its text and every assertion. The tests tied to `EngineEvent.Types` gain the two types: `EventEndToEndTests.cs:37`, `PlatformContractTests.cs:81` and `:363`, `EventPrivacyTests.cs:58` and `:93`, `DoorwayEventTests.cs:299`.
+**Existing tests that change.** T22_07 (`DoorwayPrivacyTests.cs:124`) and T11_16 (`ListingSearchWordRulesTests.cs:270`) create listings with contact details on purpose; each turns `listing-contact-check` off on its host before the create, and keeps its text and every assertion. The tests tied to `EngineEvent.Types` gain the two types: `EventEndToEndTests.cs:37`, `PlatformContractTests.cs:81` and `:363`, `EventPrivacyTests.cs:58` and `:93`, `DoorwayEventTests.cs:299`. T12_03 (`NegotiationStartCallTests`) sent an address as an odd `callerIntent` that is still allowed; it sends another odd text now, and the address is `NegotiationStartFieldCheckTests`'. The console's own lists follow the new page and column: the menu (`AdminConsoleShellTests`, `AdminAuditPageTests`, `AdminSecuritySettingsPageTests`), the artifact list's columns, statuses and return keys (`AdminListPageTests`, `AdminReturnPathTests`), the route table (`AdminRouteTable`), the writes of the edit script (`AdminEditPageTests`), and the browser specs that name them.
 
 **By plan item:** E1.8 rules, 05 to 07; chain, 08 to 10; outside adapters, 19 to 22 and 25; console and queue, 14, 17, 18 and 23. E1.6's hold, and E1.4's accept on hold, 11 and 12. E3.1, 10 and 13. E3.12, 01 to 04. S7, 15 and 16. A6, 02, 17 and 21.
 
@@ -299,7 +299,7 @@ One branch, one pull request, three parts, each built and tested before the next
 7. The operator may still save a doubtful text, and sees a deny as an error; to save a refused word he takes it off the list first.
 8. The pass mark, the limits, the daily cap and one participant's share of it, of 2.4 and 5; the cap is a setting.
 9. A refused write of a user says which word was refused. The console's own edit says only that the text holds a refused word, as its errors repeat no text.
-10. The first list of refused words is empty with question 2 (a). This reads decision 89 (the beta starts with term lists on every field) as: the check runs on every field from the first day, and the owner fills the list.
+10. The first list of refused words is empty, by the owner's answer to question 2. This reads decision 89 (the beta starts with term lists on every field) as: the check runs on every field from the first day, and the owner fills the list.
 
 **Deviations from the plan documents**, for the owner to accept with this document (the plan documents are not edited here):
 
@@ -315,6 +315,14 @@ One branch, one pull request, three parts, each built and tested before the next
 | D8 | HLS E1.4; T13's accepted accept | No accept while a listing has an open hold, repeatable listings included (question 3). Until now the accept did not look at a repeatable listing's status |
 
 ## 9. Questions for the owner
+
+**The owner's answers of 26 December 2026** (09:24 ET), each as recommended:
+
+1. Question 1: **(a)**. Contact details in a listing are refused, with an on/off switch that starts on.
+2. Question 2: **(a)**. No refused words on the first day.
+3. Question 3: **(a)**. No offer is accepted while a listing is on hold.
+
+The questions stand below as they were asked.
 
 **Question 1. A listing is public. Should the engine refuse a listing that has an email address, a web link or a phone number in its text?** The same check would read the short intent a buyer gives when starting a negotiation.
 

@@ -429,9 +429,14 @@ public class AdminEditPageTests
             Assert.DoesNotContain(banned, script, StringComparison.Ordinal);
         }
 
-        // One write: the PATCH of this record, with the edit token and the anti-forgery token; no redirect followed.
+        // Two writes, through one place: the PATCH of this record and, for an action whose button names its address
+        // (T61's release), a POST under the record's own; each with the edit token and the anti-forgery token; no redirect followed.
         Assert.Single(Regex.Matches(script, @"fetch\("));
-        Assert.Single(Regex.Matches(script, "method: \"PATCH\""));
+        Assert.Single(Regex.Matches(script, "method: "));
+        Assert.Contains("method: method,", script, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(script, @"(?<!function )\bsend\(").Count);
+        Assert.Contains("return send(\"PATCH\", api, changes);", script, StringComparison.Ordinal);
+        Assert.Contains("send(\"POST\", api + post)", script, StringComparison.Ordinal);
         Assert.Contains("\"If-Match\": etag", script, StringComparison.Ordinal);
         Assert.Contains("\"X-CSRF-TOKEN\": csrfToken()", script, StringComparison.Ordinal);
         Assert.Contains("redirect: \"error\"", script, StringComparison.Ordinal);

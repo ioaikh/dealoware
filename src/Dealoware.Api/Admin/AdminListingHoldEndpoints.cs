@@ -27,12 +27,15 @@ public static class AdminListingHoldEndpoints
     /// <summary>The 409 of a listing that has nothing to release.</summary>
     public const string NotOnHold = "This listing is not on hold.";
 
+    /// <summary>What the release's address adds to the listing's: the listing's page sends its Release there.</summary>
+    public const string ReleaseSuffix = "/release";
+
     public static void MapAdminListingHoldEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/admin/api")
             .WithTags("Admin")
             .RequireAuthorization(AdminSessionMiddleware.PolicyName);
-        api.MapPost("/artifacts/{id:guid}/release", ReleaseAsync).WithName("AdminReleaseArtifact");
+        api.MapPost("/artifacts/{id:guid}" + ReleaseSuffix, ReleaseAsync).WithName("AdminReleaseArtifact");
     }
 
     private static async Task<IResult> ReleaseAsync(

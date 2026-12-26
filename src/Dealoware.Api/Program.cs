@@ -588,6 +588,7 @@ app.MapAdminBootstrap();
 app.MapAdminSecuritySettings();
 app.MapAdminEngineSettings();
 app.MapAdminPlatformDefaults();
+app.MapAdminFieldChecks();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

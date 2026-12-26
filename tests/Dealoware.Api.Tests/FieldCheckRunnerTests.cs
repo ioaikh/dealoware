@@ -392,7 +392,7 @@ public class FieldCheckRunnerTests
         Assert.Equal(1, Faults(Allow, Step(FieldCheckAdapters.AlwaysAllow), TermsStep));
         Assert.Equal(1, Faults(Allow, Step("guess")));
         Assert.Equal(1, Faults(Allow, Step(Terms, onAllow: "go")));
-        Assert.Equal(1, FieldCheckChain.Faults(null, Allow).Count);
+        Assert.Single(FieldCheckChain.Faults(null, Allow));
         // The longest chain the rules allow fits its column.
         var longest = FieldCheckChain.Starting(FieldKinds.Description);
         longest.Edit(FieldCheckAdapters.All.Where(a => a != FieldCheckAdapters.AlwaysAllow).Select(a => Step(a)).ToList(), Refuse, DateTimeOffset.UtcNow);

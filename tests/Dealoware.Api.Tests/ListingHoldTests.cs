@@ -49,12 +49,6 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
     private static Task<HttpResponseMessage> MoveAsync(HttpClient owner, Guid listing, string move)
         => owner.PostAsync($"/artifacts/{listing}/{move}", null);
 
-    private static async Task<JsonElement> MoveOkAsync(HttpClient owner, Guid listing, string move)
-    {
-        using var response = await MoveAsync(owner, listing, move);
-        return await PlatformTestSupport.JsonOf(response, HttpStatusCode.OK);
-    }
-
     /// <summary>The owner's answer: this status, and <c>hold</c> as the open hold is, or null for no hold.</summary>
     private static void AssertAnswer(JsonElement answer, string status, ListingHold? hold)
     {
