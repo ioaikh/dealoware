@@ -160,6 +160,9 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
         {
             using var unsigned = await By("nobody", nobody).SendAsync(method, path, body);
             Assert.True(unsigned.StatusCode == HttpStatusCode.Unauthorized, $"{method} {path}: {(int)unsigned.StatusCode}");
+            // The Platform with no pass is nobody's owner and no party.
+            using var alone = await PlatformTestSupport.SignedAsync(_host, method, path, body);
+            Assert.True(alone.StatusCode == HttpStatusCode.Unauthorized, $"the Platform alone, {method} {path}: {(int)alone.StatusCode}");
         }
 
         // Their bot's and their listing's files, public ones too, for anybody else, the other party included: as unknown ones.
@@ -353,6 +356,8 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
             {
                 await Assert404Async(owner, HttpMethod.Get, $"{files}/public");
                 await Assert404Async(owner, HttpMethod.Get, $"{files}/public/history");
+                // A rewrite answers the file, so it is not made either.
+                await Assert404Async(owner, HttpMethod.Put, $"{files}/public", Rewrite("Refused.", 1));
                 await TextAsync(owner, $"{files}/private");
                 await TextAsync(owner, $"{files}/private/history");
             }
@@ -430,8 +435,8 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
         Assert.Equal("""{"files":[],"nextCursor":null}""", await TextAsync(former.Client, "/knowledge/files"));
 
         // The new owner's own files are theirs, beside the former owner's rows.
-        await WriteOkAsync(next.Client, $"{files}/public", "The next owner's.");
-        Assert.Equal("""{"body":"The next owner\u0027s."}""", await TextAsync(stranger.Client, BesideListing(listing)));
+        await WriteOkAsync(next.Client, $"{files}/public", "Written by the next owner.");
+        Assert.Equal("""{"body":"Written by the next owner."}""", await TextAsync(stranger.Client, BesideListing(listing)));
 
         // Moved back: the former owner's files, versions and history are as they were.
         await MoveListingAsync(_host, listing, former.Sub, session);

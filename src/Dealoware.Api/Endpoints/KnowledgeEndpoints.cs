@@ -208,7 +208,7 @@ public static class KnowledgeEndpoints
 
     /// <summary>
     /// The checks, in 3.4's order: sign-in (401); the audience (404); the two members (400, every
-    /// fault listed); the subject's owner and the rulebook's Write (404); the checks of the text
+    /// fault listed); the subject's owner and the rulebook's Write and Read (404); the checks of the text
     /// (400), a public one's registered checks included, with no transaction open. Then one
     /// transaction: the file written if its version is still the one named, its revision, the trim;
     /// otherwise 409 with the version stored, and nothing written.
@@ -234,7 +234,9 @@ public static class KnowledgeEndpoints
 
         var reader = KnowledgeReader.Of(caller);
         if (await access.OwnSubjectAsync(reader, kind, id ?? reader.ParticipantId, cancellationToken) is not { } subject
-            || !access.MayOwn(reader, audience, FieldAction.Write))
+            || !access.MayOwn(reader, audience, FieldAction.Write)
+            // The answer is the file as written, so it is asked before anything is.
+            || !access.MayOwn(reader, audience, FieldAction.Read))
             return Results.NotFound();
 
         // Text that cannot be read as text (half of a surrogate pair) never became a string.
