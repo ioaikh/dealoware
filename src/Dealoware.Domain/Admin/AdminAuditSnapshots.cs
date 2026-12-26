@@ -459,7 +459,8 @@ public static class AdminAuditSnapshots
         {
             if (!IsWordStart(text, i))
             {
-                i++;
+                // By whole characters: an emoji is two chars, and there is no character at its second one.
+                i += RuneLength(text, i);
                 continue;
             }
 
@@ -504,7 +505,7 @@ public static class AdminAuditSnapshots
             var look = nameEnd;
             if (look < span.Length && span[look] is '"' or '\'')
                 look++;
-            look = SkipWhiteSpace(span, look);
+            look = SkipWhiteSpaceAndPictures(text, look);
 
             if (!TryReadSeparator(span, look, out var afterSep)
                 || !IsForbiddenKey(word.ToString()))
@@ -563,6 +564,11 @@ public static class AdminAuditSnapshots
             after = index + 1;
             return true;
         }
+
+        // Half of a character outside the first plane (an emoji): none of them is a separator, and
+        // half of one cannot be normalized.
+        if (char.IsSurrogate(span[index]))
+            return false;
 
         var nfkc = span[index].ToString().Normalize(NormalizationForm.FormKC);
         if (nfkc is "=" or ":")
@@ -655,6 +661,23 @@ public static class AdminAuditSnapshots
     {
         while (index < span.Length && char.IsWhiteSpace(span[index]))
             index++;
+        return index;
+    }
+
+    /// <summary>
+    /// As <see cref="SkipWhiteSpace"/>, and over emoji and other symbols outside the first plane: one
+    /// between a name and its separator hides no value.
+    /// </summary>
+    private static int SkipWhiteSpaceAndPictures(string text, int index)
+    {
+        while (index < text.Length)
+        {
+            var rune = Rune.GetRuneAt(text, index);
+            if (!Rune.IsWhiteSpace(rune) && !IsIgnorableRune(rune) && (rune.IsBmp || Rune.IsLetterOrDigit(rune)))
+                break;
+            index += rune.Utf16SequenceLength;
+        }
+
         return index;
     }
 

@@ -681,4 +681,36 @@ public class AdminAuditSecretStripTests
         Assert.DoesNotContain(ZeroWidthKeySecret, text, StringComparison.Ordinal);
         Assert.DoesNotContain(ClientIp, text, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// T24: a text with an emoji, or any other character of two chars, is kept as written: it made the
+    /// whole snapshot the "invalid" placeholder before, so a suspension's reason, its state and its
+    /// version were lost. What looks like a secret beside one is still taken out.
+    /// </summary>
+    [Theory]
+    [InlineData("\U0001F6B2")]
+    [InlineData("Bike \U0001F6B2")]
+    [InlineData("\U0001F6B2 bike\n\U0001F468\u200D\U0001F469\u200D\U0001F467 and \u2764\uFE0F \U0001D538 \U00020BB7")]
+    [InlineData("one \U0001F6B2: two \U0001F6B2= three")]
+    public void ATextWithAnEmoji_IsKeptAsWritten(string text)
+    {
+        var stored = JsonDocument.Parse(AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = text, ["state"] = false })).RootElement;
+        Assert.Equal((text, JsonValueKind.False), (stored.GetProperty("reason").GetString(), stored.GetProperty("state").ValueKind));
+    }
+
+    [Theory]
+    [InlineData("\U0001F6B2 password={0}")]
+    [InlineData("password={0} \U0001F6B2")]
+    [InlineData("password\U0001F511={0}")]
+    [InlineData("password \U0001F511\uFE0F : {0}")]
+    [InlineData("\U0001F511 Bearer {0}")]
+    [InlineData("Bearer \U0001F511{0}")]
+    [InlineData("\U0001F6B2 {{\"password\":\"{0}\"}} \U0001F6B2")]
+    public void ASecretBesideAnEmoji_IsStillTakenOut(string text)
+    {
+        const string secret = "LEAK-emoji-v1";
+        var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, text, secret), ["state"] = false });
+        Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
+        Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
+    }
 }
