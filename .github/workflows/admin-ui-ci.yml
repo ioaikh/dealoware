@@ -160,8 +160,18 @@ jobs:
         run: dotnet build src/Dealoware.Api/Dealoware.Api.csproj
 
       - name: What Playwright reports for each place a test can wait in (these fail on purpose)
-        if: matrix.shard == 0
+        if: matrix.shard == 'shapes'
         run: bash e2e/console/run.sh shapes.spec.ts || true
+
+      - name: Another page's web process crashes as each test starts
+        if: inputs.mode == 'forced'
+        env:
+          STRESS: ${{ matrix.shard }}
+        run: |
+          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern); soft $(ulimit -S -c) hard $(ulimit -H -c)"
+          if [[ "$STRESS" == line* ]]; then ulimit -c 0; fi
+          SE2_CRASH=1 bash e2e/console/run.sh platform-defaults.spec -g 'Add a service default' --repeat-each=20 --forbid-only || true
+          SE2_OWN_CRASH=1 bash e2e/console/run.sh own-crash.spec --forbid-only || true
 
       - name: Run the browser suites
         env:
@@ -171,8 +181,12 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           nproc
+          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern); soft $(ulimit -S -c) hard $(ulimit -H -c)"
+          # a shard named line... runs with the proposed line of the harness
+          if [[ "$STRESS" == line* ]]; then ulimit -c 0; fi
+          if ! [[ "$STRESS" =~ ^[0-9]+$ ]]; then STRESS=0; fi
           for _ in $(seq 1 "$STRESS"); do (while :; do :; done) & done
-          if [ "$MODE" = context ]; then
+          if [ "$MODE" = context ] || [ "$MODE" = forced ]; then
             # every spec that comes before platform-defaults in the whole suite, then the test PD_REPEAT times
             PD_REPEAT="$REPEAT" bash e2e/console/run.sh audit console.spec delete edit engine-settings field-checks lists platform-defaults.spec --forbid-only
           elif [ "$MODE" = loops ]; then

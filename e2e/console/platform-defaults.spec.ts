@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { test, expect, type Page, type Locator, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
 import { authenticatorCode, seedOwner, type Owner } from '../sign-in/owner';
@@ -165,6 +166,17 @@ test.beforeEach(async ({ page }) => {
   });
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await answerCloudflare(page, { token: PASS_TOKEN });
+  if (process.env.SE2_CRASH) {
+    // The suspected order, forced: a web process of another page crashes as the test starts.
+    const pids = () => spawnSync('pgrep', ['WPEWebProcess'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    const had = pids();
+    const other = await (await page.context().browser()!.newContext()).newPage();
+    await other.goto('about:blank');
+    const fresh = pids().filter((pid) => !had.includes(pid));
+    const begun = Date.now();
+    other.on('crash', () => console.log(`PROBE the other page's crash event after ${Date.now() - begun} ms`));
+    console.log(`PROBE ${new Date().toISOString()} crash of ${fresh.length} web process(es) of ${had.length + fresh.length}`, spawnSync('kill', ['-ABRT', ...fresh], { encoding: 'utf8' }).stderr);
+  }
   await page.addInitScript(() => {
     if (!location.pathname.endsWith('/default-strategies')) return;
     const p = (t: string) => console.log('[p] ' + Math.round(performance.now()) + ' ' + t + ' y=' + Math.round(scrollY));

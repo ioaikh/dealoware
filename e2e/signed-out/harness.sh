@@ -139,6 +139,11 @@ stop_process() {
 cleanup() {
   "$PY" "$ROOT/e2e/signed-out/probe_slow.py" "$WORKDIR" || true
   stop_process "${SAMPLER_PID:-}"
+  echo "PROBE core_pattern: $(cat /proc/sys/kernel/core_pattern); limit soft $(ulimit -S -c) hard $(ulimit -H -c)"
+  echo "PROBE stored cores:"; sudo ls -la --time-style=full-iso /var/lib/systemd/coredump 2>&1 | tail -40 || true
+  echo "PROBE coredumpctl:"; sudo coredumpctl list --no-pager 2>&1 | tail -40 || true
+  sudo coredumpctl info --no-pager -1 2>&1 | grep -v -i "hostname\|machine id\|boot id" | head -70 || true
+  echo "PROBE journal:"; sudo journalctl --no-pager -t systemd-coredump 2>&1 | cut -c1-220 | grep -i "limits\|dumped\|terminated" | tail -40 || true
   stop_process "${PROXY_PID:-}"
   stop_process "${VERIFY_PID:-}"
   stop_process "${API_PID:-}"

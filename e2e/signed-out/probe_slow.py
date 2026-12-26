@@ -10,7 +10,8 @@ longs = [t for t in tests if "Add a service default" in t["title"]]
 if not longs:
     sys.exit("no durations")
 med = sorted(t["end"] - t["start"] for t in longs)[len(longs) // 2]
-slow = [t for t in longs[1:] if t["end"] - t["start"] > med * 1.35]
+slow = longs[1:4] if len(longs) <= 30 else [t for t in longs[1:] if t["end"] - t["start"] > med * 1.35]
+print("PROBE durations", " ".join(f"{(t['end']-t['start'])/1000:.1f}{'' if t['status']=='passed' else '!'+t['status']}" for t in longs))
 print(f"PROBE {len(longs)} repeats, median {med:.0f} ms, slow {len(slow)}")
 
 def when(text):
@@ -34,7 +35,7 @@ def commands(a, b):
         if a <= t <= b:
             m = re.match(r"Executed DbCommand \(([\d,]+)ms\)", msg)
             if m:
-                out.append((t, int(m[1].replace(",", "")), " ".join(msg.split("]", 1)[-1].split())[:150]))
+                out.append((t, int(m[1].replace(",", "")), " ".join(msg.split("CommandTimeout=", 1)[-1].split("]", 1)[-1].split())[:150]))
     return out
 
 def describe(name, a, b):
@@ -64,6 +65,21 @@ def describe(name, a, b):
         m = re.match(r"(\d+) ", l)
         if m and a - 2000 <= int(m[1]) * 1000 <= b + 2000:
             print("    " + datetime.fromtimestamp(int(m[1]), timezone.utc).strftime("%H:%M:%S ") + l.split(" ", 1)[1][:260])
+
+# the whole time of the repeats, in one line each
+first, last = longs[0]["start"], longs[-1]["end"]
+ms = sorted(c[1] for c in commands(first, last))
+if ms:
+    print(f"PROBE commands {len(ms)}: median {ms[len(ms)//2]} ms, 95% {ms[int(len(ms)*.95)]} ms, 99% {ms[int(len(ms)*.99)]} ms, most {ms[-1]} ms, over 50 ms {sum(m > 50 for m in ms)}, over 500 ms {sum(m > 500 for m in ms)}")
+io, disk = [], []
+for l in sampler:
+    m = re.match(r"(\d+) io=avg10=([\d.]+)", l)
+    if m and first <= int(m[1]) * 1000 <= last:
+        io.append(float(m[2]))
+        disk.append([(int(a), int(b)) for a, b in re.findall(r":w(\d+),wms(\d+)", l)])
+if io:
+    print(f"PROBE io pressure avg10: median {sorted(io)[len(io)//2]:.1f}, most {max(io):.1f}; samples with systemd-coredump running {sum('coredump' in l for l in sampler)}")
+    print("PROBE disk write wait over the repeats, ms per disk:", [b[1] - a[1] for a, b in zip(disk[0], disk[-1])], "seconds", round((last - first) / 1000))
 
 for i, t in enumerate(slow[:5]):
     describe(f"SLOW {i}", t["start"], t["end"])
