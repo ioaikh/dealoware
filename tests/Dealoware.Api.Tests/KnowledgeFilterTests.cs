@@ -80,7 +80,7 @@ public class KnowledgeFilterTests
     [InlineData("HTTPS://SHOP.EXAMPLE.COM/x and xhttps://a.test/b", "and x")]
     [InlineData("Go to _www.example.org/a now", "Go to _ now")]
     [InlineData("A bare https:// and a www.", "A bare and a")]
-    [InlineData("Write to anna@example.com or bob.b+c@mail.example.net", "Write to or")]
+    [InlineData("Write to anna@example.com or bob.b+c@mail.example.test", "Write to or")]
     [InlineData("Seen on example.co.uk/bikes?x=1, fine", "Seen on fine")]
     [InlineData("Seen on EXAMPLE.net.", "Seen on .")]
     [InlineData("Call +1 (555) 123-4567 now", "Call now")]
