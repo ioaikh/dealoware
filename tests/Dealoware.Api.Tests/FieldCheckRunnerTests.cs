@@ -1,0 +1,506 @@
+using Dealoware.Application.FieldChecks;
+using Dealoware.Domain.FieldChecks;
+using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Settings;
+using Microsoft.Extensions.Logging;
+using static Dealoware.Api.Tests.FieldCheckTestSupport;
+
+namespace Dealoware.Api.Tests;
+
+/// <summary>
+/// T61-09 and T61-10 (E1.8, PRD decisions 86 and 88, task document 2.2 to 2.5): the runner, on its
+/// own: each answer of a step with stop and next, the end rules, the steps run out, the starting
+/// setup; each text on its own and the worst result of the write; the reason codes; the contact
+/// rules first; one call for each outside adapter in a write, in the kinds' order, within its size,
+/// never with a text that has a plain contact detail, a word of the intents table, or anything at
+/// all while the adapter is locked or the write would be refused anyway.
+/// </summary>
+public class FieldCheckRunnerTests
+{
+    private const string Allow = FieldCheckEndRules.Allow;
+    private const string Hold = FieldCheckEndRules.Hold;
+    private const string Refuse = FieldCheckEndRules.Refuse;
+    private const string Terms = FieldCheckAdapters.Terms;
+    private const string Jev = FieldCheckAdapters.Jev;
+    private const string Model = FieldCheckAdapters.Model;
+
+    // ---- The chain ---------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T61_09_TheStartingSetup_AllowsWhatIsOnNoList_AndRefusesARefusedWord()
+    {
+        var bench = new Bench();
+        Assert.Same(FieldCheckResult.Allowed, await bench.CheckAsync());
+        Assert.Equal(0, bench.Reads);
+
+        var fine = await bench.CheckAsync(Text(FieldKinds.Description, "A steel frame"));
+        Assert.False(fine.IsRefused);
+        Assert.Null(fine.Doubt);
+        // Three short reads: the settings, the chains and the entries.
+        Assert.Equal(3, bench.Reads);
+
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "text me"));
+        var refused = await bench.CheckAsync(Text(FieldKinds.Description, "Text me"), Text(FieldKinds.Subject, "Bike"));
+        var refusal = Assert.Single(refused.Refusals);
+        Assert.Equal(("description 0", FieldCheckReasons.RefusedWord, "description 0 cannot contain \"text me\"."), (refusal.Field, refusal.Reason, refusal.Message));
+    }
+
+    /// <summary>
+    /// The term list's three answers, each with stop and with next, before a step that always says
+    /// the other thing: a stop gives the first answer; a next gives the last allow or deny.
+    /// </summary>
+    [Theory]
+    [InlineData("yes", "stop", FieldCheckAdapters.AlwaysDeny, true)]
+    [InlineData("yes", "next", FieldCheckAdapters.AlwaysDeny, false)]
+    [InlineData("no", "stop", FieldCheckAdapters.AlwaysAllow, false)]
+    [InlineData("no", "next", FieldCheckAdapters.AlwaysAllow, true)]
+    [InlineData("other", "next", FieldCheckAdapters.AlwaysAllow, true)]
+    [InlineData("other", "next", FieldCheckAdapters.AlwaysDeny, false)]
+    public async Task T61_09_AStep_StopsOrGoesOn_AfterEachAnswer(string text, string move, string last, bool allowed)
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Accept, "yes"));
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Refuse, "no"));
+        bench.Chain(FieldKinds.Subject, Hold, Step(Terms, move, move, move), Step(last));
+
+        var result = await bench.CheckAsync(Text(FieldKinds.Subject, text));
+
+        Assert.Null(result.Doubt);
+        Assert.Equal(allowed, !result.IsRefused);
+        if (!allowed)
+            Assert.Equal(move == "stop" ? FieldCheckReasons.RefusedWord : FieldCheckReasons.Always, result.Refusals[0].Reason);
+    }
+
+    [Fact]
+    public async Task T61_09_NotSureWithStop_EndsTheChainNotSure()
+    {
+        var bench = new Bench();
+        bench.Chain(FieldKinds.Subject, Hold, Step(Terms, onUnsure: "stop"), Step(FieldCheckAdapters.AlwaysAllow));
+        Assert.Equal(new FieldDoubt(FieldKinds.Subject, FieldCheckReasons.NotListed), (await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"))).Doubt);
+    }
+
+    [Theory]
+    [InlineData(Allow)]
+    [InlineData(Hold)]
+    [InlineData(Refuse)]
+    public async Task T61_09_StepsRunOut_TheEndRuleDecides(string endRule)
+    {
+        var bench = new Bench();
+        bench.Chain(FieldKinds.Subject, endRule, TermsStep);
+        var result = await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Equal(endRule == Refuse, result.IsRefused);
+        Assert.Equal(endRule == Hold ? new FieldDoubt(FieldKinds.Subject, FieldCheckReasons.NotListed) : null, result.Doubt);
+        if (endRule == Refuse)
+            Assert.Equal(new FieldRefusal("subject 0", FieldCheckReasons.NotListed, "subject 0 was not accepted. Write it another way."), Assert.Single(result.Refusals));
+
+        // The last allow or deny given is the answer when the steps run out, whatever the end rule.
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Accept, "bike"));
+        bench.Chain(FieldKinds.Subject, endRule, Step(Terms, "next", "next", "next"));
+        Assert.Equal(FieldCheckResult.Allowed.Doubt, (await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"))).Doubt);
+    }
+
+    [Fact]
+    public async Task T61_09_EachTextIsOnItsOwn_AndTheWorstResultWins()
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Accept, "road bike"));
+        bench.Chain(FieldKinds.Subject, Hold, TermsStep);
+        bench.Chain(FieldKinds.Location, Hold, TermsStep);
+
+        // Held: the first held text is named, an allowed one before it is not.
+        var held = await bench.CheckAsync(
+            Text(FieldKinds.Subject, "Road bike"), Text(FieldKinds.Location, "Austin"), Text(FieldKinds.Subject, "Another"));
+        Assert.False(held.IsRefused);
+        Assert.Equal(new FieldDoubt(FieldKinds.Location, FieldCheckReasons.NotListed), held.Doubt);
+
+        // Refused wins, names every refused text in the write's order, and says nothing of the hold.
+        var refused = await bench.CheckAsync(
+            Text(FieldKinds.Location, "Austin"), Text(FieldKinds.Description, "WhatsApp"), Text(FieldKinds.Subject, "a whatsapp"), Text(FieldKinds.Value, "USD"));
+        Assert.Null(refused.Doubt);
+        Assert.Equal(["description 1", "subject 2"], refused.Refusals.Select(r => r.Field));
+
+        // At most ten are named.
+        var many = await bench.CheckAsync(Enumerable.Repeat(("description", "whatsapp"), 12).Select(t => Text(t.Item1, t.Item2)).ToArray());
+        Assert.Equal(10, many.Refusals.Count);
+    }
+
+    [Fact]
+    public async Task T61_09_TheContactRules_ComeFirst_AndRefuseAlone()
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
+        bench.Outside(Jev);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+
+        var texts = new[] { Text(FieldKinds.Subject, "whatsapp"), Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Location, "202-555-0143") };
+        var result = await bench.CheckAsync(texts);
+
+        Assert.Equal(["description 1", "location 2"], result.Refusals.Select(r => r.Field));
+        Assert.All(result.Refusals, r => Assert.Equal(FieldCheckReasons.ContactDetails, r.Reason));
+        Assert.Equal(
+            "description 1 cannot contain contact details (an email address, a link or a phone number).",
+            result.Messages[0]);
+        Assert.Empty(bench.Calls);
+        // Only the settings were read.
+        Assert.Equal(1, bench.Reads);
+
+        // A bad value of the switch is on; only the exact text "off" is off.
+        foreach (var value in new[] { "OFF", "", "off ", "false", "on" })
+        {
+            bench.Settings[FieldCheckSetting.ListingContactCheckKey] = value;
+            Assert.Equal(2, (await bench.CheckAsync(texts)).Refusals.Count);
+        }
+
+        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
+        Assert.Equal(["subject 0"], (await bench.CheckAsync(texts)).Refusals.Select(r => r.Field));
+        // The four bad values were warned of once, in the same minute.
+        Assert.Single(bench.Warnings, w => w.Contains(FieldCheckSetting.ListingContactCheckKey, StringComparison.Ordinal));
+    }
+
+    // ---- The outside adapters ----------------------------------------------------------------------
+
+    [Fact]
+    public async Task T61_09_AnOutsideAdapter_IsAskedOnce_WithEveryTextThatWaitsForIt_InTheKindsOrder()
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Accept, "road bike"));
+        bench.Outside(Jev, _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
+        bench.Outside(Model, t => t.Text == "Austin" ? FieldFinding.Deny(FieldCheckReasons.WrongKind) : FieldFinding.Allow(FieldCheckReasons.Fits));
+        foreach (var kind in FieldKinds.All)
+            bench.Chain(kind, Hold, TermsStep, Step(Jev), Step(Model));
+
+        var result = await bench.CheckAsync(
+            Text(FieldKinds.Subject, "Road bike"),
+            Text(FieldKinds.Description, "A steel frame"),
+            Text(FieldKinds.Property, "green"),
+            Text(FieldKinds.Intent, "part with"),
+            Text(FieldKinds.Value, "USD"),
+            Text(FieldKinds.Location, "Austin"),
+            Text(FieldKinds.Subject, "Helmet"));
+
+        // Jev once, then the model once with the texts Jev was not sure of; not the accepted name.
+        Assert.Equal([Jev, Model], bench.Calls.Select(c => c.Adapter));
+        foreach (var (_, call) in bench.Calls)
+        {
+            Assert.Equal(
+                [(3, FieldKinds.Intent), (6, FieldKinds.Subject), (5, FieldKinds.Location), (4, FieldKinds.Value), (2, FieldKinds.Property), (1, FieldKinds.Description)],
+                call.Texts.Select(t => (t.Position, t.Kind)));
+            Assert.True(call.AskAboutContactDetails);
+            Assert.Equal(("participant:x", FieldCheckSetting.DailyCallsDefault), (call.ParticipantId, call.DailyCalls));
+        }
+
+        Assert.Equal(["location 5"], result.Refusals.Select(r => r.Field));
+        Assert.Equal((FieldCheckReasons.WrongKind, "location 5 was not accepted. Write it another way."), (result.Refusals[0].Reason, result.Refusals[0].Message));
+    }
+
+    [Fact]
+    public async Task T61_09_AHiddenContactDetail_HasItsOwnSentence_AndASureJevIsTheLast()
+    {
+        var bench = new Bench();
+        bench.Outside(Jev, _ => FieldFinding.Deny(FieldCheckReasons.ContactDetails));
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev), Step(Model));
+        var result = await bench.CheckAsync(Text(FieldKinds.Description, "two oh two, five five five"));
+        Assert.Equal(
+            "description 0 cannot contain contact details in any form (an email address, a link or a phone number).",
+            Assert.Single(result.Refusals).Message);
+        Assert.Equal([Jev], bench.Calls.Select(c => c.Adapter));
+    }
+
+    [Fact]
+    public async Task T61_09_WithTheContactCheckOff_ATextWithAContactDetail_IsNeverSent_AndTheQuestionIsLeftOut()
+    {
+        var bench = new Bench();
+        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
+        bench.Outside(Jev);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+
+        var result = await bench.CheckAsync(Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Description, "A steel frame"));
+
+        var (_, call) = Assert.Single(bench.Calls);
+        Assert.Equal(["A steel frame"], call.Texts.Select(t => t.Text));
+        Assert.False(call.AskAboutContactDetails);
+        Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.ContactDetails), result.Doubt);
+
+        bench.Calls.Clear();
+        await bench.CheckAsync(Text(FieldKinds.Description, "202-555-0143"));
+        Assert.Empty(bench.Calls);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(true, "off")]
+    [InlineData(true, "ON")]
+    [InlineData(true, "true")]
+    [InlineData(false, "on")]
+    public async Task T61_09_ALockedAdapter_IsNotSure_AndIsNotAsked(bool registered, string? value)
+    {
+        var bench = new Bench();
+        if (registered)
+            bench.Outside(Jev);
+        bench.Settings.Remove(FieldCheckSetting.JevKey);
+        if (value is not null)
+            bench.Settings[FieldCheckSetting.JevKey] = value;
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+
+        var asked = false;
+        var result = await bench.CheckAsync(_ => { asked = true; return Task.FromResult(false); }, Text(FieldKinds.Description, "A steel frame"));
+
+        Assert.Empty(bench.Calls);
+        Assert.False(asked);
+        Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.Locked), result.Doubt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T61_09_AWriteThatWouldBeRefusedAnyway_MakesNoCall(bool refusedAnyway)
+    {
+        var bench = new Bench();
+        bench.Outside(Jev, _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev), Step(Model));
+
+        var asked = 0;
+        var result = await bench.CheckAsync(_ => { asked++; return Task.FromResult(refusedAnyway); }, Text(FieldKinds.Description, "A steel frame"));
+
+        // Asked once for the two adapters.
+        Assert.Equal(1, asked);
+        Assert.Equal(refusedAnyway ? 0 : 2, bench.Calls.Count);
+        Assert.Equal(refusedAnyway ? new FieldDoubt(FieldKinds.Description, FieldCheckReasons.NotAsked) : null, result.Doubt);
+    }
+
+    [Fact]
+    public async Task T61_09_OneCall_HoldsAtMost16000Characters_WholeTexts_TheShortFieldsFirst()
+    {
+        var bench = new Bench();
+        bench.Outside(Jev);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+        bench.Chain(FieldKinds.Subject, Hold, Step(Jev));
+
+        var result = await bench.CheckAsync(
+            Text(FieldKinds.Description, new string('a', 9_000)),
+            Text(FieldKinds.Description, new string('b', 8_000)),
+            Text(FieldKinds.Description, new string('c', 6_990)),
+            Text(FieldKinds.Subject, "0123456789"));
+
+        var (_, call) = Assert.Single(bench.Calls);
+        Assert.Equal([3, 0, 2], call.Texts.Select(t => t.Position));
+        Assert.Equal(FieldCheckRunner.MaxCallCharacters, call.Texts.Sum(t => t.Text.Length));
+        Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.OverLimit), result.Doubt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T61_09_AnAdapterThatThrows_OrAnswersTooFewTexts_IsNotSure_AndIsWarnedOfWithNoText(bool throws)
+    {
+        var bench = new Bench();
+        bench.Outside(Jev, throws ? _ => throw new InvalidOperationException("secret words") : null, answers: throws ? null : 0);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+
+        var result = await bench.CheckAsync(Text(FieldKinds.Description, "a private text"));
+
+        Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.Error), result.Doubt);
+        var warning = Assert.Single(bench.Warnings);
+        Assert.Contains(Jev, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret words", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("private text", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task T61_09_ACallersCancel_IsNotAnAdaptersFailure()
+    {
+        var bench = new Bench();
+        using var gone = new CancellationTokenSource();
+        bench.Outside(Jev, _ => { gone.Cancel(); throw new OperationCanceledException(gone.Token); });
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => bench.CheckAsync(gone.Token, Text(FieldKinds.Description, "A steel frame")));
+        Assert.Empty(bench.Warnings);
+    }
+
+    // ---- Intents (T61-10) ---------------------------------------------------------------------------
+
+    [Fact]
+    public async Task T61_10_AnUnknownIntent_PassesWithTheStartingSetup()
+    {
+        foreach (var intent in new[] { "part with", "give away", "adopt" })
+        {
+            Assert.False(IntentComplement.IsInTable(intent));
+            var result = await new Bench().CheckAsync(Text(FieldKinds.Intent, intent));
+            Assert.Equal((false, null), (result.IsRefused, result.Doubt));
+        }
+    }
+
+    [Fact]
+    public async Task T61_10_The44WordsOfTheTable_AreAccepted_AndNeverReachAnOutsideAdapter()
+    {
+        var words = IntentComplement.GetAllIntents().ToList();
+        Assert.Equal(44, words.Count);
+        var bench = new Bench();
+        bench.Outside(Jev, _ => FieldFinding.Deny(FieldCheckReasons.WrongKind));
+
+        // With and without the term list in the chain.
+        foreach (var steps in new[] { new[] { TermsStep, Step(Jev) }, [Step(Jev)] })
+        {
+            bench.Chain(FieldKinds.Intent, Refuse, steps);
+            foreach (var word in words)
+            {
+                var result = await bench.CheckAsync(Text(FieldKinds.Intent, word));
+                Assert.False(result.IsRefused, word);
+                Assert.Null(result.Doubt);
+            }
+
+            Assert.Empty(bench.Calls);
+        }
+
+        // A word of the table in another field is not an intent; an entry can refuse one of them.
+        bench.Chain(FieldKinds.Subject, Hold, Step(Jev));
+        Assert.True((await bench.CheckAsync(Text(FieldKinds.Subject, "sell"))).IsRefused);
+        bench.Chain(FieldKinds.Intent, Allow, TermsStep);
+        bench.Entries.Add((FieldKinds.Intent, FieldTermLists.Refuse, "sell"));
+        Assert.Equal(FieldCheckReasons.RefusedWord, Assert.Single((await bench.CheckAsync(Text(FieldKinds.Intent, "Sell"))).Refusals).Reason);
+    }
+
+    // ---- The chain's own rules ----------------------------------------------------------------------
+
+    [Fact]
+    public async Task T61_09_AStoredChainThatBreaksTheRules_IsReadAsTheStartingSetup_WithAWarning()
+    {
+        var bench = new Bench();
+        bench.StoreRaw(FieldKinds.Subject, """[{"adapter":"guess","onAllow":"stop","onDeny":"stop","onUnsure":"next"}]""", Hold);
+        bench.StoreRaw(FieldKinds.Description, "not json", Hold);
+        var result = await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"), Text(FieldKinds.Description, "Steel"));
+        Assert.Equal((false, null), (result.IsRefused, result.Doubt));
+        Assert.Equal(2, bench.Warnings.Count);
+        await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Equal(2, bench.Warnings.Count);
+    }
+
+    [Fact]
+    public void T61_09_TheRulesOfAChain()
+    {
+        static int Faults(string endRule, params FieldCheckStep[] steps) => FieldCheckChain.Faults(steps, endRule).Count;
+
+        Assert.Equal(0, Faults(Allow, TermsStep));
+        Assert.Equal(0, Faults(Hold, TermsStep, Step(Jev), Step(Model), Step(FieldCheckAdapters.AlwaysDeny)));
+        Assert.Equal(1, Faults(Allow));
+        Assert.Equal(1, Faults("maybe", TermsStep));
+        Assert.Equal(1, Faults(Allow, Step(Model), Step(Jev)));
+        Assert.Equal(1, Faults(Allow, TermsStep, TermsStep));
+        Assert.Equal(1, Faults(Allow, Step(FieldCheckAdapters.AlwaysAllow), TermsStep));
+        Assert.Equal(1, Faults(Allow, Step("guess")));
+        Assert.Equal(1, Faults(Allow, Step(Terms, onAllow: "go")));
+        Assert.Equal(1, FieldCheckChain.Faults(null, Allow).Count);
+        // The longest chain the rules allow fits its column.
+        var longest = FieldCheckChain.Starting(FieldKinds.Description);
+        longest.Edit(FieldCheckAdapters.All.Where(a => a != FieldCheckAdapters.AlwaysAllow).Select(a => Step(a)).ToList(), Refuse, DateTimeOffset.UtcNow);
+        Assert.InRange(longest.Steps.Length, 1, FieldCheckChain.MaxStepsLength);
+        Assert.Equal(1u, longest.Version);
+        Assert.Throws<ArgumentException>(() => longest.Edit([], Allow, DateTimeOffset.UtcNow));
+        Assert.All(FieldCheckReasons.All, r => Assert.InRange(r.Length, 1, FieldCheckReasons.MaxLength));
+    }
+
+    private static (string Kind, string Text) Text(string kind, string text) => (kind, text);
+
+    /// <summary>A runner over a setup held in memory, with fake outside adapters that keep their calls.</summary>
+    private sealed class Bench : IFieldCheckRepository, IEngineSettingRepository, ILogger<FieldCheckWarnings>
+    {
+        private readonly Dictionary<string, FieldCheckChain> _chains = [];
+        private readonly List<IOutsideFieldCheck> _outside = [];
+        private readonly FieldCheckWarnings _warnings;
+
+        public Bench()
+        {
+            _warnings = new FieldCheckWarnings(TimeProvider.System, this);
+        }
+
+        public List<(string Kind, string List, string Term)> Entries { get; } = [];
+
+        public Dictionary<string, string> Settings { get; } = [];
+
+        public List<(string Adapter, OutsideFieldCall Call)> Calls { get; } = [];
+
+        public List<string> Warnings { get; } = [];
+
+        public int Reads { get; private set; }
+
+        public void Chain(string kind, string endRule, params FieldCheckStep[] steps)
+        {
+            var chain = FieldCheckChain.Starting(kind);
+            chain.Edit(steps, endRule, DateTimeOffset.UtcNow);
+            _chains[kind] = chain;
+        }
+
+        /// <summary>A row as only a hand edit of the database can leave it.</summary>
+        public void StoreRaw(string kind, string steps, string endRule)
+        {
+            Chain(kind, endRule, TermsStep);
+            typeof(FieldCheckChain).GetProperty(nameof(FieldCheckChain.Steps))!.SetValue(_chains[kind], steps);
+        }
+
+        /// <summary>An outside adapter that is registered and on; it allows unless told otherwise.</summary>
+        public void Outside(string name, Func<OutsideFieldText, FieldFinding>? answer = null, int? answers = null)
+        {
+            _outside.Add(new Fake(this, name, answer ?? (_ => FieldFinding.Allow(FieldCheckReasons.Fits)), answers));
+            Settings[name == Jev ? FieldCheckSetting.JevKey : FieldCheckSetting.ModelKey] = FieldCheckSetting.On;
+        }
+
+        public Task<FieldCheckResult> CheckAsync(params (string Kind, string Text)[] texts) => CheckAsync(null, default, texts);
+
+        public Task<FieldCheckResult> CheckAsync(CancellationToken ct, params (string Kind, string Text)[] texts) => CheckAsync(null, ct, texts);
+
+        public Task<FieldCheckResult> CheckAsync(Func<CancellationToken, Task<bool>>? refusedAnyway, params (string Kind, string Text)[] texts)
+            => CheckAsync(refusedAnyway, default, texts);
+
+        private Task<FieldCheckResult> CheckAsync(Func<CancellationToken, Task<bool>>? refusedAnyway, CancellationToken ct, (string Kind, string Text)[] texts)
+            => new FieldCheckRunner(this, this, new FieldCheckSettings(_warnings), _warnings, _outside).CheckAsync(
+                new FieldCheckRequest(texts.Select((t, i) => new CheckedText(t.Kind, $"{t.Kind} {i}", t.Text)).ToList())
+                {
+                    ParticipantId = "participant:x",
+                    RefusedAnyway = refusedAnyway
+                },
+                ct);
+
+        public Task<IReadOnlyList<FieldCheckChain>> GetChainsAsync(CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyList<FieldCheckChain>>(_chains.Values.ToList());
+        }
+
+        public Task<IReadOnlyList<(string Kind, string List, string Term)>> GetTermsAsync(CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyList<(string, string, string)>>(Entries);
+        }
+
+        public Task<int> DeleteTermAsync(Guid id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<string?> GetValueAsync(string key, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public Task<IReadOnlyDictionary<string, string>> GetValuesAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return Task.FromResult<IReadOnlyDictionary<string, string>>(Settings.Where(s => keys.Contains(s.Key)).ToDictionary());
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Warnings.Add(formatter(state, exception) + exception);
+
+        private sealed class Fake(Bench bench, string name, Func<OutsideFieldText, FieldFinding> answer, int? answers) : IOutsideFieldCheck
+        {
+            public string Name => name;
+
+            public Task<IReadOnlyList<FieldFinding>> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
+            {
+                bench.Calls.Add((name, call));
+                return Task.FromResult<IReadOnlyList<FieldFinding>>(call.Texts.Take(answers ?? call.Texts.Count).Select(answer).ToList());
+            }
+        }
+    }
+}
