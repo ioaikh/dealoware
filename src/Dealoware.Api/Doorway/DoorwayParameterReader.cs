@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Dealoware.Domain.AgentGateway;
+using Dealoware.Domain.Knowledge;
 
 namespace Dealoware.Api.Doorway;
 
@@ -30,12 +31,30 @@ public static class DoorwayParameterReader
     private const string Amount = "amount";
     private const string Currency = "currency";
     private const string Terms = "terms";
+    private const string Target = "target";
+    private const string Audience = "audience";
+    private const string Text = "text";
 
     /// <summary>T22e1 (3.3): an amount of another JSON kind than a number, or one no decimal holds.</summary>
     public const string AmountMustBeNumber = "amount must be a number.";
 
     /// <summary>T22e1 (3.3): <c>offerId</c> missing or not a GUID.</summary>
     public const string OfferIdMustBeId = "offerId must be the ID of an offer.";
+
+    /// <summary>T47 (its task document 3.3): <c>read_knowledge</c> with both its members.</summary>
+    public const string OnlyOneOfTheTwo = "toolParameters may hold only one of negotiationId and artifactId.";
+
+    /// <summary>T47 (3.3): <c>target</c> missing, or not one of the three.</summary>
+    public const string TargetMustBeKnown = "target must be participant, bot or listing.";
+
+    /// <summary>T47 (3.3): <c>audience</c> missing, or not one of the two.</summary>
+    public const string AudienceMustBeKnown = "audience must be public or private.";
+
+    /// <summary>T47 (3.3): <c>artifactId</c> sent with a target that is no listing.</summary>
+    public const string ArtifactIdForListingOnly = "artifactId goes with the target listing only.";
+
+    /// <summary>T47 (3.3): <c>text</c> missing, not text, or longer than a suggestion may be.</summary>
+    public const string TextTooLong = "text must be at most 4,000 characters.";
 
     /// <summary>The members of <c>GET /search/artifacts</c>, in the task document's order (2.2).</summary>
     public static readonly IReadOnlyList<string> SearchMembers =
@@ -52,6 +71,9 @@ public static class DoorwayParameterReader
         DoorwayTools.CounterOffer => [OfferId, Amount, Currency, Terms],
         DoorwayTools.AcceptOffer or DoorwayTools.DeclineOffer or DoorwayTools.WithdrawOffer => [OfferId],
         DoorwayTools.CloseNegotiation => [NegotiationId],
+        // T47 (its task document 2.5).
+        DoorwayTools.ReadKnowledge => [NegotiationId, ArtifactId],
+        DoorwayTools.SuggestKnowledge => [Target, Audience, Text, ArtifactId, NegotiationId],
         _ => []
     };
 
@@ -162,6 +184,15 @@ public static class DoorwayParameterReader
                 if (Id(values, NegotiationId, "negotiation", faults) is { } closed)
                     parameters = new NegotiationTarget(closed);
                 break;
+            case DoorwayTools.ReadKnowledge:
+                if (IsSent(values, NegotiationId) && IsSent(values, ArtifactId))
+                    Add(faults, "toolParameters", OnlyOneOfTheTwo);
+                parameters = new KnowledgeReadParameters(
+                    OptionalId(values, NegotiationId, "negotiation", faults), OptionalId(values, ArtifactId, "listing", faults));
+                break;
+            case DoorwayTools.SuggestKnowledge:
+                parameters = Suggestion(values, faults);
+                break;
             default:
                 parameters = DoorwayParameters.None;
                 break;
@@ -184,6 +215,44 @@ public static class DoorwayParameterReader
         if (!faults.ContainsKey("toolParameters." + member))
             Add(faults, "toolParameters." + member, member == OfferId ? OfferIdMustBeId : MustBeIdOf(member, what));
         return null;
+    }
+
+    /// <summary>Whether an optional member was sent: a null is as one left out.</summary>
+    private static bool IsSent(Dictionary<string, JsonElement> values, string member)
+        => values.TryGetValue(member, out var value) && value.ValueKind != JsonValueKind.Null;
+
+    private static Guid? OptionalId(Dictionary<string, JsonElement> values, string member, string what, Dictionary<string, List<string>> faults)
+        => IsSent(values, member) ? Id(values, member, what, faults) : null;
+
+    /// <summary>
+    /// T47 (its task document 2.5, 3.3): what an assistant suggests, and for which file. The text is
+    /// judged here by its length as sent; what it holds is the filter's to clean (2.6).
+    /// </summary>
+    private static KnowledgeSuggestionParameters? Suggestion(Dictionary<string, JsonElement> values, Dictionary<string, List<string>> faults)
+    {
+        string? Known(string member, Func<string?, bool> isKnown, string fault)
+        {
+            if (values.TryGetValue(member, out var value) && value.ValueKind == JsonValueKind.String
+                && TryText(value, out var text) && isKnown(text))
+                return text;
+            // Sent twice: that fault alone is listed for it.
+            if (!faults.ContainsKey("toolParameters." + member))
+                Add(faults, "toolParameters." + member, fault);
+            return null;
+        }
+
+        var target = Known(Target, KnowledgeSubjectKind.IsKnown, TargetMustBeKnown);
+        var audience = Known(Audience, KnowledgeAudience.IsKnown, AudienceMustBeKnown);
+        var suggested = Known(Text, text => text!.Length <= KnowledgeFilter.MaxKept, TextTooLong);
+        var artifactId = target == KnowledgeSubjectKind.Listing
+            ? Id(values, ArtifactId, "listing", faults)
+            : OptionalId(values, ArtifactId, "listing", faults);
+        if (artifactId is not null && target is KnowledgeSubjectKind.Participant or KnowledgeSubjectKind.Bot)
+            Add(faults, "toolParameters." + ArtifactId, ArtifactIdForListingOnly);
+        var negotiationId = OptionalId(values, NegotiationId, "negotiation", faults);
+        return target is null || audience is null || suggested is null
+            ? null
+            : new KnowledgeSuggestionParameters(target, audience, suggested, artifactId, negotiationId);
     }
 
     /// <summary>

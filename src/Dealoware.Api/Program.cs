@@ -145,6 +145,8 @@ builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayLimits>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayAccepts>();
+// T47 (task document 2.5): what an assistant suggests for its owner's knowledge files.
+builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayKnowledgeSuggestions>();
 
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here

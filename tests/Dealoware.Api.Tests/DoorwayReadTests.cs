@@ -61,9 +61,10 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         using (var capabilities = await buyer.Assistant.GetAsync("/assistant/capabilities"))
         {
             var body = await PlatformTestSupport.JsonOf(capabilities, HttpStatusCode.OK);
-            // T22e1: the five moves but the accept join the reads; T22f: the accept, the eleventh.
+            // T22e1: the five moves but the accept join the reads; T22f: the accept, the eleventh;
+            // T47: the two knowledge tools, thirteen.
             Assert.Equal(
-                Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
+                Reads.Concat(DoorwayMoveSupport.Moves).Concat(KnowledgeTools).Order(StringComparer.Ordinal),
                 body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
         }
 

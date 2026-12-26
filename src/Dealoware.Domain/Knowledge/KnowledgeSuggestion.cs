@@ -84,6 +84,17 @@ public sealed class KnowledgeSuggestion
         Guid participantId, string subjectKind, Guid subjectId, string lines, Guid botId, Guid? negotiationId, DateTimeOffset now)
         => Make(participantId, subjectKind, subjectId, KnowledgeAudience.Private, lines, botId, negotiationId, Added, now);
 
+    /// <summary>
+    /// 2.7's join, the one way a suggestion's lines enter a file: after the body, with one line break
+    /// between, only when the body is not empty and does not already end with one.
+    /// </summary>
+    public static string Join(string body, string lines)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        ArgumentException.ThrowIfNullOrEmpty(lines);
+        return body.Length == 0 || body.EndsWith('\n') ? body + lines : body + "\n" + lines;
+    }
+
     private static KnowledgeSuggestion Make(
         Guid participantId, string subjectKind, Guid subjectId, string audience, string lines, Guid botId, Guid? negotiationId, string status, DateTimeOffset now)
     {

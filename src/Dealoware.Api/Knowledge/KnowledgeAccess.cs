@@ -37,6 +37,12 @@ public sealed record ListingKnowledge(bool Own, KnowledgeRead? Read);
 /// <summary>T47 (E9.5): what a party of a negotiation may read of the listing and of the other side; files that hold text only.</summary>
 public sealed record NegotiationKnowledge(ListingKnowledge? Listing, KnowledgeRead? OtherParty, IReadOnlyList<KnowledgeRead> OtherBots);
 
+/// <summary>
+/// T47 (task document 2.5): one file of <c>read_knowledge</c>'s answer: whether it was picked as the
+/// caller's own side's, what it is about, for whom, and the stored row (none when never written).
+/// </summary>
+public sealed record AssistantKnowledge(bool Own, string SubjectKind, string Audience, KnowledgeRead? Read);
+
 /// <summary>T47: one of the caller's written files, with no body.</summary>
 public sealed record KnowledgeFileEntry(
     Guid Id, string SubjectKind, Guid SubjectId, string Audience, uint Version, int Size, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, bool Cancelled);
@@ -225,6 +231,64 @@ public sealed class KnowledgeAccess
             otherParty is { File.Body.Length: > 0 } ? otherParty : null,
             await OtherBotsAsync(negotiation.Id, other.Id, caller.Sub, cancellationToken));
     }
+
+    /// <summary>
+    /// The files the assistant <paramref name="botId"/> reads for its owner (2.5), the private one of
+    /// each subject first: its owner's own and its own, written or not; with a negotiation, whose end
+    /// time has been applied, also the listing's and the other side's, as
+    /// <see cref="InNegotiationAsync"/> gives them. At most twelve.
+    /// </summary>
+    public async Task<IReadOnlyList<AssistantKnowledge>> ForAssistantAsync(
+        KnowledgeReader caller, Guid botId, Negotiation? negotiation, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        var files = new List<AssistantKnowledge>();
+        foreach (var (kind, id) in new[] { (KnowledgeSubjectKind.Participant, caller.ParticipantId), (KnowledgeSubjectKind.Bot, botId) })
+        {
+            if (await OwnSubjectAsync(caller, kind, id, cancellationToken) is not { } subject)
+                continue;
+            files.Add(await OwnForAssistantAsync(caller, subject, KnowledgeAudience.Private, cancellationToken));
+            files.Add(await OwnForAssistantAsync(caller, subject, KnowledgeAudience.Public, cancellationToken));
+        }
+
+        if (negotiation is null)
+            return files;
+
+        var known = await InNegotiationAsync(caller, negotiation, cancellationToken);
+        if (known.Listing is { } listing)
+            files.AddRange(await ListingFilesAsync(caller, negotiation.ArtifactId, listing, cancellationToken));
+        if (known.OtherParty is { } party)
+            files.Add(new AssistantKnowledge(false, KnowledgeSubjectKind.Participant, KnowledgeAudience.Public, party));
+        files.AddRange(known.OtherBots.Select(bot => new AssistantKnowledge(false, KnowledgeSubjectKind.Bot, KnowledgeAudience.Public, bot)));
+        return files;
+    }
+
+    /// <summary>
+    /// A listing's files for an assistant that names it (2.5): both for its owner's, the public one
+    /// for one search shows its owner; null (404) for any other.
+    /// </summary>
+    public async Task<IReadOnlyList<AssistantKnowledge>?> ListingForAssistantAsync(
+        KnowledgeReader caller, Guid listingId, CancellationToken cancellationToken = default)
+        => await ListingAsync(caller, listingId, cancellationToken) is { } listing
+            ? await ListingFilesAsync(caller, listingId, listing, cancellationToken)
+            : null;
+
+    private async Task<IReadOnlyList<AssistantKnowledge>> ListingFilesAsync(
+        KnowledgeReader caller, Guid listingId, ListingKnowledge listing, CancellationToken cancellationToken)
+    {
+        var shown = new AssistantKnowledge(listing.Own, KnowledgeSubjectKind.Listing, KnowledgeAudience.Public, listing.Read);
+        if (listing.Own)
+        {
+            var subject = new OwnKnowledgeSubject(KnowledgeSubjectKind.Listing, listingId);
+            return [await OwnForAssistantAsync(caller, subject, KnowledgeAudience.Private, cancellationToken), shown];
+        }
+
+        return listing.Read is { File.Body.Length: > 0 } ? [shown] : [];
+    }
+
+    private async Task<AssistantKnowledge> OwnForAssistantAsync(
+        KnowledgeReader caller, OwnKnowledgeSubject subject, string audience, CancellationToken cancellationToken)
+        => new(true, subject.Kind, audience, await OwnFileAsync(caller, subject, audience, cancellationToken));
 
     /// <summary>
     /// The public files that hold text of the bots of <paramref name="other"/>, not cancelled, whose

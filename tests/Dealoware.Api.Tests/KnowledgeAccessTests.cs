@@ -1,7 +1,9 @@
 using System.Net;
 using System.Text.Json;
+using Dealoware.Api.Doorway;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Knowledge;
+using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
@@ -17,7 +19,7 @@ using static Dealoware.Api.Tests.StrategyTestSupport;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T47-06, T47-22 and the route's half of T47-12 (E9.2, E9.5, KNO-2, KNO-3, task document 2.3, 2.4):
+/// T47-06, T47-22 and T47-12 on stored rows (E9.2, E9.5, KNO-2, KNO-3, task document 2.3 to 2.5):
 /// who reads and writes which file. The owner with each of their credentials, and never their
 /// assistant key; nobody else a private file; the other side of a negotiation its public files only
 /// while it is Open or Paused; nothing of an inactive participant, a cancelled bot or a removed
@@ -349,6 +351,33 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
             Assert.Equal(StatusCodes.Status200OK, StatusOf(KnowledgeEndpoints.AnswerOwn(access, theirs, subject, Private, row)));
             Assert.Equal(StatusCodes.Status404NotFound, StatusOf(KnowledgeEndpoints.AnswerOwn(access, ours, subject, Private, row)));
         }
+    }
+
+    // The same mistake at the doorway: the scrubber strips the text, though the answer calls the file "you".
+    [Fact]
+    public async Task T47_12_AnotherParticipantsPrivateRow_HandedToTheDoorwaysAnswerAsTheCallersOwn_IsStripped()
+    {
+        var owner = await DoorwayTestSupport.PartyAsync(_host, "owner");
+        var caller = await DoorwayTestSupport.PartyAsync(_host, "caller");
+        await WriteAllAsync(owner.Client, "Owner", owner.BotId, await ListingTestHarness.CreateIdAsync(owner.Client));
+        using var scope = _host.Services.CreateScope();
+        var access = scope.ServiceProvider.GetRequiredService<KnowledgeAccess>();
+        var rows = await access.ForAssistantAsync(new KnowledgeReader(owner.Sub, await ParticipantIdAsync(_host, owner.Sub)), owner.BotId, negotiation: null);
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, row => Assert.True(row is { Own: true, Read: not null }));
+
+        ScrubbedToolResponse AnswerTo(string sub) => scope.ServiceProvider.GetRequiredService<IAgentContextScrubber>().Scrub(
+            ToolResponse.Ok("read_knowledge", DoorwayToolExecutor.KnowledgeFields(rows)),
+            FieldPrincipal.Agent(sub), FieldResourceContext.ForSelfProfile(sub), FieldAction.Read);
+
+        var theirs = AnswerTo(owner.Sub);
+        Assert.Equal(0, theirs.StrippedFieldCount);
+        Assert.Equal(4, theirs.AllowedFields.Count(f => f.Name.EndsWith(".text", StringComparison.Ordinal)));
+        var ours = AnswerTo(caller.Sub);
+        Assert.Equal(2, ours.StrippedFieldCount);
+        Assert.Equal(
+            ["Owner participant public", "Owner bot public"],
+            ours.AllowedFields.Where(f => f.Name.EndsWith(".text", StringComparison.Ordinal)).Select(f => f.Value));
     }
 
     private static int? StatusOf(IResult result) => Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode;

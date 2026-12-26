@@ -848,12 +848,12 @@ public class PlatformContractTests
         var path = world.Map(example.Path);
         var body = world.Map(example.Body);
 
-        // T22h: the doorway's calls. The tool list names the eleven tools; a call's tool and its
+        // T22h: the doorway's calls. The tool list names the thirteen tools; a call's tool and its
         // parameters are those the answer gives back.
         if (path == "/assistant/capabilities")
         {
             Assert.Equal(
-                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
+                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Concat(DoorwayTestSupport.KnowledgeTools).Order(StringComparer.Ordinal),
                 answer.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal));
             return;
         }

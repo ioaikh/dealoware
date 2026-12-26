@@ -61,6 +61,9 @@ internal static class DoorwayTestSupport
     /// <summary>The five reads of T22d, in order.</summary>
     public static readonly string[] Reads = ["get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts"];
 
+    /// <summary>T47's two tools: a read and a write that is no move.</summary>
+    public static readonly string[] KnowledgeTools = ["read_knowledge", "suggest_knowledge"];
+
     /// <summary>
     /// A participant through <c>POST /platform/participants</c>, its full bot and its assistant bot
     /// through <c>POST /platform/participants/{sub}/bots</c>; names and email the test's own.

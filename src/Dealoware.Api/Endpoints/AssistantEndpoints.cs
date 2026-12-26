@@ -131,8 +131,9 @@ public static class AssistantEndpoints
 
             // T22e1 (2.2, step 1; 3.3): a move reads T16's key, route name InvokeAssistant, with
             // the listed tool name and the typed parameters as its body: input and strategyId are
-            // not in its hash, nor the order or spelling of the members. A read ignores the key.
-            if (DoorwayTools.IsMove(tool.Name))
+            // not in its hash, nor the order or spelling of the members. T47: suggest_knowledge
+            // reads it too. A read ignores the key.
+            if (DoorwayTools.TakesRequestKey(tool.Name))
             {
                 var keyBody = new { toolName = tool.Name, toolParameters = (object)parameters };
                 if (DealIdempotency.Begin(context, caller.Sub, keyBody, receipts, out var key) is { } keyRefused)
