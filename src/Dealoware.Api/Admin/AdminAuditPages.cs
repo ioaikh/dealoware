@@ -193,6 +193,7 @@ public static class AdminAuditPages
     /// The entity types an entry can name, with the list each one's record page is under.
     /// An engine setting (T10) has no page of its own: its entries link to S-E1, which holds it.
     /// T63c: nor has a platform default strategy: its entries link to S-E2, which lists them all.
+    /// T24: nor has a report: its entries link to the reports queue, which shows that one report.
     /// </summary>
     public static readonly IReadOnlyList<(string Type, string RecordPath)> EntityTypes =
     [
@@ -201,7 +202,8 @@ public static class AdminAuditPages
         ("Negotiation", AdminSignedInPage.Negotiations),
         ("Offer", AdminSignedInPage.Offers),
         (AdminEngineSettingsEndpoints.AuditEntityType, AdminSignedInPage.EngineSettings),
-        (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies)
+        (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies),
+        (AdminEditEndpoints.ReportEntityType, AdminSignedInPage.Reports)
     ];
 
     public static readonly IReadOnlyList<string> EntityTypeNames = EntityTypes.Select(t => t.Type).ToArray();
@@ -324,6 +326,9 @@ public static class AdminAuditPages
                 // T63c: a platform default is soft-deleted, as the four records are.
                 AdminPlatformDefaultsEndpoints.AuditEntityType => await db.PlatformDefaultStrategies.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct),
+                // T24: a report is decided, never deleted.
+                AdminEditEndpoints.ReportEntityType => await db.Reports.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
                 _ => await db.Offers.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct)
             };
@@ -469,12 +474,14 @@ public static class AdminAuditPages
         var type = row.EntityType ?? string.Empty;
         var path = EntityTypes.FirstOrDefault(t => t.Type == type).RecordPath;
         // A setting's entries open the settings page, which holds every setting; T63c: a platform
-        // default's open the default strategies page at its row.
+        // default's open the default strategies page at its row; T24: a report's open the reports
+        // queue showing that report, whatever its status.
         if (path is not null && records.Live.Contains((type, id)))
             return type switch
             {
                 AdminEngineSettingsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}\">{id:D}</a>",
                 AdminPlatformDefaultsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}#{AdminPlatformDefaultsPage.RowId(id)}\">{id:D}</a>",
+                AdminEditEndpoints.ReportEntityType => $"<a class=\"id\" href=\"{E(AdminReportsPage.OneUrl(id))}\">{id:D}</a>",
                 _ => $"<a class=\"id\" href=\"{path}/{id:D}\">{id:D}</a>"
             };
         var text = $"<span class=\"id\">{id:D}</span>";
@@ -531,12 +538,16 @@ public static class AdminAuditPages
 
     /// <summary>"Showing a–b of N", Previous, numbered pages and Next, each a link to its page.</summary>
     private static string Pager(AdminAuditState state, int total)
+        => PagerHtml(state.Offset, state.Limit, total, offset => (state with { Offset = offset }).Url());
+
+    /// <summary>The pager's markup, for a list whose page at an offset has the address <paramref name="url"/> gives (T24: the reports queue too).</summary>
+    internal static string PagerHtml(int offset, int limit, int total, Func<int, string> url)
     {
-        var pages = (total + state.Limit - 1) / state.Limit;
-        var page = state.Offset / state.Limit + 1;
-        var first = state.Offset + 1;
-        var last = Math.Min(state.Offset + state.Limit, total);
-        string Href(int p) => E((state with { Offset = (p - 1) * state.Limit }).Url());
+        var pages = (total + limit - 1) / limit;
+        var page = offset / limit + 1;
+        var first = offset + 1;
+        var last = Math.Min(offset + limit, total);
+        string Href(int p) => E(url((p - 1) * limit));
 
         var html = new StringBuilder("<div id=\"pager\" class=\"pager\">");
         html.Append($"<p id=\"list-range\" class=\"range\">{E(AdminConsoleCopy.Showing(first, last, total))}</p>");

@@ -41,6 +41,7 @@ const NAV = [
   { path: '/admin/artifacts', label: 'Artifacts', title: 'Artifacts · Dealoware admin', heading: 'Artifacts' },
   { path: '/admin/negotiations', label: 'Negotiations', title: 'Negotiations · Dealoware admin', heading: 'Negotiations' },
   { path: '/admin/offers', label: 'Offers', title: 'Offers · Dealoware admin', heading: 'Offers' },
+  { path: '/admin/reports', label: 'Reports', title: 'Reports · Dealoware admin', heading: 'Reports' },
   { path: '/admin/audit', label: 'Audit log', title: 'Audit log · Dealoware admin', heading: 'Audit log' },
   {
     path: '/admin/settings/engine', label: 'Engine settings',

@@ -90,11 +90,18 @@ public static partial class AdminReportEndpoints
 
         var page = await QueueAsync(
             db, fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), statuses, offset, limit, cancellationToken);
-        return Results.Json(AdminReadProjection.ListPage(offset, limit, page.Total, page.Items));
+        return Results.Json(AdminReadProjection.ListPage(offset, limit, page.Total, page.Items.Select(i => i.Dto).ToList()));
     }
 
-    /// <summary>The queue's one query, for the JSON route and for the console's page.</summary>
-    internal static async Task<AdminReadEndpoints.ListResult> QueueAsync(
+    /// <summary>One page of the queue: how many reports there are, and the page's, each with its edit token.</summary>
+    internal sealed record QueuePage(int Total, IReadOnlyList<AdminReadEndpoints.Detail> Items);
+
+    /// <summary>
+    /// The queue's one query, for the JSON route and for the console's page. An item's token is made
+    /// from the very values the item shows, so an action from the page names what the operator saw; it
+    /// is null where the policy does not let the reader see the version.
+    /// </summary>
+    internal static async Task<QueuePage> QueueAsync(
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
         FieldPrincipal principal,
@@ -114,9 +121,12 @@ public static partial class AdminReportEndpoints
         var page = await ordered.Skip(offset).Take(limit).ToListAsync(cancellationToken);
 
         var related = await RelatedAsync(db, page, cancellationToken);
-        return new AdminReadEndpoints.ListResult(
+        var mayVersion = AdminReadProjection.CanReadEditToken(fieldPolicy, principal);
+        return new QueuePage(
             total,
-            page.Select(r => Project(r, related, fieldPolicy, principal, FieldAction.List)).ToList());
+            page.Select(r => new AdminReadEndpoints.Detail(
+                Project(r, related, fieldPolicy, principal, FieldAction.List),
+                mayVersion ? OpenedOf(r, related.Listings, related.People).Token : null)).ToList());
     }
 
     private static async Task<IResult> GetAsync(
@@ -527,12 +537,21 @@ public static partial class AdminReportEndpoints
         var report = await db.Reports.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id, cancellationToken);
         if (report is null)
             return null;
-        ReportedListing? listing = null;
-        if (ListingIdOf(report) is { } listingId)
-            listing = (await ListingsAsync(db, [listingId], cancellationToken)).GetValueOrDefault(listingId);
-        var sub = report.SubjectKind == Report.KindParticipant ? report.SubjectId : listing?.OwnerSub;
-        var person = sub is null ? null : (await PeopleAsync(db, [sub], cancellationToken)).GetValueOrDefault(sub);
-        return new Opened(report, listing, person);
+        var listings = ListingIdOf(report) is { } listingId ? await ListingsAsync(db, [listingId], cancellationToken) : [];
+        var sub = SuspendableOf(report, listings.Values.FirstOrDefault());
+        return OpenedOf(report, listings, sub is null ? [] : await PeopleAsync(db, [sub], cancellationToken));
+    }
+
+    /// <summary>The person a suspension from this report would suspend: the reported participant, or the listing's owner now.</summary>
+    private static string? SuspendableOf(Report report, ReportedListing? listing)
+        => report.SubjectKind == Report.KindParticipant ? report.SubjectId : listing?.OwnerSub;
+
+    /// <summary>A report with what its actions act on, from rows already read.</summary>
+    private static Opened OpenedOf(
+        Report report, Dictionary<Guid, ReportedListing> listings, Dictionary<string, Person> people)
+    {
+        var listing = ListingIdOf(report) is { } listingId ? listings.GetValueOrDefault(listingId) : null;
+        return new Opened(report, listing, SuspendableOf(report, listing) is { } sub ? people.GetValueOrDefault(sub) : null);
     }
 
     /// <summary>The ID of the listing a report is about; null for a participant's report.</summary>

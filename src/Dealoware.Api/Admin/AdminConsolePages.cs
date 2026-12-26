@@ -14,6 +14,7 @@ namespace Dealoware.Api.Admin;
 /// (TD-ADM-UI-na-B09), Refresh counts again, and a total that cannot be
 /// counted says so with Retry while the others stay;</item>
 /// <item>the four lists and their detail pages (<see cref="AdminListPages"/>);</item>
+/// <item>S-F1 Reports (<see cref="AdminReportsPage"/>, T24);</item>
 /// <item>S-A12 Security settings (<see cref="AdminSecuritySettingsPage"/>);</item>
 /// <item>S-E1 Engine settings (<see cref="AdminEngineSettingsPage"/>, T10);</item>
 /// <item>S-E2 Default strategies (<see cref="AdminPlatformDefaultsPage"/>, T63c);</item>
@@ -35,6 +36,7 @@ public static class AdminConsolePages
         Page(app.MapGet(AdminSignedInPage.SecuritySettings, AdminSecuritySettingsPage.Render));
         Page(app.MapGet(AdminSignedInPage.EngineSettings, AdminEngineSettingsPage.RenderAsync));
         Page(app.MapGet(AdminSignedInPage.DefaultStrategies, AdminPlatformDefaultsPage.RenderAsync));
+        Page(app.MapGet(AdminSignedInPage.Reports, AdminReportsPage.RenderAsync));
         app.MapAdminListPages();
     }
 

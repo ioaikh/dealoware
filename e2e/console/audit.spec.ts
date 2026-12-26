@@ -40,7 +40,7 @@ const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
 const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 
-const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Audit log', 'Engine settings', 'Default strategies', 'Security settings'];
+const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Reports', 'Audit log', 'Engine settings', 'Default strategies', 'Security settings'];
 const COLUMNS = ['Time (ET)', 'Actor', 'Action', 'Entity type', 'Entity ID', 'Outcome'];
 /** The seeded entries of early March 2025, and the day that holds the 130 for paging. */
 const MARCH = 'from=2025-03-01&to=2025-03-31';
@@ -226,7 +226,7 @@ test.afterEach(() => {
 test('the audit log, from the nav: the locked columns, newest first with this sign-in on top, its filters, no search box; axe; a screenshot', async ({ page }) => {
   await signIn(page);
   const nav = page.getByRole('navigation', { name: 'Admin' });
-  // X03: the nav lists Audit log, between Offers and the settings.
+  // X03: the nav lists Audit log, between Reports (T24) and the settings.
   await expect(nav.getByRole('link')).toHaveText(NAV);
   await nav.getByRole('link', { name: 'Audit log', exact: true }).click();
   await expect(page).toHaveURL(ORIGIN + AUDIT);
@@ -653,8 +653,8 @@ test('keyboard only: skip link, the nav to Audit log, a filter and its chip, a p
   if (tabStopsAtLinks()) {
     await page.keyboard.press('Tab');
     await expect(skip).toBeFocused();
-    // Through the nav to Audit log: Stats, Participants, Artifacts, Negotiations, Offers, Audit log.
-    for (let i = 0; i < 6; i += 1) await page.keyboard.press('Tab');
+    // Through the nav to Audit log: Stats, Participants, Artifacts, Negotiations, Offers, Reports, Audit log.
+    for (let i = 0; i < 7; i += 1) await page.keyboard.press('Tab');
     await expect(auditLink).toBeFocused();
   } else {
     await auditLink.focus();
