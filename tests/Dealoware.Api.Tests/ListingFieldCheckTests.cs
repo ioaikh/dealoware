@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
@@ -15,8 +17,9 @@ namespace Dealoware.Api.Tests;
 /// the real routes. A contact detail in any free-text field, a refused word and an end rule that
 /// refuses are each a 400 that names the field, with nothing stored and no open offer cancelled; the
 /// form, the owner, the version and the status are asked first, and an edit that changes nothing is
-/// not checked. With <c>listing-contact-check</c> off a listing is stored as written. Runs on SQLite,
-/// and in the PostgreSQL CI job, which runs this class by its name.
+/// not checked. With <c>listing-contact-check</c> off a listing is stored as written. T61-26: the
+/// examples of the README and the Postman collection answer what they say. Runs on SQLite, and in the
+/// PostgreSQL CI job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
 public class ListingFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
@@ -258,5 +261,119 @@ public class ListingFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLifet
         var renamed = Listing("description").Replace("Road bike", "Gravel bike", StringComparison.Ordinal);
         using var edit = await EditAsync(owner.Client, listing, renamed, Tag(0));
         await AssertInvalidAsync(edit, "errors", ContactInDescription);
+    }
+
+    // ---- The README's and the Postman collection's examples ---------------------------------------------
+
+    /// <summary>
+    /// T61-26: every create of a listing in the Postman collection answers with the code its own test
+    /// expects, the refused one with the sentence it looks for; and there is one of each: an email
+    /// address (400) and an ISBN (201).
+    /// </summary>
+    [Fact]
+    public async Task T61_26_ThePostmanCreates_AnswerWhatTheirTestsExpect()
+    {
+        var owner = await RegisterAsync(_host, "owner");
+        using var collection = JsonDocument.Parse(await File.ReadAllTextAsync(
+            Path.Combine(RepoRoot(), "postman", "Dealoware-PoC-Negotiations.postman_collection.json")));
+        var creates = Requests(collection.RootElement)
+            .Where(r => r.GetProperty("request") is var request
+                && request.GetProperty("method").GetString() == "POST"
+                && request.GetProperty("url").GetProperty("raw").GetString() == "{{baseUrl}}/artifacts")
+            .ToList();
+        Assert.True(creates.Count >= 6, $"{creates.Count} creates");
+
+        var refused = 0;
+        var isbn = 0;
+        foreach (var item in creates)
+        {
+            var name = item.GetProperty("name").GetString();
+            var script = string.Join('\n', item.GetProperty("event").EnumerateArray()
+                .Where(e => e.GetProperty("listen").GetString() == "test")
+                .SelectMany(e => e.GetProperty("script").GetProperty("exec").EnumerateArray().Select(line => line.GetString())));
+            var body = item.GetProperty("request").GetProperty("body").GetProperty("raw").GetString()!;
+            var expected = int.Parse(Regex.Match(script, @"to\.have\.status\((\d{3})\)").Groups[1].Value, CultureInfo.InvariantCulture);
+
+            using var response = await PostJsonAsync(owner.Client, "/artifacts", body);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(expected == (int)response.StatusCode, $"{name}: {(int)response.StatusCode} {text}");
+            using var answer = JsonDocument.Parse(text);
+            if (expected == 400)
+            {
+                refused++;
+                Assert.Contains("@example.com", body, StringComparison.Ordinal);
+                Assert.DoesNotContain("@example.com", text, StringComparison.Ordinal);
+                Assert.Equal([ContactInDescription], Lines(answer.RootElement));
+                Assert.Contains($"pm.response.json().errors.errors).to.include('{ContactInDescription}')", script, StringComparison.Ordinal);
+                continue;
+            }
+
+            Assert.Equal("Active", answer.RootElement.GetProperty("status").GetString());
+            Assert.Equal(JsonValueKind.Null, answer.RootElement.GetProperty("hold").ValueKind);
+            if (body.Contains("ISBN 978-", StringComparison.Ordinal))
+                isbn++;
+        }
+
+        Assert.Equal((1, 1), (refused, isbn));
+    }
+
+    /// <summary>T61-26: the README's create answers as its comments say, and its table has the sentences the engine gives.</summary>
+    [Fact]
+    public async Task T61_26_TheReadmesCreate_AndItsSentences_AreTheEngines()
+    {
+        var readme = await File.ReadAllTextAsync(Path.Combine(RepoRoot(), "README.md"));
+        var create = Section(readme, "#### Create Artifact");
+        var body = Regex.Match(create, @"-d '(\{.*?\n  \})'", RegexOptions.Singleline);
+        Assert.True(body.Success, create);
+
+        var owner = await RegisterAsync(_host, "owner");
+        var stored = await CreateAsync(owner.Client, body.Groups[1].Value);
+        Assert.Equal("Active", stored.GetProperty("status").GetString());
+        Assert.Equal("single", stored.GetProperty("kind").GetString());
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("hold").ValueKind);
+
+        var checks = Section(readme, "#### Field Checks (T61)");
+        await RefusedAsAsync(Listing("description"), checks, word: null);
+        await AddTermAsync(_host, FieldKinds.Subject, FieldTermLists.Refuse, "road bike");
+        await RefusedAsAsync(Listing(), checks, word: "road bike");
+        await ReadAsync(_host, db => db.FieldCheckTerms.ExecuteDeleteAsync());
+        await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Refuse);
+        await RefusedAsAsync(Listing(), checks, word: null);
+
+        async Task RefusedAsAsync(string listing, string section, string? word)
+        {
+            using var response = await PostJsonAsync(owner.Client, "/artifacts", listing);
+            var text = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode} {text}");
+            using var answer = JsonDocument.Parse(text);
+            var line = Assert.Single(Lines(answer.RootElement));
+            Assert.Contains($"`{(word is null ? line : line.Replace(word, "<word>", StringComparison.Ordinal))}`", section, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The part of the README under a heading, up to the next heading of its level or above.</summary>
+    private static string Section(string readme, string heading)
+    {
+        var text = readme.ReplaceLineEndings("\n");
+        var from = text.IndexOf($"\n{heading}\n", StringComparison.Ordinal);
+        Assert.True(from >= 0, heading);
+        var next = Regex.Match(text[(from + heading.Length + 2)..], "^#{1,4} ", RegexOptions.Multiline);
+        return next.Success ? text.Substring(from, heading.Length + 2 + next.Index) : text[from..];
+    }
+
+    /// <summary>The lines of a refusal, as the validator gives them.</summary>
+    private static List<string> Lines(JsonElement answer)
+        => answer.GetProperty("errors").GetProperty("errors").EnumerateArray().Select(line => line.GetString()!).ToList();
+
+    private static IEnumerable<JsonElement> Requests(JsonElement folder)
+        => folder.GetProperty("item").EnumerateArray()
+            .SelectMany(item => item.TryGetProperty("item", out _) ? Requests(item) : [item]);
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Dealoware.sln")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("Could not find Dealoware.sln");
     }
 }
