@@ -17,6 +17,9 @@ namespace Dealoware.Domain.FieldAcl;
 /// | The deal classes (T22) | no rule | Read    | Deny                  | Deny     | Deny                       |
 /// | PlatformDefaultStrategy (T63) | Read/List | Deny | Deny             | Deny     | Deny                       |
 /// | PlatformDefaultGuidance (T63) | Deny | Deny   | Deny                  | Deny     | Deny                       |
+/// | RatingScore (T49) | Deny | Deny         | Deny                  | Deny     | Deny                       |
+/// | RatingLevel, RatingReasons (T49) | Read | Deny | Deny           | Deny     | Deny                       |
+/// | DealFeedback (T49) | R/W | Deny           | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -59,7 +62,11 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.StrategyDefaults.Name,
         FieldClass.DoorwayFacts.Name,
         FieldClass.PlatformDefaultStrategy.Name,
-        FieldClass.PlatformDefaultGuidance.Name
+        FieldClass.PlatformDefaultGuidance.Name,
+        FieldClass.RatingScore.Name,
+        FieldClass.RatingLevel.Name,
+        FieldClass.RatingReasons.Name,
+        FieldClass.DealFeedback.Name
     };
 
     /// <summary>
@@ -116,8 +123,9 @@ public sealed class FieldPolicy : IFieldPolicy
 
     /// <summary>
     /// T20 (E6.1, task document 2.2, 3.6): the Platform reads no field, of anyone. It writes only
-    /// what its powers set: the contact email with its verified mark, and a bot's name and scope.
-    /// Every other write, every read, every list and every share is denied.
+    /// what its powers set: the contact email with its verified mark, a bot's name and scope, and
+    /// (T49, power 4) a rating's score, level and reasons. Every other write, every read, every list
+    /// and every share is denied.
     /// </summary>
     private static bool EvaluatePlatform(FieldClass fieldClass, FieldAction action)
     {
@@ -127,7 +135,10 @@ public sealed class FieldPolicy : IFieldPolicy
         return fieldClass == FieldClass.ContactEmail
                || fieldClass == FieldClass.ContactEmailVerified
                || fieldClass == FieldClass.BotName
-               || fieldClass == FieldClass.BotScope;
+               || fieldClass == FieldClass.BotScope
+               || fieldClass == FieldClass.RatingScore
+               || fieldClass == FieldClass.RatingLevel
+               || fieldClass == FieldClass.RatingReasons;
     }
 
     /// <summary>
@@ -267,6 +278,18 @@ public sealed class FieldPolicy : IFieldPolicy
         // participant caller writes either; PlatformDefaultGuidance has no rule here at all.
         if (fieldClass == FieldClass.PlatformDefaultStrategy)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.List;
+
+        // T49 (E10.3, task document 2.7): a person reads the level and the reasons of its own
+        // rating, asked with the caller as the resource's owner, and nobody else's. RatingScore has
+        // no rule here at all: nobody reads it. No assistant reads any of the three.
+        if (fieldClass == FieldClass.RatingLevel || fieldClass == FieldClass.RatingReasons)
+            return principalType == PrincipalType.User && action == FieldAction.Read;
+
+        // T49 (E10.2, task document 2.5, 2.7): a person gives and reads the feedback of its own side
+        // of a deal, asked with the caller as the resource's owner, and nobody else's: the other
+        // party is not even told that it was given. No assistant gives or reads any.
+        if (fieldClass == FieldClass.DealFeedback)
+            return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

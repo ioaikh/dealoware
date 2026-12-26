@@ -211,7 +211,7 @@ A search page may hold fewer listings than `limit` asks for: a page stops once i
 
 ### The Platform, Bots and Passes (T20)
 
-The Platform is the website that people use. It proves who it is with a signature on each call; the engine then lets it make participants, give them bots with their own keys, and act for a signed-in user with a short pass.
+The Platform is the website that people use. It proves who it is with a signature on each call; the engine then lets it make participants, give them bots with their own keys, act for a signed-in user with a short pass, and set the ratings of those participants, their bots and their listings ([T49](#ratings-and-feedback-after-a-deal-t49)).
 
 #### Settings
 
@@ -243,8 +243,11 @@ Each needs a signed call with no `Authorization` header. A participant in a path
 | `POST /platform/bots/{botId}/cancel` | none | 200; the bot's key stops; the same answer on a repeat |
 | `POST /platform/passes` | `{"participant","session"}` | 201 `{"pass","participant","expiresAt"}` |
 | `POST /platform/sessions/end` | `{"session"}` | 204; every pass of that session stops |
+| `PUT /platform/participants/{sub}/rating` | `{"score","level","reasons"}` | 200 `{"participant","score","level","repeat"}`; a lower level lowers the participant's bots that stand above it ([T49](#ratings-and-feedback-after-a-deal-t49)) |
+| `PUT /platform/bots/{botId}/rating` | the same | 200 `{"botId","score","level","repeat"}`; 409 above its participant's level, or when the bot is cancelled |
+| `PUT /platform/listings/{id}/rating` | the same | 200 `{"listingId","score","level","repeat"}` |
 
-The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass or session.
+The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass, session or rating.
 
 #### Bots and scopes
 
@@ -263,6 +266,104 @@ New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailV
 #### The contract (T25e)
 
 [`contracts/platform/v1/`](contracts/platform/v1/README.md) holds fixed examples of every signed call above and of a message of every event type (the `deal` message among them), signed with published test-only keys, and `maxMessageBytes`, the largest message the engine can send. `PlatformContractTests` checks the engine against them on SQLite and on PostgreSQL, so a change to the signed text, a route, a body, a query parameter or a message's form fails the build. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
+
+### Ratings and Feedback After a Deal (T49)
+
+The engine keeps one rating for each rated subject, a participant, a bot or a listing: a score, a level and the reasons. Only the Platform sets it, with a signed call. How a score is made is the Platform's; the engine holds the finished values and nothing about the method. A person reads their own standing (the level and the reasons) and nobody else's. After a deal, each side may say once whether it went through and how the other person was to deal with. A rating has no effect in the engine yet: no search order, limit or review reads it. The task document is [docs/specs/2026-12-26__spec__spec__t49-ratings-engine.md](docs/specs/2026-12-26__spec__spec__t49-ratings-engine.md); the operator's note is [docs/ops/2026-12-26__devops__ops__t49-ratings-operator-note.md](docs/ops/2026-12-26__devops__ops__t49-ratings-operator-note.md).
+
+#### The levels
+
+Four, lowest first. The API uses the names; an app shows the words.
+
+| Name | Word shown |
+|------|------------|
+| `low` | Low |
+| `new` | New |
+| `known` | Known |
+| `trusted` | Trusted |
+
+A participant the Platform has not rated stands at `new`, with no reasons. A bot or a listing without a rating of its own stands at its participant's level. Nothing is written at a sign-up, a bot's create or a listing's create.
+
+#### Setting a rating (the Platform)
+
+Three signed calls, as the other [Platform routes](#routes): no `Authorization` header, and only for participants the Platform made, their bots and their listings. Each replaces the subject's whole rating.
+
+```text
+PUT /platform/participants/{sub}/rating
+PUT /platform/bots/{botId}/rating
+PUT /platform/listings/{id}/rating
+{"score": 720, "level": "known", "reasons": ["Most of your deals went through."]}
+
+200 {"participant": "participant:<id>", "score": 720, "level": "known", "repeat": false}
+    (botId or listingId in place of participant)
+```
+
+- **Every member is required.** `score` is a whole number from 0 to 1000, `level` a name from the list, `reasons` 1 to 5 texts of 1 to 200 characters each after trimming, with no control characters and no contact details: an email address, a link or a run of ten or more digits is refused.
+- **`repeat`** is true when the stored rating already was exactly this one. Nothing is changed then, so a call whose answer was lost can be sent again.
+- **A bot never stands above its participant.** A level above the participant's is refused (409) and changes nothing; under a participant with no rating, `new` and `low` pass. When a participant's level is set lower, its bots that stand above it are lowered to it in the same transaction; their scores and reasons stay. When it goes up, its bots stay as they are until the Platform sets them. A listing's rating is not held to its participant's.
+- **A suspended participant can be rated, a cancelled bot cannot.** A listing can be rated in any status but removed.
+- **The reasons are read by the person they are about.** The engine refuses contact details in them and otherwise stores them as sent, so the sender keeps the rest: a reason never names another person, a listing or a deal, and never lets the reader work out one single answer ([the contract's README](contracts/platform/v1/README.md)).
+
+| Status | When |
+|--------|------|
+| 400 | A wrong member, in the validation shape, one entry per member (for example `errors.level` `["level must be one of: low, new, known, trusted."]`) |
+| 401 | The signature refused, or its nonce already used |
+| 404 | No Platform identity; or, with no body, a subject that is unknown, deleted, removed or not the Platform's |
+| 409 | `{"error":"The bot is cancelled."}`, or `{"error":"A bot's level cannot be higher than its participant's."}` |
+
+#### A person's own standing
+
+```bash
+curl http://localhost:5287/profile/standing -H "Authorization: ApiKey <apiKey>"
+# 200 {"level":"known","reasons":["Most of your deals went through."]}
+# 200 {"level":"new","reasons":[]} when the Platform has not rated the caller
+# 401 without a sign-in; 403 for an assistant key
+```
+
+It answers the caller's own account and nothing else: never the score, never when it last changed, not the ratings of the caller's bots and listings, and no route takes another participant.
+
+#### Feedback after a deal
+
+Each side of an `Agreed` negotiation answers two questions, once. The wording offered to an app that asks them:
+
+| Member | Question | Answers |
+|--------|----------|---------|
+| `wentThrough` | **"Did the deal go through?"** | Yes (`true`) / No (`false`) |
+| `thumb` | **"How was the other person to deal with?"** | Thumbs up (`up`) / thumbs down (`down`) |
+
+```bash
+# Give it: both members are required
+curl -X POST http://localhost:5287/negotiations/<negotiationId>/feedback \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"wentThrough": true, "thumb": "up"}'
+# 201 {"given":true,"wentThrough":true,"thumb":"up","givenAt":"..."} the first time
+# 200 with the stored answer when the same is sent again: nothing is written, so the call is safe to repeat
+#   and takes no Idempotency-Key
+# 409 {"error":"Feedback was already given."} for a different answer later; the first stays
+# 409 {"error":"Feedback can be given only after an accept."} on a negotiation that is not Agreed
+# 400 with one entry per wrong member; 404, no body, for a negotiation the caller is not a party to, a removed
+#   or an unknown one; 401 without a sign-in; 403 for an assistant key
+
+# Read your own side's, in any status
+curl http://localhost:5287/negotiations/<negotiationId>/feedback -H "Authorization: ApiKey <apiKey>"
+# 200 {"given":false}, or the answer above
+```
+
+There is no time limit, and an agreed negotiation still takes feedback when its listing was completed, reopened or removed later. Feedback changes nothing else in the engine: not the negotiation, not the listing, no rating. The event is `deal-feedback` (see [Messages](#messages)): it goes to the giver's proved callback addresses and to the Platform for the giver, with `negotiationId`, `listingId`, `wentThrough` and `thumb`.
+
+#### Who sees what
+
+| Caller | The score | The level and the reasons | Feedback on a deal |
+|--------|-----------|---------------------------|--------------------|
+| The person, by a participant key, a `full` bot key, a token of either or a [pass](#passes) | Never | Their own account's | Their own side's |
+| The other party, or anyone else | Never | Never | Never, nor whether it was given |
+| An `assistant` key | Never | 403 | 403; no doorway tool gives or reads either |
+| The Platform | Sets it | Sets them | The giver's own answers, from the event |
+| The operator | No | No | No; the list of undelivered events can name the event's type, never its answers |
+
+The operator's `GET /admin/api/platform-uses` shows that a rating was set (`rating-set`), when and for which participant, bot or listing (`listingId`), never the score, the level or a reason. No log line holds any of them, or a feedback answer.
+
+The two person's calls count toward the [speed limits](#speed-limits-t18) as any (`POST` as a changing call), and the Platform's as Platform calls. The Postman collection's `20-Standing-and-Feedback` walks the standing and the feedback; setting a rating needs the Platform's signature, which the collection does not send. The contract folder's `requests/19` to `23` and `messages/22-deal-feedback.json` are the signed examples ([contracts/platform/v1](contracts/platform/v1/README.md)).
 
 ### Artifact API (PoC)
 
@@ -353,7 +454,7 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 |--------|---------|---------------------|
 | `Open` | Taking offers | Place, counter, accept, decline, close |
 | `Paused` | Another negotiation agreed the same single item. Its open offers are kept, frozen | Read and close; place, counter, accept and decline are refused with 409 |
-| `Agreed` | The deal is made. Final | Read; place, counter, accept, decline and close are refused with 409 |
+| `Agreed` | The deal is made. Final | Read, and give [feedback on the deal](#feedback-after-a-deal) once; place, counter, accept, decline and close are refused with 409 |
 | `Closed` | Closed by a party, the operator, or the owner's removal of the listing; when Paused, also by the owner's complete, a reopen after the pause limit, or the pause limit. Final | Read |
 | `Expired` | Its `endsAt` passed while it was Open or Paused, or the operator expired it. Final | Read |
 
@@ -657,7 +758,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal` → `20-Standing-and-Feedback`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal. `20-Standing-and-Feedback` registers a seller and a buyer of its own and makes a deal: a new participant's standing, feedback refused before the accept, given, repeated and refused when changed, the other party's read that shows none, a stranger's 404, and the standing that feedback does not change.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
@@ -711,8 +812,8 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 #### Messages
 
 - One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
-- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), `botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount). A member may be added under the same `formatVersion`, so skip a member you do not know. Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
-- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), and `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)).
+- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), `botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount), `wentThrough` and `thumb` (on `deal-feedback`). A member may be added under the same `formatVersion`, so skip a member you do not know. Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
+- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)), and `deal-feedback` (T49: a side of an agreed negotiation gave its feedback; `by` is always `you`, with `negotiationId`, `listingId`, and the giver's own `wentThrough`, `true` or `false`, and `thumb`, `up` or `down`; to the giver only, so the other party is not told, see [Feedback after a deal](#feedback-after-a-deal)).
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 - The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).

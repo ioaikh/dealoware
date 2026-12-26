@@ -50,20 +50,21 @@ public class NegotiationDealMigrationTests
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         Assert.Contains(MigrationId, migrations.Keys);
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T15's, T16's, T17's, T18's, T20's, T21's, T62's, T22's, T63's and T64's migrations come after it.
+        // T15's, T16's, T17's, T18's, T20's, T21's, T62's, T22's, T63's, T64's first, T49's and T64's drop come after it.
         Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^2]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^3]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^4]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^5]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^6]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^7]);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^8]);
-        Assert.Equal(T17Events.MigrationId, ordered[^9]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^10]);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^11]);
-        Assert.Equal(MigrationId, ordered[^12]);
-        Assert.Equal(MigrationBefore, ordered[^13]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^2]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^3]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^4]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^5]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^6]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^7]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^8]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^9]);
+        Assert.Equal(T17Events.MigrationId, ordered[^10]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^11]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^12]);
+        Assert.Equal(MigrationId, ordered[^13]);
+        Assert.Equal(MigrationBefore, ordered[^14]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

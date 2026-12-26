@@ -146,7 +146,7 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 }
 ```
 
-The ID must sort last on `main` when it merges. If another step's migration merges first, this one is given a new ID and the next number: the file's name and its constant, the pins and their comments (below; `CounterTableDropTests` finds the drop by its ID and needs no change), the snapshot merged, and the ID and the number (29) in this document, the operator's note, the record and the pull request's text. Its operations do not change.
+The ID must sort last on `main` when it merges. If another step's migration merges first, this one is given a new ID and the next number: the file's name and its constant, the pins and their comments (below; `CounterTableDropTests` finds the drop by its ID and needs no change), the snapshot merged, and the ID and the number (30) in this document, the operator's note, the record and the pull request's text. Its operations do not change.
 
 A migration of another step that comes after this one changes one pin of `CounterTableDropTests`, `T64_12_TheMigration_IsLast`, besides those of the other classes.
 
