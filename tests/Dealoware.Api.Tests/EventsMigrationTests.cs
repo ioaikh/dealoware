@@ -8,8 +8,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T17 (task document 2.12, T17-28): migration <c>20261213154258_T17Events</c> is last, adds the
-/// eight tables and nothing else, passes the release check, and seeds the lease row free; the
+/// T17 (task document 2.12, T17-28): migration <c>20261213154258_T17Events</c> comes right after
+/// T16's, adds the eight tables and nothing else, passes the release check, and seeds the lease row free; the
 /// database numbers events in insert order. SQLite always; the PostgreSQL case when
 /// <c>DB_HOST</c> is set.
 /// </summary>
