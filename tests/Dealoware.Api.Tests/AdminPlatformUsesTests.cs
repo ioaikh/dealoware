@@ -38,7 +38,7 @@ public class AdminPlatformUsesTests
         var items = body.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(3, items.Count);
         Assert.All(items, i => Assert.Equal(
-            ["id", "at", "power", "outcome", "participant", "botId", "passJti", "platformKeyId", "requestId"],
+            ["id", "at", "power", "outcome", "participant", "botId", "listingId", "passJti", "platformKeyId", "requestId"],
             i.EnumerateObject().Select(p => p.Name).ToArray()));
         Assert.Equal([PlatformUse.BotCancel, PlatformUse.BotCreate, PlatformUse.ParticipantCreate], items.Select(i => i.GetProperty("power").GetString()).ToArray());
         Assert.All(items, i => Assert.Equal(sub, i.GetProperty("participant").GetString()));
@@ -53,6 +53,50 @@ public class AdminPlatformUsesTests
         var times = allItems.Select(i => i.GetProperty("at").GetDateTimeOffset()).ToList();
         Assert.Equal(times.OrderDescending(), times);
     }
+
+    /// <summary>
+    /// T49-07 (T49 task document 2.3, 3.1): a rating's set is listed as <c>rating-set</c> with its
+    /// participant, and the bot or the listing it was about; never the score, the level or a reason.
+    /// </summary>
+    [Fact]
+    public async Task T49_07_ARatingsSet_IsListed_WithItsBotOrItsListing_AndNeverTheRating()
+    {
+        await using var host = new PlatformTestHost();
+        var (sub, id) = await CreateParticipantAsync(host);
+        var bot = await CreateBotAsync(host, sub);
+        using var owner = KeyClient(host, bot.ApiKey);
+        var listing = await ListingTestHarness.CreateIdAsync(owner);
+        const string reason = "TEST-reason-of-the-admin-read";
+        foreach (var subject in new[] { $"participants/{sub}", $"bots/{bot.BotId}", $"listings/{listing}" })
+        {
+            host.Clock.Move(TimeSpan.FromSeconds(1));
+            using var set = await SignedAsync(host, HttpMethod.Put, $"/platform/{subject}/rating", new { score = 737, level = "trusted", reasons = new[] { reason } });
+            Assert.True(set.StatusCode == HttpStatusCode.OK, await set.Content.ReadAsStringAsync());
+        }
+
+        var session = await SpeedTestSupport.AdminSessionAsync(host);
+        using var response = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Get, $"{Path}?participant={Uri.EscapeDataString(sub)}", session);
+        var body = await JsonOf(response, HttpStatusCode.OK);
+
+        var sets = body.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("power").GetString() == PlatformUse.RatingSet).ToList();
+        Assert.Equal(3, sets.Count);
+        Assert.All(sets, i => Assert.Equal((sub, PlatformUse.Done), (i.GetProperty("participant").GetString(), i.GetProperty("outcome").GetString())));
+        // Newest first: the listing, the bot, the participant.
+        Assert.Equal([listing, null, null], sets.Select(i => IdOf(i, "listingId")).ToArray());
+        Assert.Equal([null, bot.BotId, null], sets.Select(i => IdOf(i, "botId")).ToArray());
+        var text = body.GetRawText();
+        Assert.DoesNotContain(reason, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"score\"", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("trusted", text, StringComparison.Ordinal);
+
+        // The rows of other powers name no listing.
+        Assert.All(
+            body.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("power").GetString() != PlatformUse.RatingSet),
+            i => Assert.Null(IdOf(i, "listingId")));
+    }
+
+    private static Guid? IdOf(JsonElement item, string member)
+        => item.GetProperty(member) is { ValueKind: JsonValueKind.String } value ? value.GetGuid() : null;
 
     [Fact]
     public async Task T20_24_AtMost200_AreListed()

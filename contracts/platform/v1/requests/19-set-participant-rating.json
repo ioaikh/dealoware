@@ -1,0 +1,15 @@
+{
+  "description": "T49, power 4: set a participant's rating: the score (a whole number from 0 to 1000, never shown to anyone), the level (low, new, known or trusted) and 1 to 5 reasons, which the participant reads. The answer gives back the score and the level, with repeat true when the stored rating already was this one. A participant's lower level lowers its bots that stand above it.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "g6pvLPf64LYXh3X42JvegGMlqL68DFSQ",
+  "method": "PUT",
+  "target": "/platform/participants/participant:4f80339b-9e17-4c4a-a431-ab23e9a625db/rating",
+  "body": "{\"score\":720,\"level\":\"known\",\"reasons\":[\"Most of your deals went through.\",\"A second reason, as an example.\"]}",
+  "authorization": null,
+  "idempotencyKey": null,
+  "bodySha256": "zILYEKW_zeFhzggh179VJZ_JhbdgWkoKorvl70acZs8",
+  "signedText": "v1\n1798038000\ng6pvLPf64LYXh3X42JvegGMlqL68DFSQ\nPUT\n/platform/participants/participant:4f80339b-9e17-4c4a-a431-ab23e9a625db/rating\nzILYEKW_zeFhzggh179VJZ_JhbdgWkoKorvl70acZs8\n\n",
+  "header": "kid=contract-test,t=1798038000,n=g6pvLPf64LYXh3X42JvegGMlqL68DFSQ,sig=-TS5SLLFC5mIl5O_cWzuMf27lFPoPor40uSVX3gmvwE",
+  "expectedStatus": 200
+}

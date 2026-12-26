@@ -47,7 +47,9 @@ public class EventPrivacyTests
         [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
         // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
-        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"]
+        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"],
+        // T49 (T49 2.6): a side's feedback after a deal, with the giver's own two answers.
+        [EngineEvent.DealFeedback] = ["negotiationId", "listingId", "wentThrough", "thumb"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -249,6 +251,31 @@ public class EventPrivacyTests
                 Assert.Equal(e.ActorSub, m.Recipient);
                 Assert.Equal(EventMessages.ByYou, m.By);
                 Assert.Equal(EngineEvent.ReasonPlatformDefault, m.Body.GetProperty("reason").GetString());
+            });
+        }
+
+        // T49-27 (T49 2.6): deal-feedback, one for each side of the deal on the second listing, both
+        // expanded in one pass: to its giver alone (its callback and the Platform for it), by
+        // "you", with that giver's own answers and nothing of the other's.
+        var given = events.Where(e => e.Type == EngineEvent.DealFeedback).ToList();
+        Assert.Equal(new[] { owner.Sub, s.Buyers[3].Sub }.Order(StringComparer.Ordinal), given.Select(e => e.ActorSub!).Order(StringComparer.Ordinal));
+        foreach (var e in given)
+        {
+            var (giver, other) = e.ActorSub == owner.Sub ? (owner, s.Buyers[3]) : (s.Buyers[3], owner);
+            var told = messages.Where(m => m.EventId == e.Id).ToList();
+            Assert.Equal(2, told.Count);
+            Assert.Single(told, m => m.ToPlatform);
+            Assert.Single(told, m => !m.ToPlatform && m.Request.Path == giver.CallbackPath);
+            Assert.All(told, m =>
+            {
+                Assert.Equal(giver.Sub, m.Recipient);
+                Assert.Equal(EventMessages.ByYou, m.By);
+                Assert.Equal([.. Base, .. Fields[EngineEvent.DealFeedback]], m.Body.EnumerateObject().Select(p => p.Name).ToArray());
+                Assert.Equal(s.Negotiations[4], m.Body.GetProperty("negotiationId").GetGuid());
+                Assert.Equal(s.Second, m.Body.GetProperty("listingId").GetGuid());
+                Assert.Equal(giver == owner, m.Body.GetProperty("wentThrough").GetBoolean());
+                Assert.Equal(giver == owner ? "up" : "down", m.Body.GetProperty("thumb").GetString());
+                Assert.DoesNotContain(other.Sub, m.Request.Body, StringComparison.Ordinal);
             });
         }
 
