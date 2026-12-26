@@ -259,8 +259,13 @@ public sealed class SuspensionEventTests
             {
                 if (type == EngineEvent.ParticipantSuspended && actor != EngineEvent.ActorOperator)
                     continue;
+                // T47: its actor is the owner alone.
+                if (type == EngineEvent.KnowledgeWaiting && actor is EngineEvent.ActorOperator or EngineEvent.ActorEngine)
+                    continue;
                 var recorded = type == EngineEvent.ParticipantSuspended
                     ? EngineEvent.Record(type, DateTimeOffset.UtcNow, actor, participantId: target, participantSub: "participant:t24-person")
+                    : type == EngineEvent.KnowledgeWaiting
+                    ? EngineEvent.Record(type, DateTimeOffset.UtcNow, actor, participantId: target)
                     : type.StartsWith("listing-", StringComparison.Ordinal)
                         ? EngineEvent.Record(type, DateTimeOffset.UtcNow, actor, artifactId: target)
                         : EngineEvent.Record(type, DateTimeOffset.UtcNow, actor, negotiationId: target);

@@ -273,7 +273,7 @@ public sealed class DoorwayKnowledgeSuggestions
             return (DoorwayAccepts.Waits, null);
 
         var file = (await _access.OwnFileAsync(owner, subject, KnowledgeAudience.Private, cancellationToken))?.File;
-        var body = KnowledgeSuggestion.JoinTo(file?.Body ?? string.Empty, kept.Text);
+        var body = KnowledgeSuggestion.Join(file?.Body ?? string.Empty, kept.Text);
         if (body.Length > KnowledgeText.MaxLength)
             return (WaitsFileFull, null);
 

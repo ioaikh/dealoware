@@ -68,11 +68,15 @@ internal static class WaitingAcceptSupport
     /// version, then the change, skipped when the console already holds the value. No clock move:
     /// the engine reads the setting's one row per accept, so the change acts at once.
     /// </summary>
-    public static async Task SetEveryAcceptWaitsAsync(SpeedWebApplicationFactory host, bool on)
+    public static Task SetEveryAcceptWaitsAsync(SpeedWebApplicationFactory host, bool on)
+        => SetSwitchAsync(host, AssistantSetting.EveryAcceptWaitsKey, on);
+
+    /// <summary>One of the assistant's switches, as <see cref="SetEveryAcceptWaitsAsync"/> sets its own (T47: "private additions wait" too).</summary>
+    public static async Task SetSwitchAsync(SpeedWebApplicationFactory host, string key, bool on)
     {
         var value = on ? AssistantSetting.On : AssistantSetting.Off;
         var session = await SpeedTestSupport.AdminSessionAsync(host);
-        var path = Dealoware.Api.Admin.AdminEngineSettingsEndpoints.AssistantPaths[AssistantSetting.EveryAcceptWaitsKey];
+        var path = Dealoware.Api.Admin.AdminEngineSettingsEndpoints.AssistantPaths[key];
         string etag;
         using (var read = await SpeedTestSupport.AdminSendAsync(host, HttpMethod.Get, path, session))
         {
@@ -95,12 +99,13 @@ internal static class WaitingAcceptSupport
     /// <see cref="Dealoware.Domain.Events.EngineEvent.IsToItsActorOnly"/>, the rule under test):
     /// <c>approval-needed</c>, <c>approval-answered</c>, and <c>doorway-stopped</c> for a side's
     /// daily limit or a participant's safety limit; T63f: <c>parameters-needed</c> (T63 2.10); T49:
-    /// <c>deal-feedback</c> (T49 2.6).
+    /// <c>deal-feedback</c> (T49 2.6); T47: <c>knowledge-waiting</c> (T47 2.10).
     /// Each goes to its actor alone.
     /// </summary>
     public static bool IsToItsOwnerAlone(string type, string? reason)
         => type is Dealoware.Domain.Events.EngineEvent.ApprovalNeeded or Dealoware.Domain.Events.EngineEvent.ApprovalAnswered
                or Dealoware.Domain.Events.EngineEvent.ParametersNeeded or Dealoware.Domain.Events.EngineEvent.DealFeedback
+               or Dealoware.Domain.Events.EngineEvent.KnowledgeWaiting
            || (type == Dealoware.Domain.Events.EngineEvent.DoorwayStopped
                && reason is Dealoware.Domain.Events.EngineEvent.ReasonDailyLimit or Dealoware.Domain.Events.EngineEvent.ReasonSafetyLimit);
 

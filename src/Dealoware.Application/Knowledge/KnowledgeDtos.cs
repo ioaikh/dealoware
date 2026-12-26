@@ -132,6 +132,93 @@ public sealed class KnowledgeHistoryResponse
     public string? NextCursor { get; set; }
 }
 
+/// <summary>T47 (task document 3.2): one of the caller's suggestions: what their assistant proposed for one of their files.</summary>
+public sealed class KnowledgeSuggestionResponse
+{
+    public Guid Id { get; set; }
+
+    public KnowledgeSubjectResponse Subject { get; set; } = new();
+
+    /// <summary><c>public</c> or <c>private</c>.</summary>
+    public string Audience { get; set; } = string.Empty;
+
+    /// <summary>The lines the filter kept, in order.</summary>
+    public IReadOnlyList<string> Lines { get; set; } = [];
+
+    /// <summary><c>waiting</c>, <c>approved</c>, <c>rejected</c>, <c>added</c> or <c>ended</c>.</summary>
+    public string Status { get; set; } = KnowledgeSuggestion.Waiting;
+
+    /// <summary>The caller's own assistant bot that proposed them.</summary>
+    public Guid BotId { get; set; }
+
+    /// <summary>Whether that bot is cancelled now.</summary>
+    public bool FromCancelledBot { get; set; }
+
+    /// <summary>The negotiation the assistant named, if any.</summary>
+    public Guid? NegotiationId { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>The time of the approval or the rejection; null for one that waits, ended or was added at once.</summary>
+    public DateTimeOffset? DecidedAt { get; set; }
+
+    /// <summary><c>participant</c>, <c>full</c> or <c>pass</c> once decided.</summary>
+    public string? DecidedVia { get; set; }
+
+    /// <summary>The full bot, when decided with a full bot key.</summary>
+    public Guid? DecidedByBotId { get; set; }
+
+    /// <summary>The suggestion with the status read now, which may be <c>ended</c>.</summary>
+    public static KnowledgeSuggestionResponse Of(KnowledgeSuggestion suggestion, string status, bool fromCancelledBot)
+    {
+        ArgumentNullException.ThrowIfNull(suggestion);
+        return new KnowledgeSuggestionResponse
+        {
+            Id = suggestion.Id,
+            Subject = KnowledgeSubjectResponse.Of(suggestion.SubjectKind, suggestion.SubjectId),
+            Audience = suggestion.Audience,
+            Lines = suggestion.Lines.Split('\n'),
+            Status = status,
+            BotId = suggestion.BotId,
+            FromCancelledBot = fromCancelledBot,
+            NegotiationId = suggestion.NegotiationId,
+            CreatedAt = suggestion.CreatedAt,
+            DecidedAt = suggestion.DecidedAt,
+            DecidedVia = suggestion.DecidedVia,
+            DecidedByBotId = suggestion.DecidedByBotId
+        };
+    }
+}
+
+/// <summary>T47 (task document 3.1): <c>GET /knowledge/suggestions</c>.</summary>
+public sealed class KnowledgeSuggestionListResponse
+{
+    /// <summary>The operator's setting: whether what an assistant adds to a private file waits for its owner (2.9).</summary>
+    public bool PrivateAdditionsWait { get; set; }
+
+    public IReadOnlyList<KnowledgeSuggestionResponse> Suggestions { get; set; } = [];
+
+    public string? NextCursor { get; set; }
+}
+
+/// <summary>T47 (task document 3.1): the answer of an approval.</summary>
+public sealed class KnowledgeApprovalResponse
+{
+    public KnowledgeSuggestionResponse Suggestion { get; set; } = new();
+
+    /// <summary>
+    /// The file as the approval wrote it; for a repeated approval the file as it is now, null when
+    /// the caller no longer reaches it.
+    /// </summary>
+    public KnowledgeFileResponse? File { get; set; }
+}
+
+/// <summary>T47 (task document 3.1): the answer of a rejection.</summary>
+public sealed class KnowledgeRejectionResponse
+{
+    public KnowledgeSuggestionResponse Suggestion { get; set; } = new();
+}
+
 /// <summary>
 /// T47 (E9.5, task document 3.2): a public file as somebody other than its owner reads it: the text
 /// alone, never whose it is. <see cref="Version"/> only on the caller's own listing.

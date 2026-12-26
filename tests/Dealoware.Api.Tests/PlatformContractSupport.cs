@@ -453,7 +453,7 @@ internal static class PlatformContractExamples
             var engineEvent = EngineEvent.Record(
                 Type, Time, Actor, negotiationId: Negotiation, offerId: Offer, artifactId: Listing, reason: Reason,
                 replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt,
-                participantId: ParticipantId, participantSub: ParticipantId is null ? null : Recipient, doorwayBotId: DoorwayBot);
+                participantId: ParticipantId, participantSub: Type == EngineEvent.ParticipantSuspended ? Recipient : null, doorwayBotId: DoorwayBot);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
             return engineEvent;
         }
@@ -530,6 +530,10 @@ internal static class PlatformContractExamples
             EngineEvent.ListingHeld, At.AddHours(25), SellerSub, null, EngineEvent.ActorEngine, Listing: Listing, Reason: ListingHold.SourceFieldCheck),
         new("25-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
             EngineEvent.ListingReleased, At.AddHours(25).AddMinutes(20), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
+        new("26-knowledge-waiting",
+            "Something the buyer's assistant suggested for the buyer's own knowledge waits for the buyer; to the buyer only. The message names no negotiation, no file and no text. "
+            + "What waits is read with the buyer's GET /knowledge/suggestions. It is sent at most once a day (UTC) for each person, however much waits.",
+            EngineEvent.KnowledgeWaiting, At.AddMinutes(3), BuyerSub, null, BuyerSub, ParticipantId: Id("participant-row:buyer")),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

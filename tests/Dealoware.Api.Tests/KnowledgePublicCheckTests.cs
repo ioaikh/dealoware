@@ -114,7 +114,7 @@ public sealed class KnowledgePublicCheckTests : IClassFixture<KnowledgeHost>
     }
 
     /// <summary>Refuses a text that names fireworks, quoting it, and notes what it was asked and whether a transaction was open.</summary>
-    private sealed class Refusing(DealowareDbContext db, ConcurrentQueue<(string Text, bool InTransaction)> asked) : IPublicKnowledgeCheck
+    internal sealed class Refusing(DealowareDbContext db, ConcurrentQueue<(string Text, bool InTransaction)> asked) : IPublicKnowledgeCheck
     {
         public Task<PublicKnowledgeCheckResult> CheckAsync(string text, CancellationToken cancellationToken = default)
         {

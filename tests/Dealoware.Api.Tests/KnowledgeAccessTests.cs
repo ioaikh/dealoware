@@ -24,7 +24,8 @@ namespace Dealoware.Api.Tests;
 /// assistant key; nobody else a private file; the other side of a negotiation its public files only
 /// while it is Open or Paused; nothing of an inactive participant, a cancelled bot or a removed
 /// listing; the operator a listing's public file alone; a moved listing's files stay the former
-/// owner's. The rulebook is asked on every route. Runs on SQLite and, by name, in CI's PostgreSQL job.
+/// owner's, and so do the suggestions for it, which read ended until it comes back. The rulebook is
+/// asked on every route, the suggestions' too. Runs on SQLite and, by name, in CI's PostgreSQL job.
 /// </summary>
 public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
 {
@@ -440,6 +441,44 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
         Assert.DoesNotContain(await StoredFilesAsync(_host, await ParticipantIdAsync(_host, deal.Owner.Sub)), f => f.Body == "Refused.");
     }
 
+    [Fact]
+    public async Task T47_12_EveryRouteOfTheSuggestions_AsksTheRulebook_AndDecidesNothingItRefuses()
+    {
+        var owner = await DoorwayTestSupport.PartyAsync(_host, "owner");
+        var id = await ParticipantIdAsync(_host, owner.Sub);
+        var (open, hidden) = (Suggested(id, id, owner.BotId, Public), Suggested(id, id, owner.BotId, Private));
+        await StoreAsync(_host, open, hidden);
+
+        foreach (var (action, routes) in new (FieldAction, string[])[]
+                 {
+                     (FieldAction.Read, ["", "/approve", "/reject"]),
+                     (FieldAction.Write, ["/approve"])
+                 })
+        {
+            await using var denying = Denying(action, FieldClass.KnowledgePrivate);
+            using var client = ListingTestHarness.ClientOf(denying, owner.Person);
+            foreach (var route in routes)
+                await Assert404Async(client, route.Length == 0 ? HttpMethod.Get : HttpMethod.Post, SuggestionOf(hidden.Id) + route);
+            Assert.Contains("\"public\"", await TextAsync(client, SuggestionOf(open.Id)), StringComparison.Ordinal);
+        }
+
+        foreach (var action in new[] { FieldAction.List, FieldAction.Read })
+        {
+            await using var denying = Denying(action, FieldClass.KnowledgePrivate);
+            using var client = ListingTestHarness.ClientOf(denying, owner.Person);
+            var listed = (await ReadJsonAsync(client, Suggestions)).GetProperty("suggestions").EnumerateArray().Select(s => s.GetProperty("id").GetGuid());
+            Assert.Equal([open.Id], listed);
+        }
+
+        Assert.Equal(KnowledgeSuggestion.Waiting, (await StoredSuggestionAsync(_host, hidden.Id)).Status);
+        Assert.Empty(await StoredFilesAsync(_host, id));
+    }
+
+    /// <summary>A line suggested for the owner's own file, or, when <paramref name="subject"/> is another ID, for their listing.</summary>
+    private static KnowledgeSuggestion Suggested(Guid owner, Guid subject, Guid bot, string audience, string lines = "The frame is 54 cm.")
+        => KnowledgeSuggestion.Waits(
+            owner, subject == owner ? KnowledgeSubjectKind.Participant : KnowledgeSubjectKind.Listing, subject, audience, lines, bot, null, DateTimeOffset.UtcNow);
+
     // ---- T47-22: the operator's move of a listing (question 17) -------------------------------
 
     [Fact]
@@ -500,6 +539,68 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
             Assert.DoesNotContain(marker, a.BeforeSnapshot + a.AfterSnapshot, StringComparison.Ordinal);
             Assert.DoesNotContain("knowledge", a.BeforeSnapshot + a.AfterSnapshot, StringComparison.OrdinalIgnoreCase);
         });
+    }
+
+    [Fact]
+    public async Task T47_22_AMovedListingsSuggestions_ReadEndedForTheFormerOwner_AreNobodyElses_AndWaitAgainWhenItComesBack()
+    {
+        var former = await DoorwayTestSupport.PartyAsync(_host, "former");
+        var next = await DoorwayTestSupport.PartyAsync(_host, "next");
+        var listing = await ListingTestHarness.CreateIdAsync(former.Client);
+        var id = await ParticipantIdAsync(_host, former.Sub);
+        var suggestions = Audiences.Select(audience => Suggested(id, listing, former.BotId, audience)).ToArray();
+        await StoreAsync(_host, suggestions);
+        var session = await ListingTestHarness.AdminSessionAsync(_host);
+
+        await MoveListingAsync(_host, listing, next.Sub, session);
+
+        foreach (var suggestion in suggestions)
+        {
+            Assert.Equal("ended", (await ReadJsonAsync(former.Client, SuggestionOf(suggestion.Id))).GetProperty("status").GetString());
+            using (var refused = await StrategyTestSupport.SendAsync(former.Client, HttpMethod.Post, SuggestionOf(suggestion.Id) + "/approve"))
+                await AssertErrorAsync(refused, HttpStatusCode.Conflict, KnowledgeSuggestionEndpoints.NoLongerWaiting);
+            await Assert404Async(next.Client, HttpMethod.Get, SuggestionOf(suggestion.Id));
+            await Assert404Async(next.Client, HttpMethod.Post, SuggestionOf(suggestion.Id) + "/approve");
+            await Assert404Async(next.Client, HttpMethod.Post, SuggestionOf(suggestion.Id) + "/reject");
+        }
+
+        Assert.Empty((await ReadJsonAsync(former.Client, Suggestions)).GetProperty("suggestions").EnumerateArray());
+        Assert.Empty((await ReadJsonAsync(next.Client, Suggestions + "?status=all")).GetProperty("suggestions").EnumerateArray());
+
+        await MoveListingAsync(_host, listing, former.Sub, session);
+        foreach (var suggestion in suggestions)
+        {
+            using var approved = await StrategyTestSupport.SendAsync(former.Client, HttpMethod.Post, SuggestionOf(suggestion.Id) + "/approve");
+            Assert.Equal(suggestion.Lines, (await JsonOfAsync(approved, HttpStatusCode.OK)).GetProperty("file").GetProperty("body").GetString());
+        }
+    }
+
+    // The approval has read the suggestion as waiting when the move commits: it finds it ended, and
+    // nobody's file is written.
+    [Fact]
+    public async Task T47_22_AnApprovalTheMoveOvertakes_WritesNothing_AndNeverReachesTheNewOwner()
+    {
+        var former = await DoorwayTestSupport.PartyAsync(_host, "former");
+        var next = await DoorwayTestSupport.PartyAsync(_host, "next");
+        var listing = await ListingTestHarness.CreateIdAsync(former.Client);
+        var id = await ParticipantIdAsync(_host, former.Sub);
+        var session = await ListingTestHarness.AdminSessionAsync(_host);
+        foreach (var audience in Audiences)
+        {
+            var suggestion = await StoreAsync(_host, Suggested(id, listing, former.BotId, audience));
+            await using var host = NegotiationDealHelper.WithEngineWriteHooks(
+                _host, NegotiationDealHelper.PostEndingWith("/approve"),
+                beforeWrite: () => MoveListingAsync(_host, listing, next.Sub, session));
+            using var client = ListingTestHarness.ClientOf(host, former.Person);
+
+            using (var overtaken = await StrategyTestSupport.SendAsync(client, HttpMethod.Post, SuggestionOf(suggestion.Id) + "/approve"))
+                await AssertErrorAsync(overtaken, HttpStatusCode.Conflict, KnowledgeSuggestionEndpoints.NoLongerWaiting);
+
+            AssertNeverWritten(await ReadJsonAsync(next.Client, $"{ListingFiles(listing)}/{audience}"));
+            Assert.Empty(await StoredFilesAsync(_host, id));
+            Assert.Equal(KnowledgeSuggestion.Waiting, (await StoredSuggestionAsync(_host, suggestion.Id)).Status);
+            await MoveListingAsync(_host, listing, former.Sub, session);
+        }
     }
 
     // The rewrite has found the listing its caller's when the move commits: the text lands on the

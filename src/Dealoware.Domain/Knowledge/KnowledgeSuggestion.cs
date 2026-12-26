@@ -21,6 +21,12 @@ public sealed class KnowledgeSuggestion
     /// <summary>A private addition made at once, with no decision of the owner.</summary>
     public const string Added = "added";
 
+    /// <summary>
+    /// Read, never stored: a <see cref="Waiting"/> suggestion for a listing its owner no longer owns
+    /// or has removed, or for a cancelled bot (2.7).
+    /// </summary>
+    public const string Ended = "ended";
+
     /// <summary>The longest status stored.</summary>
     public const int StatusMax = 12;
 
@@ -85,14 +91,15 @@ public sealed class KnowledgeSuggestion
         => Make(participantId, subjectKind, subjectId, KnowledgeAudience.Private, lines, botId, negotiationId, Added, now);
 
     /// <summary>
-    /// The file's body with a suggestion's lines added (2.7): after it, with one line break between,
-    /// only when the body is not empty and does not already end with one. The one join, for an
-    /// approval and for an addition made at once; the break counts toward the file's size.
+    /// 2.7's join, the one way a suggestion's lines enter a file, at an approval and at an addition
+    /// made at once: after the body, with one line break between, only when the body is not empty and
+    /// does not already end with one. A line break is what Markdown takes as one, so a carriage
+    /// return alone at the end counts. The break added counts toward the file's size.
     /// </summary>
-    public static string JoinTo(string body, string lines)
+    public static string Join(string body, string lines)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(lines);
+        ArgumentException.ThrowIfNullOrEmpty(lines);
         return body.Length == 0 || body[^1] is '\n' or '\r' ? body + lines : body + '\n' + lines;
     }
 

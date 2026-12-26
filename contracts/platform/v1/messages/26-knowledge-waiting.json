@@ -1,0 +1,10 @@
+{
+  "description": "Something the buyer's assistant suggested for the buyer's own knowledge waits for the buyer; to the buyer only. The message names no negotiation, no file and no text. What waits is read with the buyer's GET /knowledge/suggestions. It is sent at most once a day (UTC) for each person, however much waits.",
+  "type": "knowledge-waiting",
+  "headers": {
+    "Dealoware-Message-Id": "8c004251-3e4a-435d-ac7a-36fd469a04e1",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "j_2WFOpTQnyqGT0OeRzprtsslMIlDULdjnXdTYvsSrUrzsirzamghif3LfqmMRpwSlfJ67U8FqLYA29F_MLYEw"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"8c004251-3e4a-435d-ac7a-36fd469a04e1\",\"eventId\":\"166e1166-2838-40f4-be56-40faff2a87df\",\"type\":\"knowledge-waiting\",\"formatVersion\":1,\"time\":\"2026-12-23T15:03:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\"}"
+}
