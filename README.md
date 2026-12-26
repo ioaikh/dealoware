@@ -315,7 +315,7 @@ Every free text of a listing, at its create and at each edit, and the `callerInt
 
 | Answer | When |
 |--------|------|
-| 400, `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` | A contact detail. One line for each refused field, named as in any validation error, at most 10 |
+| 400, `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` | A contact detail. One line in the list `errors.errors` for each refused field, named as in any validation error, at most 10 |
 | 400, `Entities[0]: Name cannot contain "<word>".` | A word on a refused list |
 | 400, `Entities[0]: Name was not accepted. Write it another way.` | The kind's end rule is refuse, and the text is on no accepted list |
 | 201 or 200 with `status` `Held` | The end rule is hold, and the check was not sure: the listing waits for the operator |
@@ -325,6 +325,19 @@ At a start the same sentences come under `callerIntent`, and an intent the check
 **On hold.** A new or an Active listing the check was not sure about becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release (or the removal) ends the hold. The owner's own answers have `hold`, `null` or `{"source": "field-check", "field": "description", "reason": "not-sure", "since": "..."}`; nobody else is shown it. The events are `listing-held` and `listing-released`.
 
 **The switches.** The operator can turn the contact check off for listings and intents (`listing-contact-check`) and, on its own, for offer terms and a strategy's accepted terms (`offer-terms-contact-check`). Both are on unless the stored value is exactly `off`, and each write reads them. With the switch of offer terms off, terms are stored as written, and only their length and the character U+0000 are refused: nothing else in the engine judges what offer terms say.
+
+**The outside checks, off.** For a text the rules and lists cannot settle, the engine can ask one of two services of other companies: TypeSafe AI's Jev, a decision engine, or an AI model, Anthropic's Claude Haiku 5.5. Both are built and both are off: **no text of a listing or an intent is sent anywhere until the operator has given the engine a key, turned the service on and added it to a kind's chain** in the admin console's page "Field checks". They would be asked two things about each text: does it hide a way to contact someone (a number in words, a handle), and is it the kind of text the field is for. Offer terms are never sent, and neither is a text in which the engine's own rules find a contact detail. No answer of a service, right or wrong, undoes a refusal by the rules or the lists.
+
+| Variable | Holds |
+|----------|-------|
+| `DEALOWARE_FIELD_CHECK_JEV_KEY` | TypeSafe AI's key. Without it the engine makes no client for Jev, whatever the settings say |
+| `DEALOWARE_FIELD_CHECK_JEV_MODEL` | The fixed Jev version to ask; `jev-1.14.0` without it |
+| `DEALOWARE_FIELD_CHECK_MODEL_KEY` | Anthropic's key. Without it the engine makes no client for the AI model |
+| `DEALOWARE_FIELD_CHECK_MODEL` | The AI model to ask; `claude-haiku-5-5` without it |
+
+The keys are secrets: they come from the environment only and are never logged. The second lock is a setting for each service (`field-check-jev`, `field-check-model`), off at first, which cannot be turned on without its key. A write asks each service at most once, for all its texts together, with no second try: at most 1.5 seconds for one service and 2 for both, 35 texts and 16,000 characters in a call. Five failed calls in a row pause a service for a minute. All copies of the engine together make at most `field-check-daily-calls` calls a day to each service (1,000 at first), and one participant's writes at most a twentieth of them (but 10 at the least). Whatever the reason, a text that was not checked is "not sure" and takes the kind's end rule.
+
+Before a service is turned on it has to pass the accuracy test, over 330 made-up texts: [tools/Dealoware.FieldCheckTest](tools/Dealoware.FieldCheckTest/README.md). The task document is [docs/specs/2026-12-26__spec__spec__t61-field-checks.md](docs/specs/2026-12-26__spec__spec__t61-field-checks.md); the operator's note, with the owner's steps, is [docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md](docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md).
 
 #### Get Artifact
 
