@@ -7,7 +7,7 @@
 | Depends on | T22 (closed 25 December 2026). Written at `main` `701bcf8`, after T63's close. T29 and T38 depend on T64 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; GA, version 19, C3 and its events part; PRD, version 20, NTF-1, NTF-5, AST-18 and decision 25; T22's question 18, answered (a), and items 3 and 18 of its 5.5 (`docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md`); `main` as it is now |
-| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. The first pull request is built on `claude/t64-mark-counter`: sections 2 and 4 (T64-01 to T64-11) and the operator's note. The review of that branch corrected 2.1, 2.6, 2.7 and section 3 the same day. Section 3 is built on `claude/t64-drop-counter`, with release 19 as release N, and corrected to what was built (T64-12, T64-13). It can merge only when `release-19` is tagged |
+| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. The first pull request, #177, is built on `claude/t64-mark-counter` and merged (`eca45fd`): sections 2 and 4 (T64-01 to T64-11) and the operator's note. The review of that branch corrected 2.1, 2.6, 2.7 and section 3 the same day. Section 3 is built on `claude/t64-drop-counter`, with release 19 as release N, and corrected to what was built (T64-12, T64-13) and by that branch's review. It can merge only when `release-19` is tagged |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 Short names: **the mark** is the assistant bot's engine ID on a move's event and on the mover's copy of its message. **The counter** is the usage counter of 28 September 2026, table `ParticipantBudgets`. **The mover** is the participant whose assistant moved. **Release N** is the first release that carries this document's first pull request; **N+1** is the first that carries the second. **By hand** has T22's meaning: every move not made at the doorway, a `full` bot's included.
@@ -103,7 +103,7 @@ It adds no table, so `DatabaseTableGrants` and `DatabaseCheck.CreatedColumns` do
 
 It is a branch of its own, `claude/t64-drop-counter`, which starts at the first pull request's head. It can merge only when the tag `release-<N>` exists and is in its branch's history: the check reads the tags merged into `HEAD` (`ReleaseMigrationRules.cs:392`) and refuses a `_Contract` migration that names an untagged release (`:171-188`). `<N>` is the release that really carried the first pull request. The branch is built with **N = 19**, the release planned to carry it. When that release is tagged, `main` with the tagged commit is merged into the branch; if another release carried it, the migration's comment, this document and the operator's note are changed to that number first.
 
-Until then two CI jobs fail on the branch, for that reason alone: "Database changes since the last release" (`release-19` is not tagged), and "Upgrade rehearsal from the last release", which starts from release 18, the last one tagged. Release 18 still writes the table at registration, so it cannot write on this schema. Both are the rule doing its work: the drop must not follow release 18 directly. A manual CI run with `previous_ref` set to the first pull request's head stands in for release 19 in the rehearsal.
+Until then two CI jobs fail on the branch, for that reason alone: "Database changes since the last release" (`release-19` is not tagged), and "Upgrade rehearsal from the last release", which starts from release 18, the last one tagged. Release 18 still writes the table at registration, so it cannot write on this schema. Both are the rule doing its work: the drop must not follow release 18 directly. A manual CI run with `previous_ref` set to the first pull request's head, `b832144`, or its merge, `eca45fd`, stands in for release 19 in the rehearsal.
 
 **The migration**, number 29, `20261226143202_T64DropParticipantBudgets_Contract.cs` (its summary is longer in the code):
 
@@ -146,7 +146,9 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 }
 ```
 
-The ID must sort last on `main` when it merges. If another step's migration merges first, this one is given a new ID and the next number: the file's name and its constant, the pins and their comments (below; `CounterTableDropTests` reads the migrations' order and needs no change), the snapshot merged, and the ID and the number (29) in this document, the operator's note, the record and the pull request's text. Its operations do not change.
+The ID must sort last on `main` when it merges. If another step's migration merges first, this one is given a new ID and the next number: the file's name and its constant, the pins and their comments (below; `CounterTableDropTests` finds the drop by its ID and needs no change), the snapshot merged, and the ID and the number (29) in this document, the operator's note, the record and the pull request's text. Its operations do not change.
+
+A migration of another step that comes after this one changes one pin of `CounterTableDropTests`, `T64_12_TheMigration_IsLast`, besides those of the other classes.
 
 **Removed with it** (lines at `701bcf8`):
 - `src/Dealoware.Domain/Budget/ParticipantBudget.cs`; `ParticipantBudgetEntityConfiguration.cs`; `DealowareDbContext.cs:47-50` and `:258-259`, with the using; the snapshot's block (`DealowareDbContextModelSnapshot.cs:776-805`).
@@ -164,7 +166,7 @@ The ID must sort last on `main` when it merges. If another step's migration merg
 
 **Rollback, for the operator's note:**
 - *From N+1 to N*: N never touches the table, so it runs. Skip its migrate step, as for every rollback since T13. N's `dbcheck` lists the table and fails without it, so no restore test can pass while N serves on this schema. Run the next restore test after N+1's migrate step, never across it.
-- *Past N, to release 18 or earlier* (T64-13 runs this SQL as it stands in the operator's note, and checks that the text here is the same): registration and the Platform's create would answer 500. First make the empty table again by hand, as the master login, owned and granted as the migrate step would have it (run on PostgreSQL 16 on 26 December 2026: its table, key and index are the ones the migrations make):
+- *Past N, to release 18 or earlier* (T64-13 runs this SQL as it stands in the operator's note, and checks that the text here is the same): registration and the Platform's create would answer 500. Release 17 and earlier also read it, and refuse for every participant with no row, which is then everyone made before the rollback. First make the empty table again by hand, as the master login, owned and granted as the migrate step would have it (run on PostgreSQL 16 on 26 December 2026: its table, key and index are the ones the migrations make):
 
 ```sql
 BEGIN;
@@ -182,7 +184,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public."ParticipantBudgets" TO dealoware
 COMMIT;
 ```
 
-- *Forward again after that*, in this order, because release 18 and earlier write the table for as long as they run: (1) deploy release N, or any release that has the first pull request and not the second; its lists know the table and its code does not use it; skip its migrate step, as above. (2) Once no older copy runs, `DROP TABLE public."ParticipantBudgets";` by hand, as `dealoware_migrate`. (3) Deploy N+1 or later. The drop's migration is already recorded, so it does not run again, and N+1's migrate step would refuse a table in neither list.
+- *Forward again after that*, in this order, because release 18 and earlier write the table for as long as they run: (1) deploy the newest release that has the first pull request and not the second; its lists know the table and its code does not use it; let its migrate step run: with the table made again its lists fit the database (T64-13), and after a rollback past T63 its full pass must run before it serves (the operator's note has the case of another step's tables). (2) Once no older copy runs, `DROP TABLE public."ParticipantBudgets";` by hand, as `dealoware_migrate`. (3) Deploy N+1 or later. The drop's migration is already recorded, so it does not run again, and N+1's migrate step would refuse a table in neither list.
 - *The data*: the counter's rows are deleted by the drop and stay only in the backups, for as long as those are kept. This is the one table for which closing rule 4's "existing data survives" does not hold, on purpose (E6.4). Every other table's rows are untouched (T64-13).
 
 ## 4. Tests

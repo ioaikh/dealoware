@@ -89,8 +89,10 @@ COMMIT;
 
 Then roll back without the migrate step. T63's rollback rules hold here too, if the rollback goes past T63.
 
+The table is empty, so on release 17 and earlier every participant that existed before the rollback, not only those made under N, gets 404 from `GET /budget/status` and a refusal from the sample doorway. Release 18 reads no row, so nothing changes there.
+
 **Forward again after that**, in this order, because release 18 and earlier write the table for as long as they run:
 
-1. Deploy release N, or any release that has T64's first pull request and not the second. Its lists know the table and its code does not use it. Skip its migrate step.
+1. Deploy the newest release that has T64's first pull request and not the second. Its lists know the table and its code does not use it. Let its migrate step run, as for any release going forward: with the table made again its lists fit the database, so it passes, and after a rollback past T63 its full pass must run before it serves (T63's note, "A rollback past T63"). If the database also holds another step's tables, brought by N+1 or a later release, this release's step refuses them and the older release keeps serving: then do step 2 while it serves, and step 3 at once. Registration and the Platform's create answer 500 in between.
 2. When no older copy runs any more: `DROP TABLE public."ParticipantBudgets";`, by hand, as `dealoware_migrate`.
 3. Deploy N+1 or later. The drop's migration is already recorded, so it does not run again, and N+1's migrate step would refuse a table that is in neither of its lists.
