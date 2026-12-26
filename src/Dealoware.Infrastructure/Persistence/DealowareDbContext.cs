@@ -2,6 +2,7 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -185,6 +186,15 @@ public class DealowareDbContext : DbContext
     /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
     public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
 
+    /// <summary>T47 (E9.1): the knowledge files, one per kind, subject, audience and owner.</summary>
+    public DbSet<KnowledgeFile> KnowledgeFiles => Set<KnowledgeFile>();
+
+    /// <summary>T47 (E9.1): the files' history, the latest 100 changes of each.</summary>
+    public DbSet<KnowledgeRevision> KnowledgeRevisions => Set<KnowledgeRevision>();
+
+    /// <summary>T47 (E9.4): what assistants proposed for their owners' files.</summary>
+    public DbSet<KnowledgeSuggestion> KnowledgeSuggestions => Set<KnowledgeSuggestion>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -308,6 +318,10 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
+        // T47: the knowledge files, their history and the suggestions
+        modelBuilder.ApplyConfiguration(new KnowledgeFileEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeRevisionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeSuggestionEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

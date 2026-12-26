@@ -38,6 +38,8 @@ public class FieldPolicyPlatformTests
         FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment,
         // T62: nor the profile defaults.
         FieldClass.StrategyDefaults,
+        // T47: nor a knowledge file, public or private.
+        FieldClass.KnowledgePublic, FieldClass.KnowledgePrivate,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

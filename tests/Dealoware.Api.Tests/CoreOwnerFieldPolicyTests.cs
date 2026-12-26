@@ -66,6 +66,29 @@ public class CoreOwnerFieldPolicyTests
                     Assert.False(_policy.Evaluate(_owner, fieldClass, action, context), $"{fieldClass.Name} {action}");
     }
 
+    /// <summary>
+    /// T47-05 (task document 2.3, 3.6): the operator reads a public knowledge text, as whoever can
+    /// see a listing, and nothing else of knowledge: no list, no write, no share, and nothing of a
+    /// private one in any context.
+    /// </summary>
+    [Fact]
+    public void T47_05_CoreOwner_ReadsPublicKnowledgeOnly()
+    {
+        var contexts = new[]
+        {
+            _ctx,
+            FieldResourceContext.ForSelfProfile(string.Empty),
+            FieldResourceContext.ForNegotiation("participant:a", "participant:b"),
+            FieldResourceContext.ForAcceptedNegotiation("participant:a", "participant:b"),
+        };
+        foreach (var context in contexts)
+            foreach (var action in new[] { FieldAction.Read, FieldAction.Write, FieldAction.List, FieldAction.ShareOutbound })
+            {
+                Assert.Equal(action == FieldAction.Read, _policy.Evaluate(_owner, FieldClass.KnowledgePublic, action, context));
+                Assert.False(_policy.Evaluate(_owner, FieldClass.KnowledgePrivate, action, context), action.ToString());
+            }
+    }
+
     [Fact]
     public void TdAdm005_LoginEmail_ReadOnly_NoGenericWrite()
     {

@@ -110,6 +110,12 @@ public static class DatabaseTableGrants
         // and soft delete) and a person's default choices (an insert-or-update per choice).
         "PlatformDefaultStrategies",
         "ParticipantDefaultChoices",
+
+        // T47: the knowledge files (rewritten), their history (its oldest rows removed) and the
+        // suggestions (approved or rejected).
+        "KnowledgeFiles",
+        "KnowledgeRevisions",
+        "KnowledgeSuggestions",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>
