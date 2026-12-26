@@ -398,6 +398,7 @@ public partial class AdminRouteDenialTests
             ["name"] = probe + new string('n', 4100),
             ["description"] = probe + new string('d', 4100),
             ["isActive"] = probe,
+            ["reason"] = probe + new string('r', 600),
             ["status"] = probe,
             ["endsAt"] = probe,
             ["ownerParticipantId"] = probe,

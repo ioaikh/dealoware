@@ -113,6 +113,51 @@ public class AdminAuditPairingTests
         Assert.Contains("after", row.AfterSnapshot);
     }
 
+    /// <summary>
+    /// T24 (task document 3.1): the rows of a suspension are known only inside the transaction, so the
+    /// list is read after the mutation: what it added is kept with it, and a mutation that added none
+    /// is not kept either.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T24_02_RowsAddedByTheMutation_AreKeptWithIt_AndWithNoneNothingIsKept(bool addsARow)
+    {
+        var (connection, db, hasher) = await OpenAsync("AuditPair_Late" + addsARow);
+        await using var _ = connection;
+        await using var __ = db;
+        var participant = Participant.Create("before");
+        db.Participants.Add(participant);
+        await db.SaveChangesAsync();
+        var uow = new AdminAuditUnitOfWork(db, new AdminAuditRepository(db));
+        var rows = new List<AdminAuditEntry>();
+
+        Task SaveAsync() => uow.ExecutePairedAsync(
+            _ =>
+            {
+                participant.UpdateDisplayName("after");
+                if (addsARow)
+                {
+                    rows.Add(new AdminAuditRecorder(hasher).Entity(
+                        AdminAuditActions.EntityEdit, TestCoreOwner.Email, "198.51.100.9", "Participant", participant.Id,
+                        beforeSnapshot: """{"displayName":"before"}""", afterSnapshot: """{"displayName":"after"}"""));
+                }
+
+                return Task.CompletedTask;
+            },
+            rows);
+
+        if (addsARow)
+            await SaveAsync();
+        else
+            await Assert.ThrowsAsync<ArgumentException>(SaveAsync);
+
+        await using var verify = new DealowareDbContext(
+            new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite(connection).Options);
+        Assert.Equal(addsARow ? "after" : "before", (await verify.Participants.SingleAsync()).DisplayName);
+        Assert.Equal(addsARow ? 1 : 0, await verify.AdminAuditLog.CountAsync());
+    }
+
     [Fact]
     public async Task TdAdm080_SnapshotsAreFieldPolicyOnly_NoSecrets()
     {

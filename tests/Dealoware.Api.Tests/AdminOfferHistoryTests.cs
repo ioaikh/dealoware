@@ -293,7 +293,7 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
         switch (action)
         {
             case "edit-participant":
-                return await PatchAsync("participants", seed.PartyA.Id, new { displayName = "Renamed party", isActive = false },
+                return await PatchAsync("participants", seed.PartyA.Id, new { displayName = "Renamed party", isActive = false, reason = "TEST reason." },
                     session, await ETagAsync("participants", seed.PartyA.Id, session));
             case "edit-artifact":
                 return await PatchAsync("artifacts", seed.Artifact.Id, new { name = "Renamed widget", description = "New description" },

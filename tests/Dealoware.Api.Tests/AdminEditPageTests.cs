@@ -62,7 +62,7 @@ public class AdminEditPageTests
         var alpha = Participant.Create(alphaName ?? $"{prefix}-Alpha");
         alpha.UpdateLoginEmail($"{prefix}-login@example.test");
         var beta = Participant.Create($"{prefix}-Beta");
-        beta.Deactivate();
+        beta.Suspend("TEST reason of the seed.", DateTimeOffset.UtcNow);
         var deleted = Participant.Create($"{prefix}-Gone");
         db.Participants.AddRange(alpha, beta, deleted);
 
@@ -176,7 +176,7 @@ public class AdminEditPageTests
         var (response, html) = await PageAsync($"/admin/participants/{g.Alpha.Id:D}", session);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(["edit-button", "delete-button"], Actions(html));
-        Assert.Equal(["displayName", "listingLimitOverride", "isActive"], Keys(html));
+        Assert.Equal(["displayName", "listingLimitOverride", "isActive", "reason"], Keys(html));
         Assert.Contains($"<input type=\"text\" id=\"edit-displayName\" data-key=\"displayName\" maxlength=\"256\" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"edit-displayName-error\" value=\"{prefix}-Alpha\">", html, StringComparison.Ordinal);
         Assert.Contains("<input type=\"radio\" id=\"edit-isActive-active\" name=\"isActive\" value=\"true\" checked", html, StringComparison.Ordinal);
         Assert.Contains("<input type=\"radio\" id=\"edit-isActive-suspended\" name=\"isActive\" value=\"false\" aria-describedby", html, StringComparison.Ordinal);
@@ -211,12 +211,21 @@ public class AdminEditPageTests
         using var saved = await PatchAsync($"/admin/api/participants/{g.Alpha.Id:D}", new { displayName = $"{prefix}-Renamed" }, session, etag);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         // The same token again: the record changed after the page was written.
-        using var stale = await PatchAsync($"/admin/api/participants/{g.Alpha.Id:D}", new { isActive = false }, session, etag);
+        using var stale = await PatchAsync($"/admin/api/participants/{g.Alpha.Id:D}", new { isActive = false, reason = "TEST reason." }, session, etag);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Equal(AdminEditCopy.Conflict, Attribute(html, "record", "data-conflict"));
 
-        // A suspended participant: Suspended is the one checked.
+        // T24 (task document 4.1): the reason of a change between the two, hidden until the choice
+        // differs, with the words of a suspension. Its box stands under Status, in the same block.
+        Assert.Contains("<div id=\"edit-reason-box\" class=\"edit-field edit-with\" hidden>", html, StringComparison.Ordinal);
+        Assert.Contains("<label for=\"edit-reason\">Reason for the suspension (required)</label>", html, StringComparison.Ordinal);
+        Assert.Contains("<p id=\"edit-reason-hint\" class=\"hint\">The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.</p>", html, StringComparison.Ordinal);
+        Assert.Contains("<textarea id=\"edit-reason\" data-key=\"reason\" data-with=\"isActive\" rows=\"3\" maxlength=\"500\" autocomplete=\"off\" aria-required=\"true\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>", html, StringComparison.Ordinal);
+
+        // A suspended participant: Suspended is the one checked, and the reason is the reinstatement's.
         (_, html) = await PageAsync($"/admin/participants/{g.Beta.Id:D}", session);
+        Assert.Contains("<label for=\"edit-reason\">Reason for the reinstatement (required)</label>", html, StringComparison.Ordinal);
+        Assert.Contains("<p id=\"edit-reason-hint\" class=\"hint\">Kept in the audit log for good. Do not write names, emails or phone numbers.</p>", html, StringComparison.Ordinal);
         Assert.Contains("value=\"false\" checked", html, StringComparison.Ordinal);
         Assert.DoesNotContain("value=\"true\" checked", html, StringComparison.Ordinal);
     }

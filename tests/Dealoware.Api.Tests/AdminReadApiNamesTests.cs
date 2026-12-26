@@ -59,7 +59,7 @@ public class AdminReadApiNamesTests
         alpha.UpdateContactEmail($"{prefix}-contact@example.test");
         var beta = Participant.Create($"{prefix}-Beta");
         var suspended = Participant.Create($"{prefix}-Sleeper");
-        suspended.Deactivate();
+        suspended.Suspend("TEST reason of the seed.", DateTimeOffset.UtcNow);
         var deleted = Participant.Create($"{prefix}-Gone");
         db.Participants.AddRange(alpha, beta, suspended, deleted);
 
