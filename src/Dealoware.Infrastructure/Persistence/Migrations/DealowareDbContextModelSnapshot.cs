@@ -773,37 +773,6 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("TimePeriods", (string)null);
                 });
 
-            modelBuilder.Entity("Dealoware.Domain.Budget.ParticipantBudget", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("LimitUnits")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("ParticipantSub")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTimeOffset>("UpdatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("UsedUnits")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ParticipantSub")
-                        .IsUnique();
-
-                    b.ToTable("ParticipantBudgets", (string)null);
-                });
-
             modelBuilder.Entity("Dealoware.Domain.Doorway.DoorwayFinalMove", b =>
                 {
                     b.Property<Guid>("NegotiationId")

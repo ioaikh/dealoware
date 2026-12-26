@@ -335,7 +335,7 @@ public class ListingSearchSchemaTests
         // PostgreSQL and nothing else (T12 spec §10.3), T13's (T13 spec §15), T15's, T16's, T17's, T18's, T20's, T21's, T62's, T22's, T63's and T64's, come after it.
         var at = ordered.IndexOf(ListingSearchWordList.MigrationId);
         Assert.Equal(PreviousMigrationId, ordered[at - 1]);
-        Assert.Equal([ListingSearchWordStatistics.MigrationId, NegotiationOwnerIntentLength.MigrationId, NegotiationDealAndReservations.MigrationId, T15OfferOpenSlots.MigrationId, T16OfferHistory.MigrationId, T17Events.MigrationId, T18SpeedLimits.MigrationId, T20PlatformCaller.MigrationId, T21StrategyGuardrails.MigrationId, T62StrategyCopyAtStart.MigrationId, T22AssistantDoorway.MigrationId, T63DefaultStrategies.MigrationId, T64DoorwayMoveMark.MigrationId], ordered.Skip(at + 1));
+        Assert.Equal([ListingSearchWordStatistics.MigrationId, NegotiationOwnerIntentLength.MigrationId, NegotiationDealAndReservations.MigrationId, T15OfferOpenSlots.MigrationId, T16OfferHistory.MigrationId, T17Events.MigrationId, T18SpeedLimits.MigrationId, T20PlatformCaller.MigrationId, T21StrategyGuardrails.MigrationId, T62StrategyCopyAtStart.MigrationId, T22AssistantDoorway.MigrationId, T63DefaultStrategies.MigrationId, T64DoorwayMoveMark.MigrationId, T64DropParticipantBudgets_Contract.MigrationId], ordered.Skip(at + 1));
 
         var released = ordered.Where(id => string.CompareOrdinal(id, PreviousMigrationId) <= 0).ToList();
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(

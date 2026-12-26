@@ -40,10 +40,10 @@ public static class BudgetEndpoints
     /// document 2.7, 3.1, 3.5), in the route's built members: <c>limitUnits</c> the setting,
     /// <c>usedUnits</c> the day's count of its doorway calls (read by <c>PeekAsync</c>, which adds
     /// nothing), <c>remainingUnits</c>, <c>isExhausted</c> (true once the next doorway call would be
-    /// refused) and <c>usagePercentage</c>. 200 for every participant: the 404 for a participant
-    /// with no <c>ParticipantBudgets</c> row is gone, since every participant has a safety limit,
-    /// and the route reads no <c>ParticipantBudgets</c> row. Only the caller's own: the subject is
-    /// the credential's participant. A counter that cannot be read is T18's 503.
+    /// refused) and <c>usagePercentage</c>. 200 for every participant, since every participant has a
+    /// safety limit (the 404 of the usage counter it replaced is gone, and T64 dropped that
+    /// counter's table). Only the caller's own: the subject is the credential's participant. A
+    /// counter that cannot be read is T18's 503.
     /// </summary>
     private static async Task<IResult> GetBudgetStatus(
         HttpContext context,

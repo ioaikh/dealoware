@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T22-32 (task document 3.6, 3.7): migration 26, <c>T22AssistantDoorway</c>, is the 26th,
-/// followed only by T63's (migration 27) and T64's (migration 28), and sorts after T62's; it only adds, with no raw SQL, the one nullable column
+/// followed only by T63's (migration 27) and T64's two (migrations 28 and 29), and sorts after T62's; it only adds, with no raw SQL, the one nullable column
 /// <c>OfferHistory.DoorwayBotId</c> and the three tables <c>WaitingAccepts</c>,
 /// <c>DoorwayStops</c> and <c>DoorwayFinalMoves</c> with their keys, indexes and check, and
 /// passes the release check; the grants, the database check's lists and the SQLite time columns
@@ -37,12 +37,13 @@ public class DoorwayMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T63's migration (27) and T64's (28) come after it.
-        Assert.Equal(28, ordered.Count);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^1]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
+        // T63's migration (27) and T64's two (28 and 29) come after it.
+        Assert.Equal(29, ordered.Count);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^2]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^3]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^4]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^5]);
         Assert.EndsWith("_T22AssistantDoorway", T22AssistantDoorway.MigrationId, StringComparison.Ordinal);
         // Its ID was made when it was written: after T62's, never the 13 Dec draft's, which sorts before T62's.
         Assert.True(string.CompareOrdinal(T22AssistantDoorway.MigrationId, T62StrategyCopyAtStart.MigrationId) > 0);

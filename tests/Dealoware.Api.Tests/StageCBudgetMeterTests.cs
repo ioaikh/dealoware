@@ -38,8 +38,9 @@ namespace Dealoware.Api.Tests;
 ///
 /// T64 (T64 task document 2.4; T64-10, T64-11): registration makes no counter row any more, and
 /// <c>BudgetService</c>, <c>BudgetCheckResult</c> and <c>BudgetStatus.FromBudget</c> are gone with
-/// their tests. The unit tests of <c>ParticipantBudget</c> stay as they were until T64's second
-/// pull request drops the class and its table.
+/// their tests. Its second pull request (T64 task document 3) dropped the counter's class and table,
+/// and the six unit tests of <c>ParticipantBudget</c> went with them: the matrix's case 2 is the
+/// safety limit's now (<see cref="DoorwaySafetyLimitTests"/>, T22-16).
 /// </summary>
 [Collection("WebAppTests")]
 public class StageCBudgetMeterTests
@@ -171,8 +172,8 @@ public class StageCBudgetMeterTests
 
     /// <summary>
     /// T22e2 (T22-31): every participant has a safety limit, so the route answers 200 for a
-    /// participant with no <c>ParticipantBudgets</c> row (its 404 is gone), and reads no such row:
-    /// the doorway's calls count there all the same. From T64 no new participant has one.
+    /// participant with no row of the September usage counter (its 404 is gone): the doorway's calls
+    /// count there all the same. T64 dropped that counter's table, so no participant has a row.
     /// </summary>
     [Fact]
     public async Task T22_31_Budget_Status_ForAParticipantWithNoBudgetRow_Is200_WithTheSafetyLimit()
@@ -180,7 +181,6 @@ public class StageCBudgetMeterTests
         await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var (client, sub, _) = await CreateAuthenticatedClientAsync($"no-row-{Guid.NewGuid()}");
         var assistant = await AssistantOfAsync(sub);
-        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
 
         using (var invoked = await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest()))
             Assert.Equal(HttpStatusCode.OK, invoked.StatusCode);
@@ -193,8 +193,6 @@ public class StageCBudgetMeterTests
         Assert.Equal(999, status.RemainingUnits);
         Assert.False(status.IsExhausted);
         Assert.Equal(0, status.UsagePercentage);
-        // Neither the doorway nor the route wrote a ParticipantBudgets row.
-        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
     }
 
     /// <summary>T22e2 (T22-31): the safety status of a day as the route builds it: what is left, exhausted, the share used.</summary>
@@ -224,50 +222,6 @@ public class StageCBudgetMeterTests
         Assert.DoesNotContain("ContactEmail", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Password", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ApiKey", body, StringComparison.OrdinalIgnoreCase);
-    }
-
-    #endregion
-
-    #region Spec §8.1 Case 2: At/Over Budget Deny (Security points 1, 2)
-
-    [Fact]
-    public void ParticipantBudget_IsExhausted_WhenAtLimit()
-    {
-        var budget = ParticipantBudget.Create("test-sub", 10);
-        
-        // Consume all units
-        for (int i = 0; i < 10; i++)
-        {
-            Assert.True(budget.TryConsume(1));
-        }
-
-        Assert.True(budget.IsExhausted);
-        Assert.Equal(0, budget.RemainingUnits);
-    }
-
-    [Fact]
-    public void ParticipantBudget_TryConsume_ReturnsFalse_WhenExhausted()
-    {
-        var budget = ParticipantBudget.Create("test-sub", 5);
-        
-        // Consume all units
-        for (int i = 0; i < 5; i++)
-        {
-            budget.RecordUsage(1);
-        }
-
-        Assert.True(budget.IsExhausted);
-        Assert.False(budget.TryConsume(1));
-    }
-
-    [Fact]
-    public void ParticipantBudget_TryConsume_ReturnsFalse_WhenOverLimit()
-    {
-        var budget = ParticipantBudget.Create("test-sub", 5);
-        
-        // Cannot consume more than available
-        Assert.False(budget.TryConsume(10));
-        Assert.Equal(5, budget.RemainingUnits);
     }
 
     #endregion
@@ -367,34 +321,6 @@ public class StageCBudgetMeterTests
 
     #endregion
 
-    #region Per-Participant Meter Scoping (Security point 1)
-
-    [Fact]
-    public void ParticipantBudget_Create_ScopedToParticipant()
-    {
-        var budget = ParticipantBudget.Create("participant:12345", 1000);
-
-        Assert.Equal("participant:12345", budget.ParticipantSub);
-        Assert.Equal(1000, budget.LimitUnits);
-        Assert.Equal(0, budget.UsedUnits);
-    }
-
-    [Fact]
-    public void ParticipantBudget_Create_ThrowsOnNullSub()
-    {
-        Assert.Throws<ArgumentException>(() => ParticipantBudget.Create(null!, 1000));
-        Assert.Throws<ArgumentException>(() => ParticipantBudget.Create("", 1000));
-        Assert.Throws<ArgumentException>(() => ParticipantBudget.Create("   ", 1000));
-    }
-
-    [Fact]
-    public void ParticipantBudget_Create_ThrowsOnNegativeLimit()
-    {
-        Assert.Throws<ArgumentException>(() => ParticipantBudget.Create("test-sub", -1));
-    }
-
-    #endregion
-
     #region Metered Path Wall-Bound (#67) (Security point 4)
 
     [Fact]
@@ -430,11 +356,11 @@ public class StageCBudgetMeterTests
 
     #endregion
 
-    #region Registration: the safety limit, and no counter row (T64)
+    #region Registration: the safety limit (T64)
 
-    /// <summary>T64-11 (E6.4): a new participant has its safety limit at once, and no counter row is made for it.</summary>
+    /// <summary>T64-11 (E6.4): a new participant has its safety limit at once.</summary>
     [Fact]
-    public async Task T64_11_Register_GivesTheSafetyLimit_AndNoCounterRow()
+    public async Task T64_11_Register_GivesTheSafetyLimit()
     {
         await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var client = _factory.CreateClient();
@@ -457,7 +383,6 @@ public class StageCBudgetMeterTests
         Assert.Equal(0, status.UsedUnits);
         Assert.Equal(1_000, status.RemainingUnits);
         Assert.False(status.IsExhausted);
-        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == participant.Sub)));
     }
 
     #endregion

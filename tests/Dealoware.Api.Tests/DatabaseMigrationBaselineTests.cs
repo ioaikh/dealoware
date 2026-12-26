@@ -4,7 +4,10 @@ using Dealoware.Infrastructure.Persistence;
 using Dealoware.Infrastructure.Persistence.Migrations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Dealoware.Api.Tests;
 
@@ -52,7 +55,8 @@ public class DatabaseMigrationBaselineTests
         T62StrategyCopyAtStart.MigrationId,
         T22AssistantDoorway.MigrationId,
         T63DefaultStrategies.MigrationId,
-        T64DoorwayMoveMark.MigrationId
+        T64DoorwayMoveMark.MigrationId,
+        T64DropParticipantBudgets_Contract.MigrationId
     ];
 
     [Fact]
@@ -271,6 +275,22 @@ public class DatabaseMigrationBaselineTests
         var keys = new List<BaselineLivePrimaryKey>();
         foreach (var tableGroup in BaselineSchema.Columns.GroupBy(c => c.Table, StringComparer.Ordinal))
         {
+            // T64 (E6.4): the model has no usage counter any more, but an old database still has the
+            // table until the drop, so its frozen columns still matter. For this one table they are
+            // compared with the migration that makes it, every column of it; every other table with
+            // the model.
+            if (tableGroup.Key == "ParticipantBudgets")
+            {
+                Assert.DoesNotContain(db.Model.GetEntityTypes(), t => t.GetTableName() == tableGroup.Key);
+                var made = new Baseline { ActiveProvider = ReleaseMigrationRules.PostgresProvider }.UpOperations
+                    .OfType<CreateTableOperation>().Single(t => t.Name == tableGroup.Key);
+                var types = db.GetService<IRelationalTypeMappingSource>();
+                live.AddRange(made.Columns.Select(c => new BaselineLiveColumn(
+                    made.Name, c.Name, CatalogStoreType(types.FindMapping(c.ClrType, null, size: c.MaxLength)!.StoreType), c.IsNullable)));
+                keys.Add(new BaselineLivePrimaryKey(made.Name, made.PrimaryKey!.Columns));
+                continue;
+            }
+
             // Artifacts is shared by two entity types since T11 (the listing and its search
             // text): the frozen columns are the listing's, so that table is looked up by type.
             var entity = tableGroup.Key == "Artifacts"
@@ -765,7 +785,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(T22AssistantDoorway.MigrationId, migrations[25]);
         Assert.Equal(T63DefaultStrategies.MigrationId, migrations[26]);
         Assert.Equal(T64DoorwayMoveMark.MigrationId, migrations[27]);
-        Assert.Equal(28, migrations.Count);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, migrations[28]);
+        Assert.Equal(29, migrations.Count);
     }
 
     [Fact]

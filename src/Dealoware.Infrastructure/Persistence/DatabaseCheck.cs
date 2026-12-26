@@ -79,7 +79,6 @@ public static class DatabaseCheck
             ["OfferHistory"] = "CreatedAt",
             ["OfferOpenSlots"] = "CreatedAt",
             ["Offers"] = "CreatedAt",
-            ["ParticipantBudgets"] = "CreatedAt",
             // T63: a person's default choices, stamped at the row's first save.
             ["ParticipantDefaultChoices"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
@@ -170,7 +169,6 @@ public static class DatabaseCheck
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
-            ["ParticipantBudgets"] = ["UpdatedAt"],
             // T63: every choice (the mark, the goal) sets UpdatedAt.
             ["ParticipantDefaultChoices"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],

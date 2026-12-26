@@ -119,8 +119,6 @@ public static class SqliteDateTimeOffsetRewrite
         ("Offers", "CreatedAt"),
         ("Offers", "DeletedAt"),
         ("Offers", "UpdatedAt"),
-        ("ParticipantBudgets", "CreatedAt"),
-        ("ParticipantBudgets", "UpdatedAt"),
         ("ParticipantDefaultChoices", "CreatedAt"),
         ("ParticipantDefaultChoices", "UpdatedAt"),
         ("ParticipantStrategyDefaults", "CreatedAt"),

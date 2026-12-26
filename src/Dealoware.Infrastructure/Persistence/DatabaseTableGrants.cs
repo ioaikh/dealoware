@@ -67,7 +67,6 @@ public static class DatabaseTableGrants
         "Negotiations",
         "OfferOpenSlots",
         "Offers",
-        "ParticipantBudgets",
         "Participants",
         // T62: a person's default parameters, written by an insert-or-update per save.
         "ParticipantStrategyDefaults",
