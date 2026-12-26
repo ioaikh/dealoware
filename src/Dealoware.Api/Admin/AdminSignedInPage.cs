@@ -53,9 +53,11 @@ public sealed record AdminSignedInPageContent
 
     /// <summary>
     /// The live region keeps its banner's space from the start (class
-    /// <see cref="AdminSignedInPage.LiveReservedClass"/>), so a count said
-    /// into it a moment after load moves nothing below it. For a list that
-    /// says its number of results; a page with only occasional messages leaves it off.
+    /// <see cref="AdminSignedInPage.LiveReservedClass"/>), so a count or a note
+    /// said into it a moment after load moves nothing below it. For a list that
+    /// says its number of results, or a page that says a note a moment after it
+    /// has loaded itself anew (S-E2, <see cref="AdminPlatformDefaultsPage"/>); a
+    /// page with only occasional messages leaves it off.
     /// </summary>
     public bool ReservesLiveRegion { get; init; }
 }
