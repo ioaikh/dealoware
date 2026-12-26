@@ -125,6 +125,7 @@ public sealed partial class PlatformKnowledgeTests
             Assert.Equal(HttpStatusCode.Forbidden, statuses[(name, AssistantKey)]);
         }
 
+        Assert.Equal(HttpStatusCode.OK, statuses[("GET /search/artifacts", ParticipantKey)]);
         Assert.Equal(HttpStatusCode.OK, statuses[("GET /admin/api/participants/{id:guid}", Operator)]);
         Assert.Equal(HttpStatusCode.OK, statuses[("GET /admin/api/artifacts/{id:guid}", Operator)]);
 
@@ -217,6 +218,9 @@ public sealed partial class PlatformKnowledgeTests
     private const string PlatformAlone = "the Platform alone";
     private const string Operator = "the operator";
 
+    /// <summary>A word of the walk's listing (<see cref="ListingTestHarness.Body"/>), for the search.</summary>
+    private const string ListingWord = "listed";
+
     /// <summary>
     /// A seller and a buyer in an open negotiation with an offer in it, every file of both sides
     /// written, a strategy, and a suggestion that waits for the seller.
@@ -300,7 +304,7 @@ public sealed partial class PlatformKnowledgeTests
             ("get_listing", new { artifactId = listing }),
             ("get_negotiation", Target(negotiation)),
             ("get_strategy", Target(negotiation)),
-            ("list_artifacts", null),
+            ("list_artifacts", new { q = ListingWord }),
             ("read_knowledge", null),
             ("read_knowledge", new { artifactId = listing }),
             ("read_knowledge", Target(negotiation)),
@@ -325,6 +329,9 @@ public sealed partial class PlatformKnowledgeTests
         {
             var pattern = "/" + (endpoint.RoutePattern.RawText ?? string.Empty).Trim('/');
             var paths = PathsOf(endpoint.RoutePattern, world);
+            // The search takes words; without them it finds nothing to answer.
+            if (pattern == "/search/artifacts")
+                paths = [$"{pattern}?q={ListingWord}"];
             foreach (var method in endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["GET"])
                 routes.Add(new WalkRoute(method, pattern, paths));
         }

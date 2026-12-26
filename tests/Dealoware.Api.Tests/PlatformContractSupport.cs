@@ -417,7 +417,7 @@ internal static class PlatformContractExamples
             "POST", "/blocks",
             $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
         new("26-pass-knowledge-rewrite",
-            "T47: the user rewrites one of their own knowledge files with a pass: here the public file of their profile (participant, bots/{id} or listings/{id}, then public or private). version is the version the user read, 0 for a file never written; the answer is the file with its new version, and 409 with the stored version when it changed in the meantime. The answer never says who wrote a line.",
+            "T47: the user rewrites one of their own knowledge files with a pass: here the public file of their profile (participant, bots/{botId} or artifacts/{artifactId}, then public or private). version is the version the user read, 0 for a file never written; the answer is the file with its new version, and 409 with the stored version when it changed in the meantime. The answer never says who wrote a line.",
             "PUT", "/knowledge/participant/public",
             """{"body":"Collection from the workshop, weekdays after five.","version":0}""", Pass, null, 200),
     ];

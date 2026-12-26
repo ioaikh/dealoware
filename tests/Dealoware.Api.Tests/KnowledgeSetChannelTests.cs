@@ -61,6 +61,8 @@ public sealed class KnowledgeSetChannelTests : IClassFixture<KnowledgeHost>
         var beside = await ReadJsonAsync(ours.Client, InNegotiation(deal.Negotiation));
         var (body, other) = subject == KnowledgeSubjectKind.Participant ? ("otherParty", "listing") : ("listing", "otherParty");
         Assert.Equal(text, beside.GetProperty(body).GetProperty("body").GetString());
-        Assert.Equal(System.Text.Json.JsonValueKind.Null, beside.GetProperty(other).ValueKind);
+        // Nothing else there holds text: our own listing's file reads as empty, never written.
+        var rest = beside.GetProperty(other);
+        Assert.True(rest.ValueKind == System.Text.Json.JsonValueKind.Null || rest.GetProperty("body").GetString() == string.Empty, rest.GetRawText());
     }
 }
