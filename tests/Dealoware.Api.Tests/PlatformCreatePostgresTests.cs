@@ -44,7 +44,8 @@ public class PlatformCreatePostgresTests
             var subs = answers.Select(a => JsonDocument.Parse(a.Text).RootElement.GetProperty("participant").GetString()).Distinct().ToList();
             Assert.Single(subs);
             Assert.Equal(1, await host.ReadAsync(db => db.Participants.CountAsync(p => p.PlatformRef == body.platformRef)));
-            Assert.Equal(1, await host.ReadAsync(db => db.ParticipantBudgets.CountAsync(b => b.ParticipantSub == subs[0])));
+            // T64-10 (E6.4): neither create makes a row of the September counter.
+            Assert.Equal(0, await host.ReadAsync(db => db.ParticipantBudgets.CountAsync(b => b.ParticipantSub == subs[0])));
         }
     }
 

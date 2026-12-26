@@ -3,7 +3,6 @@ using Dealoware.Api.Auth;
 using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Auth.Dtos;
 using Dealoware.Domain;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.AspNetCore.Mvc;
@@ -63,7 +62,6 @@ public static class AuthEndpoints
     /// <summary>
     /// Register a new participant and issue initial API key.
     /// This is a bootstrap endpoint - creates principal + credential in one call.
-    /// Stage C #68: Also provisions initial budget for metered invocations.
     /// 
     /// Limited per client address (RateLimiting:AuthRegister, counted in the database: T18).
     /// CAPTCHA / proof-of-work remain out of scope for this PoC.
@@ -73,7 +71,6 @@ public static class AuthEndpoints
         RegisterRequest? request,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
-        IBudgetService budgetService,
         ILoggerFactory loggerFactory,
         Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
@@ -110,10 +107,6 @@ public static class AuthEndpoints
         await participantRepository.AddAsync(participant, cancellationToken);
         await apiKeyRepository.AddAsync(credential, cancellationToken);
         await participantRepository.SaveChangesAsync(cancellationToken);
-
-        // Stage C #68: Provision initial budget for the new participant
-        // A8-minimum default limit; mature analytics → V3
-        await budgetService.EnsureBudgetExistsAsync(participant.Sub, 1000, cancellationToken);
 
         var response = new RegisterResponse
         {

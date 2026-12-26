@@ -211,7 +211,6 @@ internal static class PlatformTestSupport
         {
             db.Participants.Add(participant);
             db.ApiKeyCredentials.Add(credential);
-            db.ParticipantBudgets.Add(Dealoware.Domain.Budget.ParticipantBudget.Create(participant.Sub, 1000));
             return db.SaveChangesAsync();
         });
         var client = host.ClientFrom();
