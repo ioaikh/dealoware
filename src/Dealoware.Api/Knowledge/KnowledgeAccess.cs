@@ -264,7 +264,7 @@ public sealed class KnowledgeAccess
 
         if (await _artifacts.GetShownOwnerAsync(listingId, caller.Sub, cancellationToken) is not { } ownerSub)
             return null;
-        // Search shows a listing whatever its owner's state, and its public file goes with it.
+        // Whether an owner's state hides the listing is search's rule; its public file goes with it.
         var owner = await ParticipantAsync(ownerSub, cancellationToken);
         return new ListingKnowledge(false, owner is null ? null : await ReadAsync(
             KnowledgeSubjectKind.Listing, listingId, KnowledgeAudience.Public, owner.Id, counterpartySub, cancellationToken));

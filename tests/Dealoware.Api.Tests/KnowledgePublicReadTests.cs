@@ -196,8 +196,14 @@ public sealed class KnowledgePublicReadTests : IClassFixture<KnowledgeHost>
         await WriteOkAsync(deal.Owner.Client, $"{OwnFiles}/public", "Here again.", version: 2);
         await WriteOkAsync(deal.Owner.Client, $"{BotFiles(deal.Owner.BotId)}/public", "Here again.", version: 2);
         Assert.NotEqual(Nothing, await TextAsync(deal.Buyer.Client, path));
-        await SetStateAsync(_host, deal.Owner.Sub, active: false);
-        Assert.Equal(Nothing, await TextAsync(deal.Buyer.Client, path));
+
+        // An inactive person, read by the listing's owner, whom search's rules do not touch.
+        var unwritten = await TextAsync(deal.Owner.Client, path);
+        Assert.Equal("""{"listing":{"body":"","version":0},"otherParty":null,"otherBots":[]}""", unwritten);
+        await WriteOkAsync(deal.Buyer.Client, $"{OwnFiles}/public", "Collects by van.");
+        Assert.NotEqual(unwritten, await TextAsync(deal.Owner.Client, path));
+        await SetStateAsync(_host, deal.Buyer.Sub, active: false);
+        Assert.Equal(unwritten, await TextAsync(deal.Owner.Client, path));
     }
 
     [Fact]

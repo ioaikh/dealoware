@@ -237,18 +237,35 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
     {
         var deal = await DoorwayMoveSupport.DealAsync(_host);
         await WriteAllAsync(deal.Owner.Client, "Owner", deal.Owner.BotId, deal.Listing);
-        await DoorwayMoveSupport.PlaceOkAsync(deal.Owner, deal.Negotiation, 500m);
+        await WriteAllAsync(deal.Buyer.Client, "Buyer", deal.Buyer.BotId, await ListingTestHarness.CreateIdAsync(deal.Buyer.Client));
+        var offer = await DoorwayMoveSupport.PlaceOkAsync(deal.Owner, deal.Negotiation, 500m);
+        await DoorwayMoveSupport.CounterOkAsync(deal.Buyer, offer, 450m);
         var path = InNegotiation(deal.Negotiation);
-        var whole = await TextAsync(deal.Buyer.Client, path);
-        Assert.Contains("Owner participant public", whole, StringComparison.Ordinal);
-        const string nothingOfThem = """{"listing":{"body":"Owner listing public"},"otherParty":null,"otherBots":[]}""";
 
-        await SetStateAsync(_host, deal.Owner.Sub, active: false);
-        Assert.Equal(nothingOfThem, await TextAsync(deal.Buyer.Client, path));
-        await SetStateAsync(_host, deal.Owner.Sub, active: true, DateTimeOffset.UtcNow);
-        Assert.Equal(nothingOfThem, await TextAsync(deal.Buyer.Client, path));
+        // The other party, inactive and then deleted; read by the listing's owner, who reads its
+        // file whatever search shows.
+        var whole = await TextAsync(deal.Owner.Client, path);
+        Assert.Equal(
+            """{"listing":{"body":"Owner listing public","version":1},"otherParty":{"body":"Buyer participant public"},"otherBots":[{"body":"Buyer bot public"}]}""",
+            whole);
+        const string nothingOfThem = """{"listing":{"body":"Owner listing public","version":1},"otherParty":null,"otherBots":[]}""";
+        await SetStateAsync(_host, deal.Buyer.Sub, active: false);
+        Assert.Equal(nothingOfThem, await TextAsync(deal.Owner.Client, path));
+        await SetStateAsync(_host, deal.Buyer.Sub, active: true, DateTimeOffset.UtcNow);
+        Assert.Equal(nothingOfThem, await TextAsync(deal.Owner.Client, path));
+        await SetStateAsync(_host, deal.Buyer.Sub, active: true);
+        Assert.Equal(whole, await TextAsync(deal.Owner.Client, path));
+
+        // The listing's owner, the same; whether the listing's own file is shown is search's rule.
+        foreach (var deletedAt in new DateTimeOffset?[] { null, DateTimeOffset.UtcNow })
+        {
+            await SetStateAsync(_host, deal.Owner.Sub, active: deletedAt is not null, deletedAt);
+            var read = await ReadJsonAsync(deal.Buyer.Client, path);
+            Assert.Equal(JsonValueKind.Null, read.GetProperty("otherParty").ValueKind);
+            Assert.Equal(0, read.GetProperty("otherBots").GetArrayLength());
+        }
+
         await SetStateAsync(_host, deal.Owner.Sub, active: true);
-        Assert.Equal(whole, await TextAsync(deal.Buyer.Client, path));
 
         await CancelBotAsync(_host, deal.Owner.BotId);
         Assert.Equal(
