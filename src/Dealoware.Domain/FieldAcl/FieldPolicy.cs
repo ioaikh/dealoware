@@ -17,6 +17,10 @@ namespace Dealoware.Domain.FieldAcl;
 /// | The deal classes (T22) | no rule | Read    | Deny                  | Deny     | Deny                       |
 /// | PlatformDefaultStrategy (T63) | Read/List | Deny | Deny             | Deny     | Deny                       |
 /// | PlatformDefaultGuidance (T63) | Deny | Deny   | Deny                  | Deny     | Deny                       |
+/// | ParticipantSuspensionReason, ListingRemovalReason (T24) | Read (own) | Deny | Deny | Deny | Deny |
+/// | ReportReason (T24) | Write | Deny         | Deny                  | Deny     | Deny                       |
+/// | ReportReporter, ReportStatus (T24) | Deny | Deny | Deny            | Deny     | Deny                       |
+/// | BlockedParticipant (T24) | R/W (own) | Deny | Deny                 | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -59,7 +63,13 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.StrategyDefaults.Name,
         FieldClass.DoorwayFacts.Name,
         FieldClass.PlatformDefaultStrategy.Name,
-        FieldClass.PlatformDefaultGuidance.Name
+        FieldClass.PlatformDefaultGuidance.Name,
+        FieldClass.ParticipantSuspensionReason.Name,
+        FieldClass.ListingRemovalReason.Name,
+        FieldClass.ReportReason.Name,
+        FieldClass.ReportReporter.Name,
+        FieldClass.ReportStatus.Name,
+        FieldClass.BlockedParticipant.Name
     };
 
     /// <summary>
@@ -199,6 +209,20 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.PlatformDefaultStrategy || fieldClass == FieldClass.PlatformDefaultGuidance)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
+        // T24 (task document 3.10): the operator writes the two reasons a person reads (a
+        // suspension's, a removal's) and moves a report's status; reads a report's text and who
+        // reported, and never writes them; and reads whom a person has blocked.
+        if (fieldClass == FieldClass.ParticipantSuspensionReason
+            || fieldClass == FieldClass.ListingRemovalReason
+            || fieldClass == FieldClass.ReportStatus)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
+        if (fieldClass == FieldClass.ReportReason || fieldClass == FieldClass.ReportReporter)
+            return action is FieldAction.Read or FieldAction.List;
+
+        if (fieldClass == FieldClass.BlockedParticipant)
+            return action == FieldAction.Read;
+
         return false;
     }
     
@@ -267,6 +291,19 @@ public sealed class FieldPolicy : IFieldPolicy
         // participant caller writes either; PlatformDefaultGuidance has no rule here at all.
         if (fieldClass == FieldClass.PlatformDefaultStrategy)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.List;
+
+        // T24 (task document 3.10): a person reads the reason they were suspended for and the reason
+        // their listing was removed for; writes the text of a report they make and never reads one;
+        // and keeps their own blocks. ReportReporter and ReportStatus have no rule here at all. No
+        // assistant and no other party has any of them.
+        if (fieldClass == FieldClass.ParticipantSuspensionReason || fieldClass == FieldClass.ListingRemovalReason)
+            return principalType == PrincipalType.User && action == FieldAction.Read;
+
+        if (fieldClass == FieldClass.ReportReason)
+            return principalType == PrincipalType.User && action == FieldAction.Write;
+
+        if (fieldClass == FieldClass.BlockedParticipant)
+            return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

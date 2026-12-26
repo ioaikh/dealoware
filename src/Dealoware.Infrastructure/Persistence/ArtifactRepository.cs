@@ -308,7 +308,7 @@ public class ArtifactRepository : IArtifactRepository
         => _context.Artifacts
             .AsNoTracking()
             .Where(a => a.Id == id)
-            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
             .Select(a => new ListingIntent(a.Intent))
             .FirstOrDefaultAsync(cancellationToken);
 

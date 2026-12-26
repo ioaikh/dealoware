@@ -110,6 +110,11 @@ public static class DatabaseTableGrants
         // and soft delete) and a person's default choices (an insert-or-update per choice).
         "PlatformDefaultStrategies",
         "ParticipantDefaultChoices",
+
+        // T24: a report's status moves at the operator's decision, and an unblock marks its row;
+        // the engine deletes neither.
+        "ParticipantBlocks",
+        "Reports",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

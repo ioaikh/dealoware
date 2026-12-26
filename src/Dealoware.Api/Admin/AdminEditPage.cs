@@ -12,7 +12,7 @@ namespace Dealoware.Api.Admin;
 /// field (the same question the edit API asks, so there is no second list of
 /// permissions), the API has a path for it, and the record is in a state
 /// that takes the change: a participant's display name, Active or
-/// Suspended, and own listing limit (T10); an artifact's subject entity name and description and its
+/// Suspended with the reason of the change (T24), and own listing limit (T10); an artifact's subject entity name and description and its
 /// owner; an open negotiation's end time while it has not lapsed; Close
 /// (open, not lapsed) and Expire (open) on a negotiation; Cancel on an open
 /// offer. An offer's amount, currency and terms are never an input: on an
@@ -99,7 +99,7 @@ public static class AdminEditPage
             case AdminListKind.Participants:
                 plan = new Plan(token,
                     DisplayName: record.ContainsKey("displayName") && W(FieldClass.DisplayName),
-                    Active: record.ContainsKey("isActive") && W(FieldClass.ParticipantActive),
+                    Active: record.ContainsKey("isActive") && W(FieldClass.ParticipantActive) && W(FieldClass.ParticipantSuspensionReason),
                     false, false, false, false, false, false, false,
                     ListingLimit: record.ContainsKey("listingLimitOverride") && W(FieldClass.ParticipantListingLimit));
                 break;
@@ -345,7 +345,12 @@ public static class AdminEditPage
             + Error("displayName"));
     }
 
-    /// <summary>Participant: Active or Suspended, as two radio buttons.</summary>
+    /// <summary>
+    /// Participant: Active or Suspended, as two radio buttons, and the reason of the change (T24,
+    /// task document 4.1). The script shows the reason's box while the choice differs from the
+    /// page's (<c>data-with</c>), so its words are known here: an active participant can only be
+    /// suspended, and a suspended one reinstated.
+    /// </summary>
     internal static string? Active(Plan plan, Dictionary<string, object?> record)
     {
         if (!plan.Active)
@@ -360,7 +365,14 @@ public static class AdminEditPage
             + Radio("edit-isActive-active", "true", AdminConsoleCopy.StatusActive, active)
             + Radio("edit-isActive-suspended", "false", AdminConsoleCopy.StatusSuspended, !active)
             + "</fieldset>"
-            + Error("isActive"));
+            + Error("isActive")
+            + "<div id=\"edit-reason-box\" class=\"edit-field edit-with\" hidden>"
+            + $"<label for=\"edit-reason\">{E((active ? AdminConsoleCopy.SuspensionReasonLabel : AdminConsoleCopy.ReinstatementReasonLabel) + AdminConsoleCopy.RequiredSuffix)}</label>"
+            + $"<p id=\"edit-reason-hint\" class=\"hint\">{E(active ? AdminConsoleCopy.SuspensionReasonHint : AdminConsoleCopy.ReinstatementReasonHint)}</p>"
+            + $"<textarea id=\"edit-reason\" data-key=\"reason\" data-with=\"isActive\" rows=\"3\" maxlength=\"{Domain.Participants.Participant.SuspensionReasonMax}\""
+            + " autocomplete=\"off\" aria-required=\"true\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>"
+            + Error("reason")
+            + "</div>");
     }
 
     /// <summary>

@@ -860,7 +860,8 @@ time.ts:focus::after {
   margin: 1rem 0 0;
 }
 
-.edit .edit-field + .edit-field {
+.edit .edit-field + .edit-field,
+.edit .edit-with {
   margin-top: 0.75rem;
 }
 

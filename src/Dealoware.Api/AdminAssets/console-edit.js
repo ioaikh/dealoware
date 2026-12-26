@@ -56,6 +56,11 @@
  * defaultSelected, the owner's data-initial), never from what a browser put
  * back on reload or Back; the form also has autocomplete="off".
  *
+ * A box that goes with another control (T24: the reason of a suspension or a
+ * reinstatement, data-with="isActive") is shown, and sent, only while that
+ * control differs from the page's value; then it is always sent, so the
+ * server says its rule for an empty one.
+ *
  * Nothing is stored. Text goes into the page through textContent only.
  *
  * One record a page, #record, as a rule. A page may hold more (T13: S-E1's
@@ -426,12 +431,34 @@
       return read(control) !== initial[keyOf(control)];
     };
 
+    /** The control a box goes with (data-with), or null for a box of its own. */
+    var companionOf = function (control) {
+      var key = control.getAttribute("data-with");
+      return key ? form.querySelector("[data-key=\"" + key + "\"]") : null;
+    };
+
+    /** What a save sends: a control that differs, or a box whose companion does. */
+    var sent = function (control) {
+      var companion = companionOf(control);
+      return changed(companion || control);
+    };
+
     var dirty = function () {
       if (!editing) return false;
       for (var i = 0; i < keyed.length; i += 1) {
-        if (changed(keyed[i])) return true;
+        if (sent(keyed[i])) return true;
       }
       return false;
+    };
+
+    /** Shows each box that goes with another control while that control differs; hidden, its error goes too. */
+    var updateCompanions = function () {
+      for (var i = 0; i < keyed.length; i += 1) {
+        if (!companionOf(keyed[i])) continue;
+        var on = editing && sent(keyed[i]);
+        AdminDom.show(el("edit-" + keyOf(keyed[i]) + "-box"), on);
+        if (!on) setFieldError(keyed[i], "");
+      }
     };
 
     var updateSave = function () {
@@ -491,6 +518,7 @@
         for (var k = 0; k < keyed.length; k += 1) write(keyed[k], initial[keyOf(keyed[k])]);
         if (ownerBox) ownerBox.value = ownerShown;
       }
+      updateCompanions();
       updateSave();
     };
 
@@ -887,7 +915,7 @@
       var any = false;
       for (var i = 0; i < keyed.length; i += 1) {
         var control = keyed[i];
-        if (!changed(control)) continue;
+        if (!sent(control)) continue;
         var key = keyOf(control);
         var value = read(control);
         if (key === "isActive") body.isActive = value === "true";
@@ -961,9 +989,13 @@
     form.addEventListener("input", function (event) {
       var control = event.target.closest ? event.target.closest("[data-key]") : null;
       if (control && control !== ownerValue) setFieldError(control, "");
+      updateCompanions();
       updateSave();
     });
-    form.addEventListener("change", updateSave);
+    form.addEventListener("change", function () {
+      updateCompanions();
+      updateSave();
+    });
 
     form.addEventListener("submit", function (event) {
       event.preventDefault();

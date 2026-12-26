@@ -496,8 +496,8 @@ public static class NegotiationEndpoints
     /// of the listing's owner and intent. The owner is looked up first (row 10), then the
     /// factory applies the own-listing rule (row 9) and the intent rule (row 11), and the live
     /// check comes last (row 12). A caller who owns the listing is active, so row 10 never
-    /// hides row 9. T20's verified-email refusal and T24's suspension and blocking are each
-    /// one line here. Returns the negotiation to store, or the refusal.
+    /// hides row 9. T20's verified-email refusal and T24's suspension are in row 10's one
+    /// condition. Returns the negotiation to store, or the refusal.
     /// </summary>
     private static async Task<(Negotiation? Negotiation, IResult? Refusal)> CheckStartAsync(
         CreateNegotiationRequest request,
@@ -508,8 +508,10 @@ public static class NegotiationEndpoints
         bool verifiedEmailRule,
         CancellationToken cancellationToken)
     {
-        // Row 10: the owner not found, removed, or not active (the stand-in for suspended,
-        // until T24). The same body as row 8, byte for byte: nothing tells the two apart.
+        // Row 10: the owner not found, removed, or suspended (T24, E6.7). The same body as row 8,
+        // byte for byte: nothing tells the two apart. The listing is held by this start, and a
+        // suspension holds the owner's listings too (T24 task document 3.5), so this read is after a
+        // suspension that came first, and before one that comes later.
         // T20 (E3.1, task document 2.7): under the verified-email rule, an owner with no verified
         // mark too, in the same answer, so the caller learns nothing about the owner.
         var owner = await participantRepository.GetBySubAsync(listing.OwnerParticipantId, cancellationToken);

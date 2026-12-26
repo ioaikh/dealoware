@@ -30,12 +30,15 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         builder.Property(e => e.Currency).HasMaxLength(3);
         builder.Property(e => e.ActorKind).IsRequired().HasMaxLength(EngineEvent.MaxActorKindLength);
         builder.Property(e => e.ActorSub).HasMaxLength(EngineEvent.MaxActorSubLength);
+        // T24 (task document 3.6): participant-suspended's one recipient; null on every other event.
+        builder.Property(e => e.ParticipantSub).HasMaxLength(EngineEvent.MaxActorSubLength);
         builder.Property(e => e.DedupeKey).HasMaxLength(EngineEvent.MaxDedupeKeyLength);
 
         builder.Property(e => e.OrderGroup).IsRequired().HasMaxLength(EventDelivery.MaxOrderGroupLength);
         builder.Ignore(e => e.IsListingEvent);
         builder.Ignore(e => e.NamesOnlyItsParticipant);
         builder.Ignore(e => e.IsToItsActorOnly);
+        builder.Ignore(e => e.IsToldWhileSuspended);
 
         builder.HasIndex(e => e.Id).IsUnique().HasDatabaseName("IX_EngineEvents_Id");
         builder.HasIndex(e => e.DedupeKey).IsUnique().HasDatabaseName(EngineEvent.DedupeIndexName);

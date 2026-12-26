@@ -50,22 +50,35 @@ public sealed class ListingSearchStore
         _settingsSql = SearchSettingsSql((options ?? new ListingSearchOptions()).WorkMemMegabytes);
     }
 
-    // ---- Who is shown (spec §4): the four rules, in every statement ---------------------------
+    // ---- Who is shown (spec §4): its rules, in every statement --------------------------------
 
     /// <summary>
     /// Section 4, rules 1, 2 and 4, as statement 2's condition: Active and not removed, as
     /// fixed text from the one class, so that PostgreSQL can tell the statement fits an index
     /// that covers only such rows (spec §9.5); and not the caller's own listing. Rule 3 (the
     /// owner is never shown) is kept by what the statements select and the answer's type.
+    /// <para>
+    /// T24 (E6.7, T24 task document 3.3), the fifth rule: not the listing of a suspended or a
+    /// removed owner. The listing's owner is looked up among those not shown, by
+    /// <c>IX_Participants_NotShown</c>, whose condition this repeats. Not <c>NOT IN</c>: PostgreSQL
+    /// would read the whole list again for every listing once it no longer fits in <c>work_mem</c>.
+    /// </para>
     /// </summary>
     internal const string WhoIsShownSql =
-        ListingSearchRules.ActiveCondition + " AND a.\"OwnerParticipantId\" <> @caller";
+        ListingSearchRules.ActiveCondition + " AND a.\"OwnerParticipantId\" <> @caller"
+        + " AND NOT EXISTS (SELECT 1 FROM \"Participants\" AS p WHERE p.\"Sub\" = a.\"OwnerParticipantId\""
+        + " AND (NOT p.\"IsActive\" OR p.\"DeletedAt\" IS NOT NULL))";
 
-    /// <summary>The same four rules for the statements that load the page (statements 3 to 7).</summary>
-    internal static Expression<Func<Artifact, bool>> WhoIsShown(string callerParticipantId)
+    /// <summary>
+    /// The same rules for the statements that load the page (statements 3 to 7), and for every
+    /// other read of a shown listing. T24: on <paramref name="db"/>, the context of the query it is
+    /// used in, since the owner's state is in another table.
+    /// </summary>
+    internal static Expression<Func<Artifact, bool>> WhoIsShown(DealowareDbContext db, string callerParticipantId)
         => a => a.DeletedAt == null
                 && a.StoredStatus == ListingStatus.Active
-                && a.OwnerParticipantId != callerParticipantId;
+                && a.OwnerParticipantId != callerParticipantId
+                && !db.Participants.Any(p => p.Sub == a.OwnerParticipantId && (!p.IsActive || p.DeletedAt != null));
 
     // ---- Statement 2 ------------------------------------------------------------------------
 
@@ -726,7 +739,7 @@ public sealed class ListingSearchStore
     /// <summary>
     /// The listings of the page by their IDs: the listing rows, then their entities, the
     /// properties, the values and the time periods, one statement for each table, each with
-    /// the four rules again. A join of all of them would return one row for every combination
+    /// the rules of who is shown again. A join of all of them would return one row for every combination
     /// (spec §9.5). The three text columns are not selected.
     /// </summary>
     public async Task<IReadOnlyList<Artifact>> LoadPageAsync(IReadOnlyList<Guid> ids, string callerParticipantId, CancellationToken cancellationToken)
@@ -739,7 +752,7 @@ public sealed class ListingSearchStore
         return await _db.Artifacts
             .AsNoTracking()
             .Where(a => wanted.Contains(a.Id))
-            .Where(WhoIsShown(callerParticipantId))
+            .Where(WhoIsShown(_db, callerParticipantId))
             .Include(a => a.Entities)
                 .ThenInclude(e => e.Properties)
             .Include(a => a.Values)

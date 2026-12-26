@@ -158,6 +158,8 @@ public static class DependencyInjection
         services.AddScoped<IAdminCoreOwnerAccountRepository, AdminCoreOwnerAccountRepository>();
         services.AddScoped<IAdminAuditUnitOfWork, AdminAuditUnitOfWork>();
         services.AddScoped<IAdminAuditRecorder, AdminAuditRecorder>();
+        // T24 (E6.7, A4): the one way to suspend and to reinstate a participant.
+        services.AddScoped<ParticipantSuspension>();
 
         return services;
     }

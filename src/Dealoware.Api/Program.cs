@@ -473,6 +473,9 @@ app.UseWhen(
 app.UseMiddleware<Dealoware.Api.Speed.BodySizeMiddleware>();
 app.UseMiddleware<Dealoware.Api.Speed.SpeedLimitMiddleware>();
 
+// T24 (E6.7, task document 3.2): the body of a 401 whose only cause is the caller's suspension.
+app.UseMiddleware<Dealoware.Api.Auth.SuspendedAnswerMiddleware>();
+
 // T20 (E6.3, task document 2.5): the scope rule, deny by default, on the caller the counting step
 // checked (no second check).
 app.UseMiddleware<Dealoware.Api.Auth.CallerScopeGate>();

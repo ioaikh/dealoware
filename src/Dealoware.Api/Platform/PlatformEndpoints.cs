@@ -347,7 +347,7 @@ public static partial class PlatformEndpoints
         });
     }
 
-    private static async Task<IResult> IssuePassAsync(HttpContext context, Power power, JwtService jwtService)
+    private static async Task<IResult> IssuePassAsync(HttpContext context, Power power, JwtService jwtService, IFieldPolicy fieldPolicy)
     {
         if (await power.BeginAsync<PassBody>(context, PlatformUse.PassIssue, Validate) is { } early)
             return early.Answer;
@@ -360,7 +360,13 @@ public static partial class PlatformEndpoints
             if (participant is null)
                 return Outcome.NotFound();
             if (!participant.IsActive)
-                return Outcome.Refused(Results.Conflict(new { error = ParticipantNotActive }), participant.Id);
+            {
+                // T24 (E6.7, task document 3.2): the pass was asked for on this person's behalf, so
+                // the suspension's reason is their own read, for the website to show them. The
+                // Platform itself has no right on the field.
+                var reason = SuspensionNotice.ReasonFor(FieldPrincipal.User(participant.Sub), participant, fieldPolicy);
+                return Outcome.Refused(Results.Conflict(new SuspendedAnswer(ParticipantNotActive, reason)), participant.Id);
+            }
 
             var hash = SessionHash(body.Session!);
             var (pass, jti, expiresAt) = jwtService.IssuePass(participant, hash, now);

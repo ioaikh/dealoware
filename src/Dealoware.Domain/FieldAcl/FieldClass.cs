@@ -154,6 +154,45 @@ public sealed class FieldClass
     /// the guidance only in the copy made from it.
     /// </summary>
     public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
+
+    /// <summary>
+    /// T24 (E6.7, ADM-2, task document 3.10): why a participant is suspended, and since when.
+    /// CoreOwner R/W/List; User reads its own; every other caller type denied: the person's own
+    /// assistant, the other party and the Platform. The pass refusal that carries it to the website
+    /// is decided as the person's own read.
+    /// </summary>
+    public static readonly FieldClass ParticipantSuspensionReason = new("ParticipantSuspensionReason");
+
+    /// <summary>
+    /// T24 (ADM-2, task document 3.8, 3.10): why the operator removed a listing. CoreOwner R/W/List;
+    /// User (the listing's owner) reads its own; every other caller type denied.
+    /// </summary>
+    public static readonly FieldClass ListingRemovalReason = new("ListingRemovalReason");
+
+    /// <summary>
+    /// T24 (E8.1, task document 3.7, 3.10): a report's text. The reporter writes it (User, asked with
+    /// the reporter as the resource's owner); CoreOwner reads and lists it; every other caller type
+    /// denied, and the reporter's own read too: there is no route to read reports outside the console.
+    /// </summary>
+    public static readonly FieldClass ReportReason = new("ReportReason");
+
+    /// <summary>
+    /// T24 (E8.1, PRD G4, task document 3.10): who reported. CoreOwner Read/List; every other caller
+    /// type denied: the reported person is never told.
+    /// </summary>
+    public static readonly FieldClass ReportReporter = new("ReportReporter");
+
+    /// <summary>
+    /// T24 (A3, task document 3.8, 3.10): what became of a report. CoreOwner R/W/List (the queue and
+    /// its audit rows); every other caller type denied.
+    /// </summary>
+    public static readonly FieldClass ReportStatus = new("ReportStatus");
+
+    /// <summary>
+    /// T24 (E6.8, ADM-5, task document 3.9, 3.10): whom a person has blocked. User R/W/List its own;
+    /// CoreOwner reads; every other caller type denied, the blocked person included.
+    /// </summary>
+    public static readonly FieldClass BlockedParticipant = new("BlockedParticipant");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.

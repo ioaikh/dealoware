@@ -126,6 +126,15 @@ public static class AdminConsoleCopy
     /// <summary>Participant statuses, and Superseded as its badge reads (status-list note; TD-ADM-063).</summary>
     public const string StatusActive = "Active";
     public const string StatusSuspended = "Suspended";
+
+    /// <summary>
+    /// T24 (task document 4): the reason boxes and their notes. The suspension's note stands beside
+    /// every box whose text the person reads.
+    /// </summary>
+    public const string SuspensionReasonLabel = "Reason for the suspension";
+    public const string SuspensionReasonHint = "The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.";
+    public const string ReinstatementReasonLabel = "Reason for the reinstatement";
+    public const string ReinstatementReasonHint = "Kept in the audit log for good. Do not write names, emails or phone numbers.";
     public const string SupersededLabel = "Superseded (countered)";
 
     /// <summary>The badge beside the status of a soft-deleted row (TD-ADM-UI-na-B08).</summary>

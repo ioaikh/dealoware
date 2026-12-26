@@ -59,6 +59,16 @@ public sealed class Artifact
     public DateTimeOffset? DeletedAt { get; private set; }
 
     /// <summary>
+    /// T24 (ADM-2, task document 3.8): why the operator removed this listing from a report, shown to
+    /// its owner. Null on every listing that was not removed that way.
+    /// FieldClass: ListingRemovalReason - CoreOwner R/W; the owner reads; every other caller Deny.
+    /// </summary>
+    public string? RemovalReason { get; private set; }
+
+    /// <summary>T24: the longest <see cref="RemovalReason"/> (the column's length).</summary>
+    public const int RemovalReasonMax = 500;
+
+    /// <summary>
     /// Concurrency token for optimistic concurrency control. T10 (spec
     /// §11.2, R1): every write that changes the listing row moves it.
     /// </summary>

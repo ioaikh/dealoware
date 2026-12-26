@@ -185,6 +185,12 @@ public class DealowareDbContext : DbContext
     /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
     public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
 
+    /// <summary>T24 (E8.1): the reports of listings and participants, for the operator's queue.</summary>
+    public DbSet<Dealoware.Domain.Reports.Report> Reports => Set<Dealoware.Domain.Reports.Report>();
+
+    /// <summary>T24 (E6.8): who has blocked whom, one live row per pair.</summary>
+    public DbSet<ParticipantBlock> ParticipantBlocks => Set<ParticipantBlock>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -308,6 +314,9 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
+        // T24: the reports and the blocks
+        modelBuilder.ApplyConfiguration(new ReportEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantBlockEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

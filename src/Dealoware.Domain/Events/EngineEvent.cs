@@ -92,13 +92,21 @@ public sealed class EngineEvent
     /// </summary>
     public const string ParametersNeeded = "parameters-needed";
 
-    /// <summary>Every type the engine writes: T17's seventeen, T22's and T63's.</summary>
+    /// <summary>
+    /// T24 (E6.7, E7.1, T24 task document 3.6): the operator suspended a participant. Its actor the
+    /// operator, to that participant only; it names no negotiation, no listing and no reason: the
+    /// reason is in the refused pass and the refused sign-in. It is one of the two events a
+    /// suspended recipient still gets (<see cref="IsToldWhileSuspended"/>).
+    /// </summary>
+    public const string ParticipantSuspended = "participant-suspended";
+
+    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's and T24's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, ParticipantSuspended
     ];
 
     // ---- Reasons ----
@@ -200,6 +208,12 @@ public sealed class EngineEvent
     /// <summary>The sub of the participant who moved; null for the engine and the operator.</summary>
     public string? ActorSub { get; private set; }
 
+    /// <summary>
+    /// T24 (3.6): <c>participant-suspended</c>: the sub of the participant it is about, its one
+    /// recipient; null on every other event.
+    /// </summary>
+    public string? ParticipantSub { get; private set; }
+
     /// <summary>Set only where one event per fact must be enforced by the unique index (the 24-hour warning).</summary>
     public string? DedupeKey { get; private set; }
 
@@ -232,7 +246,8 @@ public sealed class EngineEvent
         string? currency = null,
         DateTimeOffset? endsAt = null,
         string? dedupeKey = null,
-        Guid? participantId = null)
+        Guid? participantId = null,
+        string? participantSub = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -246,12 +261,18 @@ public sealed class EngineEvent
 
         // T22e2 (2.10): an event that names neither a negotiation nor a listing is taken only for
         // the safety-limit stop, its actor a participant's sub and that participant's ID given for
-        // its order group; every other one is refused with the built text. A participant's ID is
-        // given for nothing else.
+        // its order group; T24 (3.6): and for the operator's participant-suspended, with the
+        // participant's ID and sub. Every other one is refused with the built text. A participant's
+        // ID is given for nothing else, and their sub for participant-suspended alone.
+        var hasParticipant = participantId is { } p && p != Guid.Empty;
+        var isSafetyStop = type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant
+            && hasParticipant && participantSub is null;
+        var isSuspension = type == ParticipantSuspended && kind == ActorOperator && reason is null
+            && hasParticipant && !string.IsNullOrWhiteSpace(participantSub);
         var namesOnlyItsParticipant = negotiationId is null && artifactId is null;
         if (namesOnlyItsParticipant
-            ? !(type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant && participantId is { } p && p != Guid.Empty)
-            : participantId is not null)
+            ? !(isSafetyStop || isSuspension)
+            : participantId is not null || participantSub is not null || type == ParticipantSuspended)
         {
             throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
         }
@@ -274,6 +295,7 @@ public sealed class EngineEvent
             Currency = hasAmount ? currency : null,
             ActorKind = kind,
             ActorSub = sub,
+            ParticipantSub = participantSub,
             DedupeKey = dedupeKey,
             OrderGroup = GroupOf(negotiationId, artifactId, participantId)
         };
@@ -320,7 +342,7 @@ public sealed class EngineEvent
     /// </summary>
     public bool IsListingEvent => NegotiationId is null && ArtifactId is not null;
 
-    /// <summary>T22e2 (2.10): the safety-limit stop, which names neither a negotiation nor a listing.</summary>
+    /// <summary>T22e2 (2.10): the safety-limit stop, and T24's participant-suspended, which name neither a negotiation nor a listing.</summary>
     public bool NamesOnlyItsParticipant => NegotiationId is null && ArtifactId is null;
 
     /// <summary>
@@ -334,4 +356,13 @@ public sealed class EngineEvent
     public bool IsToItsActorOnly
         => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded
            || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
+
+    /// <summary>
+    /// T24 (3.6): the two events a suspended recipient still gets, at the making of the deliveries
+    /// and again before each send: that they were suspended, and that the operator removed their
+    /// listing. Neither holds a reason's text. Everything else to a suspended participant is
+    /// dropped, as built. A deleted one gets nothing.
+    /// </summary>
+    public bool IsToldWhileSuspended
+        => Type == ParticipantSuspended || (Type == ListingRemoved && ActorKind == ActorOperator);
 }
