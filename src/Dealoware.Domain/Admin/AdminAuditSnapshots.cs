@@ -457,6 +457,7 @@ public static class AdminAuditSnapshots
         var builder = new StringBuilder(text.Length);
         var i = 0;
         var copyFrom = 0;
+        var longEnd = 0;
         while (i < text.Length)
         {
             if (!IsWordStart(text, i))
@@ -471,8 +472,22 @@ public static class AdminAuditSnapshots
             while (i < text.Length && IsWordContinue(text, i))
                 i += RuneLength(text, i);
             var nameEnd = i;
-            var word = span[nameStart..nameEnd];
             var name = span[nameStart..TrimmedNameEnd(text, nameStart, nameEnd)];
+
+            // A name can run on over a keycap or an information sign: the whole of it is looked at too, once.
+            if (nameStart >= longEnd)
+            {
+                longEnd = nameEnd;
+                while (longEnd < text.Length && (IsWordContinue(text, longEnd) || IsSignInWord(text, longEnd)))
+                    longEnd += RuneLength(text, longEnd);
+                if (longEnd > nameEnd
+                    && !IsAuthScheme(name)
+                    && TryRedactAssignment(text, nameStart, longEnd, builder, ref copyFrom))
+                {
+                    i = copyFrom;
+                    continue;
+                }
+            }
 
             if (IsAuthScheme(name))
             {
@@ -508,31 +523,43 @@ public static class AdminAuditSnapshots
                 continue;
             }
 
-            var look = nameEnd;
-            var closed = look < span.Length && span[look] is '"' or '\'';
-            if (closed)
-                look++;
-            look = SkipWhiteSpaceAndPictures(text, look, out var picture);
-            // The name's closing quote can come after the picture.
-            if (picture && !closed && look < span.Length && span[look] is '"' or '\'')
-                look = SkipWhiteSpaceAndPictures(text, look + 1, out _);
-
-            if (!TryReadSeparator(span, look, out var afterSep)
-                || !(IsForbiddenKey(word.ToString()) || IsForbiddenKey(name.ToString())))
-                continue;
-
-            var valueEnd = ConsumeAssignmentValue(text, afterSep, nameStart);
-            var redactFrom = nameStart;
-            if (redactFrom > 0 && span[redactFrom - 1] is '"' or '\'')
-                redactFrom--;
-            builder.Append(text, copyFrom, redactFrom - copyFrom);
-            builder.Append("[redacted]");
-            copyFrom = valueEnd;
-            i = valueEnd;
+            if (TryRedactAssignment(text, nameStart, nameEnd, builder, ref copyFrom))
+                i = copyFrom;
         }
 
         builder.Append(text, copyFrom, text.Length - copyFrom);
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// When a separator follows the name and the name is a forbidden one, takes out the name and its value
+    /// and puts <paramref name="copyFrom"/> after them.
+    /// </summary>
+    private static bool TryRedactAssignment(string text, int nameStart, int nameEnd, StringBuilder builder, ref int copyFrom)
+    {
+        var span = text.AsSpan();
+        var look = nameEnd;
+        var closed = look < span.Length && span[look] is '"' or '\'';
+        if (closed)
+            look++;
+        look = SkipWhiteSpaceAndPictures(text, look, out var picture);
+        // The name's closing quote can come after the picture.
+        if (picture && !closed && look < span.Length && span[look] is '"' or '\'')
+            look = SkipWhiteSpaceAndPictures(text, look + 1, out _);
+
+        if (!TryReadSeparator(span, look, out var afterSep)
+            || !(IsForbiddenKey(text[nameStart..nameEnd])
+                 || IsForbiddenKey(text[nameStart..TrimmedNameEnd(text, nameStart, nameEnd)])))
+            return false;
+
+        var valueEnd = ConsumeAssignmentValue(text, afterSep, nameStart);
+        var redactFrom = nameStart;
+        if (redactFrom > 0 && span[redactFrom - 1] is '"' or '\'')
+            redactFrom--;
+        builder.Append(text, copyFrom, redactFrom - copyFrom);
+        builder.Append("[redacted]");
+        copyFrom = valueEnd;
+        return true;
     }
 
     /// <summary>
@@ -770,6 +797,10 @@ public static class AdminAuditSnapshots
                || IsIgnorableRune(rune)
                || rune.Value is '_' or '-' or '.';
     }
+
+    /// <summary>What <see cref="IsWordContinue"/> stops at inside a word: a keycap's digit, an information sign.</summary>
+    private static bool IsSignInWord(string text, int index)
+        => char.IsAsciiDigit(text[index]) || text[index] == InformationSign;
 
     private static bool IsLookalikeColon(char ch)
         => ch is '\uA789' or '\u02D0' or '\u2236';
@@ -1100,7 +1131,18 @@ public static class AdminAuditSnapshots
 
             var length = i - start;
             if (length > 0 && !IsBase64Url(text.Slice(start, length)))
+            {
+                // The signature ends where its alphabet does: an invisible mark can stand before a full stop.
+                var run = 0;
+                while (IsBase64Url(text.Slice(start + run, 1)))
+                    run++;
+                if (segments < 2 || run == 0)
+                    break;
+                ends[segments] = start + run;
+                lengths[segments] = run;
+                segments++;
                 break;
+            }
 
             ends[segments] = i;
             lengths[segments] = length;

@@ -718,6 +718,13 @@ public class AdminAuditSecretStripTests
     [InlineData("\"password\U0001F511\": \"{0}\"")]
     [InlineData("Bearer\U0001F511 {0}")]
     [InlineData("Basic\U0001F511 {0}")]
+    [InlineData("author\u2139zation: {0}")]
+    [InlineData("p\u2139n: {0}")]
+    [InlineData("credent\u2139al={0}")]
+    [InlineData("s\u2139gnature: {0}")]
+    [InlineData("password1\uFE0F\u20E3new: {0}")]
+    [InlineData("session5\u20E3id= {0}")]
+    [InlineData("password\u2139_old: {0}")]
     public void ASecretBesideAnEmoji_IsStillTakenOut(string text)
     {
         const string secret = "LEAK-emoji-v1";
@@ -790,7 +797,7 @@ public class AdminAuditSecretStripTests
     {
         Assert.All(Pictures, picture =>
         {
-            foreach (var written in new[] { $"note {MidJwtSecret}{picture}", $"note {picture}{MidJwtSecret}{picture} end" })
+            foreach (var written in new[] { $"note {MidJwtSecret}{picture}", $"note {picture}{MidJwtSecret}{picture} end", $"note {MidJwtSecret}{picture}. End" })
             {
                 var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = written, ["state"] = false });
                 Assert.DoesNotContain("eyJ", stored, StringComparison.Ordinal);
@@ -798,6 +805,21 @@ public class AdminAuditSecretStripTests
                 Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
             }
         });
+    }
+
+    /// <summary>
+    /// T24: a signed token is taken out when an invisible mark stands between it and the next character.
+    /// </summary>
+    [Theory]
+    [InlineData("note {0}\u200F.")]
+    [InlineData("note {0}\uFE0F-")]
+    [InlineData("note {0}\u200Babc")]
+    public void ASignedTokenBeforeAnInvisibleMark_IsStillTakenOut(string text)
+    {
+        var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, text, MidJwtSecret), ["state"] = false });
+        Assert.DoesNotContain("eyJ", stored, StringComparison.Ordinal);
+        Assert.DoesNotContain("dGVzdHNpZ25hdHVyZQ", stored, StringComparison.Ordinal);
+        Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
     }
 
     /// <summary>
