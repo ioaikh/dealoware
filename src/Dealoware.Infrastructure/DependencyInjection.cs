@@ -11,6 +11,7 @@ using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.Knowledge;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,8 +105,8 @@ public static class DependencyInjection
             provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Speed.SpeedSettings>>(),
             configuredDefaults: !strictNonDevelopment));
-        // T22 (task document 2.9): the assistant's four settings, the three limits read with the
-        // speed limits and "every accept waits" read per accept.
+        // T22 (task document 2.9): the assistant's settings, the three limits read with the speed
+        // limits, "every accept waits" read per accept and T47's "private additions wait" per addition.
         services.AddSingleton<Speed.AssistantSettings>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
@@ -166,6 +167,18 @@ public static class DependencyInjection
         services.AddScoped<IAdminAuditRecorder, AdminAuditRecorder>();
 
         return services;
+    }
+
+    /// <summary>
+    /// T47 (E9.7, task document 2.8): the reader of the secure store of platform knowledge that the
+    /// checked settings name. Made at its first use: the start never calls the store.
+    /// </summary>
+    public static IServiceCollection AddPlatformKnowledge(this IServiceCollection services, PlatformKnowledgeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.Adapter == PlatformKnowledgeOptions.Https
+            ? services.AddSingleton<IPlatformKnowledgeReader>(_ => new HttpsPlatformKnowledgeReader(options))
+            : services.AddSingleton<IPlatformKnowledgeReader, NoPlatformKnowledge>();
     }
 
     /// <summary>

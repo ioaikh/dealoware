@@ -219,6 +219,30 @@ builder.Services.AddSingleton<Dealoware.Api.Platform.PlatformSignatureWarnings>(
 builder.Services.AddPlatformEndpoints();
 builder.Services.AddEventServices(builder.Configuration);
 
+// T47 (E9.7, task document 2.8): the secure store of platform knowledge, none by default. An
+// unknown adapter, or a missing or wrong setting of the https one, exits with 1 when running as
+// the real Dealoware.Api process, with one line naming the setting, never its value. The store
+// itself is not called at start.
+Dealoware.Infrastructure.Knowledge.PlatformKnowledgeOptions platformKnowledge;
+try
+{
+    platformKnowledge = Dealoware.Infrastructure.Knowledge.PlatformKnowledgeOptions.Read(
+        key => builder.Configuration[key], builder.Environment.IsDevelopment());
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddPlatformKnowledge(platformKnowledge);
+
 var jwtSettings = new JwtSettings
 {
     SigningKey = signingKey,
@@ -383,6 +407,9 @@ else
 app.Logger.LogInformation("{PlatformLine}", platformSettings.StartupLine());
 if (platformSettings.NoWayToMakeParticipants)
     app.Logger.LogWarning("[Platform] Open sign-up is off and no Platform identity is set: no participant can be made.");
+
+// T47 (task document 2.8): which adapter reads platform knowledge, never the store's address or key.
+app.Logger.LogInformation("[PlatformKnowledge] Adapter: {Adapter}", platformKnowledge.Adapter);
 
 // The speed limits, said once at start-up (a JSON log line like every other), T18 (task document
 // §2.1): every limit, the engine settings' five as their defaults on this copy (a settings row
