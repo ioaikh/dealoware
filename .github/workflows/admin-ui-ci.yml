@@ -57,6 +57,8 @@ on:
         default: '100'
       grep:
         default: 'Add a service default'
+      mode:
+        default: 'context'
 
 permissions:
   contents: read
@@ -157,14 +159,24 @@ jobs:
         # "dotnet run" then finds it up to date.
         run: dotnet build src/Dealoware.Api/Dealoware.Api.csproj
 
+      - name: What Playwright reports for each place a test can wait in (these fail on purpose)
+        if: matrix.shard == 0
+        run: bash e2e/console/run.sh shapes.spec.ts || true
+
       - name: Run the browser suites
         env:
           GREP: ${{ inputs.grep }}
           REPEAT: ${{ inputs.repeat }}
           STRESS: ${{ matrix.shard }}
+          MODE: ${{ inputs.mode }}
         run: |
           nproc
           for _ in $(seq 1 "$STRESS"); do (while :; do :; done) & done
-          bash e2e/console/run.sh platform-defaults.spec.ts -g "$GREP" --repeat-each="$REPEAT" --forbid-only
+          if [ "$MODE" = context ]; then
+            # every spec that comes before platform-defaults in the whole suite, then the test PD_REPEAT times
+            PD_REPEAT="$REPEAT" bash e2e/console/run.sh audit console.spec delete edit engine-settings field-checks lists platform-defaults.spec --forbid-only
+          else
+            bash e2e/console/run.sh -g "$GREP" --repeat-each="$REPEAT" --forbid-only
+          fi
 
       # PUBLIC REPO: no artifact uploads (see SECURITY above).

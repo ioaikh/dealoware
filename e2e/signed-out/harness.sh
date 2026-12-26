@@ -137,6 +137,8 @@ stop_process() {
 }
 
 cleanup() {
+  echo "PROBE api.log: errors and warnings"
+  grep -n -E "locked|^(fail|warn|crit)|Exception" "$WORKDIR/api.log" 2>/dev/null | cut -d: -f2- | sort | uniq -c | sort -rn | head -60 || true
   stop_process "${PROXY_PID:-}"
   stop_process "${VERIFY_PID:-}"
   stop_process "${API_PID:-}"

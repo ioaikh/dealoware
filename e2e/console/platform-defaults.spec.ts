@@ -181,7 +181,7 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => {
   clearTimeout(dog);
-  if (test.info().status === test.info().expectedStatus && test.info().repeatEachIndex % 10 === 0 && events.length) {
+  if (test.info().status === test.info().expectedStatus && Math.random() < 0.1 && events.length) {
     const from = events.findIndex((e) => e.endsWith(' line 255')); const to = events.findIndex((e) => e.endsWith(' line 274'));
     console.log('PROBE PASSED\n  ' + events.slice(from, to).join('\n  '));
   }
@@ -226,7 +226,7 @@ test('S-E2 from the nav after Engine settings: a section per type, the five buil
   await shot(page, 'default_strategies_320');
 });
 
-test('S-E2: Add a service default; its end time refused under the field, then a change saved; Use it, then the built-in again; Delete it in the dialog; axe on each state', async ({ page }) => {
+for (let round = 0; round < Number(process.env.PD_REPEAT ?? 1); round++) test('S-E2: Add a service default; its end time refused under the field, then a change saved; Use it, then the built-in again; Delete it in the dialog; axe on each state' + (round ? ` #${round}` : ''), async ({ page }) => {
   probe(page);
   // Base 36: no run of ten digits, which the name's contact-details rule would read as a phone number.
   at(180);
