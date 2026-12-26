@@ -11,6 +11,10 @@ namespace Dealoware.Domain.Budget;
 /// 4. Metered path wall-bound (#67) — budget status not a leak/escalation channel
 /// 
 /// OUT: Mature metering/analytics (V3); billing/escrow; #66/#67/#69 impl.
+///
+/// T64 (E6.4; T64 task document 2.4, 3): not in use. T22 took it off the doorway, and since T64's
+/// first pull request no code reads or writes its table. The class and the table stay only until
+/// T64's second pull request drops both, once a release that carries the first is live and tagged.
 /// </summary>
 public sealed class ParticipantBudget
 {

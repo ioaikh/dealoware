@@ -34,6 +34,9 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         builder.Property(e => e.ParticipantSub).HasMaxLength(EngineEvent.MaxActorSubLength);
         builder.Property(e => e.DedupeKey).HasMaxLength(EngineEvent.MaxDedupeKeyLength);
 
+        // T64: the assistant bot of a doorway move; no foreign key and no index, as the history's.
+        builder.Property(e => e.DoorwayBotId);
+
         builder.Property(e => e.OrderGroup).IsRequired().HasMaxLength(EventDelivery.MaxOrderGroupLength);
         builder.Ignore(e => e.IsListingEvent);
         builder.Ignore(e => e.NamesOnlyItsParticipant);

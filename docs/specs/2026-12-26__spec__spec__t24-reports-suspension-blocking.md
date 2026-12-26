@@ -192,7 +192,7 @@ All under `/admin/api/reports`, behind the admin session, the origin check and a
 
 ### 3.10 Data, privacy and logs
 
-One migration, additive only, after `20261225170111_T63DefaultStrategies`: `<timestamp>_T24ReportsSuspensionBlocking`.
+One migration, additive only: `20261226112555_T24ReportsSuspensionBlocking`, the 29th. Written after T63's, it now follows T64's (`20261226110454_T64DoorwayMoveMark`), which merged first and sorts before it, so its number stayed.
 
 | Table | Change |
 |-------|--------|
@@ -280,7 +280,7 @@ Each engine test carries its number. "PG" also runs on PostgreSQL in CI; the cla
 | T24-30 | E6.8 | Block, list, unblock; yourself, unknown, repeated, the limit; another person's blocks are not reachable |
 | T24-31 | E6.8 | The blocked person's start is 409, byte for byte as a paused listing; the other direction, existing negotiations and search are unchanged; after the unblock, 201 |
 | T24-32 | all | The field policy for the six classes and every caller type, the Platform refused each one; no reason, report text, reporter or email in any log line |
-| T24-33 | all | The migration on both databases, up from T63 with data kept, and T63's queries on the new schema; grants, the database check and the SQLite rewrite tied to the model (PG) |
+| T24-33 | all | The migration on both databases, up from T64's schema with data kept, and the previous release's queries on the new schema; grants, the database check and the SQLite rewrite tied to the model (PG) |
 | T24-34 | A3, A4 | The page tests: the edit page's reason and dialog, the notes of section 4 at all four reason boxes, the record page, the Reports page in each state, text encoded, the audit pages; every new route refused without a session, without anti-forgery and from another origin |
 | T24-35 | A3, A4 | In the browser (`e2e/console/reports.spec.ts`, `edit.spec.ts`): suspend and reinstate, dismiss, remove, a conflict shown, keyboard only, axe clean |
 | T24-36 | E8.1, E6.8 | The Postman folder in CI: every request of the collection sent to the running engine (the job `Postman collection`), and the folder's requests and statuses held by a test |

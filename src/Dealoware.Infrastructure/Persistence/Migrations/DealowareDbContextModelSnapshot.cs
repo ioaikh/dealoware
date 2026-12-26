@@ -1128,6 +1128,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DoorwayBotId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("TEXT");
 
