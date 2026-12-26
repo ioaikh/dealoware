@@ -4,6 +4,7 @@ using Dealoware.Domain.Budget;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Ratings;
 using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
@@ -185,6 +186,12 @@ public class DealowareDbContext : DbContext
     /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
     public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
 
+    /// <summary>T49 (E10.1): the rating of a participant, a bot or a listing, one row per rated subject.</summary>
+    public DbSet<Rating> Ratings => Set<Rating>();
+
+    /// <summary>T49 (E10.2): the feedback after a deal, one row per negotiation and side, read and add only.</summary>
+    public DbSet<DealFeedback> DealFeedbacks => Set<DealFeedback>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -308,6 +315,9 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
+        // T49: the ratings and the feedback after a deal
+        modelBuilder.ApplyConfiguration(new RatingEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DealFeedbackEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

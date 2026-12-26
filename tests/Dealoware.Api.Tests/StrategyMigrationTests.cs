@@ -31,18 +31,19 @@ public class StrategyMigrationTests
     ];
 
     [Fact]
-    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sT22sAndT63s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sT22sT63sAndT49s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T62's migration (25), T22's (26) and T63's (27) come after it.
-        Assert.Equal(27, ordered.Count);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^1]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^2]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^3]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^4]);
+        // T62's migration (25), T22's (26), T63's (27) and T49's (28) come after it.
+        Assert.Equal(28, ordered.Count);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^1]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^5]);
         Assert.Equal("20261213204731_T21StrategyGuardrails", T21StrategyGuardrails.MigrationId);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^5]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^6]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
