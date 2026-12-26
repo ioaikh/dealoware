@@ -211,7 +211,7 @@ public sealed class KnowledgePublicReadTests : IClassFixture<KnowledgeHost>
         {
             Guid Bot(string text)
             {
-                var bot = Domain.Participants.Bot.Create(id, PlatformTestSupport.NewRef("bot"), text, Domain.Participants.Bot.ScopeAssistant, start);
+                var bot = Domain.Participants.Bot.Create(id, PlatformTestSupport.NewRef("bot"), $"Named {text}", Domain.Participants.Bot.ScopeAssistant, start);
                 db.Bots.Add(bot);
                 db.KnowledgeFiles.Add(KnowledgeFile.FirstWrite(id, KnowledgeSubjectKind.Bot, bot.Id, Public, text, start));
                 return bot.Id;
