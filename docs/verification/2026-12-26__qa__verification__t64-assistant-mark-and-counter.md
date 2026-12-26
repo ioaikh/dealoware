@@ -4,10 +4,10 @@
 |-------|-------|
 | Scope | General Plan step T64: HLS E7.1 (the mark on a move event made at the assistant doorway) and E6.4 (the September counter's table removed). Nothing of T29 (the notices), T30, T32 or T38 |
 | Task document | `docs/specs/2026-12-26__spec__spec__t64-assistant-mark-and-counter.md`, one document in place of the architecture step, the specification and the implementation plan |
-| State | **T64 closes with the merge of its second pull request**, which brings the end of this record to `main`. It is one step with two. The first, #177, branch `claude/t64-mark-counter` (the mark, the counter's writes and its unused code), was merged on 26 December 2026 at 10:05 ET (`eca45fd`). The second, **[TO FILL 1: its number]**, branch `claude/t64-drop-counter`, drops the table (task document, section 3). It can merge only when a release that carries the first is live and tagged: release 19, **[TO FILL 2: the commit of the tag `release-19`, and since when it is live]**. Everything above "The second pull request" is the first one's record, as it was then |
+| State | **T64 closes with the merge of its second pull request**, which brings the end of this record to `main`. It is one step with two. The first, #177, branch `claude/t64-mark-counter` (the mark, the counter's writes and its unused code), was merged on 26 December 2026 at 10:05 ET (`eca45fd`). The second, which brings this text, branch `claude/t64-drop-after-t49` (built on `claude/t64-drop-counter`, then merged with T49, which reached `main` first), drops the table (task document, section 3). It can merge only when a release that carries the first is live and tagged: release 19, made from `eca45fd`; its tag, `release-19`, says since when. Everything above "The second pull request" is the first one's record, as it was then |
 | Built from | `main` at `701bcf8` (T63's close, release 18) |
 | Reviews | The task document: two independent reviews on 26 December 2026, their findings applied in `c77fd9e`. The first pull request: reviewed independently at `48f60c6` on 26 December 2026. Four findings, all in the documents and none in the code, each checked and fixed ("The review's findings", below). The second pull request: reviewed independently at `f888d61` on 26 December 2026. Three findings, two in the documents and one in a test, none in the engine's code, each checked and fixed ("The findings of the second pull request's review") |
-| Released | The first pull request: release 19, **[TO FILL 2]**. The second: **no**; its release is not part of T64's close, and the owner's OK is asked for it, as for each. The operator's note is `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md` |
+| Released | The first pull request: release 19, whose tag must exist before the second can merge. The second: **no**; its release is not part of T64's close, and the owner's OK is asked for it, as for each. The operator's note is `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md` |
 
 ## What was built
 
@@ -153,8 +153,8 @@ Runs started by hand on the branch; "not executed" as above. In each of them the
 | `7b8dc43` | 51962652449 | 5,872 passed, 0 failed (351 not executed) | 3,323 passed, **1 failed** (3) | Failed: no `release-19` | From `b832144`: passed |
 | `f888d61` | 51965427185 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From release 18: **failed** |
 | `f888d61` | 51965447007 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From `b832144`: passed |
-| **[TO FILL 3: the branch's last head before release 19]** | **[TO FILL 3]** | **[TO FILL 3]** | **[TO FILL 3]** | **[TO FILL 3]** | From `eca45fd`: **[TO FILL 3]** |
-| **[TO FILL 4: the pull request's head, with `main` at release 19 merged in]** | **[TO FILL 4]** | **[TO FILL 4]** | **[TO FILL 4]** | **[TO FILL 4]** | From release 19: **[TO FILL 4]** |
+| `ef5a5b8` | 51970654985 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From `eca45fd`: passed |
+| The pull request's last head, with T49 (`a6eade1`) merged in | The pull request's own checks | In the pull request's text | In the pull request's text | Green only once `release-19` is tagged | From release 19, once it is tagged |
 
 The one test that failed at `7b8dc43` was T64-13 on PostgreSQL, on the test's own number: it expected one event, and release N's own passes had added two (T63's, one for each side whose default copy needs its prices). It now compares every table's count with the rows read before the drop (`032a252`). On SQLite six tests went and six came; on PostgreSQL six went and seven came.
 
@@ -182,9 +182,9 @@ Local runs, 26 December 2026, on SQLite, at `0042ae9`: `CounterTableDropTests` w
 
 ### Before its merge
 
-1. Release 19, with the first pull request, is live and tagged: **[TO FILL 2]**. If another release carried it, the number changes first in the migration's comment, the task document, the operator's note and here.
+1. Release 19, with the first pull request (`eca45fd`), is live and tagged. The check "Database changes since the last release" reads the tag, so it is green only when this holds; the two jobs above are then run again on the same commit. If another release carried it, the number changes first in the migration's comment, the task document, the operator's note and here.
 2. `main` with the tagged commit is merged into the branch, and migration 30 still sorts last; if another step's migration came first, this one is renumbered (task document, section 3).
-3. Every job passes on the pull request without `previous_ref`, the two above included: **[TO FILL 4]**.
+3. Every job passes on the pull request without `previous_ref`, the two above included. The counts of the last head are in the pull request's text, so that no figure needs another commit.
 
 ## Handed to later steps
 
