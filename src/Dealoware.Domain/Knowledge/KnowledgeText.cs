@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 
 namespace Dealoware.Domain.Knowledge;
@@ -8,9 +9,10 @@ namespace Dealoware.Domain.Knowledge;
 /// <summary>
 /// T47 (E9.1, E9.6, S7, task document 2.6): the checks on a knowledge file's body. Every body:
 /// no U+0000 and no lone surrogate (PostgreSQL can store neither), at most
-/// <see cref="MaxLength"/> characters. A public body also: no contact details, found on a
-/// normalised copy (<see cref="Normalize"/>), and no hidden characters. The stored body is never
-/// changed. The listing checks of a public body go through <see cref="IPublicKnowledgeCheck"/>.
+/// <see cref="MaxLength"/> characters. A public body also: no contact details, found on
+/// normalised copies (<see cref="Normalize"/>) of the text as sent and as a page that shows
+/// Markdown gives it (<see cref="MarkdownText"/>), and no hidden characters. The stored body is
+/// never changed. The listing checks of a public body go through <see cref="IPublicKnowledgeCheck"/>.
 /// </summary>
 public static partial class KnowledgeText
 {
@@ -59,22 +61,40 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own
-    /// rules) or a bare domain, in the normalised copy of <paramref name="text"/>.
+    /// rules), a bare domain or a link that leaves its scheme out, in the normalised copy of
+    /// <paramref name="text"/> as it is sent, as it is with its character references and escapes
+    /// read, or as a page that shows Markdown gives it. A copy that equals the one before is not
+    /// judged again.
     /// </summary>
     public static bool HasContactDetails(string text)
     {
-        var copy = Normalize(text);
-        return OfferTerms.HasContactDetails(copy) || BareDomain().IsMatch(copy);
+        ArgumentNullException.ThrowIfNull(text);
+        if (Holds(text))
+            return true;
+        var decoded = MarkdownText.Decoded(text);
+        if (decoded != text && Holds(decoded))
+            return true;
+        var shown = MarkdownText.Shown(text);
+        return shown != decoded && Holds(shown);
+
+        static bool Holds(string text)
+        {
+            var copy = Normalize(text);
+            return OfferTerms.HasContactDetails(copy) || BareDomain().IsMatch(copy) || LinkWithNoScheme().IsMatch(copy);
+        }
     }
 
     /// <summary>
-    /// A direction control, or a character of U+E0000 to U+E0FFF (the tag characters and the
-    /// supplementary variation selectors): text that shows one thing on a page and says another to
-    /// a model. The joiners and selectors emoji are written with (U+200D, U+FE0F) are allowed.
+    /// A direction control, a character of U+E0000 to U+E0FFF (the tag characters and the
+    /// supplementary variation selectors), or an HTML comment: text that shows one thing on a page
+    /// and says another to a model. The joiners and selectors emoji are written with (U+200D,
+    /// U+FE0F) are allowed.
     /// </summary>
     public static bool HasHiddenCharacters(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (MarkdownText.HasComment(text))
+            return true;
         foreach (var rune in text.EnumerateRunes())
         {
             if (rune.Value is (>= 0x202A and <= 0x202E) or (>= 0x2066 and <= 0x2069) or (>= 0xE0000 and <= 0xE0FFF))
@@ -101,39 +121,48 @@ public static partial class KnowledgeText
     }
 
     /// <summary>
-    /// The copy the checks and the filter judge, by code point, whatever the text: lone surrogates
-    /// and noncharacters go first (NFKC throws on the former and on U+FFFE); then NFKC; then what a
-    /// person does not see goes, every dash is <c>-</c> and the blank Braille cell a space; then
-    /// NFKC once more, since a mark can meet its letter only now, so a second pass changes nothing.
-    /// Tabs and line breaks stay.
+    /// The copy the checks and the filter judge, by code point, whatever the text: what is no
+    /// character and what a person does not see goes, every dash is <c>-</c>, the blank Braille cell
+    /// a space and the ideographic full stop a dot; then NFKC. Both twice, since NFKC can make such
+    /// characters, and a mark can meet its letter only once they are gone; so a second pass changes
+    /// nothing. Tabs and line breaks stay.
     /// </summary>
     public static string Normalize(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var valid = new StringBuilder(text.Length);
+        return Fold(Fold(text));
+    }
+
+    /// <summary>
+    /// One pass of <see cref="Normalize"/>. NFKC sorts each run of combining marks, in a time that
+    /// grows with the square of the run, so of a longer run only the first
+    /// <see cref="CheckingForm.MaxMarksInARow"/> are kept, as T61's checking form does.
+    /// </summary>
+    private static string Fold(string text)
+    {
+        var seen = new StringBuilder(text.Length);
+        var marks = 0;
         for (var i = 0; i < text.Length; i++)
         {
-            // Not EnumerateRunes, which gives U+FFFD for a lone surrogate.
-            if (Rune.TryGetRuneAt(text, i, out var rune))
-            {
-                if (!IsNoncharacter(rune.Value))
-                    valid.Append(text, i, rune.Utf16SequenceLength);
-                i += rune.Utf16SequenceLength - 1;
-            }
-        }
-
-        var folded = valid.ToString().Normalize(NormalizationForm.FormKC);
-        var seen = new StringBuilder(folded.Length);
-        foreach (var rune in folded.EnumerateRunes())
-        {
-            if (IsNotSeen(rune))
+            // Not EnumerateRunes, which gives U+FFFD for a lone surrogate, on which NFKC throws, as on U+FFFE.
+            if (!Rune.TryGetRuneAt(text, i, out var rune))
+                continue;
+            var at = i;
+            i += rune.Utf16SequenceLength - 1;
+            // What is not seen does not end a run: the marks on both sides of it then stand together.
+            if (IsNoncharacter(rune.Value) || IsNotSeen(rune))
+                continue;
+            marks = CheckingForm.IsMark(rune) ? marks + 1 : 0;
+            if (marks > CheckingForm.MaxMarksInARow)
                 continue;
             if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.DashPunctuation || rune.Value == 0x2212)
                 seen.Append('-');
             else if (rune.Value == 0x2800)
                 seen.Append(' ');
+            else if (rune.Value == 0x3002)
+                seen.Append('.');
             else
-                seen.Append(rune.ToString());
+                seen.Append(text, at, rune.Utf16SequenceLength);
         }
 
         return seen.ToString().Normalize(NormalizationForm.FormKC);
@@ -166,4 +195,11 @@ public static partial class KnowledgeText
         @"(?<![\p{L}\p{N}.-])[\p{L}\p{N}.-]*[\p{L}\p{N}-]\.(?:com|net|org|info|biz|io|co|app|dev|shop|xyz|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx)(?![\p{L}\p{N}])(?:[:/?#]\S*)?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex BareDomain();
+
+    /// <summary>
+    /// Where a link goes when it leaves its scheme out, and a page adds its own:
+    /// <c>[our shop](//…)</c>, <c>[label]: //…</c>, <c>href="//…"</c>.
+    /// </summary>
+    [GeneratedRegex(@"(?:\]\(|\]:|=)\s*[""'<]?//\S*", RegexOptions.CultureInvariant)]
+    internal static partial Regex LinkWithNoScheme();
 }

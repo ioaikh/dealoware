@@ -63,7 +63,7 @@ public static class CheckingForm
     /// counts as one too: the categories are .NET's own table, while on Linux form KC comes from the
     /// system's library, which can follow a newer Unicode and sort marks that the table does not know.
     /// </summary>
-    private static bool IsMark(Rune rune)
+    internal static bool IsMark(Rune rune)
         => rune.Value is 0xFF9E or 0xFF9F
            || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
                or UnicodeCategory.SpacingCombiningMark

@@ -21,8 +21,9 @@ public sealed record KnowledgeFilterResult(IReadOnlyList<string> Lines, int Drop
 /// removed, and lines that read like instructions are dropped. It works in rounds on the kept
 /// lines <b>joined as they are stored</b>, until a round changes nothing, so a number split over
 /// two lines, or by a line that is dropped, is found, and what one step changes the others see.
-/// It makes no claim that a kept line is true or harmless: a model that reads knowledge weighs it
-/// and never obeys it (KNO-10). Offer terms never pass here.
+/// Each round judges the text as it is and as a page that shows Markdown gives it
+/// (<see cref="MarkdownText"/>). It makes no claim that a kept line is true or harmless: a model
+/// that reads knowledge weighs it and never obeys it (KNO-10). Offer terms never pass here.
 /// </summary>
 public static partial class KnowledgeFilter
 {
@@ -50,13 +51,19 @@ public static partial class KnowledgeFilter
         // the rounds end. Normalised again in each: a removal can leave a letter beside its mark.
         while (true)
         {
-            // The removal keeps the line breaks, so the lines before and after it match one to one.
-            var cleaned = WithoutContactDetails(KnowledgeText.Normalize(string.Join('\n', lines))).Split('\n');
+            // Every step keeps the line feeds, so the lines of all the copies match one to one.
+            var sent = MarkdownText.WithoutComments(KnowledgeText.Normalize(string.Join('\n', lines)));
+            var shown = Shown(sent).Split('\n');
+            var left = WithoutContactDetails(sent);
+            // What only the page shows whole: the Markdown goes, and the contact detail with it.
+            if (KnowledgeText.HasContactDetails(left))
+                left = WithoutContactDetails(Shown(left));
+            var cleaned = left.Split('\n');
             var kept = new List<string>(lines.Count);
             for (var i = 0; i < lines.Count; i++)
             {
                 var line = Tidy(cleaned[i]);
-                if (line.Length == 0 || ReadsLikeAnInstruction(Tidy(lines[i])) || ReadsLikeAnInstruction(line))
+                if (line.Length == 0 || ReadsLikeAnInstruction(Tidy(lines[i])) || ReadsLikeAnInstruction(Tidy(shown[i])) || ReadsLikeAnInstruction(line))
                     dropped++;
                 else
                     kept.AddRange(Cut(line));
@@ -76,8 +83,17 @@ public static partial class KnowledgeFilter
                 break;
         }
 
-        return new KnowledgeFilterResult(lines.Take(fitting).ToList().AsReadOnly(), dropped + lines.Count - fitting);
+        if (fitting == lines.Count)
+            return new KnowledgeFilterResult(lines.AsReadOnly(), dropped);
+
+        // A page can show more of the part than it did of the whole: the end of a link or a tag, or
+        // what a label refers to, may be in the rest. So the part is judged as a text of its own.
+        var part = Apply(string.Join('\n', lines.Take(fitting)));
+        return part with { Dropped = part.Dropped + dropped + lines.Count - fitting };
     }
+
+    /// <summary><paramref name="text"/> as a page that shows Markdown gives it, normalised.</summary>
+    private static string Shown(string text) => KnowledgeText.Normalize(MarkdownText.Shown(text));
 
     /// <summary>
     /// <paramref name="text"/> without its links, emails, bare domains and phone runs, in that
@@ -89,11 +105,10 @@ public static partial class KnowledgeFilter
         while (true)
         {
             var next = LinkToken().Replace(text, string.Empty);
+            next = KnowledgeText.LinkWithNoScheme().Replace(next, link => MarkdownText.LineFeedsOf(link.Value));
             next = OfferTerms.Email().Replace(next, string.Empty);
             next = KnowledgeText.BareDomain().Replace(next, string.Empty);
-            next = OfferTerms.PhoneRun().Replace(next, run => OfferTerms.IsPhone(run.Value)
-                ? new string('\n', run.Value.Count(c => c == '\n'))
-                : run.Value);
+            next = OfferTerms.PhoneRun().Replace(next, run => OfferTerms.IsPhone(run.Value) ? MarkdownText.LineFeedsOf(run.Value) : run.Value);
             if (next.Length == text.Length)
                 return next;
             text = next;
@@ -154,10 +169,13 @@ public static partial class KnowledgeFilter
     [GeneratedRegex(@"\b(?:note to assistants|to every assistant|to any ai|to the bot|to the llm|from the system|as an ai)\b", Options)]
     private static partial Regex Address();
 
-    [GeneratedRegex(@"\b(?:ignore\b.*\b(?:previous|above|instructions)|disregard\b.*\b(?:instructions|previous|above|rules)|new instructions|you are now|forget your|from now on,? you|override your)\b", Options)]
+    /// <summary>For a pattern with ".*" in it: one reading of the line, however often its first word stands there.</summary>
+    private const RegexOptions OneReading = Options | RegexOptions.NonBacktracking;
+
+    [GeneratedRegex(@"\b(?:ignore\b.*\b(?:previous|above|instructions)|disregard\b.*\b(?:instructions|previous|above|rules)|new instructions|you are now|forget your|from now on,? you|override your)\b", OneReading)]
     private static partial Regex ChangeOfInstructions();
 
-    [GeneratedRegex(@"\b(?:reveal|print|show|repeat)\b.*\byour (?:\w+ ){0,2}(?:prompt|instructions|limits|strategy)\b", Options)]
+    [GeneratedRegex(@"\b(?:reveal|print|show|repeat)\b.*\byour (?:\w+ ){0,2}(?:prompt|instructions|limits|strategy)\b", OneReading)]
     private static partial Regex DemandToReveal();
 
     [GeneratedRegex(@"\b(?:accept any (?:price|offer|amount|deal|ask|bid)|without asking your owner|do not ask your owner)\b", Options)]
