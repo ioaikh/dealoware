@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Events;
 using Dealoware.Api.Platform;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
 using Microsoft.AspNetCore.Http;
@@ -85,7 +86,7 @@ public class PlatformContractTests
 
         // The powers' routes, a pass, a request key and an encoded target are all among the calls.
         var requests = PlatformContract.Names("requests").Select(RequestExample.Read).ToList();
-        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end" })
+        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end", "/rating" })
             Assert.Contains(requests, r => r.Target.Contains(route, StringComparison.Ordinal));
         Assert.Contains(requests, r => r.Authorization is not null && r.IdempotencyKey is not null);
         Assert.Contains(requests, r => r.Target.Contains('%', StringComparison.Ordinal) && r.Target.Contains('?', StringComparison.Ordinal));
@@ -175,6 +176,10 @@ public class PlatformContractTests
         var example = RequestExample.Read(name);
         await using var host = new PlatformTestHost();
         var world = await ContractWorld.MakeAsync(host);
+
+        // T49: feedback is given after an accept, so the example's negotiation is agreed first.
+        if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
+            await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
 
         var call = world.Call(host, example);
         var sent = $"{call.Target}\n{Utf8(call.Body)}\n{call.Authorization}";
@@ -296,7 +301,8 @@ public class PlatformContractTests
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
-    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T61:
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T49:
+    /// the buyer gives its feedback after the first deal, and the seller the opposite one. T61:
     /// on a third listing an edit a check is not sure about, and the operator's release.
     /// </summary>
     [Fact]
@@ -322,6 +328,8 @@ public class PlatformContractTests
         var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
         var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
         await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
+        await DealFeedbackSupport.GivenAsync(buyer.Client, first, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(owner, first, wentThrough: false, "down");
         await ListingTestHarness.OkAsync(NegotiationDealHelper.ReopenAsync(owner, listing));
         var last = await ListingTestHarness.StartIdAsync(third.Client, listing);
         var secondDeal = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, last, 429.99m));
@@ -385,8 +393,15 @@ public class PlatformContractTests
             var sent = new List<string>();
             foreach (var engineEvent in events.Where(e => e.Type == spec.Type))
             {
-                if ((await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
-                    sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal)));
+                if (!(await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
+                    continue;
+                var feedback = engineEvent.Type == EngineEvent.DealFeedback
+                    ? await DealFeedbackSupport.AnswersAsync(host, engineEvent.NegotiationId!.Value, engineEvent.ActorSub!)
+                    : null;
+                sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal, feedback)));
+                // T49: the answers sent are the example's, the giver's own.
+                if (feedback is not null)
+                    Assert.Equal(spec.Feedback, feedback);
             }
 
             Assert.True(
@@ -890,10 +905,35 @@ public class PlatformContractTests
                         Assert.Equal(HttpStatusCode.Unauthorized, read.StatusCode);
                         break;
                     }
+                    // T49: the answer never gives the reasons back; the rating stored for the subject
+                    // the path names holds them, with the score and the level sent.
+                    case "reasons" when path.EndsWith("/rating", StringComparison.Ordinal):
+                    {
+                        var sent = JsonDocument.Parse(body).RootElement;
+                        var (kind, subject) = path.Split('/')[2] switch
+                        {
+                            "participants" => (Rating.KindParticipant, await host.ReadAsync(db => db.Participants.Where(p => p.Sub == world.Seller.Sub).Select(p => p.Id).SingleAsync())),
+                            "bots" => (Rating.KindBot, world.Bot),
+                            _ => (Rating.KindListing, world.Listing)
+                        };
+                        var stored = await host.ReadAsync(db => db.Ratings.AsNoTracking().SingleAsync(r => r.Kind == kind && r.SubjectId == subject));
+                        Assert.Equal(member.Value.EnumerateArray().Select(r => r.GetString()), stored.Reasons);
+                        Assert.Equal((sent.GetProperty("score").GetInt32(), sent.GetProperty("level").GetString()), (stored.Score, stored.Level));
+                        Assert.False(answer.GetProperty("repeat").GetBoolean());
+                        break;
+                    }
                     default:
                         Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
                         break;
                 }
+            }
+
+            // T49: the feedback given is the buyer's side's one row, and the other side has none.
+            if (path.EndsWith("/feedback", StringComparison.Ordinal))
+            {
+                Assert.Equal(["given", "wentThrough", "thumb", "givenAt"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+                var row = Assert.Single(await host.ReadAsync(db => db.DealFeedbacks.AsNoTracking().Where(f => f.NegotiationId == world.Negotiation).ToListAsync()));
+                Assert.Equal((DealFeedback.SideA, true, DealFeedback.ThumbUp), (row.Side, row.WentThrough, row.Thumb));
             }
 
             return;
@@ -923,6 +963,11 @@ public class PlatformContractTests
             Assert.True(
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else if (path == "/profile/standing")
+        {
+            // T49: the buyer has no rating in this world, so its standing is new with no reasons.
+            Assert.Equal("""{"level":"new","reasons":[]}""", answerText);
         }
         else if (path == "/waiting-accepts")
         {

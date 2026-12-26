@@ -39,7 +39,7 @@
 - **The start.** `callerIntent` is the only free text (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs:583`, at most 50 characters). The intents table has 44 words (`IntentComplement.cs:31`); any other intent is allowed (decision 80).
 - **Held.** The status exists (`ListingStatus.cs:17`) with the moves Active to Held, Held to Active and Held to Removed (`ListingMoves.cs:19-21`). A Held listing can be edited and stays Held (`Artifact.cs:148`), counts toward the listing limit (`CountTowardListingLimitAsync`, `ArtifactRepository.cs:132`), is out of search and takes no start. The accept checks the status only for a single item, so today an accept on a Held repeatable listing goes through; 2.6 changes that. Nothing moves a listing into or out of Held yet, and no event or reason says so.
 - **Settings and the console.** Engine settings are rows with fixed IDs, read as "a missing row is the default" (`src/Dealoware.Domain/Settings/AssistantSetting.cs`). T63's page of platform default strategies is the pattern for lists in the console (`src/Dealoware.Api/Admin/AdminPlatformDefaultsEndpoints.cs`).
-- **Migrations**: 27 when this was written. The last was `20261225170111_T63DefaultStrategies`; T64 merged first and has the 28th (3.1).
+- **Migrations**: 27 when this was written. The last was `20261225170111_T63DefaultStrategies`; T64 and T49 merged first and have the 28th and the 29th (3.1).
 - **The 13 December build** read the database once per field, had no console page, never called its outside adapters and refused words by default. None of that is taken over.
 
 ### 2.2 The contact rules and their two switches
@@ -166,7 +166,7 @@ The edit's claim on the listing at its version comes after the check, so a listi
 
 ### 3.1 Data: one migration, `<id>_T61FieldChecks`
 
-Four new tables, nothing else: no change to an existing table, no seeded row, no raw SQL. The file is `20261226113749_T61FieldChecks.cs`, the 29th, after T64's `20261226110454_T64DoorwayMoveMark`. It was made with `dotnet ef migrations add` and then put in the form of the repository's other migrations: no store types, so that one file serves both databases, no designer file, and in the model snapshot only its four new blocks. When another step merges first, it takes a later number and the same four blocks.
+Four new tables, nothing else: no change to an existing table, no seeded row, no raw SQL. The file is `20261226113749_T61FieldChecks.cs`, the 30th, after T64's `20261226110454_T64DoorwayMoveMark` and T49's `20261226112752_T49Ratings`. It was made with `dotnet ef migrations add` and then put in the form of the repository's other migrations: no store types, so that one file serves both databases, no designer file, and in the model snapshot only its four new blocks. When another step merges first, it takes a later number and the same four blocks.
 
 | Table | Columns |
 |-------|---------|
@@ -175,7 +175,7 @@ Four new tables, nothing else: no change to an existing table, no seeded row, no
 | `FieldTermProposals` | `Id`, `Kind` (20), `List` (10), `Term` (100; emptied when rejected), `TermHash` (64, SHA-256 of the matching form), `Adapter` (20), `State` (20; `pending`, `approved`, `rejected`), `CreatedAt`, `DecidedAt`, `Version`; unique on `Kind`, `TermHash` |
 | `ListingHolds` | `Id`, `ArtifactId` (foreign key; the row goes with its listing), `Source` (20), `Field` (20, the kind), `Reason` (40, a code of 2.4), `HeldAt`, `UpdatedAt`, `EndedAt`, `EndedBy` (20; `operator`, `removal`); unique on `ArtifactId` where `EndedAt` is null |
 
-**Lists tied to the model:** all four in `DatabaseTableGrants.MayChange`; `CreatedColumns`, `ChangedColumns` and `HardDeleteTables` (`FieldCheckTerms`, whose entries are deleted for good, the audit row staying) in `DatabaseCheck`; the time columns in `SqliteDateTimeOffsetRewrite.Columns`; the pins that name the last migration, in eleven test classes; the PostgreSQL class list in `.github/workflows/ci.yml`.
+**Lists tied to the model:** all four in `DatabaseTableGrants.MayChange`; `CreatedColumns`, `ChangedColumns` and `HardDeleteTables` (`FieldCheckTerms`, whose entries are deleted for good, the audit row staying) in `DatabaseCheck`; the time columns in `SqliteDateTimeOffsetRewrite.Columns`; the pins that name the last migration, in twelve test classes; the PostgreSQL class list in `.github/workflows/ci.yml`.
 
 **Settings** (rows made at their first change): the five keys of 2.2 and 2.4, with the IDs ending `101500`, `101600`, `101700`, `101800` and `101900` (`101000` to `101400` are T63's strategies, and `100d00` is left to T47). One unit test checks that every setting row ID in the code and the five built-in strategy IDs differ.
 
@@ -215,7 +215,7 @@ All routes ask for the signed-in session, the origin check and the anti-forgery 
 
 - **README:** a new section "Field Checks (T61)" (the kinds, the contact rules, holds, switches, chains, the four environment variables, the test tool); the 400s and `hold` under Create Artifact; what `Held` means; the intent under Create Negotiation; "unless the operator has turned this check off" at the offer terms; no accept while a listing is on hold; the two events and the five settings.
 - **Postman:** in the PoC collection, folder 02-Artifact: a create with an email address in the description (400), and a create with an ISBN (201).
-- **Contract:** `messages/22-listing-held.json` and `23-listing-released.json`, and one line in its README. The version stays 1, as for T63's added type. A step that merges first takes the next numbers.
+- **Contract:** `messages/23-listing-held.json` and `24-listing-released.json`, and one line in its README; T49 merged first and has 22. The version stays 1, as for T63's added type. A step that merges first takes the next numbers.
 
 ## 4. Release and rollback
 
@@ -281,7 +281,7 @@ New classes run on SQLite; those marked * also run in CI's PostgreSQL list. The 
 | T61-12 | Release: to Active, from Paused, Held without a hold row, version and time moved each time, neither Held nor a hold (409), stale (409), audit row; two at once, one wins; a release against the owner's resume in both orders, never a Held listing without a way out | `ListingHoldTests`*, `ListingHoldRacePostgresTests` |
 | T61-13 | The start: refused under `callerIntent`, nothing stored, a retry key's replay answered before the check | `NegotiationStartFieldCheckTests`* |
 | T61-14 | The operator's edit: deny refused, hold passes | `AdminFieldChecksTests`* |
-| T61-15 | Events: once each, to the owner only, no text; contract messages 22 and 23 | `EventWriteTests`, `EventPrivacyTests`, `PlatformContractTests` |
+| T61-15 | Events: once each, to the owner only, no text; contract messages 23 and 24 | `EventWriteTests`, `EventPrivacyTests`, `PlatformContractTests` |
 | T61-16 | Privacy: `hold` for the owner and the operator only; the two classes denied to everyone else; no text, entry or key in the logs | `FieldCheckPrivacyTests`* |
 | T61-17 | Console API: chains, entries, queue, settings, errors, `ETag` and which writes ask for it, audit rows with the fixed chain ID and with the kind, list and word; each route refused without a session, origin or token | `AdminFieldChecksTests`*, `AdminRouteDenialTests` |
 | T61-18 | Console pages: read without JavaScript, menu, return path, Status column and the hold filter, the five settings, Release button; in the browser, on three engines: each form and dialog with its one request, the errors under their fields, 320 px, the accessibility check | `AdminFieldChecksPageTests`, `AdminConsoleShellTests`, `AdminReturnPathTests`, `AdminListPageTests`; `e2e/console/field-checks.spec.ts` (Admin UI CI) |

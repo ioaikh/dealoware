@@ -21,6 +21,15 @@ public interface IParticipantRepository
     Task<int> ClaimForNewListingAsync(string sub, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T49 (task document 2.3, step 2): the hold a set of power 4 takes first, on the rated
+    /// participant's row, or on that of the rated bot's or listing's participant. As
+    /// <see cref="ClaimForNewListingAsync"/>, an update that changes nothing and holds the row until
+    /// the transaction ends, but by the participant's ID and with no "active" condition: a suspended
+    /// participant can be rated, a deleted one cannot. Returns the rows matched, 1 or 0.
+    /// </summary>
+    Task<int> HoldAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// T10 (spec §7.2): the participant's own listing limit, as stored now,
     /// or null when the engine setting applies (or there is no such participant).
     /// </summary>

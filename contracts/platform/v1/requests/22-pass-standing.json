@@ -1,0 +1,15 @@
+{
+  "description": "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "KrOdk1ZAS41aMpfAgkdVw3WWjD8ZIPVy",
+  "method": "GET",
+  "target": "/profile/standing",
+  "body": "",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\nKrOdk1ZAS41aMpfAgkdVw3WWjD8ZIPVy\nGET\n/profile/standing\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=KrOdk1ZAS41aMpfAgkdVw3WWjD8ZIPVy,sig=kVo9q7lP2jFi00YGDLTlPys35Dvd-sjICT9SVSGjx78",
+  "expectedStatus": 200
+}

@@ -345,6 +345,10 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "DoorwayFacts",
                 // T63 (task document 3.6): a platform default strategy and its guidance.
                 "PlatformDefaultStrategy", "PlatformDefaultGuidance",
+                // T49 (task document 2.7): a rating's score, level and reasons.
+                "RatingScore", "RatingLevel", "RatingReasons",
+                // T49 (task document 2.7): a side's feedback after a deal.
+                "DealFeedback",
                 // T61 (task document 2.8): the field checks' setup and a listing's open hold.
                 "FieldCheckSetup", "ListingHold",
             },
