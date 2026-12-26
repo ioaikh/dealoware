@@ -15,9 +15,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 /// every event recorded before T64 reads null: by hand, or not known.</item>
 /// </list>
 /// No table and no time column, so the grants, the database check's lists and the SQLite time
-/// columns do not change. The previous release's migrate step refuses a database that holds a
-/// migration it does not know, so a rollback skips that step (task document 2.8). Incremental
-/// after the frozen 15-table stamp: nothing here goes into BaselineSchema.
+/// columns do not change, and the previous release's migrate step passes on the new schema (CI's
+/// upgrade rehearsal runs it). A rollback skips that step all the same, as since T13 (task
+/// document 2.8). Incremental after the frozen 15-table stamp: nothing here goes into
+/// BaselineSchema.
 /// </summary>
 [DbContext(typeof(DealowareDbContext))]
 [Migration(MigrationId)]

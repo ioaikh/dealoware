@@ -7,7 +7,7 @@
 | Depends on | T22 (closed 25 December 2026). Written at `main` `701bcf8`, after T63's close. T29 and T38 depend on T64 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; GA, version 19, C3 and its events part; PRD, version 20, NTF-1, NTF-5, AST-18 and decision 25; T22's question 18, answered (a), and items 3 and 18 of its 5.5 (`docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md`); `main` as it is now |
-| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. In build on `claude/t64-mark-counter` |
+| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. The first pull request is built on `claude/t64-mark-counter`: sections 2 and 4 (T64-01 to T64-11) and the operator's note. Section 3 waits for release N |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 Short names: **the mark** is the assistant bot's engine ID on a move's event and on the mover's copy of its message. **The counter** is the usage counter of 28 September 2026, table `ParticipantBudgets`. **The mover** is the participant whose assistant moved. **Release N** is the first release that carries this document's first pull request; **N+1** is the first that carries the second. **By hand** has T22's meaning: every move not made at the doorway, a `full` bot's included.
@@ -79,7 +79,7 @@ Example, the mover's copy (the other side's copy has `"by":"other-party"` and go
 
 ### 2.7 Migration 28
 
-`<yyyyMMddHHmmss>_T64DoorwayMoveMark`, written as the repository's others are: one file with the `[DbContext]` and `[Migration(MigrationId)]` attributes, the snapshot edited, no Designer file, no raw SQL in `Up`; `Down` drops the column by plain SQL that both databases run, as T22's and T63's do (EF's own `DropColumn` rebuilds the table on SQLite, from a target model these migrations do not carry).
+`20261226110454_T64DoorwayMoveMark`, written as the repository's others are: one file with the `[DbContext]` and `[Migration(MigrationId)]` attributes, the snapshot edited, no Designer file, no raw SQL in `Up`; `Down` drops the column by plain SQL that both databases run, as T22's and T63's do (EF's own `DropColumn` rebuilds the table on SQLite, from a target model these migrations do not carry).
 
 ```csharp
 protected override void Up(MigrationBuilder migrationBuilder)
@@ -148,7 +148,7 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 - `src/Dealoware.Domain/Budget/ParticipantBudget.cs`; `ParticipantBudgetEntityConfiguration.cs`; `DealowareDbContext.cs:47-50` and `:258-259`, with the using; the snapshot's block (`DealowareDbContextModelSnapshot.cs:776-805`).
 - The list entries: `DatabaseTableGrants.cs:70`, `DatabaseCheck.cs:82` and `:173`, `SqliteDateTimeOffsetRewrite.cs:122-123`.
 - The comments that name the table: `AssistantService.cs:21-23`, `BudgetEndpoints.cs:43-45`.
-- Tests: the six `ParticipantBudget_*` unit tests of `StageCBudgetMeterTests`, and the lines that read the table in T22-16, T22-31, T64-10 and T64-11 (each test keeps its other checks).
+- Tests: the six `ParticipantBudget_*` unit tests of `StageCBudgetMeterTests`, and the lines that read or write the table in T20-05, T20-08a, T22-16, T22-31, T64-10 and T64-11 (each test keeps its other checks).
 - The migration pins move to `T64DropParticipantBudgets_Contract`: the eleven classes of T64-09 and `MoveMarkMigrationTests` (the count, the last ID, and `DatabaseMigrationBaselineTests`' list of applied IDs).
 
 **Kept**: the Baseline migration, `BaselineSchema.cs:88-93` and `:155`, and `DatabaseMigrationBaseline.cs:105` and `:129`. They describe old databases, which still pass through that table before the drop.
@@ -157,7 +157,7 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 
 **Rollback, for the operator's note:**
 - *From N+1 to N*: N never touches the table, so it runs. Skip its migrate step, as for every rollback since T13. N's `dbcheck` lists the table and fails without it, so no restore test can pass while N serves on this schema. Run the next restore test after N+1's migrate step, never across it.
-- *Past N, to release 18 or earlier*: registration and the Platform's create would answer 500. First make the empty table again by hand, owned and granted as the migrate step would have it:
+- *Past N, to release 18 or earlier*: registration and the Platform's create would answer 500. First make the empty table again by hand, as the master login, owned and granted as the migrate step would have it (run on PostgreSQL 16 on 26 December 2026: its table, key and index are the ones the migrations make):
 
 ```sql
 BEGIN;
@@ -209,7 +209,7 @@ Classes marked "both" also run in CI's PostgreSQL job, whose list (`.github/work
 1. **The mark**: migration 28, the event, the message, `DealMoves`, the contract folder, both READMEs, T64-01 to T64-09.
 2. **The counter's writes and code**: 2.4, T64-10 and T64-11, the changed tests, and the operator's note `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md` (2.8, and section 3's rollback part marked as holding from release N+1).
 
-**Second pull request**, after release N is live and tagged: section 3, T64-12 and T64-13, and the closing record in `docs/verification/`.
+**Second pull request**, after release N is live and tagged: section 3, T64-12 and T64-13, and the end of the record `docs/verification/2026-12-26__qa__verification__t64-assistant-mark-and-counter.md`, which the first pull request starts and which closes T64.
 
 **Hand-offs.** T29 reads `botId` on the six types: no `botId` means by hand or not known, and Dealoware's own assistant's moves are marked like any other's, so T29 tells them apart by the ID. T30 may use it for a bot's actions; a `full` bot's moves have no mark. T32's assistant is marked too, so its person must not be told twice. T38 adds each assistant bot's ID to the values its exit run looks for in the other side's messages. T25 moves the Platform's copy of the contract folder.
 

@@ -1,0 +1,95 @@
+# T64: the assistant's mark and the end of the September counter, an operator's note
+
+For the operator of the engine. It follows the T64 task document (`docs/specs/2026-12-26__spec__spec__t64-assistant-mark-and-counter.md`), sections 2.8 and 3. T64 goes out in **two releases**:
+
+- **Release N**: the first release that carries T64's first pull request. It marks a move an assistant made, and stops writing the usage counter of 28 September 2026 (table `ParticipantBudgets`). Nothing is removed from the database.
+- **Release N+1**: the first release that carries T64's second pull request. It drops that table. Releases of other steps may come between the two.
+
+Each needs the owner's recorded OK, as every release does. The last part of this note holds **only from release N+1**.
+
+## What release N changes
+
+- **The mark.** An offer, a counter, an accept that takes effect, a decline, a withdraw or a close made at the assistant doorway stores the assistant bot's ID on its event (`EngineEvents.DoorwayBotId`). The mover's own copy of the message, to the Platform and to the mover's own proved callback addresses, carries it as `botId`. The other side's copy does not change. No `botId` means a move by hand, by a `full` bot, or not known (README, "Events and Callback Addresses (T17)" and the doorway's "Events").
+- **The counter.** Registration and the Platform's participant create make no `ParticipantBudgets` row any more, and no code reads the table. The safety limit (T22) is another counter and does not change: `GET /budget/status` answers it as before.
+- **No new setting, log line, alert or console page.** The console's list of undelivered events shows neither a message's body nor the mark.
+
+To see which moves of a negotiation an assistant made, on the engine's database with a read-only session:
+
+```sql
+SELECT "Type", "Reason", "CreatedAt", "ActorKind", "DoorwayBotId"
+FROM "EngineEvents"
+WHERE "NegotiationId" = '<the negotiation''s ID>'
+ORDER BY "Sequence";
+```
+
+A bot's ID is the same in every negotiation, so it is given to that bot's owner only, never to the other side.
+
+## The release of N
+
+- **Migration 28** (`20261226110454_T64DoorwayMoveMark`) adds one nullable column and nothing else. Release 18 runs on the new schema: CI's upgrade rehearsal from release 18 proves it. The migrate step prints the same lines as release 18's.
+- **While N is rolling out**, the copy of the previous release may send an event that N recorded, and it sends it without `botId`. Only the mark is missing. No wait and no clean-up is needed for T64. That copy also still makes counter rows; they harm nothing.
+- **The restore test**: run it after N's migrate step, never across it, because both sides must have the same newest migration. The new column is compared like any other.
+
+## A rollback from N
+
+1. T63's own rollback rules hold first, if the rollback goes past T63 (`docs/ops/2026-12-25__devops__ops__t63-default-strategies-operator-note.md`).
+2. Roll back without the migrate step, as for T13 to T63. (Release 18's own migrate step passes on this schema, as CI's upgrade rehearsal shows, since there is no table it does not know; skipping it loses nothing.) Leave migration 28's column in place: the previous release does not name it.
+
+What the previous release then does with T64's data:
+
+| Release | What it does |
+|---------|--------------|
+| 18 | Sends events that are still waiting without `botId`. Makes counter rows again for new participants and reads none, so a participant made under N, who has no row, notices nothing |
+| 17 and earlier | Reads the counter. For a participant made under N, `GET /budget/status` answers 404 and the sample doorway refuses. Both refuse; neither lets anything through |
+
+Going forward to N again needs nothing special.
+
+## Before release N+1: check that nothing writes the counter
+
+On the engine's database, after N's rollout has ended and again just before N+1 is prepared:
+
+```sql
+SELECT COUNT(*) AS row_count, MAX("CreatedAt") AS newest, MAX("UpdatedAt") AS last_change FROM "ParticipantBudgets";
+```
+
+The three values must be the same both times, and `newest` and `last_change` must be earlier than the end of N's rollout. If one is later, a release without T64's first pull request has run since: find out which, and do not deploy N+1 while it serves.
+
+---
+
+## From release N+1 only
+
+**Everything below holds only from release N+1.** Until T64's second pull request is merged and released, the table is in the database and none of this applies.
+
+**The release of N+1.**
+
+- Deploy it only while the **live** release has T64's first pull request. The tag `release-<N>` lets the second pull request merge; it does not show what is live.
+- Its migration, `<ID>_T64DropParticipantBudgets_Contract`, drops `ParticipantBudgets` with its rows. This is meant (HLS E6.4). The rows stay only in the backups, for as long as those are kept. No other table's rows change.
+- Run the next restore test after N+1's migrate step, never across it.
+
+**A rollback from N+1 to N.** N never touches the table, so it runs. Skip its migrate step: it would refuse, because a table it lists is missing. N's `dbcheck` lists the table too, so **no restore test can pass while N serves on this schema**.
+
+**A rollback past N, to release 18 or earlier.** There, registration and the Platform's participant create write the table, and would answer 500 without it. **Before** the rollback, make the empty table again, by hand, as the master login:
+
+```sql
+BEGIN;
+SET LOCAL ROLE dealoware_migrate;
+CREATE TABLE public."ParticipantBudgets" (
+  "Id" uuid NOT NULL CONSTRAINT "PK_ParticipantBudgets" PRIMARY KEY,
+  "ParticipantSub" character varying(256) NOT NULL,
+  "LimitUnits" bigint NOT NULL,
+  "UsedUnits" bigint NOT NULL,
+  "CreatedAt" timestamp with time zone NOT NULL,
+  "UpdatedAt" timestamp with time zone NOT NULL
+);
+CREATE UNIQUE INDEX "IX_ParticipantBudgets_ParticipantSub" ON public."ParticipantBudgets" ("ParticipantSub");
+GRANT SELECT, INSERT, UPDATE, DELETE ON public."ParticipantBudgets" TO dealoware_app;
+COMMIT;
+```
+
+Then roll back without the migrate step. T63's rollback rules hold here too, if the rollback goes past T63.
+
+**Forward again after that**, in this order, because release 18 and earlier write the table for as long as they run:
+
+1. Deploy release N, or any release that has T64's first pull request and not the second. Its lists know the table and its code does not use it. Skip its migrate step.
+2. When no older copy runs any more: `DROP TABLE public."ParticipantBudgets";`, by hand, as `dealoware_migrate`.
+3. Deploy N+1 or later. The drop's migration is already recorded, so it does not run again, and N+1's migrate step would refuse a table that is in neither of its lists.
