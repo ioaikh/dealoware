@@ -179,6 +179,8 @@ public class NegotiationStartPrivacyTests
                 "GET /negotiations/ ListNegotiations",
                 "GET /negotiations/{id:guid} GetNegotiation",
                 "GET /negotiations/{id:guid}/history GetNegotiationHistory",
+                // T47: the public knowledge files a party may read; a read.
+                "GET /negotiations/{id:guid}/knowledge GetNegotiationKnowledge",
                 "GET /negotiations/{id:guid}/strategy GetNegotiationStrategy",
                 "PATCH /negotiations/{id:guid}/strategy EditNegotiationStrategy",
                 "POST /assistant/invoke InvokeAssistant",

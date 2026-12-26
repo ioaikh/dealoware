@@ -242,6 +242,8 @@ catch (InvalidOperationException ex)
 }
 
 builder.Services.AddPlatformKnowledge(platformKnowledge);
+// T47 (E9.2, E9.5, task document 2.3): the one place that says who reads and writes which file.
+builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeAccess>();
 
 var jwtSettings = new JwtSettings
 {
@@ -583,6 +585,8 @@ app.MapStrategyDefaultsEndpoints();
 app.MapNegotiationGoalEndpoints();
 // T63d: which default a person's side would get, and a person's reads of the platform defaults
 app.MapDefaultStrategyReadEndpoints();
+// T47: the owner's calls on their knowledge files, and the public files others may read
+app.MapKnowledgeEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

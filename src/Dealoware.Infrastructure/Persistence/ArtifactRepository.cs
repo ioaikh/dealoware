@@ -312,6 +312,14 @@ public class ArtifactRepository : IArtifactRepository
             .Select(a => new ListingIntent(a.Intent))
             .FirstOrDefaultAsync(cancellationToken);
 
+    public Task<string?> GetShownOwnerAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id)
+            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Select(a => (string?)a.OwnerParticipantId)
+            .FirstOrDefaultAsync(cancellationToken);
+
     public async Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
         IReadOnlyList<Guid> ids,
         CancellationToken cancellationToken = default)

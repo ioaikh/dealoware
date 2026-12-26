@@ -30,8 +30,8 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// Null when <paramref name="body"/> may be stored in a file of <paramref name="audience"/>;
-    /// otherwise the sentence of the first check it fails. The caller still asks
-    /// <see cref="PublicKnowledgeChecks"/> for a public body.
+    /// otherwise the sentence of the first check it fails. The registered checks of a public body
+    /// come after it: <see cref="PublicKnowledgeChecks.RefusalAsync"/> asks both.
     /// </summary>
     public static string? Refusal(string body, string audience)
     {
@@ -52,6 +52,10 @@ public static partial class KnowledgeText
             return ContactDetails;
         return HasHiddenCharacters(body) ? HiddenCharacters : null;
     }
+
+    /// <summary>Whether a refusal is one of the engine's own sentences above, not a registered check's.</summary>
+    public static bool IsOwnRefusal(string refusal)
+        => refusal == HasNul || refusal is NotValidText or TooLong or ContactDetails or HiddenCharacters;
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own

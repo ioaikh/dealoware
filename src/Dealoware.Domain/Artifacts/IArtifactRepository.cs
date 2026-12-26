@@ -204,6 +204,16 @@ public interface IArtifactRepository
         Guid id,
         string callerParticipantId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T47 (E9.5, task document 2.3): the owner's sub of a listing a search would show the caller,
+    /// by the same rules as <see cref="GetShownIntentAsync"/>; null for any other listing. For
+    /// finding its owner's public knowledge file; never answered to anyone.
+    /// </summary>
+    Task<string?> GetShownOwnerAsync(
+        Guid id,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>T63d (task document 2.11): a listing's intent, as stored, and nothing else of it.</summary>

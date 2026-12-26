@@ -61,4 +61,14 @@ public sealed class PublicKnowledgeChecks
 
         return PublicKnowledgeCheckResult.Pass;
     }
+
+    /// <summary>
+    /// Every check of a whole body, by an owner's rewrite and by an approval: null when it may be
+    /// stored in a file of <paramref name="audience"/>, otherwise the refusal's sentence. The
+    /// engine's own (<see cref="KnowledgeText.Refusal"/>) first; the registered ones only for a
+    /// public body that passed them. No transaction is open here: a check may call another service.
+    /// </summary>
+    public async Task<string?> RefusalAsync(string body, string audience, CancellationToken cancellationToken = default)
+        => KnowledgeText.Refusal(body, audience)
+           ?? (audience == KnowledgeAudience.Public ? (await CheckAsync(body, cancellationToken).ConfigureAwait(false)).Reason : null);
 }

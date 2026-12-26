@@ -138,6 +138,7 @@ public static class DependencyInjection
         // passes; the prohibited list and the field check are registered beside it.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicKnowledgeCheck, PassingPublicKnowledgeCheck>());
         services.TryAddScoped<PublicKnowledgeChecks>();
+        services.AddScoped<KnowledgeRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.
         services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();
