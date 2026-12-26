@@ -254,7 +254,7 @@ The files are written by the folder's own writer (`DEALOWARE_CONTRACT_WRITE=1`) 
 
 ## 5. Tests
 
-New classes are in `tests/Dealoware.Api.Tests`. "PG" marks a test on a real PostgreSQL; each such class is added to the filter in `.github/workflows/ci.yml:156`.
+New classes are in `tests/Dealoware.Api.Tests`. "PG" marks a test on a real PostgreSQL; each such class is added to the filter in `.github/workflows/ci.yml:156`. `PlatformRatingTests` and `StandingTests` are in the filter too, so power 4 and the standing run on both databases.
 
 | Id | Item | What it proves | Class |
 |----|------|----------------|-------|
@@ -281,10 +281,10 @@ New classes are in `tests/Dealoware.Api.Tests`. "PG" marks a test on a real Post
 | T49-25 | E10.2 | Giving feedback moves neither the negotiation's nor the listing's version or times; the other party's negotiation, history and listing reads are byte for byte the same before and after, and so is what the other party's assistant reads of the negotiation at the doorway | `DealFeedbackTests` |
 | T49-26 | E10.2 | PG: two calls at once for one side, the same and different: one row, one event, 201 with 200 or 409; both sides at once: two rows | `DealFeedbackPostgresTests` |
 | T49-27 | E10.2 | `deal-feedback` goes to the giver's callback and to the Platform for the giver, never to the other party; its members are exactly 2.6's; an actor who is not a party reaches no one. Both sides give opposite answers (true and up, false and down) before one delivery pass: each giver's callback message, and each of the Platform's two messages, carries that giver's own answers and nothing of the other's | `DealFeedbackTests`, `EventPrivacyTests`, `EventEndToEndTests` |
-| T49-30 | GA C2 | The four classes over all caller types and actions: only the table of 2.7 is allowed; the Platform still reads nothing | `RatingFieldPolicyTests`, `FieldPolicyPlatformTests` and the class lists in `ListingSearchPrivacyTests`, `DoorwayFieldPolicyTests`, `StrategyFieldPolicyTests`, `PlatformDefaultFieldPolicyTests` |
+| T49-30 | GA C2 | The four classes over all caller types and actions: only the table of 2.7 is allowed; the Platform still reads nothing | `RatingFieldPolicyTests`, `FieldPolicyPlatformTests` (its lists, and the Platform's routes asking the rulebook) and the one pinned list of every registered class, in `ListingSearchPrivacyTests` |
 | T49-31 | 2.7 | No log line of a full run holds a marked score, reason or answer | `DealFeedbackTests`, `PlatformRatingTests` |
 | T49-32 | 2.2 | Migration 28 only adds, on both databases; the previous version's insert into `PlatformUses` still works; the checks refuse a wrong kind, score, side and thumb | `RatingMigrationTests` (PG and SQLite), `ReleaseMigrationRulesTests` |
-| T49-33 | 2.2 | Grants, database check, SQLite list and every migration pin match the model; the API's login cannot change or delete a feedback row (PG) | The existing list classes |
+| T49-33 | 2.2 | Grants, database check, SQLite list and every migration pin match the model; the API's login cannot change or delete a feedback row (PG) | The existing list classes, `RatingMigrationTests`, `DatabaseRolesPostgresTests` (PG) |
 | T49-34 | X13 | Every `/platform` route and every event type has its example; the six new files are taken byte for byte and pass through the real pipeline | `PlatformContractTests` |
 | T49-35 | 3.3 | The Postman folder keeps the collection's hygiene rules | `PostmanCollectionHygieneTests` |
 
