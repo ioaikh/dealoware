@@ -397,7 +397,8 @@ internal static class PlatformContractExamples
         Guid? Replaces = null,
         decimal? Amount = null,
         string? Currency = null,
-        DateTimeOffset? EndsAt = null)
+        DateTimeOffset? EndsAt = null,
+        Guid? ParticipantId = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -408,7 +409,8 @@ internal static class PlatformContractExamples
         {
             var engineEvent = EngineEvent.Record(
                 Type, Time, Actor, negotiationId: Negotiation, offerId: Offer, artifactId: Listing, reason: Reason,
-                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt);
+                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt,
+                participantId: ParticipantId, participantSub: ParticipantId is null ? null : Recipient);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
             return engineEvent;
         }
@@ -467,6 +469,11 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
+        new("22-participant-suspended",
+            "The platform's operator suspended the other buyer; to that person only. The message names no reason: "
+            + "the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). "
+            + "It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
+            EngineEvent.ParticipantSuspended, At.AddHours(27), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>
