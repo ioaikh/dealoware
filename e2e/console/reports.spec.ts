@@ -392,9 +392,11 @@ test('Remove listing: the server\'s numbers first; its token in a header, never 
 
   expect(await shown(page)).toEqual(['eli', 'alex', 'camera', 'lamp', 'casey']);
   await open(page, `/admin/negotiations/${seeded.negotiations.bicycle}`);
-  await expect(page.locator('.details .badge').first()).toHaveText('Closed');
+  // The record's own status; the listing's row beside it says Deleted.
+  const status = page.locator('.details .detail', { has: page.locator('dt', { hasText: /^Status$/ }) }).locator('.badge');
+  await expect(status).toHaveText('Closed');
   await open(page, `/admin/offers/${seeded.offers.terms}`);
-  await expect(page.locator('.details .badge').first()).toHaveText('Cancelled');
+  await expect(status).toHaveText('Cancelled');
 });
 
 test('A conflict: a report decided in another tab says so with Reload, which shows the queue as it is; a removal whose numbers changed shows the new ones, keeps the reason, and then goes through; axe', async ({ page }) => {

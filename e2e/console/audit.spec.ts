@@ -271,7 +271,7 @@ test('the audit log, from the nav: the locked columns, newest first with this si
   await expect(page.locator('fieldset.statuses input:checked')).toHaveCount(0);
   await expect(page.locator('fieldset.statuses legend')).toHaveText('Action');
   expect(await page.getByLabel('Entity type', { exact: true }).locator('option').allTextContents())
-    .toEqual(['All types', 'Participant', 'Artifact', 'Negotiation', 'Offer', 'EngineSetting', 'PlatformDefaultStrategy']);
+    .toEqual(['All types', 'Participant', 'Artifact', 'Negotiation', 'Offer', 'EngineSetting', 'PlatformDefaultStrategy', 'Report']);
   await expect(page.getByLabel('From', { exact: true })).toHaveAttribute('type', 'date');
   await expect(page.getByLabel('To', { exact: true })).toHaveAttribute('type', 'date');
   await expect(page.locator('#chips')).toHaveCount(0);
