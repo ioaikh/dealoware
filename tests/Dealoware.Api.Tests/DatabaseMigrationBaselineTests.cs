@@ -51,7 +51,8 @@ public class DatabaseMigrationBaselineTests
         T21StrategyGuardrails.MigrationId,
         T62StrategyCopyAtStart.MigrationId,
         T22AssistantDoorway.MigrationId,
-        T63DefaultStrategies.MigrationId
+        T63DefaultStrategies.MigrationId,
+        T47Knowledge.MigrationId
     ];
 
     [Fact]
@@ -763,7 +764,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(T62StrategyCopyAtStart.MigrationId, migrations[24]);
         Assert.Equal(T22AssistantDoorway.MigrationId, migrations[25]);
         Assert.Equal(T63DefaultStrategies.MigrationId, migrations[26]);
-        Assert.Equal(27, migrations.Count);
+        Assert.Equal(T47Knowledge.MigrationId, migrations[27]);
+        Assert.Equal(28, migrations.Count);
     }
 
     [Fact]

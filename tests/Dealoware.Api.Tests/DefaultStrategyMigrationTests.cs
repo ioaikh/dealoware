@@ -14,8 +14,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T63-25 (task document 2.18, 3.6, 3.7): migration 27, <c>T63DefaultStrategies</c>, is the 27th
-/// and last and sorts after T22's; it only adds, with no raw SQL and no data, the three tables
+/// T63-25 (task document 2.18, 3.6, 3.7): migration 27, <c>T63DefaultStrategies</c>, is the 27th,
+/// followed only by T47's (migration 28), and sorts after T22's; it only adds, with no raw SQL and no data, the three tables
 /// <c>PlatformDefaultStrategies</c>, <c>ParticipantDefaultChoices</c> and
 /// <c>NegotiationSideGoals</c> with their keys, indexes and checks, the three columns of
 /// <c>AttachedStrategies</c> and the new marker of <c>Negotiations</c> with its filtered index, and
@@ -53,14 +53,15 @@ public class DefaultStrategyMigrationTests
     ];
 
     [Fact]
-    public void T63_25_TheMigration_Is27thAndLast_SortsAfterT22s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T63_25_TheMigration_Is27th_FollowedOnlyByT47s_SortsAfterT22s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(27, ordered.Count);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^1]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^2]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^3]);
+        Assert.Equal(28, ordered.Count);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
         Assert.EndsWith("_T63DefaultStrategies", T63DefaultStrategies.MigrationId, StringComparison.Ordinal);
         // Its ID was made when it was written, so it sorts after T22's.
         Assert.True(string.CompareOrdinal(T63DefaultStrategies.MigrationId, T22AssistantDoorway.MigrationId) > 0);
