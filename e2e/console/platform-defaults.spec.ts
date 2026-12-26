@@ -42,6 +42,38 @@ const DELETED = 'Default strategy deleted.';
 const NOT_SAVED = 'Your changes were not saved. Check the fields marked.';
 const SAVED = 'Changes saved.';
 
+
+let t0 = 0; let where = 0; let before = 0; let events: string[] = []; let dog: NodeJS.Timeout | undefined; let noisy = false;
+function say(text: string): void { events.push(`${Date.now() - t0} ${text}`); if (noisy) console.log('PROBE late ' + text); }
+function at(line: number): void { before = where; where = line; say('line ' + line); }
+function probe(page: Page): void {
+  t0 = Date.now(); where = 0; events = []; noisy = false;
+  const path = (u: string) => { try { return new URL(u).pathname + new URL(u).hash; } catch { return u; } };
+  page.on('request', (r) => { if (path(r.url()).startsWith('/admin/') && !path(r.url()).includes('/assets/')) say(`request ${r.method()} ${path(r.url())}`); });
+  page.on('response', (r) => { if (path(r.url()).startsWith('/admin/') && !path(r.url()).includes('/assets/')) say(`response ${r.status()} ${r.request().method()} ${path(r.url())}`); });
+  page.on('requestfinished', (r) => { if (path(r.url()).startsWith('/admin/') && !path(r.url()).includes('/assets/')) say(`finished ${r.method()} ${path(r.url())}`); });
+  page.on('requestfailed', (r) => say(`FAILED ${r.method()} ${path(r.url())} ${r.failure()?.errorText}`));
+  page.on('framenavigated', (fr) => say(`navigated ${path(fr.url())}`));
+  page.on('domcontentloaded', () => say('domcontentloaded'));
+  page.on('load', () => say('LOAD'));
+  page.on('crash', () => say('CRASH'));
+  page.on('console', (m) => { if (m.text().startsWith('[p]')) say(m.text()); else say('console ' + m.type() + ' ' + m.text().slice(0, 200)); });
+  dog = setTimeout(async () => {
+    console.log('PROBE HANG at line ' + where + ' after ' + (Date.now() - t0) + ' ms');
+    noisy = true;
+    const state = await Promise.race([
+      page.evaluate(() => ({
+        ready: document.readyState, y: scrollY, note: document.getElementById('console-status')?.textContent, hist: JSON.stringify(history.state),
+        nav: (performance.getEntriesByType('navigation')[0] as any)?.toJSON?.(),
+        rows: Array.from(document.querySelectorAll('.pd-record')).map((r) => r.querySelector('h3')?.textContent + ' | ' + r.querySelector('.badges')?.textContent + ' | ' + Array.from(r.querySelectorAll('.pd-actions button')).map((b) => (b as HTMLButtonElement).className + ((b as HTMLButtonElement).disabled ? '(off)' : '')).join(',')),
+      })).catch((e) => 'evaluate failed: ' + String(e).split('\n')[0]),
+      new Promise((done) => setTimeout(() => done('evaluate gave no answer in 4 s'), 4000)),
+    ]);
+    console.log('PROBE STATE ' + JSON.stringify(state));
+    console.log('PROBE EVENTS\n  ' + events.join('\n  '));
+  }, 20_000);
+}
+
 let owner: Owner;
 let cspMessages: string[] = [];
 let pageErrors: string[] = [];
@@ -132,9 +164,24 @@ test.beforeEach(async ({ page }) => {
   });
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await answerCloudflare(page, { token: PASS_TOKEN });
+  await page.addInitScript(() => {
+    if (!location.pathname.endsWith('/default-strategies')) return;
+    const p = (t: string) => console.log('[p] ' + Math.round(performance.now()) + ' ' + t + ' y=' + Math.round(scrollY));
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      document.addEventListener(type, (e) => {
+        const el = e.target as Element;
+        p(type + ' ' + el.tagName + '.' + el.className + ' "' + (el.tagName === 'BUTTON' ? el.getAttribute('aria-label') || el.textContent : '') + '" at ' + (e as MouseEvent).clientX + ',' + (e as MouseEvent).clientY);
+      }, true);
+    }
+    document.addEventListener('scroll', () => p('scroll'), true);
+    window.addEventListener('load', () => p('window load'));
+    window.addEventListener('pagehide', () => p('pagehide'));
+  });
 });
 
 test.afterEach(() => {
+  clearTimeout(dog);
+  if (test.info().status !== test.info().expectedStatus && !noisy) console.log('PROBE FAILED\n  ' + events.join('\n  '));
   expect(cspMessages).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
@@ -176,121 +223,206 @@ test('S-E2 from the nav after Engine settings: a section per type, the five buil
 });
 
 test('S-E2: Add a service default; its end time refused under the field, then a change saved; Use it, then the built-in again; Delete it in the dialog; axe on each state', async ({ page }) => {
+  probe(page);
   // Base 36: no run of ten digits, which the name's contact-details rule would read as a phone number.
+  at(180);
   const prefix = `e2e ${engine()} ${Date.now().toString(36)}`;
+  at(181);
   const first = `${prefix} service`;
+  at(182);
   const name = `${prefix} service, renamed`;
+  at(183);
   await signIn(page);
+  at(184);
   await page.goto(PAGE);
+  at(185);
   await expectStyled(page);
   try {
     // Add: one POST, then the page loads itself anew and says so.
+    at(188);
     const posts: unknown[] = [];
     page.on('request', (r) => {
       if (r.method() === 'POST' && new URL(r.url()).pathname === API) posts.push(r.postDataJSON());
     });
+    at(192);
     const open = page.getByRole('button', { name: 'Add a default strategy', exact: true });
+    at(193);
     await open.click();
+    at(194);
     await expect(open).toHaveAttribute('aria-expanded', 'true');
+    at(195);
     const form = page.locator('#pd-new-form');
+    at(196);
     await expect(form.getByLabel('Type', { exact: true })).toBeFocused();
+    at(197);
     await form.getByLabel('Type', { exact: true }).selectOption('service');
+    at(198);
     await form.getByLabel('Name', { exact: true }).fill(first);
+    at(199);
     await form.getByLabel('Guidance', { exact: true }).fill('Agree the scope first, then the price, one point at a time.');
+    at(200);
     await expect(form.getByLabel('Ends after', { exact: true })).toHaveValue('20160');
+    at(201);
     await expectNoSeriousAxeFindings(page, 'default_strategies_create');
+    at(202);
     await form.getByRole('button', { name: 'Add', exact: true }).click();
+    at(203);
     await expect(live(page)).toHaveText(ADDED);
+    at(204);
     expect(posts).toHaveLength(1);
+    at(205);
     expect(posts[0]).toMatchObject({ type: 'service', name: first, guardrails: { endsAfterMinutes: 20160, stricterAfterDeal: false } });
 
+    at(207);
     const added = recordNamed(page, first);
+    at(208);
     await expect(added.locator('.badges')).toHaveText('Not in use');
 
     // Edit: an end time of 0 is refused, the server's sentence under the field, the focus on it.
+    at(211);
     await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+    at(212);
     const minutes = added.getByLabel('Ends after', { exact: true });
+    at(213);
     await minutes.fill('0');
+    at(214);
     await added.getByRole('button', { name: 'Save', exact: true }).click();
+    at(215);
     await expect(added.locator('.field-error').filter({ hasText: MUST_END })).toBeVisible();
+    at(216);
     await expect(minutes).toHaveAttribute('aria-invalid', 'true');
+    at(217);
     await expect(minutes).toBeFocused();
+    at(218);
     await expect(live(page)).toHaveText(NOT_SAVED);
+    at(219);
     await expectNoSeriousAxeFindings(page, 'default_strategies_error');
+    at(220);
     await shot(page, 'default_strategies_error');
+    at(221);
     await added.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     // Edit again: a new name and a day's end time; one PATCH of every field with the row's
     // edit token, then the page loads itself anew and says so.
+    at(225);
     const etag = await added.getAttribute('data-etag');
+    at(226);
     expect(etag).toBeTruthy();
+    at(227);
     const edits: { body: unknown; request: Request }[] = [];
     page.on('request', (r) => {
       if (r.method() === 'PATCH') edits.push({ body: r.postDataJSON(), request: r });
     });
+    at(231);
     await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+    at(232);
     await added.getByLabel('Name', { exact: true }).fill(name);
+    at(233);
     await added.getByLabel('Ends after', { exact: true }).fill('1440');
+    at(234);
     await added.getByRole('button', { name: 'Save', exact: true }).click();
+    at(235);
     await expect(live(page)).toHaveText(SAVED);
+    at(236);
     expect(edits).toHaveLength(1);
+    at(237);
     expect((await edits[0].request.allHeaders())['if-match']).toBe(etag);
+    at(238);
     expect(edits[0].body).toMatchObject({
       name,
       guardrails: { endsAfterMinutes: 1440, acceptedTerms: [], stricterAfterDeal: false },
     });
+    at(242);
     expect(edits[0].body).not.toHaveProperty('inUse');
+    at(243);
     expect(edits[0].body).not.toHaveProperty('type');
+    at(244);
     const record = recordNamed(page, name);
+    at(245);
     await expect(record.locator('h3.pd-name')).toHaveText(name);
+    at(246);
     await expect(record.locator('dd').filter({ hasText: '1,440 minutes (1 day)' })).toHaveCount(1);
+    at(247);
     await expect(record.locator('.pd-form')).toBeHidden();
+    at(248);
     await expectNoSeriousAxeFindings(page, 'default_strategies_saved');
 
     // Use it: one PATCH {"inUse": true}; it is now the service's, the built-in offers Use and Delete.
+    at(251);
     const patches: unknown[] = [];
     page.on('request', (r) => {
       if (r.method() === 'PATCH') patches.push(r.postDataJSON());
     });
+    at(255);
     await record.getByRole('button', { name: `Use for its type ${name}`, exact: true }).click();
+    at(256);
     await expect(live(page)).toHaveText(CHOSEN);
+    at(257);
     expect(patches).toEqual([{ inUse: true }]);
+    at(258);
     await expect(recordNamed(page, name).locator('.badges')).toHaveText('In use');
+    at(259);
     const builtIn = recordNamed(page, 'Platform default: a service');
+    at(260);
     await expect(builtIn.locator('.badges')).toContainText('Not in use');
     // The live region still says CHOSEN from the first Use, so that sentence alone does not show
     // that this Use's page has come. Wait for the page's load, then for its own note: the script
     // says it 50 ms after it runs, and its banner pushes every row down. A click in between can
     // press on the Delete button and let go on the row's details, and nothing opens.
+    at(265);
     const loaded = page.waitForEvent('load');
+    at(266);
     await builtIn.getByRole('button', { name: 'Use for its type Platform default: a service', exact: true }).click();
+    at(267);
     await loaded;
+    at(268);
     await expect(live(page)).toHaveText(CHOSEN);
+    at(269);
     await expect(recordNamed(page, 'Platform default: a service').locator('.badges')).toContainText('In use');
 
     // Delete it: the server asks first, then the dialog; Cancel keeps it, Delete sends one DELETE.
+    at(272);
     const remove = recordNamed(page, name).getByRole('button', { name: `Delete ${name}`, exact: true });
+    at(273);
     await remove.click();
+    at(274);
     const dialog = page.getByRole('dialog', { name: 'Delete this default strategy?' });
+    at(275);
     await expect(dialog).toBeVisible();
+    at(276);
     await expect(dialog.locator('#pd-delete-name')).toHaveText(name);
+    at(277);
     await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    at(278);
     await expectNoSeriousAxeFindings(page, 'default_strategies_delete');
+    at(279);
     await page.keyboard.press('Escape');
+    at(280);
     await expect(dialog).toBeHidden();
+    at(281);
     await expect(remove).toBeFocused();
 
+    at(283);
     const deletes: string[] = [];
     page.on('request', (r) => {
       if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
     });
+    at(287);
     await remove.click();
+    at(288);
     await expect(dialog).toBeVisible();
+    at(289);
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    at(290);
     await expect(live(page)).toHaveText(DELETED);
+    at(291);
     expect(deletes).toHaveLength(1);
+    at(292);
     await expect(recordNamed(page, name)).toHaveCount(0);
+  } catch (e) { say('THREW at line ' + where + ': ' + String(e).split('\n')[0]); throw e;
   } finally {
+    at(294);
+    say('finally; the last line was ' + before);
     await putTheRowsBack(page, prefix);
   }
 });
