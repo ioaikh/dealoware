@@ -24,10 +24,11 @@ namespace Dealoware.Api.Moves;
 /// (T22-27).
 /// <para>
 /// Each move takes a <see cref="MoveOrigin"/>: by hand (every public route), or the doorway, with
-/// the assistant bot written to the history's <c>DoorwayBotId</c> and the hooks at their fixed
-/// points (after the replay, the guard, the final-move write, the answer builder, the accept's
-/// decision hook, the approval's final write). By hand, every hook is a no-op and the column is
-/// null. The doorway close alone takes the negotiation's hold first in its transaction
+/// the assistant bot written to the history's <c>DoorwayBotId</c> and, from T64, to the move's own
+/// event (E7.1), and the hooks at their fixed points (after the replay, the guard, the final-move
+/// write, the answer builder, the accept's decision hook, the approval's final write). By hand,
+/// every hook is a no-op and both columns are null. The doorway close alone takes the
+/// negotiation's hold first in its transaction
 /// (<see cref="INegotiationRepository.HoldAnyStatusAsync"/>; 2.4, point L); the public close is
 /// unchanged.
 /// </para>
@@ -189,7 +190,7 @@ public sealed class DealMoves
                     _offers.RecordHistory(offer, OfferHistoryEntry.Placed, sub, now, origin.DoorwayBotId);
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferPlaced, now, sub, negotiationId: offer.NegotiationId, offerId: offer.Id,
-                        amount: offer.Amount, currency: offer.Currency));
+                        amount: offer.Amount, currency: offer.Currency, doorwayBotId: origin.DoorwayBotId));
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status201Created, response, location, offer.NegotiationId, offer.Id), null);
                     return true;
                 },
@@ -332,7 +333,8 @@ public sealed class DealMoves
                     // T17 (E7.1): one event for the counter: the new offer, and the one it replaces.
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferCountered, now, sub, negotiationId: negotiationId, offerId: counterOffer.Id,
-                        replacesOfferId: id, amount: counterOffer.Amount, currency: counterOffer.Currency));
+                        replacesOfferId: id, amount: counterOffer.Amount, currency: counterOffer.Currency,
+                        doorwayBotId: origin.DoorwayBotId));
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status201Created, response, location, negotiationId, counterOffer.Id), null);
                     return true;
                 },
@@ -507,7 +509,7 @@ public sealed class DealMoves
                         return false;
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferAccepted, now, sub, negotiationId: negotiationId, offerId: id,
-                        amount: amount, currency: currency));
+                        amount: amount, currency: currency, doorwayBotId: origin.DoorwayBotId));
                     await _offers.CancelOpenOffersOfNegotiationsAsync(
                         [negotiationId], id, now, OfferHistoryEntry.EngineActor, EngineEvent.ReasonOtherOfferAccepted, doorwayBotId: null, ct);
 
@@ -699,7 +701,7 @@ public sealed class DealMoves
 
                 _eventLog.Stage(EngineEvent.Record(
                     EngineEvent.OfferDeclined, now, sub, negotiationId: negotiationId, offerId: id,
-                    amount: offerAmount, currency: offerCurrency));
+                    amount: offerAmount, currency: offerCurrency, doorwayBotId: origin.DoorwayBotId));
 
                 answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, response, null, negotiationId, id), null);
                 return true;
@@ -792,7 +794,7 @@ public sealed class DealMoves
 
                 _eventLog.Stage(EngineEvent.Record(
                     EngineEvent.OfferWithdrawn, now, sub, negotiationId: negotiationId, offerId: id,
-                    amount: offerAmount, currency: offerCurrency));
+                    amount: offerAmount, currency: offerCurrency, doorwayBotId: origin.DoorwayBotId));
 
                 answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, response, null, negotiationId, id), null);
                 return true;
@@ -880,7 +882,8 @@ public sealed class DealMoves
                 if (await _negotiations.CloseAsync(id, statusRead, version, now, ct) != 1)
                     return false;
                 _eventLog.Stage(EngineEvent.Record(
-                    EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty));
+                    EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty,
+                    doorwayBotId: origin.DoorwayBotId));
                 await _offers.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, EngineEvent.ReasonNegotiationEnded, origin.DoorwayBotId, ct);
 
                 // T22b: the final-move write, after CloseAsync and the open offers it cancels

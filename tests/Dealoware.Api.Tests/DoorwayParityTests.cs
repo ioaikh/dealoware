@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
@@ -11,10 +12,12 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T22e1 (task document 2.2; T22-26; the accept's parity T22f's): for each move, the same
 /// request on the public route and through the doorway, with no copy rule in the way, gives the
-/// same rows (the offers, the open-offer slots, the history but its <c>DoorwayBotId</c>, the
-/// events, the receipt but its stored answer), and the same refusal text for each of the route's
+/// same rows (the offers, the open-offer slots, the history and the events but their
+/// <c>DoorwayBotId</c>, the receipt but its stored answer), and the same refusal text for each of the route's
 /// own refusals. Two negotiations made alike, one moved by hand and one by the assistants; their
-/// rows compared with each party named by its side and each offer by its order. Runs on SQLite.
+/// rows compared with each party named by its side and each offer by its order. T64-07: the one
+/// difference between the events is the mark, the mover's bot on each move at the doorway and
+/// null on every other event and by hand (<see cref="AssertTheMarksAsync"/>). Runs on SQLite.
 /// </summary>
 [Collection("WebAppTests")]
 public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
@@ -83,6 +86,20 @@ public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
                 .Select(r => $"receipt {Who(r.CallerSub)} {r.Key} {Which(r.OfferId)}"));
             return string.Join("\n", lines);
         });
+
+    /// <summary>
+    /// T64-07: of two negotiations moved alike, no event of the one moved by hand names a bot, and
+    /// in the one moved at the doorway each move's own event names its mover's assistant bot, and
+    /// no other event does. The moves are the types given, in order.
+    /// </summary>
+    private async Task AssertTheMarksAsync(Deal byHand, Deal byDoorway, params string[] moves)
+    {
+        Assert.All(await EventTestSupport.EventsOfNegotiationAsync(_host, byHand.Negotiation), e => Assert.Null(e.DoorwayBotId));
+
+        var marked = (await EventTestSupport.EventsOfNegotiationAsync(_host, byDoorway.Negotiation)).Where(e => e.DoorwayBotId is not null).ToList();
+        Assert.Equal(moves, marked.Select(e => e.Type).ToArray());
+        Assert.All(marked, e => Assert.Equal(e.ActorSub == byDoorway.Owner.Sub ? byDoorway.Owner.BotId : byDoorway.Buyer.BotId, e.DoorwayBotId));
+    }
 
     /// <summary>The text of a refusal: the doorway's <c>errorMessage</c>, or the route's <c>error</c> or its <c>errors</c> joined.</summary>
     private static async Task<(HttpStatusCode Status, string Text)> RefusalAsync(HttpResponseMessage response, bool byDoorway)
@@ -224,6 +241,7 @@ public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
                 .ToListAsync());
             Assert.Null(Assert.Single(accepted, a => a.NegotiationId == byHand.Negotiation).DoorwayBotId);
             Assert.Equal(byDoorway.Buyer.BotId, Assert.Single(accepted, a => a.NegotiationId == byDoorway.Negotiation).DoorwayBotId);
+            await AssertTheMarksAsync(byHand, byDoorway, EngineEvent.OfferPlaced, EngineEvent.OfferAccepted);
         }
         finally
         {
@@ -251,5 +269,9 @@ public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
         Assert.All(bots.Where(b => b.NegotiationId == byHand.Negotiation), b => Assert.Null(b.DoorwayBotId));
         Assert.All(bots.Where(b => b.NegotiationId == byDoorway.Negotiation && b.Actor != "engine"),
             b => Assert.Equal(b.Actor == byDoorway.Owner.Sub ? byDoorway.Owner.BotId : byDoorway.Buyer.BotId, b.DoorwayBotId));
+        await AssertTheMarksAsync(
+            byHand, byDoorway,
+            EngineEvent.OfferPlaced, EngineEvent.OfferCountered, EngineEvent.OfferDeclined, EngineEvent.OfferPlaced,
+            EngineEvent.OfferWithdrawn, EngineEvent.OfferPlaced, EngineEvent.NegotiationClosed);
     }
 }

@@ -232,7 +232,15 @@ internal static class PlatformContractExamples
     public static readonly Guid Listing = Id("listing");
     public static readonly Guid Negotiation = Id("negotiation");
     public static readonly Guid OtherNegotiation = Id("negotiation:other");
+    /// <summary>The seller's assistant bot, which requests 03 to 05 make, re-key and cancel.</summary>
     public static readonly Guid Bot = Id("bot");
+
+    /// <summary>
+    /// T64: the buyer's assistant bot, whose key is <see cref="AssistantKey"/> (requests 12 to
+    /// 14): the one the buyer's own copy of its move names as <c>botId</c>. Never <see cref="Bot"/>
+    /// there, which is the other party's.
+    /// </summary>
+    public static readonly Guid BuyerAssistant = Id("bot:buyer-assistant");
     public static readonly Guid FirstOffer = Id("offer:first");
     public static readonly Guid Counter = Id("offer:counter");
     public static readonly Guid WithdrawnOffer = Id("offer:withdrawn");
@@ -381,7 +389,10 @@ internal static class PlatformContractExamples
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
     ];
 
-    /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
+    /// <summary>
+    /// An event message to write as an example: its event, recipient and other party; T64: and, for
+    /// a move made at the assistant doorway, the mover's assistant bot.
+    /// </summary>
     public sealed record MessageSpec(
         string Name,
         string Description,
@@ -397,7 +408,8 @@ internal static class PlatformContractExamples
         Guid? Replaces = null,
         decimal? Amount = null,
         string? Currency = null,
-        DateTimeOffset? EndsAt = null)
+        DateTimeOffset? EndsAt = null,
+        Guid? DoorwayBot = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -408,7 +420,7 @@ internal static class PlatformContractExamples
         {
             var engineEvent = EngineEvent.Record(
                 Type, Time, Actor, negotiationId: Negotiation, offerId: Offer, artifactId: Listing, reason: Reason,
-                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt);
+                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt, doorwayBotId: DoorwayBot);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
             return engineEvent;
         }
@@ -423,8 +435,10 @@ internal static class PlatformContractExamples
             EngineEvent.NegotiationStarted, At, SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation),
         new("02-offer-placed", "The seller placed an offer; to the buyer.",
             EngineEvent.OfferPlaced, At.AddMinutes(1), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: FirstOffer, Amount: 449.99m, Currency: "USD"),
-        new("03-offer-countered", "The buyer countered it; to the seller. replacesOfferId names the offer the counter replaces.",
-            EngineEvent.OfferCountered, At.AddMinutes(2), SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation, Offer: Counter, Replaces: FirstOffer, Amount: 424.99m, Currency: "USD"),
+        new("03-offer-countered",
+            "The buyer's assistant countered it at the doorway; to the buyer. replacesOfferId names the offer the counter replaces. "
+            + "T64: botId is the buyer's own assistant bot that made the move, on the mover's copy alone; the seller's copy has by other-party and no botId, as of any counter.",
+            EngineEvent.OfferCountered, At.AddMinutes(2), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: Counter, Replaces: FirstOffer, Amount: 424.99m, Currency: "USD", DoorwayBot: BuyerAssistant),
         new("04-offer-declined", "The seller declined the counter; to the buyer.",
             EngineEvent.OfferDeclined, At.AddMinutes(3), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: Counter, Amount: 424.99m, Currency: "USD"),
         new("05-offer-withdrawn", "The seller withdrew an offer of terms only; to the buyer. An offer with no amount sends neither amount nor currency.",
