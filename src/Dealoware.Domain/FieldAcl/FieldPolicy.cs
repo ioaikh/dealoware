@@ -19,6 +19,7 @@ namespace Dealoware.Domain.FieldAcl;
 /// | PlatformDefaultGuidance (T63) | Deny | Deny   | Deny                  | Deny     | Deny                       |
 /// | RatingScore (T49) | Deny | Deny         | Deny                  | Deny     | Deny                       |
 /// | RatingLevel, RatingReasons (T49) | Read | Deny | Deny           | Deny     | Deny                       |
+/// | DealFeedback (T49) | R/W | Deny           | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -64,7 +65,8 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.PlatformDefaultGuidance.Name,
         FieldClass.RatingScore.Name,
         FieldClass.RatingLevel.Name,
-        FieldClass.RatingReasons.Name
+        FieldClass.RatingReasons.Name,
+        FieldClass.DealFeedback.Name
     };
 
     /// <summary>
@@ -282,6 +284,12 @@ public sealed class FieldPolicy : IFieldPolicy
         // no rule here at all: nobody reads it. No assistant reads any of the three.
         if (fieldClass == FieldClass.RatingLevel || fieldClass == FieldClass.RatingReasons)
             return principalType == PrincipalType.User && action == FieldAction.Read;
+
+        // T49 (E10.2, task document 2.5, 2.7): a person gives and reads the feedback of its own side
+        // of a deal, asked with the caller as the resource's owner, and nobody else's: the other
+        // party is not even told that it was given. No assistant gives or reads any.
+        if (fieldClass == FieldClass.DealFeedback)
+            return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

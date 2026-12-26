@@ -40,6 +40,8 @@ public class FieldPolicyPlatformTests
         FieldClass.StrategyDefaults,
         // T49: a rating, which the Platform writes and never reads back.
         FieldClass.RatingScore, FieldClass.RatingLevel, FieldClass.RatingReasons,
+        // T49: the feedback after a deal, which it neither reads nor writes (it is told by the event).
+        FieldClass.DealFeedback,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

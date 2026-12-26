@@ -347,6 +347,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "PlatformDefaultStrategy", "PlatformDefaultGuidance",
                 // T49 (task document 2.7): a rating's score, level and reasons.
                 "RatingScore", "RatingLevel", "RatingReasons",
+                // T49 (task document 2.7): a side's feedback after a deal.
+                "DealFeedback",
             },
             classes);
     }

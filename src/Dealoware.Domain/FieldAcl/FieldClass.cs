@@ -172,6 +172,14 @@ public sealed class FieldClass
     /// about. The same rule as <see cref="RatingLevel"/>.
     /// </summary>
     public static readonly FieldClass RatingReasons = new("RatingReasons");
+
+    /// <summary>
+    /// T49 (E10.2, task document 2.5, 2.7): what a side of an agreed negotiation said of the deal:
+    /// whether it went through, its thumb about the other party, and whether it answered at all.
+    /// User reads and writes its own; every other caller type, the other party, the Platform and
+    /// CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass DealFeedback = new("DealFeedback");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.
