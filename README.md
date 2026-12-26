@@ -299,10 +299,32 @@ curl -X POST http://localhost:5287/artifacts \
   }'
 # Returns 201 with artifact including server-generated id
 # OwnerParticipantId = authenticated principal's sub claim
-# status "Active"; kind "single" (left out above)
+# status "Active"; kind "single" (left out above); hold null
+# 400 if a text holds contact details or a word on a refused list (see Field Checks)
 ```
 
 `kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
+
+#### Field Checks (T61)
+
+Every free text of a listing, at its create and at each edit, and the `callerIntent` of a negotiation's start pass a check before anything is stored. An edit checks every text of the listing, not only the changed ones; an edit that changes nothing is not checked, and a listing already stored is not read again until its owner edits it.
+
+- **Contact details** are refused in every one of these fields: an email address, a link, a US phone number (10 digits, with or without the leading 1) or an international one written with `+`. Full-width letters, the digits of other scripts and invisible characters inside a number or an address do not get past it. ISBNs, bar codes, dates, times, sizes, ZIPs and IDs pass.
+- **Term lists.** Each kind of field (`intent`, `subject`, `description`, `property`, `location`, `value`) has an accepted and a refused list that the operator keeps, empty at first. A refused word is found as whole words, in any case and with any punctuation between them. The 44 intent words of the start's table are always known.
+- **Not sure.** What happens to a text on neither list is the kind's end rule: allow (the default for every kind), hold or refuse.
+
+| Answer | When |
+|--------|------|
+| 400, `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` | A contact detail. One line for each refused field, named as in any validation error, at most 10 |
+| 400, `Entities[0]: Name cannot contain "<word>".` | A word on a refused list |
+| 400, `Entities[0]: Name was not accepted. Write it another way.` | The kind's end rule is refuse, and the text is on no accepted list |
+| 201 or 200 with `status` `Held` | The end rule is hold, and the check was not sure: the listing waits for the operator |
+
+At a start the same sentences come under `callerIntent`, and an intent the check is not sure about is refused where the rule is hold: a negotiation is never held.
+
+**On hold.** A new or an Active listing the check was not sure about becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release (or the removal) ends the hold. The owner's own answers have `hold`, `null` or `{"source": "field-check", "field": "description", "reason": "not-sure", "since": "..."}`; nobody else is shown it. The events are `listing-held` and `listing-released`.
+
+**The switches.** The operator can turn the contact check off for listings and intents (`listing-contact-check`) and, on its own, for offer terms and a strategy's accepted terms (`offer-terms-contact-check`). Both are on unless the stored value is exactly `off`, and each write reads them. With the switch of offer terms off, terms are stored as written, and only their length and the character U+0000 are refused: nothing else in the engine judges what offer terms say.
 
 #### Get Artifact
 
@@ -330,7 +352,7 @@ curl http://localhost:5287/health
 #### Error Responses
 
 - **401 Unauthorized**: Missing or invalid `Authorization` header
-- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency)
+- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency), or a text the [field checks](#field-checks-t61) refuse
 - **404 Not Found**: Artifact not found or not owned by requester (authn ≠ authz)
 - **413 Payload Too Large**: A body over 1,048,576 bytes; a listing's create and edit too
 - **429 Too Many Requests** and **503 Service Unavailable**: see [Speed Limits](#speed-limits-t18)
@@ -359,7 +381,7 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 
 A Paused negotiation leaves that status when the owner completes or reopens the listing (see [Complete or Reopen a Reserved Listing](#complete-or-reopen-a-reserved-listing-t13)), or when the engine ends it: Closed once it has been paused for the pause limit (7 days by default; the operator can set 1 to 90), or Expired when its `endsAt` passes first. Its parties see the status only: nothing says who made the deal.
 
-**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held`, `Reserved` (a single item with an agreed deal), `Completed`.
+**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held` (a check was not sure about its text; it waits for the operator, see [Field Checks](#field-checks-t61)), `Reserved` (a single item with an agreed deal), `Completed`.
 
 **Authentication:** All negotiation/offer endpoints require a valid `Authorization` header (fail-closed). Non-party requests return 404 (no information leak).
 
@@ -387,7 +409,7 @@ The body is `artifactId` and `callerIntent` (required, at most 50 characters), w
 
 **Complementary Intent Pairs (PoC):**
 
-The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. Common examples:
+The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with contact details or a refused word is 400 under `errors.callerIntent`. Common examples:
 
 | Seeker Intent | Provider Intent | Use Case |
 |--------------|-----------------|----------|
@@ -447,7 +469,8 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 # Caller = fromParticipantId, other party = toParticipantId
 # 400 if caller already has an open offer (one-open-per-side)
 # 400 if terms are longer than 2000 characters, or hold contact details
-#   (an email address, a link, or a phone number of 10 or more digits)
+#   (an email address, a link, or a phone number of 10 or more digits),
+#   unless the operator has turned this contact check off
 # 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
@@ -467,7 +490,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/accept \
 The accept makes the deal, in one transaction. What else it does depends on the listing's `kind`:
 
 - **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused` (or `Expired`, if it is past its `endsAt`), its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
-- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one. The one exception is the owner's strategy: when the copy that applies to the owner's side says `stricterAfterDeal`, the accept treats the listing as a single item (see [The Stricter After-Deal Rule](#the-stricter-after-deal-rule)).
+- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked (but no offer is accepted while it is on hold), and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one. The one exception is the owner's strategy: when the copy that applies to the owner's side says `stricterAfterDeal`, the accept treats the listing as a single item (see [The Stricter After-Deal Rule](#the-stricter-after-deal-rule)).
 
 Refusals (409, `{ "error": "..." }`):
 
@@ -475,8 +498,9 @@ Refusals (409, `{ "error": "..." }`):
 |------|---------|
 | The negotiation is Paused | `This negotiation is paused: the item was agreed in another negotiation. It can only be closed, until the owner reopens the listing.` |
 | The negotiation is Agreed | `This negotiation is Agreed: the deal is made. Nothing more can be offered, accepted, declined, countered or closed in it.` |
+| The listing is on hold, single or repeatable, `Held` or `Paused` with an open hold (T61) | `This listing is on hold, so the offer cannot be accepted now.` |
 | The single item was just agreed in another negotiation (the listing is Reserved, or another accept got there first) | `This item has just been agreed in another negotiation.` |
-| The single item cannot be reserved: the listing is `Held` or `Completed`, or its owner is not a party | `This listing cannot be reserved now, so the offer cannot be accepted.` |
+| The single item cannot be reserved: the listing is `Completed`, or its owner is not a party | `This listing cannot be reserved now, so the offer cannot be accepted.` |
 | The negotiation is Expired, or has just passed its `endsAt` (it is expired now) | `Negotiation has expired` |
 | The negotiation is Closed | `Negotiation is Closed, cannot accept offer` |
 | The offer is not Open | `Offer is {status}, cannot accept` |
@@ -712,7 +736,7 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 
 - One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
 - The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount). Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
-- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), and `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)).
+- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `listing-held` and `listing-released` (T61: to the listing's owner, `listing-held` with reason `field-check`; see [Field Checks](#field-checks-t61)), `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), and `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)).
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 - The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).
@@ -754,7 +778,7 @@ The same members on an original and on a copy, always as one object, `guardrails
 | `latestEndAt` | On an original (`POST`, `PUT`, `PATCH /strategies`): sent with a value (`latestEndAt is not kept in a strategy: give endsAfterMinutes, a duration.`); JSON `null` counts as not sent. On a copy: not after the time of the request; checked only when sent as another instant than the stored one, so a rename or a `PATCH` that sends back what it read never fails on an end time that has since passed. Stored and answered in UTC | none |
 | `noLimit` | Naming anything but `endTime`, `lowestValue` and `highestValue`, or a parameter also given a value. On an original: the parameters whose default is "no limit". Sorted and each name kept once | `[]` |
 | `acceptNeedsOwner` | — | `true` |
-| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
+| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get, and the same switch turns the contact check off); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
 | `stricterAfterDeal` | — | `false` |
 
 A member sent as `null` or left out takes its default. An original's answer carries `lowestValue`, `highestValue`, `currency`, `maxRounds`, `endsAfterMinutes`, `noLimit`, `acceptNeedsOwner`, `acceptedTerms` and `stricterAfterDeal`; a copy's carries T21's eight (with `latestEndAt`), and a listing copy whose end time is a duration also `endsAfterMinutes` (its `latestEndAt` then null). From T63 a copy's also carries `notSet`: the parameters a default copy was made without, `[]` on every other copy (see [Not set, and prices first](#not-set-and-prices-first)). A wrong body is 400 in the validation shape, every fault listed in `errors.errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead. A `version` below 0 or above 4,294,967,295 is the listed fault `version must be a whole number from 0 up.`

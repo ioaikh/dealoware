@@ -51,11 +51,11 @@ Two engine settings, `on` or `off`, read once per write, so a change acts on the
 | `offer-terms-contact-check` | The terms of every offer and counter, by hand or by an assistant, and a strategy's accepted terms | `on`, as today |
 | `listing-contact-check` | Every checked field of a listing (2.3) and `callerIntent` | `on` (question 1) |
 
-- **Offers.** `OfferTerms.Refusal`, `Offer.Create` and `StrategyGuardrails`' validators take a `checkContact` argument with no default value, so each caller has to say it. The callers that read the switch are `DealMoves.cs:140` and `:276`, `StrategyEndpoints.cs:176` and `:353`, and `StrategyCopyEndpoints.cs:385`; the profile defaults (`StrategyDefaultsEndpoints.cs:90`, `StrategyParameters.cs:315`) hold no accepted terms. The rule, its sentence `Terms cannot contain contact details.` and the 400 stay byte for byte. With the switch off, terms are stored exactly as sent; the length limit and the U+0000 refusal stay, as storage limits.
+- **Offers.** `OfferTerms.Refusal`, `Offer.Create` and `StrategyGuardrails`' validators take a `checkContact` argument with no default value, so each caller has to say it. The callers that read the switch are `DealMoves.cs:140` and `:276`, `StrategyEndpoints.cs:176` and `:353`, and `StrategyCopyEndpoints.cs:385`; the profile defaults (`StrategyDefaultsEndpoints.cs:90`, `StrategyParameters.cs:315`) hold no accepted terms. The rule, its sentence `Terms cannot contain contact details.` and the 400 stay byte for byte. With the switch off, terms are stored exactly as sent (the spaces around them taken off, as built); the length limit and the U+0000 refusal stay, as storage limits.
 - **A platform default strategy** written by the operator is always checked, whatever the switch says: it reaches every participant.
 - **`limitsInTerms` and `termsNotListed`** (T22) stay as built, by the owner's answer.
 - **No term list, no chain and no model ever reads offer terms**, by the owner's answer (deviation D1).
-- **Listings.** `ListingContactRules` uses the same email and link patterns. Its phone rule is narrower, because the offers' rule would refuse honest listings ("2026-12-26 20:00", an ISBN, a bar code): a US number (an optional 1 or +1, an area code from 2 to 9, grouped 3-3-4 with spaces, dots, hyphens or brackets, or 10 digits unbroken), or `+` followed by 8 to 15 digits. A longer unbroken run of digits is never a phone number (deviation D5). A number counts only when the character before it (before its `+`, `(` or leading 1) and the character after it are neither a letter nor a digit, so a serial number or an ID with letters is not a phone number. The `+` form may have spaces, dots, hyphens or brackets between its digits.
+- **Listings.** `ListingContactRules` uses the same email and link patterns. Its phone rule is narrower, because the offers' rule would refuse honest listings ("2026-12-26 20:00", an ISBN, a bar code): a US number (an optional 1 or +1, an area code from 2 to 9, grouped 3-3-4 with spaces, dots, hyphens or brackets, or unbroken), or `+` followed by 8 to 15 digits, with an optional `(` after the `+`. Any dash counts as a hyphen. A longer unbroken run of digits is never a phone number (deviation D5). A number counts only when the character before it (before its `+`, `(` or leading 1) and the character after it are neither a letter nor a digit, so a serial number or an ID with letters is not a phone number. The `+` form may have spaces, dots, hyphens or brackets between its digits.
 - **The checking form.** Before the listing rules, and inside the word matcher, a copy of the text is put in Unicode form KC, format characters (category Cf, the soft hyphen included) are dropped, and every decimal digit of any script becomes 0 to 9. So full-width digits or a zero-width space hide nothing. It is for checking only: the stored text stays as sent, and the offers' rule does not change.
 - **With the switch off** the rules refuse nothing, but they still keep texts at home: a text in which they find a contact detail is never sent to an outside adapter (2.4).
 - **What it answers.** A listing with a contact detail is refused at once, never held: its owner can correct it in a second. Text is never rewritten or masked (decision 130).
@@ -117,7 +117,7 @@ Fields that hold no free text are checked by their type or fixed list, as built:
 | Create a listing | sign-in, form (400), **check**, transaction (limit, insert) | deny: 400. Not sure with end rule hold: 201 with status `Held` |
 | Edit a listing | sign-in, `If-Match`, form, 404, stale and status 409, nothing changed (200, no check), **check**, transaction | as above, 200 with the status of 2.6 |
 | Start a negotiation | sign-in, retry-key replay, body faults, strategy policy, listing 404, **check**, transaction | deny or hold: 400 under `callerIntent`, nothing stored. A negotiation is never held (E3.12) |
-| The operator's edit of a name or description | as built, then **check** of the new text | deny: the field's error, nothing stored. Hold: passes, as the operator is the one a hold waits for |
+| The operator's edit of a name or description | as built, then **check** of the new text | deny: the field's error in the console's own fixed words, which repeat neither the text nor the word; nothing stored. Hold: passes, as the operator is the one a hold waits for |
 
 Listings already stored are not read again until someone edits them, the rule A5 sets for T23's list. A change to a chain or a list acts on the next write; a write already past its check keeps the rules it read.
 
@@ -126,9 +126,9 @@ Listings already stored are not read again until someone edits them, the rule A5
 - **Into Held.** A new listing, or an edited Active one, is stored and moved to Held in the same transaction, with a row in `ListingHolds` and the event `listing-held`.
 - **A Paused listing** whose edit is doubtful stays Paused with an open hold. Its owner's resume then makes it Active and at once Held, in one transaction. So `ListingMoves` does not change, and nobody's pause is undone.
 - **Resume and reopen** claim the listing's row first and read the open hold after that claim, inside the transaction. A release at the same moment therefore comes wholly before or wholly after. A reopen should never find an open hold, since a listing on hold takes no accept; if it finds one, the listing becomes Held too.
-- **An edit of a Held listing** is checked as any other: refused text is refused, otherwise it is stored and the listing stays Held (T10's rule). Only the operator ends a hold, or the listing's removal.
+- **An edit of a Held listing** is checked as any other: refused text is refused, otherwise it is stored and the listing stays Held (T10's rule). Only the operator ends a hold, or the listing's removal: a removal, by the owner or in the console, ends the open hold in its own transaction (`EndedBy` `removal`).
 - **A new doubt** updates the open hold if there is one, in every status, and adds a row otherwise.
-- **No accept while a hold is open.** The open hold decides, or the status Held. Right after the accept has claimed and read the listing, and before the after-deal rule is asked, it answers 409 `This listing is on hold, so the offer cannot be accepted now.` This is so for single and repeatable listings, Held and Paused, by hand, at the doorway and at the approval of a waiting accept (question 3, shared with T23; deviation D8). The offer stays open until its own end. Everything else in a running negotiation goes on as T13 built it, and a Held listing takes no new start.
+- **No accept while a hold is open.** The open hold decides, not the status: a listing Held with no hold row, which no route makes, keeps T13's built refusal. Right after the accept has claimed and read the listing, and before the after-deal rule is asked, it answers 409 `This listing is on hold, so the offer cannot be accepted now.` This is so for single and repeatable listings, Held and Paused, by hand, at the doorway and at the approval of a waiting accept (question 3, shared with T23; deviation D8). At the doorway an accept that would wait for its owner is refused too, before anything waits, so that no owner is asked to approve what the engine would then refuse. The offer stays open until its own end. Everything else in a running negotiation goes on as T13 built it, and a Held listing takes no new start.
 - **Release.** `POST /admin/api/artifacts/{id}/release`. A Held listing becomes Active, with or without an open hold row; a Paused or Reserved listing with an open hold keeps its status and loses the hold. Only a listing that is neither gives 409. A release always moves the listing's `Version` and `UpdatedAt`, also when the status stays. T61 builds it because T61 can go live before T23, and a hold must have a way out. T23 builds its queue page and the removal with a reason on the same rows (deviation D4).
 - **What the owner sees.** The listing's answers to its owner gain `hold`: `null`, or `{ "source": "field-check", "field": "description", "reason": "not-sure", "since": "..." }`. The reason is always `not-sure`; the stored code (2.4) is for the operator, since it tells whether a service was off or over its cap. No other reader gets `hold`: not search, not the other side, not the doorway.
 - **For T23.** `ListingHolds.Source`, `Artifact.Hold`, `Artifact.Release`, the two events and `FieldTextMatcher` are written so that T23 adds the sources `prohibited-list` and `photo-check` and calls them. T23's prohibited list is a table of its own with hold or block for each term; it is not a chain step. When both checks speak on one write, refused wins over held, and held over allowed. If T23 merges first, T61 uses T23's hold rows instead of adding its own.
@@ -152,14 +152,14 @@ The edit's claim on the listing at its version comes after the check, so a listi
 
 ### 3.1 Data: one migration, `<id>_T61FieldChecks`
 
-Four new tables, nothing else: no change to an existing table, no seeded row, no raw SQL. It is made with `dotnet ef migrations add`, so it can be made again when another step merges first.
+Four new tables, nothing else: no change to an existing table, no seeded row, no raw SQL. The file is `20261226113749_T61FieldChecks.cs`. It was made with `dotnet ef migrations add` and then put in the form of the repository's other migrations: no store types, so that one file serves both databases, no designer file, and in the model snapshot only its four new blocks. When another step merges first, it takes a later number and the same four blocks.
 
 | Table | Columns |
 |-------|---------|
 | `FieldCheckChains` | `Id` (key, fixed in the code for each of the six kinds, so that audit rows point at one record), `Kind` (20, unique), `Steps` (JSON, 1,000), `EndRule` (10), `Version`, `CreatedAt`, `UpdatedAt` |
-| `FieldCheckTerms` | `Id`, `Kind` (20, or `all`), `List` (`accept`, `refuse`), `Term` (100, in matching form), `CreatedAt`; unique on `Kind`, `Term` |
-| `FieldTermProposals` | `Id`, `Kind`, `List`, `Term` (100; emptied when rejected), `TermHash` (64, SHA-256 of the matching form), `Adapter` (20), `State` (`pending`, `approved`, `rejected`), `CreatedAt`, `DecidedAt`, `Version`; unique on `Kind`, `TermHash` |
-| `ListingHolds` | `Id`, `ArtifactId` (foreign key), `Source` (20), `Field` (20, the kind), `Reason` (40, a code of 2.4), `HeldAt`, `UpdatedAt`, `EndedAt`, `EndedBy` (20); unique on `ArtifactId` where `EndedAt` is null |
+| `FieldCheckTerms` | `Id`, `Kind` (20, or `all`), `List` (10; `accept`, `refuse`), `Term` (100, in matching form), `CreatedAt`; unique on `Kind`, `Term` |
+| `FieldTermProposals` | `Id`, `Kind` (20), `List` (10), `Term` (100; emptied when rejected), `TermHash` (64, SHA-256 of the matching form), `Adapter` (20), `State` (20; `pending`, `approved`, `rejected`), `CreatedAt`, `DecidedAt`, `Version`; unique on `Kind`, `TermHash` |
+| `ListingHolds` | `Id`, `ArtifactId` (foreign key; the row goes with its listing), `Source` (20), `Field` (20, the kind), `Reason` (40, a code of 2.4), `HeldAt`, `UpdatedAt`, `EndedAt`, `EndedBy` (20; `operator`, `removal`); unique on `ArtifactId` where `EndedAt` is null |
 
 **Lists tied to the model:** all four in `DatabaseTableGrants.MayChange`; `CreatedColumns`, `ChangedColumns` and `HardDeleteTables` (`FieldCheckTerms`, whose entries are deleted for good, the audit row staying) in `DatabaseCheck`; the time columns in `SqliteDateTimeOffsetRewrite.Columns`; the pins that name T63's migration as the last, in eleven test classes; the PostgreSQL class list in `.github/workflows/ci.yml`.
 
@@ -170,8 +170,8 @@ Four new tables, nothing else: no change to an existing table, no seeded row, no
 | Case | Answer |
 |------|--------|
 | Contact detail in a listing | 400, the validator's shape, one line per field, at most 10: `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` The field is named as the validator names it |
-| Refused by the list | 400: `Entities[0]: Name cannot contain "<the word>".` The word is the sender's own text |
-| Refused by an outside adapter or the end rule | 400: `Entities[0]: Description was not accepted. Write it another way.`; for hidden contact details, the first sentence with `in any form` |
+| Refused by the list | 400: `Entities[0]: Name cannot contain "<the word>".` The word is shown as the list holds it, in its matching form (2.4), and stands in the sender's own text |
+| Refused by an outside adapter, `always-deny` or the end rule | 400: `Entities[0]: Description was not accepted. Write it another way.`; for hidden contact details, the first sentence with `in any form` |
 | Refused intent at a start | 400 under `callerIntent`, the same sentences |
 | Held | 201 or 200, `status` `Held`, `hold` as in 2.6 |
 | Offer terms | as built; with the switch off, accepted |
@@ -256,7 +256,7 @@ New classes run on SQLite; those marked * also run in CI's PostgreSQL list. The 
 | T61-07 | Every string of `CreateArtifactRequest` belongs to a kind or to the list of typed fields: a new field fails the test until it is placed | `FieldKindTests` (unit) |
 | T61-08 | Matching: whole words, phrases, case, punctuation, Unicode forms, a zero-width space inside a refused word, `all`; deny wins; the largest listing against 1,000 entries in one pass | `FieldTextMatcherTests` (unit) |
 | T61-09 | The chain: each answer with stop and next, the end rules, steps run out, the starting setup; each text on its own, the worst result wins, the reason codes; one call per outside adapter per write; a text with a contact detail never given to one | `FieldCheckRunnerTests` (unit) |
-| T61-10 | An unknown but sensible intent passes with the starting setup; the 44 words never reach an outside adapter | `FieldCheckRunnerTests`, `NegotiationStartFieldCheckTests`* |
+| T61-10 | An unknown but sensible intent passes with the starting setup; the 44 words pass a chain that refuses the rest, and never reach an outside adapter | `FieldCheckRunnerTests`, `NegotiationStartFieldCheckTests`* |
 | T61-11 | Hold: create, edit of Active, of Paused then resume, of Held; search and starts as 2.6. Accept with an open hold: the same 409 for single and repeatable, Held and Paused, by hand, at the doorway and at the approval of a waiting accept, and accepted after the release; a hold against an accept, one wins | `ListingHoldTests`*, `ListingHoldRacePostgresTests` |
 | T61-12 | Release: to Active, from Paused, Held without a hold row, version and time moved each time, neither Held nor a hold (409), stale (409), audit row; two at once, one wins; a release against the owner's resume in both orders, never a Held listing without a way out | `ListingHoldTests`*, `ListingHoldRacePostgresTests` |
 | T61-13 | The start: refused under `callerIntent`, nothing stored, a retry key's replay answered before the check | `NegotiationStartFieldCheckTests`* |
@@ -282,7 +282,7 @@ New classes run on SQLite; those marked * also run in CI's PostgreSQL list. The 
 
 One branch, one pull request, three parts, each built and tested before the next.
 
-1. **Engine checks:** the migration with its lists and pins, the domain types, the contact rules and their two switches, the matcher, the runner with the term list, all write paths, hold, release and the events. Tests 01 to 13, 15, 16 and 24.
+1. **Engine checks:** the migration with its lists and pins, the domain types, the contact rules and their two switches, the matcher, the runner with the term list, all write paths, hold, release and the events. Tests 01 to 13, 15, 16 and 24, the operator's edit of 14, and the release route's row in the console's refusal table (17).
 2. **Admin console:** the page and its routes, the five settings, the Release button and Status column, the audit rows and the field policy. Tests 14, 17, 18, and the approve and reject of 23.
 3. **Outside adapters, off, and the accuracy test:** both adapters, locks, limits, the queue's intake, the set and the tool, the NFR-2 figures, README, Postman, the contract, the closing record. Tests 19 to 23, 25 and 26.
 
@@ -298,7 +298,7 @@ One branch, one pull request, three parts, each built and tested before the next
 6. The AI model is Claude Haiku 5.5 (decisions 29 and 37), behind an interface; its name is a deployment setting.
 7. The operator may still save a doubtful text, and sees a deny as an error; to save a refused word he takes it off the list first.
 8. The pass mark, the limits, the daily cap and one participant's share of it, of 2.4 and 5; the cap is a setting.
-9. A refused write says which word was refused.
+9. A refused write of a user says which word was refused. The console's own edit says only that the text holds a refused word, as its errors repeat no text.
 10. The first list of refused words is empty with question 2 (a). This reads decision 89 (the beta starts with term lists on every field) as: the check runs on every field from the first day, and the owner fills the list.
 
 **Deviations from the plan documents**, for the owner to accept with this document (the plan documents are not edited here):
