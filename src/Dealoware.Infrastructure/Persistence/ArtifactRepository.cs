@@ -87,6 +87,13 @@ public class ArtifactRepository : IArtifactRepository
             cancellationToken);
     }
 
+    public Task<string?> GetRemovalReasonAsync(Guid id, string ownerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id && a.OwnerParticipantId == ownerParticipantId && a.DeletedAt != null)
+            .Select(a => a.RemovalReason)
+            .FirstOrDefaultAsync(cancellationToken);
+
     /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByIdForOwnerAsync"/>.</remarks>
     public async Task<IReadOnlyList<Artifact>> GetByOwnerAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
     {
@@ -308,7 +315,7 @@ public class ArtifactRepository : IArtifactRepository
         => _context.Artifacts
             .AsNoTracking()
             .Where(a => a.Id == id)
-            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
             .Select(a => new ListingIntent(a.Intent))
             .FirstOrDefaultAsync(cancellationToken);
 

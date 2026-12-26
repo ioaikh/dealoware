@@ -24,7 +24,8 @@ public static class AdminReturnPath
         "/admin/artifacts",
         "/admin/negotiations",
         "/admin/offers",
-        "/admin/audit"
+        "/admin/audit",
+        AdminSignedInPage.Reports
     };
 
     /// <summary>

@@ -193,6 +193,12 @@ public class DealowareDbContext : DbContext
     /// <summary>T49 (E10.2): the feedback after a deal, one row per negotiation and side, read and add only.</summary>
     public DbSet<DealFeedback> DealFeedbacks => Set<DealFeedback>();
 
+    /// <summary>T24 (E8.1): the reports of listings and participants, for the operator's queue.</summary>
+    public DbSet<Dealoware.Domain.Reports.Report> Reports => Set<Dealoware.Domain.Reports.Report>();
+
+    /// <summary>T24 (E6.8): who has blocked whom, one live row per pair.</summary>
+    public DbSet<ParticipantBlock> ParticipantBlocks => Set<ParticipantBlock>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -319,6 +325,9 @@ public class DealowareDbContext : DbContext
         // T49: the ratings and the feedback after a deal
         modelBuilder.ApplyConfiguration(new RatingEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DealFeedbackEntityConfiguration());
+        // T24: the reports and the blocks
+        modelBuilder.ApplyConfiguration(new ReportEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantBlockEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

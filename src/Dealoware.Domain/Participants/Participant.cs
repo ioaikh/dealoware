@@ -58,9 +58,28 @@ public sealed class Participant
     public DateTimeOffset? UpdatedAt { get; private set; }
 
     /// <summary>
-    /// Whether this participant is active (can authenticate).
+    /// Whether this participant is active (can authenticate). False on a participant that is not
+    /// deleted is "suspended" (E6.7).
     /// </summary>
     public bool IsActive { get; private set; } = true;
+
+    /// <summary>
+    /// T24 (E6.7, ADM-2, task document 3.1): why the operator suspended this participant, shown to
+    /// them. Set by <see cref="Suspend"/>, cleared by <see cref="Reinstate"/>. Null while suspended:
+    /// deactivated before T24, or by the release before it.
+    /// FieldClass: ParticipantSuspensionReason - CoreOwner R/W; User reads its own; every other
+    /// caller Deny, the Platform and the person's own assistant included.
+    /// </summary>
+    public string? SuspensionReason { get; private set; }
+
+    /// <summary>
+    /// T24 (E6.7): when the operator suspended this participant; null when not suspended, or when
+    /// <see cref="SuspensionReason"/> is null too. FieldClass: ParticipantSuspensionReason.
+    /// </summary>
+    public DateTimeOffset? SuspendedAt { get; private set; }
+
+    /// <summary>T24: the longest <see cref="SuspensionReason"/> (the column's length).</summary>
+    public const int SuspensionReasonMax = 500;
 
     /// <summary>
     /// Soft-delete marker. When non-null, indicates the entity is soft-deleted.
@@ -137,19 +156,37 @@ public sealed class Participant
     }
 
     /// <summary>
-    /// Deactivates this participant, preventing authentication.
+    /// T24 (E6.7, A4, ADM-2): suspends this participant with the reason they will read, 1 to
+    /// <see cref="SuspensionReasonMax"/> characters, already trimmed. They can no longer sign in.
+    /// False, with nothing changed, when they are suspended already: a suspension keeps its first
+    /// reason and time. The version is the caller's to move (<see cref="MarkEdited"/>).
     /// </summary>
-    public void Deactivate()
+    public bool Suspend(string reason, DateTimeOffset now)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (reason.Length > SuspensionReasonMax || StoredText.HasNul(reason) || reason.Trim().Length != reason.Length)
+            throw new ArgumentException($"A suspension's reason is trimmed text of at most {SuspensionReasonMax} characters without U+0000.", nameof(reason));
+        if (!IsActive)
+            return false;
         IsActive = false;
+        SuspensionReason = reason;
+        SuspendedAt = now.ToUniversalTime();
+        return true;
     }
 
     /// <summary>
-    /// Reactivates a suspended participant (admin edit path E1). Active stays Active.
+    /// T24 (E6.7, A4): lifts the suspension (admin edit path E1) and clears its reason and time.
+    /// The reason of the reinstatement is kept in the audit log only. False, with nothing changed,
+    /// when this participant is not suspended.
     /// </summary>
-    public void Activate()
+    public bool Reinstate()
     {
+        if (IsActive)
+            return false;
         IsActive = true;
+        SuspensionReason = null;
+        SuspendedAt = null;
+        return true;
     }
 
     /// <summary>

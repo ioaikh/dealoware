@@ -25,6 +25,12 @@ public static class AdminEditCopy
     public const string DisplayNameHasNul = "Enter a display name without the character U+0000.";
     public const string ActiveNotChosen = "Choose Active or Suspended.";
 
+    /// <summary>T24 (A4, ADM-2, task document 3.1, 4): a suspension and a reinstatement each need a reason.</summary>
+    public const string ReasonRequired = "Write a reason.";
+    public const string ReasonTooLong = "Enter a reason of at most 500 characters.";
+    public const string ReasonHasNul = "Enter a reason without the character U+0000.";
+    public const string ReasonWithoutChange = "A reason goes only with a change between Active and Suspended.";
+
     public const string NameRequired = "Name is required.";
     public const string NameTooLong = "Enter a name of at most 4096 characters.";
     public const string DescriptionTooLong = "Enter a description of at most 4096 characters.";

@@ -1,19 +1,20 @@
 /**
- * The audit log list (S-D1, AdminAuditPages). Served only with a valid
- * session.
+ * The audit log list (S-D1, AdminAuditPages), and the filter and the pages of
+ * the reports queue (S-F1, AdminReportsPage), which has the same markup.
+ * Served only with a valid session.
  *
  * The page is written by the server from its address, and works without this
  * script: the filters are a GET form, the chips and the pages plain links.
  * This script makes it quicker to use, and never draws a row itself:
  *
- *   - An action checkbox, the entity type or the page size asks for the new
+ *   - A checkbox, the entity type or the page size asks for the new
  *     list as soon as it changes. The two dates go with Enter or
  *     "Apply filters". Any of these starts again at page 1.
  *   - Each one is a move to a new address on this page, with the control
  *     that made it named after "#focus=". The new page puts the focus back on
  *     that control (or on the page's main area when it is gone), says the
  *     number of results in the page's one live region, and takes the mark
- *     off the address. Until the new page arrives the table is marked busy
+ *     off the address. Until the new page arrives the list is marked busy
  *     and keeps its rows. A page shown again (pageshow, the back/forward
  *     cache included) is not busy and takes a move again.
  *   - The address is set to the page's own reading of it (data-canonical),
@@ -78,7 +79,7 @@
     location.assign(next + (focusId ? FOCUS_MARK + focusId : ""));
   }
 
-  /** The query the form asks for: empty values left out, the ticked actions joined, back to page 1. */
+  /** The query the form asks for: empty values left out, the ticked boxes joined, back to page 1. */
   function queryOf(source) {
     var names = [];
     var values = {};
@@ -113,7 +114,12 @@
 
   form.addEventListener("change", function (event) {
     var field = event.target;
-    if (field && field.hasAttribute("data-auto")) go(queryOf(form), field.id);
+    if (!field || !field.hasAttribute("data-auto")) return;
+    var query = queryOf(form);
+    // The last ticked box of a list that has a default (the open reports) leads to the page already
+    // shown: the box says so again, instead of standing empty over the same list.
+    if (field.type === "checkbox" && path + query === location.pathname + location.search) field.checked = field.defaultChecked;
+    go(query, field.id);
   });
 
   // Chips, Clear all, Clear filters and the pages: links that say where the focus goes.

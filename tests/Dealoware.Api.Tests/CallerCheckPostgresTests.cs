@@ -79,7 +79,7 @@ public sealed class CallerCheckPostgresTests
         }
 
         using (var deactivate = await AdminSendAsync(first, HttpMethod.Patch, $"/admin/api/participants/{party.Id}", session,
-                   body: System.Text.Json.JsonSerializer.Serialize(new { isActive = false }), headers: new Dictionary<string, string> { ["If-Match"] = etag }))
+                   body: System.Text.Json.JsonSerializer.Serialize(new { isActive = false, reason = "TEST reason." }), headers: new Dictionary<string, string> { ["If-Match"] = etag }))
         {
             var text = await deactivate.Content.ReadAsStringAsync();
             Assert.True(deactivate.StatusCode == HttpStatusCode.OK, $"{(int)deactivate.StatusCode}: {text}");

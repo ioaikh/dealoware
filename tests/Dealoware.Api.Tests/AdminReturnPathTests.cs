@@ -13,6 +13,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/negotiations")]
     [InlineData("/admin/offers")]
     [InlineData("/admin/audit")]
+    [InlineData("/admin/reports")]
     [InlineData("/admin/participants/11111111-1111-1111-1111-111111111111")]
     [InlineData("/admin/audit/22222222-2222-2222-2222-222222222222")]
     [InlineData("/admin/settings/engine")]
@@ -106,7 +107,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/participants?q=%3Cscript%3E", "/admin/participants?q=%3Cscript%3E")]
     [InlineData("/admin/participants?q=a%0Ab", "/admin/participants")]
     [InlineData("/admin/participants?q=a%E2%80%8Bb", "/admin/participants")]
-    // Only the four entity lists and the audit list take a query.
+    // Only the four entity lists, the reports queue and the audit list take a query.
     [InlineData("/admin/?status=Open", "/admin/")]
     // The audit list keeps its own keys: actions from the fixed list (in the list's order), an entity type, days, a page.
     [InlineData("/admin/audit?action=sign_out", "/admin/audit?action=sign_out")]
@@ -116,6 +117,11 @@ public class AdminReturnPathTests
     [InlineData("/admin/audit?action=sign_out&action=login_success", "/admin/audit")]
     [InlineData("/admin/audit/" + Id + "?action=sign_out", "/admin/audit/" + Id)]
     [InlineData("/admin/offers/" + Id + "?status=Open", "/admin/offers/" + Id)]
+    // The reports queue (T24) keeps its own keys: one report, or the statuses (in the queue's order) and a page.
+    [InlineData("/admin/reports?status=SUSPENDED,nope,open&limit=100&offset=200&sort=createdAt&q=x", "/admin/reports?status=open%2Csuspended&offset=200&limit=100")]
+    [InlineData("/admin/reports?report=" + Id + "&bogus=%3Cx%3E", "/admin/reports?report=" + Id)]
+    [InlineData("/admin/reports?report=x&status=nope&limit=201&offset=-1", "/admin/reports")]
+    [InlineData("/admin/reports?status=open&status=dismissed", "/admin/reports")]
     public void TdAdm177_KnownListQuery_IsKeptCheckedAndReEncoded_UnknownIsDropped(string input, string expected)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -131,6 +137,8 @@ public class AdminReturnPathTests
     [InlineData("/admin/sign-in?q=1")]
     [InlineData("//evil.example/admin/participants?q=1")]
     [InlineData("/admin/settings/security?tab=1")]
+    // A report has no page of its own under the queue.
+    [InlineData("/admin/reports/" + Id + "?status=open")]
     public void TdAdm177_AQueryNeverRescuesAPathOffTheList(string input)
         => Assert.Equal("/admin/", AdminReturnPath.Resolve(input));
 
@@ -151,6 +159,9 @@ public class AdminReturnPathTests
         // The audit list: its filters and its page; no search, no sort, no actor (which can be an email address).
         Assert.Equal(new[] { "action", "entityType", "from", "to", "offset", "limit" }, AdminReturnQuery.KeysFor("/admin/audit"));
         Assert.Equal(AdminAuditPages.QueryKeys, AdminReturnQuery.KeysFor(AdminAuditPages.ListPath));
+        // The reports queue: one report, or its statuses and its page.
+        Assert.Equal(new[] { "report", "status", "offset", "limit" }, AdminReturnQuery.KeysFor("/admin/reports"));
+        Assert.Equal(AdminReportsPage.QueryKeys, AdminReturnQuery.KeysFor(AdminSignedInPage.Reports));
         Assert.Equal("sort", AdminReturnQuery.KeysFor("/admin/participants")[0]);
         Assert.Contains("amountMin", AdminReturnQuery.KeysFor("/admin/offers"));
         Assert.DoesNotContain("amountMin", AdminReturnQuery.KeysFor("/admin/negotiations"));
