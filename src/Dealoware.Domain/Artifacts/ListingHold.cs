@@ -4,7 +4,8 @@ namespace Dealoware.Domain.Artifacts;
 /// T61 (E1.6, task document 2.6, 3.1): why a listing waits for the operator. A listing has at most
 /// one open hold (a filtered unique index); a new doubt changes the open one, and only the
 /// operator's release or the listing's removal ends it. An open hold stands on a Held listing, or on
-/// a Paused one, which becomes Held at its owner's resume; while it is open no offer on the listing
+/// a Paused one, which becomes Held at its owner's resume (the release before T61, which knows no
+/// holds, can leave one on a listing in another status); while it is open no offer on the listing
 /// can be accepted. T23 adds its own sources on the same rows.
 /// <para>
 /// Every write that opens, changes or ends a hold holds the listing's row first and moves the

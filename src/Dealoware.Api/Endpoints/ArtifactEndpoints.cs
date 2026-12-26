@@ -255,11 +255,11 @@ public static class ArtifactEndpoints
     private static ListingDoubt FieldCheckDoubt(FieldDoubt doubt)
         => new(ListingHold.SourceFieldCheck, doubt.Kind, doubt.Reason);
 
-    /// <summary>The statuses in which a listing can have an open hold (T61, task document 2.6); in the others none is read.</summary>
-    private static bool CanBeOnHold(Artifact artifact)
-        => artifact.Status is ListingStatus.Held or ListingStatus.Paused or ListingStatus.Reserved;
-
-    /// <summary>T61 (task document 2.6, 2.8): the listing's answer to its owner, with its open hold as the field policy allows.</summary>
+    /// <summary>
+    /// T61 (task document 2.6, 2.8): the listing's answer to its owner, with its open hold as the
+    /// field policy allows. The hold is read in every status, as the accept reads it: the release
+    /// before T61 knows no holds and can leave an open one on an Active or a Completed listing.
+    /// </summary>
     private static async Task<ArtifactResponse> OwnerAnswerAsync(
         Artifact artifact,
         string sub,
@@ -278,7 +278,7 @@ public static class ArtifactEndpoints
         var mayRead = fieldPolicy.Evaluate(
             FieldPrincipal.User(sub), FieldClass.ListingHold, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub));
         var openHolds = await holds.GetOpenOfAsync(
-            mayRead ? artifacts.Where(CanBeOnHold).Select(a => a.Id).ToList() : [],
+            mayRead ? artifacts.Select(a => a.Id).ToList() : [],
             cancellationToken);
         return ArtifactMapper.ToResponseList(artifacts, openHolds);
     }

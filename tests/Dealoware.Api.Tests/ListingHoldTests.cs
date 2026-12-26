@@ -242,6 +242,50 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         return db.SaveChangesAsync();
     });
 
+    /// <summary>
+    /// The release before T61 knows no holds: a Paused listing with an open one, resumed by it, comes
+    /// back to this release Active, or Reserved or Completed after a deal made there. Its owner is told
+    /// of the hold in each status, by the read and by the list, as the accept is refused for it, until
+    /// the operator's release.
+    /// </summary>
+    [Fact]
+    public async Task T61_11_AnOpenHold_OnAnActiveListing_IsToldToTheOwner_AndTheAcceptIsRefused()
+    {
+        var deal = await OpenDealAsync(_host);
+        await SeedHoldAsync(deal.Listing);
+        var hold = await OpenHoldAsync(deal.Listing, FieldKinds.Subject);
+
+        await AssertToldAsync(deal.Owner.Client, deal.Listing, "Active", hold);
+        using (var refused = await AcceptAsync(deal.Buyer.Client, deal.Offer))
+            await NegotiationStartHelper.AssertErrorAsync(refused, HttpStatusCode.Conflict, OfferEndpoints.ListingOnHold);
+
+        await ReleaseOkAsync(_host, deal.Listing);
+        await AssertToldAsync(deal.Owner.Client, deal.Listing, "Active", null);
+        await OkAsync(AcceptAsync(deal.Buyer.Client, deal.Offer));
+    }
+
+    [Theory]
+    [InlineData(ListingStatus.Paused)]
+    [InlineData(ListingStatus.Held)]
+    [InlineData(ListingStatus.Reserved)]
+    [InlineData(ListingStatus.Completed)]
+    public async Task T61_11_AnOpenHold_IsToldToTheOwner_InEveryStatus(ListingStatus status)
+    {
+        var owner = await RegisterAsync(_host, "owner");
+        var listing = await CreateIdAsync(owner.Client);
+        await SetStatusAsync(_host, listing, status);
+        await SeedHoldAsync(listing);
+        await AssertToldAsync(owner.Client, listing, status.ToString(), await OpenHoldAsync(listing, FieldKinds.Subject));
+    }
+
+    /// <summary>The owner's read and his list, which has this listing only, both say so.</summary>
+    private async Task AssertToldAsync(HttpClient owner, Guid listing, string status, ListingHold? hold)
+    {
+        AssertAnswer(await ReadListingAsync(owner, listing), status, hold);
+        using var list = await owner.GetAsync("/artifacts");
+        AssertAnswer(Assert.Single((await PlatformTestSupport.JsonOf(list, HttpStatusCode.OK)).EnumerateArray()), status, hold);
+    }
+
     /// <summary>The listing's removal, by its owner and by the operator, ends its hold.</summary>
     [Theory]
     [InlineData(false)]
