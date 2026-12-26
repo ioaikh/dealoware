@@ -14,6 +14,10 @@ namespace Dealoware.Domain.Events;
 /// message never sends it: each recipient is told <c>you</c>, <c>other-party</c>, <c>engine</c>
 /// or <c>operator</c> (E7.3, task document 2.3).
 /// </para>
+/// <para>
+/// T64 (E7.1): the event of a move made at the assistant doorway also keeps the assistant bot
+/// that made it (<see cref="DoorwayBotId"/>, the mark). A message shows it to the mover alone.
+/// </para>
 /// </summary>
 public sealed class EngineEvent
 {
@@ -154,6 +158,9 @@ public sealed class EngineEvent
     /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";
 
+    /// <summary>T64: the start of the text <see cref="Record"/> refuses a mark with, on an event that cannot carry one.</summary>
+    public const string TakesNoMarkText = "Only a participant's own move at the assistant doorway names its assistant bot.";
+
     /// <summary>T22e2 (2.10): the start of a participant's order group, <c>p:{participantId:D}</c>.</summary>
     public const string ParticipantGroupPrefix = "p:";
 
@@ -213,11 +220,22 @@ public sealed class EngineEvent
     /// </summary>
     public string OrderGroup { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// T64 (E7.1, task document 2.2), the mark: the assistant bot whose key made this move at the
+    /// doorway. Null for a move by hand (a <c>full</c> bot's, a pass's and an approved waiting
+    /// accept included), for every event that is not a participant's own move, and for one recorded
+    /// before T64. No foreign key: a cancelled bot's past moves keep its ID. The mover's own copy of
+    /// the message shows it (<c>botId</c>); the other party's never does.
+    /// </summary>
+    public Guid? DoorwayBotId { get; private set; }
+
     private EngineEvent() { }
 
     /// <summary>
     /// A new event. <paramref name="actor"/> follows the offer history's convention: a
-    /// participant's sub, <c>engine</c> or <c>operator</c>.
+    /// participant's sub, <c>engine</c> or <c>operator</c>. T64: <paramref name="doorwayBotId"/> is
+    /// the assistant bot of a move made at the doorway, taken only for the six moves
+    /// (<see cref="IsMove"/>) of a participant; anything else with one is a fault in the code.
     /// </summary>
     public static EngineEvent Record(
         string type,
@@ -232,7 +250,8 @@ public sealed class EngineEvent
         string? currency = null,
         DateTimeOffset? endsAt = null,
         string? dedupeKey = null,
-        Guid? participantId = null)
+        Guid? participantId = null,
+        Guid? doorwayBotId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -256,6 +275,12 @@ public sealed class EngineEvent
             throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
         }
 
+        // T64 (2.2): the mark is a participant's own move's, so it cannot reach another event by mistake.
+        if (doorwayBotId is { } bot && (bot == Guid.Empty || kind != ActorParticipant || !IsMove(type, reason)))
+        {
+            throw new ArgumentException(TakesNoMarkText, nameof(doorwayBotId));
+        }
+
         // An offer with no amount sends neither field (task document 2.3).
         var hasAmount = amount is not null && !string.IsNullOrWhiteSpace(currency);
         return new EngineEvent
@@ -275,9 +300,20 @@ public sealed class EngineEvent
             ActorKind = kind,
             ActorSub = sub,
             DedupeKey = dedupeKey,
-            OrderGroup = GroupOf(negotiationId, artifactId, participantId)
+            OrderGroup = GroupOf(negotiationId, artifactId, participantId),
+            DoorwayBotId = doorwayBotId
         };
     }
+
+    /// <summary>
+    /// T64 (task document 2.2): whether an event of this type and reason is one of the six moves a
+    /// party makes in a negotiation: a place, a counter, an accept, a decline, a withdraw and a
+    /// party's close. The events that follow from a move (a cancelled offer, a pause, a
+    /// reservation, the deal) are not moves.
+    /// </summary>
+    public static bool IsMove(string type, string? reason)
+        => type is OfferPlaced or OfferCountered or OfferAccepted or OfferDeclined or OfferWithdrawn
+           || (type == NegotiationClosed && reason == ReasonParty);
 
     /// <summary>The dedupe key of the 24-hour warning: one per negotiation and end time.</summary>
     public static string ExpiringKey(Guid negotiationId, DateTimeOffset endsAt)

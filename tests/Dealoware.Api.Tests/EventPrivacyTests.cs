@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dealoware.Api.Events;
 using Dealoware.Domain.Events;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DeliveryTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -11,6 +12,9 @@ namespace Dealoware.Api.Tests;
 /// no message before the deal holds another party's sub, display name, email or callback
 /// address, nor any text a user wrote; no message holds an email but the deal's; each type holds
 /// only its fields; <c>by</c> is right per recipient, <c>engine</c> for a sub that is not a party.
+/// T64-05 (S7; T64 task document 2.3, 2.5): <c>botId</c> is on the six moves alone, right after a
+/// <c>by</c> of <c>you</c>, the recipient's own assistant bot; no message holds another
+/// participant's bot.
 /// </summary>
 [Collection("WebAppTests")]
 public class EventPrivacyTests
@@ -20,13 +24,14 @@ public class EventPrivacyTests
     private static readonly Dictionary<string, string[]> Fields = new()
     {
         [EngineEvent.NegotiationStarted] = ["negotiationId"],
-        [EngineEvent.OfferPlaced] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferCountered] = ["negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
-        [EngineEvent.OfferAccepted] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferDeclined] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferWithdrawn] = ["negotiationId", "offerId", "amount", "currency"],
+        // T64 (T64 2.3): the six moves, made at the assistant doorway, name the mover's bot to the mover.
+        [EngineEvent.OfferPlaced] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferCountered] = ["botId", "negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
+        [EngineEvent.OfferAccepted] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferDeclined] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferWithdrawn] = ["botId", "negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.OfferCancelled] = ["negotiationId", "offerId", "reason", "amount", "currency"],
-        [EngineEvent.NegotiationClosed] = ["negotiationId", "reason"],
+        [EngineEvent.NegotiationClosed] = ["botId", "negotiationId", "reason"],
         [EngineEvent.NegotiationExpired] = ["negotiationId"],
         [EngineEvent.NegotiationExpiring] = ["negotiationId", "endsAt"],
         [EngineEvent.NegotiationPaused] = ["negotiationId"],
@@ -125,6 +130,46 @@ public class EventPrivacyTests
 
         AssertBy(scenario, events, messages);
         AssertTheDeal(scenario, messages);
+        await AssertTheMarkAsync(env, scenario, events, messages);
+    }
+
+    /// <summary>
+    /// T64-05: <c>botId</c> only beside <c>by</c> <c>you</c>, right after it, and only the
+    /// recipient's own bot, on the events the mover's assistant made; at least one message has it;
+    /// and no message, the deal's included, holds the ID of a bot that is not its recipient's.
+    /// </summary>
+    private static async Task AssertTheMarkAsync(CallbackEnvironment env, EventScenario s, List<EngineEvent> events, List<ReceivedMessage> messages)
+    {
+        var subs = s.Everyone.Select(p => p.Sub).ToList();
+        var bots = await ListingTestHarness.ReadAsync(env.Host, db => db.Bots.AsNoTracking()
+            .Join(db.Participants.Where(p => subs.Contains(p.Sub)), b => b.ParticipantId, p => p.Id, (b, p) => new { b.Id, p.Sub })
+            .ToListAsync());
+        var assistant = Assert.Single(bots);
+        Assert.Equal(s.Buyers[2].Sub, assistant.Sub);
+
+        // The scenario's assistant made two counters; its third was refused, and its accept waited.
+        var made = events.Where(e => e.DoorwayBotId is not null).ToList();
+        Assert.Equal([EngineEvent.OfferCountered, EngineEvent.OfferCountered], made.Select(e => e.Type).ToArray());
+        Assert.All(made, e => Assert.Equal((assistant.Id, assistant.Sub), (e.DoorwayBotId!.Value, e.ActorSub)));
+
+        var marked = messages.Where(m => m.Body.TryGetProperty("botId", out _)).ToList();
+        Assert.Equal(made.Select(e => e.Id).Order(), marked.Select(m => m.EventId).Distinct().Order());
+        Assert.All(marked, m =>
+        {
+            Assert.Equal((EventMessages.ByYou, assistant.Sub), (m.By, m.Recipient));
+            Assert.Equal("botId", m.Body.EnumerateObject().Select(p => p.Name).ElementAt(Base.Length));
+            Assert.Equal(assistant.Id, m.Body.GetProperty("botId").GetGuid());
+        });
+        Assert.All(messages.Where(m => m.Recipient != assistant.Sub),
+            m => Assert.DoesNotContain(assistant.Id.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase));
+
+        // The other side was told of the same two counters, with no sign of an assistant.
+        foreach (var e in made)
+        {
+            var told = messages.Where(m => m.EventId == e.Id && m.Recipient == s.Owner.Sub).ToList();
+            Assert.NotEmpty(told);
+            Assert.All(told, m => Assert.Equal(EventMessages.ByOtherParty, m.By));
+        }
     }
 
     private static void AssertBy(EventScenario s, List<EngineEvent> events, List<ReceivedMessage> messages)

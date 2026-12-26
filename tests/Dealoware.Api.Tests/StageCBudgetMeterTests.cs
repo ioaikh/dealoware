@@ -34,8 +34,12 @@ namespace Dealoware.Api.Tests;
 /// <c>GET /budget/status</c> answers the safety limit (E6.4) for the current UTC day in its built
 /// members, 200 for every participant: <c>limitUnits</c> the setting (1,000 by default),
 /// <c>usedUnits</c> the day's doorway calls of the participant (every call that names a tool,
-/// refused ones included). The unit tests of <c>BudgetService</c> and <c>ParticipantBudget</c>,
-/// which registration still uses until T64 drops the table, are kept as they were.
+/// refused ones included).
+///
+/// T64 (T64 task document 2.4; T64-10, T64-11): registration makes no counter row any more, and
+/// <c>BudgetService</c>, <c>BudgetCheckResult</c> and <c>BudgetStatus.FromBudget</c> are gone with
+/// their tests. The unit tests of <c>ParticipantBudget</c> stay as they were until T64's second
+/// pull request drops the class and its table.
 /// </summary>
 [Collection("WebAppTests")]
 public class StageCBudgetMeterTests
@@ -61,7 +65,7 @@ public class StageCBudgetMeterTests
 
     /// <summary>
     /// T22 (question 1 (c)): an assistant key of the participant's own, written to the store on
-    /// this host, the only key the doorway takes. The usage counter is the participant's.
+    /// this host, the only key the doorway takes. The safety limit is the participant's.
     /// </summary>
     private async Task<HttpClient> AssistantOfAsync(string sub)
     {
@@ -168,7 +172,7 @@ public class StageCBudgetMeterTests
     /// <summary>
     /// T22e2 (T22-31): every participant has a safety limit, so the route answers 200 for a
     /// participant with no <c>ParticipantBudgets</c> row (its 404 is gone), and reads no such row:
-    /// the doorway's calls count there all the same.
+    /// the doorway's calls count there all the same. From T64 no new participant has one.
     /// </summary>
     [Fact]
     public async Task T22_31_Budget_Status_ForAParticipantWithNoBudgetRow_Is200_WithTheSafetyLimit()
@@ -176,7 +180,7 @@ public class StageCBudgetMeterTests
         await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var (client, sub, _) = await CreateAuthenticatedClientAsync($"no-row-{Guid.NewGuid()}");
         var assistant = await AssistantOfAsync(sub);
-        await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.Where(b => b.ParticipantSub == sub).ExecuteDeleteAsync());
+        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
 
         using (var invoked = await assistant.PostAsJsonAsync("/assistant/invoke", CreateInvokeRequest()))
             Assert.Equal(HttpStatusCode.OK, invoked.StatusCode);
@@ -189,7 +193,7 @@ public class StageCBudgetMeterTests
         Assert.Equal(999, status.RemainingUnits);
         Assert.False(status.IsExhausted);
         Assert.Equal(0, status.UsagePercentage);
-        // The doorway wrote no ParticipantBudgets row back.
+        // Neither the doorway nor the route wrote a ParticipantBudgets row.
         Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
     }
 
@@ -225,18 +229,6 @@ public class StageCBudgetMeterTests
     #endregion
 
     #region Spec §8.1 Case 2: At/Over Budget Deny (Security points 1, 2)
-
-    [Fact]
-    public void BudgetCheckResult_Exhausted_NoPrivateLeak()
-    {
-        var result = BudgetCheckResult.Exhausted();
-
-        Assert.False(result.IsAllowed);
-        Assert.Equal("BUDGET_EXHAUSTED", result.ErrorCode);
-        Assert.NotNull(result.ErrorMessage);
-        Assert.DoesNotContain("LoginEmail", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("StrategyBody", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-    }
 
     [Fact]
     public void ParticipantBudget_IsExhausted_WhenAtLimit()
@@ -278,38 +270,6 @@ public class StageCBudgetMeterTests
         Assert.Equal(5, budget.RemainingUnits);
     }
 
-    [Fact]
-    public async Task BudgetService_CheckBudget_ReturnsExhausted_WhenAtLimit()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-        
-        // Create budget with limit of 1
-        await repository.GetOrCreateAsync("exhausted-test-sub", 1);
-        
-        // First check should pass
-        var firstCheck = await service.CheckBudgetAsync("exhausted-test-sub", 1);
-        Assert.True(firstCheck.IsAllowed);
-        
-        // Record usage to exhaust budget
-        await service.RecordUsageAsync("exhausted-test-sub", 1);
-        
-        // Second check should fail - budget exhausted
-        var secondCheck = await service.CheckBudgetAsync("exhausted-test-sub", 1);
-        Assert.False(secondCheck.IsAllowed);
-        Assert.Equal("BUDGET_EXHAUSTED", secondCheck.ErrorCode);
-    }
-
-    [Fact]
-    public void BudgetCheckResult_Exhausted_HardCutoff_NotSoftWarnOnly()
-    {
-        var result = BudgetCheckResult.Exhausted();
-
-        Assert.False(result.IsAllowed);
-        Assert.NotNull(result.ErrorCode);
-        Assert.Equal("BUDGET_EXHAUSTED", result.ErrorCode);
-    }
-
     #endregion
 
     #region Spec §8.1 Case 3: Cross-Tenant Deny (Security point 3)
@@ -327,50 +287,6 @@ public class StageCBudgetMeterTests
         // Stranger cannot see owner's budget (each sees only their own)
         var strangerResponse = await strangerClient.GetAsync("/budget/status");
         Assert.Equal(HttpStatusCode.OK, strangerResponse.StatusCode);
-    }
-
-    [Fact]
-    public async Task BudgetService_CheckBudget_CrossTenant_CannotBurnOthersBudget()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-
-        // Create budgets for two participants
-        await repository.GetOrCreateAsync("participant-a", 100);
-        await repository.GetOrCreateAsync("participant-b", 100);
-
-        // Record usage for participant-a
-        await service.RecordUsageAsync("participant-a", 50);
-
-        // Verify participant-a's budget is affected
-        var statusA = await service.GetBudgetStatusAsync("participant-a");
-        Assert.NotNull(statusA);
-        Assert.Equal(50, statusA.UsedUnits);
-
-        // Verify participant-b's budget is NOT affected
-        var statusB = await service.GetBudgetStatusAsync("participant-b");
-        Assert.NotNull(statusB);
-        Assert.Equal(0, statusB.UsedUnits);
-    }
-
-    [Fact]
-    public async Task BudgetService_GetBudgetStatus_CrossTenant_ReturnsOnlyOwnBudget()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-
-        // Create budgets with different limits
-        await repository.GetOrCreateAsync("tenant-a", 1000);
-        await repository.GetOrCreateAsync("tenant-b", 500);
-
-        // Each tenant sees only their own budget
-        var statusA = await service.GetBudgetStatusAsync("tenant-a");
-        var statusB = await service.GetBudgetStatusAsync("tenant-b");
-
-        Assert.NotNull(statusA);
-        Assert.NotNull(statusB);
-        Assert.Equal(1000, statusA.LimitUnits);
-        Assert.Equal(500, statusB.LimitUnits);
     }
 
     [Fact]
@@ -428,41 +344,6 @@ public class StageCBudgetMeterTests
     }
 
     [Fact]
-    public async Task BudgetService_CheckBudget_Unauthenticated_ReturnsUnauthenticated()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-
-        var result = await service.CheckBudgetAsync(null);
-
-        Assert.False(result.IsAllowed);
-        Assert.Equal("UNAUTHENTICATED", result.ErrorCode);
-    }
-
-    [Fact]
-    public async Task BudgetService_CheckBudget_EmptyOwner_ReturnsUnauthenticated()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-
-        var result = await service.CheckBudgetAsync("");
-
-        Assert.False(result.IsAllowed);
-        Assert.Equal("UNAUTHENTICATED", result.ErrorCode);
-    }
-
-    [Fact]
-    public async Task BudgetService_GetBudgetStatus_Unauthenticated_ReturnsNull()
-    {
-        var repository = new InMemoryBudgetRepository();
-        var service = new BudgetService(repository);
-
-        var status = await service.GetBudgetStatusAsync(null);
-
-        Assert.Null(status);
-    }
-
-    [Fact]
     public async Task Budget_Status_InvalidAuth_Returns401()
     {
         var client = _factory.CreateClient();
@@ -512,21 +393,6 @@ public class StageCBudgetMeterTests
         Assert.Throws<ArgumentException>(() => ParticipantBudget.Create("test-sub", -1));
     }
 
-    [Fact]
-    public void BudgetStatus_FromBudget_MapsCorrectly()
-    {
-        var budget = ParticipantBudget.Create("test-sub", 100);
-        budget.RecordUsage(25);
-
-        var status = BudgetStatus.FromBudget(budget);
-
-        Assert.Equal(100, status.LimitUnits);
-        Assert.Equal(25, status.UsedUnits);
-        Assert.Equal(75, status.RemainingUnits);
-        Assert.False(status.IsExhausted);
-        Assert.Equal(25, status.UsagePercentage);
-    }
-
     #endregion
 
     #region Metered Path Wall-Bound (#67) (Security point 4)
@@ -534,8 +400,7 @@ public class StageCBudgetMeterTests
     [Fact]
     public void BudgetStatus_NoFieldClassLeakage()
     {
-        var budget = ParticipantBudget.Create("test-sub", 100);
-        var status = BudgetStatus.FromBudget(budget);
+        var status = BudgetStatus.Of(100, 0);
 
         var type = status.GetType();
         var properties = type.GetProperties();
@@ -546,29 +411,6 @@ public class StageCBudgetMeterTests
             Assert.DoesNotContain("StrategyBody", prop.Name, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("ContactEmail", prop.Name, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("FieldClass", prop.Name, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
-    [Fact]
-    public void BudgetCheckResult_ErrorMessages_NoPrivateLeak()
-    {
-        var results = new[]
-        {
-            BudgetCheckResult.Exhausted(),
-            BudgetCheckResult.NoBudget(),
-            BudgetCheckResult.Unauthenticated(),
-            BudgetCheckResult.AccessDenied()
-        };
-
-        foreach (var result in results)
-        {
-            if (result.ErrorMessage != null)
-            {
-                Assert.DoesNotContain("LoginEmail", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("StrategyBody", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("ContactEmail", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("@", result.ErrorMessage);
-            }
         }
     }
 
@@ -588,11 +430,13 @@ public class StageCBudgetMeterTests
 
     #endregion
 
-    #region Budget Auto-Provision on Registration
+    #region Registration: the safety limit, and no counter row (T64)
 
+    /// <summary>T64-11 (E6.4): a new participant has its safety limit at once, and no counter row is made for it.</summary>
     [Fact]
-    public async Task Register_ProvisionsBudget()
+    public async Task T64_11_Register_GivesTheSafetyLimit_AndNoCounterRow()
     {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_factory);
         var client = _factory.CreateClient();
         
         // Register new participant
@@ -603,56 +447,17 @@ public class StageCBudgetMeterTests
         // Authenticate
         client.DefaultRequestHeaders.Add("Authorization", $"ApiKey {participant!.ApiKey}");
 
-        // Should have budget immediately
+        // The safety limit applies immediately
         var budgetResponse = await client.GetAsync("/budget/status");
         var status = await budgetResponse.Content.ReadFromJsonAsync<BudgetStatusResponse>();
 
         Assert.Equal(HttpStatusCode.OK, budgetResponse.StatusCode);
         Assert.NotNull(status);
-        Assert.True(status.LimitUnits > 0);
+        Assert.Equal(1_000, status.LimitUnits);
         Assert.Equal(0, status.UsedUnits);
-    }
-
-    #endregion
-
-    #region Test Helpers (In-Memory Repository)
-
-    private class InMemoryBudgetRepository : IBudgetRepository
-    {
-        private readonly Dictionary<string, ParticipantBudget> _budgets = new();
-
-        public Task<ParticipantBudget?> GetByParticipantSubAsync(string participantSub, CancellationToken cancellationToken = default)
-        {
-            _budgets.TryGetValue(participantSub, out var budget);
-            return Task.FromResult(budget);
-        }
-
-        public Task AddAsync(ParticipantBudget budget, CancellationToken cancellationToken = default)
-        {
-            _budgets[budget.ParticipantSub] = budget;
-            return Task.CompletedTask;
-        }
-
-        public void Update(ParticipantBudget budget)
-        {
-            _budgets[budget.ParticipantSub] = budget;
-        }
-
-        public Task SaveChangesAsync(CancellationToken cancellationToken = default)
-        {
-            return Task.CompletedTask;
-        }
-
-        public async Task<ParticipantBudget> GetOrCreateAsync(string participantSub, long defaultLimit = 1000, CancellationToken cancellationToken = default)
-        {
-            var existing = await GetByParticipantSubAsync(participantSub, cancellationToken);
-            if (existing != null)
-                return existing;
-
-            var budget = ParticipantBudget.Create(participantSub, defaultLimit);
-            await AddAsync(budget, cancellationToken);
-            return budget;
-        }
+        Assert.Equal(1_000, status.RemainingUnits);
+        Assert.False(status.IsExhausted);
+        Assert.False(await ListingTestHarness.ReadAsync(_factory, db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == participant.Sub)));
     }
 
     #endregion

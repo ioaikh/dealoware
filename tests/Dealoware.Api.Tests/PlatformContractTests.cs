@@ -36,7 +36,8 @@ namespace Dealoware.Api.Tests;
 /// not deterministic, so a signature is verified, never compared); one changed byte fails both.
 /// The deal inside the <c>deal</c> example is the deal the engine writes on a real accept, and each
 /// message's <c>by</c>, <c>reason</c> and members are those of a message the engine sends for an
-/// event it records on real moves.</item>
+/// event it records on real moves. T64-08: the counter's example is the mover's own copy of a
+/// move its assistant made at the doorway, and names that assistant bot, never another's.</item>
 /// <item>The largest deal message the engine can make stays within <c>maxMessageBytes</c>.</item>
 /// <item>Outside Development the engine refuses the published test-only keys.</item>
 /// </list>
@@ -385,6 +386,47 @@ public class PlatformContractTests
                 sent.Contains(ShapeOf(example.Body)),
                 $"{spec.Name}: {ShapeOf(example.Body)} is not among the messages the engine sends that recipient for a {spec.Type} event: {string.Join(" / ", sent.Distinct())}.");
         }
+    }
+
+    /// <summary>
+    /// T64-08 (E7.1, E7.3; T64 task document 2.6): the counter's example is the mover's own copy of
+    /// a move its assistant made at the doorway, and its <c>botId</c> is that assistant: the
+    /// buyer's, never the seller's bot of requests 03 to 05. No other example has the member, and
+    /// none, the deal's included, holds the ID of a bot that is not its recipient's.
+    /// </summary>
+    [Fact]
+    public void T64_08_TheAssistantsCounter_NamesItsRecipientsOwnBot_AndNoExampleNamesAnothers()
+    {
+        var counter = MessageExample.Read("03-offer-countered");
+        Assert.Equal(EngineEvent.OfferCountered, counter.Type);
+        Assert.Equal(BuyerSub, counter.Json.GetProperty("recipient").GetString());
+        Assert.Equal(
+            ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "botId", "negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
+            counter.Json.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal((EventMessages.ByYou, BuyerAssistant), (counter.Json.GetProperty("by").GetString(), counter.Json.GetProperty("botId").GetGuid()));
+        Assert.NotEqual(Bot, BuyerAssistant);
+
+        // Whose bots they are: the seller's by the call that makes it, the buyer's by its key's calls.
+        Assert.Equal($"/platform/participants/{SellerSub}/bots", RequestExample.Read("03-create-bot").Target);
+        Assert.Contains(Bot.ToString("D"), RequestExample.Read("04-replace-bot-key").Target, StringComparison.Ordinal);
+        var ownerOf = new Dictionary<Guid, string> { [Bot] = SellerSub, [BuyerAssistant] = BuyerSub };
+        foreach (var example in PlatformContract.Names("messages").Select(MessageExample.Read))
+        {
+            Assert.Equal(example.Name == counter.Name, example.Json.TryGetProperty("botId", out _));
+            var recipient = example.Json.GetProperty("recipient").GetString();
+            foreach (var (bot, owner) in ownerOf)
+            {
+                Assert.True(
+                    owner == recipient || !example.Body.Contains(bot.ToString("D"), StringComparison.OrdinalIgnoreCase),
+                    $"{example.Name}: the message holds another participant's bot.");
+            }
+        }
+
+        // The same event, to the seller: the copy of any counter, with no sign of the assistant.
+        var others = EventMessages.Build(Guid.NewGuid(), Messages.Single(m => m.Name == counter.Name).Event(), SellerSub, BuyerSub, null);
+        Assert.Contains("\"by\":\"other-party\",\"negotiationId\"", others, StringComparison.Ordinal);
+        Assert.DoesNotContain(BuyerAssistant.ToString("D"), others, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("botId", others, StringComparison.Ordinal);
     }
 
     [Fact]

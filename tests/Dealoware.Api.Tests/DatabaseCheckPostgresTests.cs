@@ -94,7 +94,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal(T63DefaultStrategies.MigrationId, a.Migration);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);

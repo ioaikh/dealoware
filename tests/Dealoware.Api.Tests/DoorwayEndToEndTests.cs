@@ -43,6 +43,9 @@ public sealed class DoorwayEndToEndHost : DoorwayHost
 /// counters, each through the doorway; the buyer's assistant accepts inside its guardrails; the
 /// accept waits ("every accept waits" on); its owner approves through the Platform's pass; the
 /// deal is made; every doorway answer is free of identity; and each owner is told as 2.10 says.
+/// T64-06 (T64 task document 2.3, 2.5): each assistant's bot ID is one of its side's identifying
+/// values, so no doorway answer and no message to the other side holds it, while its own side's
+/// copy of its move does; the accept its owner approved names none.
 /// Runs on SQLite, and in CI's PostgreSQL job too (.github/workflows/ci.yml), which runs this
 /// class by its name.
 /// </summary>
@@ -79,7 +82,7 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
             .Where(b => b.ParticipantId == participant).Select(b => b.Scope).ToListAsync());
         Assert.Equal(["assistant"], bots);
 
-        IReadOnlyList<string> identifying = [sub, platformRef, displayName, email, email.Split('@')[0], bot.ApiKey, botName, botRef, pass];
+        IReadOnlyList<string> identifying = [sub, platformRef, displayName, email, email.Split('@')[0], bot.ApiKey, bot.BotId.ToString("D"), botName, botRef, pass];
         return new Side(sub, PlatformTestSupport.KeyClient(_host, bot.ApiKey), _host.CreateDefaultClient(new PassSigner(_host, pass)), bot.BotId, identifying);
     }
 
@@ -193,7 +196,7 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
                 answers.Add((tool, (await ReadOkAsync(side.Assistant, tool, Target(negotiation))).GetRawText()));
 
         // Every doorway answer free of identity (E7.3; 2.3): no sub, reference, name, email, key,
-        // bot name or pass of either side, and no field that carries contact.
+        // bot ID (T64), bot name or pass of either side, and no field that carries contact.
         Assert.True(answers.Count >= 14);
         foreach (var (tool, text) in answers)
         {
@@ -244,6 +247,18 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
                 var other = delivery.RecipientSub == buyer.Sub ? seller : buyer;
                 foreach (var value in other.Identifying)
                     Assert.False(delivery.Body.Contains(value, StringComparison.OrdinalIgnoreCase), $"{told.Type}: {delivery.Body}");
+
+                // T64-06: a move an assistant made names it to its own side alone; the place is
+                // the buyer's assistant's and the counter the seller's; nothing else is marked,
+                // the accept made on the owner's approval included.
+                Guid? expected = (told.Type, delivery.RecipientSub) switch
+                {
+                    (EngineEvent.OfferPlaced, var sub) when sub == buyer.Sub => buyer.BotId,
+                    (EngineEvent.OfferCountered, var sub) when sub == seller.Sub => seller.BotId,
+                    _ => null
+                };
+                var named = JsonDocument.Parse(delivery.Body).RootElement.TryGetProperty("botId", out var botId) ? botId.GetGuid() : (Guid?)null;
+                Assert.True(expected == named, $"{told.Type}: {delivery.Body}");
             }
         }
 
