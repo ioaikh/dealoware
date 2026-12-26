@@ -11,6 +11,9 @@ public enum AdminConsoleSection
     Artifacts,
     Negotiations,
     Offers,
+
+    /// <summary>T24 (A3): the reports queue.</summary>
+    Reports,
     AuditLog,
     EngineSettings,
 
@@ -71,7 +74,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Audit log, Engine settings, Default strategies, Security settings, and Sign out (a POST form, driven by
+/// Reports, Audit log, Engine settings, Default strategies, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -106,6 +109,9 @@ public static class AdminSignedInPage
     public const string Artifacts = "/admin/artifacts";
     public const string Negotiations = "/admin/negotiations";
     public const string Offers = "/admin/offers";
+
+    /// <summary>T24 (A3, task document 4.3): the reports queue.</summary>
+    public const string Reports = "/admin/reports";
     public const string AuditLog = "/admin/audit";
     public const string SecuritySettings = "/admin/settings/security";
 
@@ -123,6 +129,7 @@ public static class AdminSignedInPage
         (Artifacts, AdminConsoleCopy.NavArtifacts, AdminConsoleSection.Artifacts),
         (Negotiations, AdminConsoleCopy.NavNegotiations, AdminConsoleSection.Negotiations),
         (Offers, AdminConsoleCopy.NavOffers, AdminConsoleSection.Offers),
+        (Reports, AdminConsoleCopy.NavReports, AdminConsoleSection.Reports),
         (AuditLog, AdminConsoleCopy.NavAuditLog, AdminConsoleSection.AuditLog),
         (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
         (DefaultStrategies, AdminConsoleCopy.NavDefaultStrategies, AdminConsoleSection.DefaultStrategies),

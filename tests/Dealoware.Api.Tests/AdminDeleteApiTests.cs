@@ -834,7 +834,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
         partyA.UpdateContactEmail($"{tag}-alpha-contact@example.test");
         var partyB = Participant.Create($"{tag}-Beta");
         var suspended = Participant.Create($"{tag}-Suspended");
-        suspended.Deactivate();
+        suspended.Suspend("TEST reason of the seed.", DateTimeOffset.UtcNow);
         var deletedParty = Participant.Create($"{tag}-DeletedPerson");
         db.Participants.AddRange(partyA, partyB, suspended, deletedParty);
 

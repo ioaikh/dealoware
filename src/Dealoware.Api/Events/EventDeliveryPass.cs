@@ -333,7 +333,8 @@ public sealed class EventDeliveryPass
     /// <summary>
     /// One message per recipient, to the Platform (when set, and only for an event recorded at or
     /// after <paramref name="platformFrom"/>) and to each of the recipient's callback addresses
-    /// that is proved and not removed now. A deleted or suspended recipient gets none.
+    /// that is proved and not removed now. A deleted or suspended recipient gets none, but for the
+    /// two events a suspended one is still told (T24: <see cref="EngineEvent.IsToldWhileSuspended"/>).
     /// </summary>
     private async Task<List<EventDelivery>> DeliveriesOfAsync(
         EngineEvent engineEvent, DateTimeOffset now, DateTimeOffset? platformFrom, CancellationToken cancellationToken)
@@ -343,9 +344,11 @@ public sealed class EventDeliveryPass
             return [];
 
         var subs = parties.Select(p => p.Recipient).ToList();
-        // Review C3: a suspended recipient, like a deleted one, gets none.
+        // Review C3: a suspended recipient, like a deleted one, gets none; T24: but the event of the
+        // suspension itself, and the operator's removal of their listing.
+        var toldWhileSuspended = engineEvent.IsToldWhileSuspended;
         var live = await _db.Participants.AsNoTracking()
-            .Where(p => subs.Contains(p.Sub) && p.DeletedAt == null && p.IsActive)
+            .Where(p => subs.Contains(p.Sub) && p.DeletedAt == null && (p.IsActive || toldWhileSuspended))
             .Select(p => p.Sub)
             .ToListAsync(cancellationToken);
         var callbacks = await _db.CallbackAddresses.AsNoTracking()
@@ -441,7 +444,9 @@ public sealed class EventDeliveryPass
     /// negotiation's event, only when the actor is one of its parties, and otherwise to no one,
     /// the fault logged with the event's ID; for one naming only a listing, only when the actor is
     /// its owner, and otherwise to no one, logged the same way; for the safety-limit stop, which
-    /// names no negotiation, to its actor. Every other event as built.
+    /// names no negotiation, to its actor. T24 (task document 3.6): <c>participant-suspended</c>,
+    /// whose actor is the operator, goes to the participant it is about alone. Every other event as
+    /// built.
     /// </summary>
     private async Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(EngineEvent engineEvent, CancellationToken cancellationToken)
     {
@@ -472,6 +477,8 @@ public sealed class EventDeliveryPass
 
         if (engineEvent.NamesOnlyItsParticipant)
         {
+            if (engineEvent is { Type: EngineEvent.ParticipantSuspended, ParticipantSub: { } suspended })
+                return [(suspended, null)];
             if (actorOnly && actor is not null)
                 return [(actor, null)];
             _logger.LogWarning(NoOwnerMessageStart + "{EventId}", engineEvent.Id);
@@ -820,7 +827,7 @@ public sealed class EventDeliveryPass
         EventDelivery delivery, Func<DateTimeOffset> now, CancellationToken cancellationToken)
     {
         // Checked again before the send: the address still proved and not removed, the
-        // recipient not deleted, the Platform still set.
+        // recipient not deleted nor suspended, the Platform still set.
         string? url;
         string? host;
         if (delivery.CallbackId is { } callbackId)
@@ -841,9 +848,14 @@ public sealed class EventDeliveryPass
 
         // Review C3: a suspended recipient is dropped as a deleted one is. Held pending instead, its
         // delivery would hold back the later ones of its group at the same destination (the
-        // Platform's for the other party too) for up to 24 hours.
-        var recipientLive = await _db.Participants.AsNoTracking()
-            .AnyAsync(p => p.Sub == delivery.RecipientSub && p.DeletedAt == null && p.IsActive, cancellationToken);
+        // Platform's for the other party too) for up to 24 hours. T24 (task document 3.6): the two
+        // events a suspended recipient is still told are sent; the event says which it is.
+        var recipientActive = await _db.Participants.AsNoTracking()
+            .Where(p => p.Sub == delivery.RecipientSub && p.DeletedAt == null)
+            .Select(p => (bool?)p.IsActive)
+            .FirstOrDefaultAsync(cancellationToken);
+        var recipientLive = recipientActive == true
+                            || (recipientActive == false && await IsToldWhileSuspendedAsync(delivery.EventId, cancellationToken));
         if (url is null || !recipientLive)
         {
             var platformOff = delivery.CallbackId is null && url is null;
@@ -885,6 +897,11 @@ public sealed class EventDeliveryPass
             return (SendOutcome.Failed, took);
         return (slow ? SendOutcome.DeliveredSlowly : SendOutcome.Delivered, took);
     }
+
+    /// <summary>T24 (task document 3.6): whether the delivery's event is one a suspended recipient still gets.</summary>
+    private async Task<bool> IsToldWhileSuspendedAsync(Guid eventId, CancellationToken cancellationToken)
+        => await _db.EngineEvents.AsNoTracking().FirstOrDefaultAsync(e => e.Id == eventId, cancellationToken)
+            is { IsToldWhileSuspended: true };
 
     /// <summary>
     /// T25f (review): the start of the Warning line written for a delivery to the Platform dropped

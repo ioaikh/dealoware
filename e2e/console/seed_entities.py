@@ -9,10 +9,12 @@ Called by e2e/console/entities.ts with one JSON object on standard input:
             Negotiations, Offers
     edit    optional, true: also the rows the edit-mode tests change
             (e2e/console/edit.spec.ts), listed under EDIT ROWS below
+    reports optional, true: also the reports of the Reports page's tests
+            (e2e/console/reports.spec.ts), listed under REPORT ROWS below
 
 Every run starts from the same rows: the four tables (and the subject
-entities of artifacts, and the listings' reservations) are emptied, then
-filled. It prints one JSON object
+entities of artifacts, the listings' reservations, and the reports) are
+emptied, then filled. It prints one JSON object
 with the ids the tests look for. Nothing here is real: names are invented,
 addresses are on example.test.
 
@@ -33,8 +35,9 @@ RUN_DATABASE = "e2e.db"
 RUN_MARKER = ".dealoware-e2e-run"
 RUN_MARKER_TEXT = "dealoware e2e run"
 
-# Children first: the reservations hold keys of the listings, negotiations and offers (T13).
-TABLES = ("ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
+# Children first: the reservations hold keys of the listings, negotiations and offers (T13). A report
+# names what it is about by its identifier, with no key (T24).
+TABLES = ("Reports", "ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
 MAY_BE_EMPTIED = {"Participants", "Artifacts", "Negotiations", "Offers"}
 
 # Status numbers as the app stores them.
@@ -71,6 +74,21 @@ DEAL_OFFERS = 2  # the agreed negotiation's accepted offer and the paused one's 
 # three open offers and an accepted one, one with no offers, one with a start and an end time,
 # and one whose end time has passed though its status still says Open.
 EDIT_THING = ("Bike parts", "Dana Okafor", [("Frame", "Steel frame, 54 cm."), ("Wheel", "Front wheel, 28 inch.")])
+
+# REPORT ROWS, only with "reports" (T24), oldest first. Open: two about one listing, which has two open
+# negotiations; one about a person; one about that listing's owner; one about another listing; one about a
+# listing that is removed; and one about a person who is suspended. Then the decided ones, enough for two pages.
+OPEN_REPORTS = [
+    # key, what it is about ("listing" or "participant"), its name, reporter, the report's words, days ago
+    ("bicycle", "listing", "Red bicycle", "Blair Chen", "The pictures are of another bicycle.\nThe same ones are on another site.", 5),
+    ("bicycle-again", "listing", "Red bicycle", "Dana Okafor", "This is not the bicycle that was shown.", 4),
+    ("eli", "participant", "Eli Moreau", "Blair Chen", "Asked to be paid before anything was agreed.", 3),
+    ("alex", "participant", "Alex Rivera", "Dana Okafor", "Copies listings from another site.", 2),
+    ("camera", "listing", "Vintage camera", "Eli Moreau", "The camera has no case.", 1),
+    ("lamp", "listing", "Broken lamp", "Eli Moreau", "It is broken.", 0.5),
+    ("casey", "participant", "Casey Novak", "Alex Rivera", "Never answers.", 0.25),
+]
+DECIDED_REPORTS = 60
 
 BULK = 200
 OFFERS = 1234
@@ -116,6 +134,7 @@ def main() -> None:
     database = a_runs_own_database(request.get("db"))
     empty = set(request.get("empty") or [])
     edit = request.get("edit") is True
+    reports = request.get("reports") is True
     if not empty <= MAY_BE_EMPTIED:
         sys.exit("empty may name Participants, Artifacts, Negotiations and Offers only")
 
@@ -299,6 +318,30 @@ def main() -> None:
                             (stamp(datetime(2099, 1, 1, 17, 0, tzinfo=timezone.utc)), n["window"]))
                 n["lapsed"] = negotiation(things["Vintage camera"], sub["Dana Okafor"], sub["Blair Chen"], "Open",
                                           BASE - timedelta(days=6), ends=datetime(2026, 11, 1, 16, 0, tzinfo=timezone.utc))
+
+            if reports:
+                owners = {name: owner for name, owner, _ in (*NAMED_THINGS, DELETED_THING)}
+
+                def report(kind, name, reporter_sub, reason, created, status="open", decided=None):
+                    rid = new_id()
+                    listing = kind == "listing"
+                    con.execute(
+                        """INSERT INTO Reports (Id, ReporterSub, SubjectKind, SubjectId, SubjectOwnerSub, Reason,
+                             Status, CreatedAt, DecidedAt, Version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (rid, reporter_sub, kind, things[name].lower() if listing else sub[name],
+                         sub[owners.get(name) or name.replace("artifact", "participant")] if listing else None,
+                         reason, status, stamp(created), stamp(decided), 0 if decided is None else 1),
+                    )
+                    return rid
+
+                out["reports"] = {
+                    key: report(kind, name, sub[reporter], reason, BASE - timedelta(days=days)).lower()
+                    for key, kind, name, reporter, reason, days in OPEN_REPORTS
+                }
+                for i in range(1, DECIDED_REPORTS + 1):
+                    created = BASE - timedelta(days=30, minutes=i)
+                    report("listing", f"Seed artifact {i:03d}", sub[f"Seed participant {i + 100:03d}"], f"Seed report {i:03d}",
+                           created, "dismissed", created + timedelta(days=1))
 
             if empty & {"Offers", "Negotiations", "Artifacts"}:
                 con.execute("DELETE FROM ListingReservations")

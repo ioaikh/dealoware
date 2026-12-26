@@ -59,6 +59,16 @@ public sealed class Artifact
     public DateTimeOffset? DeletedAt { get; private set; }
 
     /// <summary>
+    /// T24 (ADM-2, task document 3.8): why the operator removed this listing from a report, shown to
+    /// its owner. Null on every listing that was not removed that way.
+    /// FieldClass: ListingRemovalReason - CoreOwner R/W; the owner reads; every other caller Deny.
+    /// </summary>
+    public string? RemovalReason { get; private set; }
+
+    /// <summary>T24: the longest <see cref="RemovalReason"/> (the column's length).</summary>
+    public const int RemovalReasonMax = 500;
+
+    /// <summary>
     /// Concurrency token for optimistic concurrency control. T10 (spec
     /// §11.2, R1): every write that changes the listing row moves it.
     /// </summary>
@@ -350,6 +360,22 @@ public sealed class Artifact
     /// the caller's: the removal ends them in the same transaction.
     /// </summary>
     public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
+
+    /// <summary>
+    /// T24 (ADM-2, task document 3.8): the operator removes the listing from a report, with the
+    /// reason its owner reads (<see cref="RemovalReason"/>): as <see cref="MarkRemoved"/>, and the
+    /// reason with it. False, with nothing changed, when it is removed already.
+    /// </summary>
+    public bool MarkRemovedByOperator(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (reason.Length > RemovalReasonMax || StoredText.HasNul(reason) || reason.Trim().Length != reason.Length)
+            throw new ArgumentException($"A removal's reason is trimmed text of at most {RemovalReasonMax} characters without U+0000.", nameof(reason));
+        if (!MarkRemoved(now))
+            return false;
+        RemovalReason = reason;
+        return true;
+    }
 
     /// <summary>
     /// T13 (spec §4.3, step 5.2): a single-item accept reserves the listing, from Active or

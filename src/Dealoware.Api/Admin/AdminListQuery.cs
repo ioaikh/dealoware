@@ -245,7 +245,7 @@ public sealed record AdminListQuery
     public static bool TryParseIncludeDeleted(IQueryCollection query, out bool includeDeleted, out IResult? error)
         => TryParseOptionalBool(query, "includeDeleted", out includeDeleted, out error);
 
-    private static bool TryParseLimit(IQueryCollection query, out int limit, out IResult? error)
+    internal static bool TryParseLimit(IQueryCollection query, out int limit, out IResult? error)
     {
         limit = DefaultLimit;
         error = null;
@@ -266,7 +266,7 @@ public sealed record AdminListQuery
         return true;
     }
 
-    private static bool TryParseNonNegativeInt(
+    internal static bool TryParseNonNegativeInt(
         IQueryCollection query,
         string key,
         int optionalDefault,

@@ -523,7 +523,7 @@ public class DealFeedbackTests : IClassFixture<DealFeedbackHost>
     {
         Assert.Equal("deal-feedback", EngineEvent.DealFeedback);
         Assert.Contains(EngineEvent.DealFeedback, EngineEvent.Types);
-        Assert.Equal(22, EngineEvent.Types.Count);
+        Assert.Equal(23, EngineEvent.Types.Count);
         var negotiation = Guid.NewGuid();
         Assert.Equal($"deal-feedback:{negotiation:N}:a", EngineEvent.DealFeedbackKey(negotiation, DealFeedback.SideA));
         Assert.NotEqual(EngineEvent.DealFeedbackKey(negotiation, DealFeedback.SideA), EngineEvent.DealFeedbackKey(negotiation, DealFeedback.SideB));

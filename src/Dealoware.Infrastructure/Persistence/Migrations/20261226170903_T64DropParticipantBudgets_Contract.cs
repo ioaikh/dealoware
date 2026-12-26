@@ -18,7 +18,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 [Migration(MigrationId)]
 public partial class T64DropParticipantBudgets_Contract : Migration
 {
-    public const string MigrationId = "20261226143202_T64DropParticipantBudgets_Contract";
+    public const string MigrationId = "20261226170903_T64DropParticipantBudgets_Contract";
 
     protected override void Up(MigrationBuilder migrationBuilder)
         => migrationBuilder.DropTable(name: "ParticipantBudgets");

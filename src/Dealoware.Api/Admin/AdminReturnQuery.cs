@@ -11,7 +11,9 @@ namespace Dealoware.Api.Admin;
 /// written out anew in a fixed order. An unknown key, a key given twice and a
 /// value that does not pass are dropped; the path itself stays. Nothing of
 /// the raw text is echoed: every kept value is re-encoded.
-/// The four entity lists and the audit list take a query; no other page does.
+/// The four entity lists, the reports queue and the audit list take a query; no other page does.
+/// The reports queue (T24) keeps its own keys (<see cref="AdminReportsPage.QueryKeys"/>): one
+/// report, or the statuses and a page.
 /// The audit list keeps its own keys (<see cref="AdminAuditPages.QueryKeys"/>):
 /// actions from the fixed list, an entity type, a range of days, a page.
 /// <para>
@@ -86,6 +88,13 @@ public static class AdminReturnQuery
             ("negotiationId", Id),
             ("amountMin", Amount),
             ("amountMax", Amount)
+        ],
+        [AdminSignedInPage.Reports] =
+        [
+            ("report", Id),
+            ("status", Statuses(AdminReportEndpoints.Statuses)),
+            ("offset", Whole(0, int.MaxValue)),
+            ("limit", Whole(1, AdminListQuery.MaxLimit))
         ],
         [AdminAuditPages.ListPath] =
         [

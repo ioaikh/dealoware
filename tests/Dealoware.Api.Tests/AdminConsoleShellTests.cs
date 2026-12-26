@@ -47,13 +47,13 @@ public partial class AdminConsoleShellTests
 
     private static readonly string[] NavOrder =
     [
-        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/audit",
+        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit",
         "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/security"
     ];
 
     private static readonly string[] NavLabels =
     [
-        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Default strategies", "Security settings"
+        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Security settings"
     ];
 
     // ---- the shell ----
@@ -93,7 +93,7 @@ public partial class AdminConsoleShellTests
         Assert.Contains("</head><body><a class=\"skip-link\" href=\"#main\">Skip to main content</a>", html, StringComparison.Ordinal);
         Assert.Contains("<main id=\"main\" class=\"console-main\" tabindex=\"-1\"><h1 ", html, StringComparison.Ordinal);
 
-        // The nav: the nine pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
+        // The nav: the ten pages in order (TD-ADM-UI-na-X03), the current one marked, then Sign out as a POST form.
         var links = NavLinks().Matches(html).Select(m => (Href: m.Groups["href"].Value, Current: m.Groups["current"].Success, Label: m.Groups["label"].Value)).ToArray();
         Assert.Equal(NavOrder, links.Select(l => l.Href).ToArray());
         Assert.Equal(NavLabels, links.Select(l => WebUtility.HtmlDecode(l.Label)).ToArray());

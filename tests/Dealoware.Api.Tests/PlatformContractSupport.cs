@@ -408,6 +408,14 @@ internal static class PlatformContractExamples
             + "the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
             "POST", $"/negotiations/{Negotiation}/feedback",
             """{"wentThrough":true,"thumb":"up"}""", Pass, null, 201),
+        new("24-pass-report",
+            "T24: the user reports a listing (or, with participantId in place of listingId, a person) with a pass. The report waits for the operator; nobody else is told of it, and no answer repeats its text. The same report again while the first is open is 200 with the same answer.",
+            "POST", "/reports",
+            $$"""{"listingId":"{{Listing}}","reason":"The pictures are of another bicycle."}""", Pass, null, 201),
+        new("25-pass-block",
+            "T24: the user blocks a person with a pass: that person can start no negotiation about the user's listings. Nobody is told; GET /blocks lists the user's own, and DELETE /blocks/{participantId} lifts one.",
+            "POST", "/blocks",
+            $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
     ];
 
     /// <summary>
@@ -431,6 +439,7 @@ internal static class PlatformContractExamples
         decimal? Amount = null,
         string? Currency = null,
         DateTimeOffset? EndsAt = null,
+        Guid? ParticipantId = null,
         Guid? DoorwayBot = null,
         EventMessages.FeedbackAnswers? Feedback = null)
     {
@@ -443,7 +452,8 @@ internal static class PlatformContractExamples
         {
             var engineEvent = EngineEvent.Record(
                 Type, Time, Actor, negotiationId: Negotiation, offerId: Offer, artifactId: Listing, reason: Reason,
-                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt, doorwayBotId: DoorwayBot);
+                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt,
+                participantId: ParticipantId, participantSub: ParticipantId is null ? null : Recipient, doorwayBotId: DoorwayBot);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
             return engineEvent;
         }
@@ -509,6 +519,11 @@ internal static class PlatformContractExamples
             + "Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
             EngineEvent.DealFeedback, At.AddHours(48), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Listing: Listing,
             Feedback: new EventMessages.FeedbackAnswers(WentThrough: true, Thumb: "up")),
+        new("23-participant-suspended",
+            "The platform's operator suspended the other buyer; to that person only. The message names no reason: "
+            + "the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). "
+            + "It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
+            EngineEvent.ParticipantSuspended, At.AddHours(49), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

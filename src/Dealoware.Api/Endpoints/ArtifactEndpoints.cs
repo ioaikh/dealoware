@@ -1,9 +1,11 @@
 using Dealoware.Api.Auth;
+using Dealoware.Api.Moves;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -47,6 +49,9 @@ public static class ArtifactEndpoints
 
     /// <summary>T10 (spec §9.4): an edit whose <c>If-Match</c> is not one version, 400.</summary>
     public const string IfMatchMalformed = "If-Match must be one version, as the ETag gave it.";
+
+    /// <summary>T24 (ADM-2, task document 3.8): the owner's 404 of a listing the operator removed, beside the reason.</summary>
+    public const string RemovedByOperator = "This listing was removed by the operator.";
 
     /// <summary>T10 (spec §9.4): the edit of a Reserved or Completed listing, 409. Only ever said to the owner.</summary>
     public static string NotEditable(ListingStatus status) => $"This listing is {status} and cannot be edited.";
@@ -579,13 +584,11 @@ public static class ArtifactEndpoints
         HttpContext context,
         Guid id,
         IArtifactRepository artifactRepository,
-        INegotiationRepository negotiationRepository,
-        IOfferRepository offerRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
-        IEngineEventLog eventLog,
+        ListingRemoval removal,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -602,24 +605,10 @@ public static class ArtifactEndpoints
             return Results.NotFound();
         }
 
-        var version = artifact.Version;
+        // T24 (task document 3.8): the steps are the shared removal's, which the operator's queue
+        // calls too.
         var removed = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                // The claim comes first: a start, an offer or a counter that held the listing
-                // before it is committed by now, so the statements below see what it made.
-                await ListingClaims.ForOwnerRemovalAsync(artifactRepository, id, sub, version, ct);
-
-                var now = DateTimeOffset.UtcNow;
-                // T17 (E7.1): the events in the order of the moves.
-                var ended = await negotiationRepository.EndLiveNegotiationsOfListingAsync(id, now, ct);
-                eventLog.StageMoved(ended, now, sub, EngineEvent.ReasonListingRemoved);
-                await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, EngineEvent.ReasonListingRemoved, ct);
-                if (!artifact.MarkRemoved(now))
-                    return false;
-                eventLog.StageListing(EngineEvent.ListingRemoved, id, now, sub);
-                return true;
-            },
+            async ct => await removal.ByOwnerAsync(artifact, ct) is not null,
             cancellationToken);
 
         return removed ? Results.NoContent() : Results.NotFound();
@@ -632,6 +621,7 @@ public static class ArtifactEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
+        IFieldPolicy fieldPolicy,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -646,6 +636,15 @@ public static class ArtifactEndpoints
         
         if (artifact is null)
         {
+            // T24 (ADM-2, task document 3.8): the owner of a listing the operator removed from a
+            // report reads why. Everyone else, and every other listing, gets the empty 404.
+            if (await artifactRepository.GetRemovalReasonAsync(id, sub, cancellationToken) is { } reason
+                && fieldPolicy.Evaluate(
+                    FieldPrincipal.User(sub), FieldClass.ListingRemovalReason, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub)))
+            {
+                return Results.NotFound(new { error = RemovedByOperator, reason });
+            }
+
             return Results.NotFound();
         }
 

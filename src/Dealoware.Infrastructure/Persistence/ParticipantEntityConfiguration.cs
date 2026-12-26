@@ -53,10 +53,53 @@ public class ParticipantEntityConfiguration : IEntityTypeConfiguration<Participa
         builder.HasIndex(p => p.PlatformRef)
             .IsUnique()
             .HasDatabaseName(PlatformRefIndex);
+
+        // T24 (E6.7, task document 3.1, 3.10): the suspension's reason and time, null for everyone
+        // who is not suspended; and the participants whose listings search does not show, by sub, for
+        // the lookup of "who is shown" (task document 3.3).
+        builder.Property(p => p.SuspensionReason)
+            .HasMaxLength(Participant.SuspensionReasonMax);
+        builder.Property(p => p.SuspendedAt);
+        builder.HasIndex(p => p.Sub, NotShownIndex)
+            .HasFilter(NotShownFilter);
     }
 
     /// <summary>T20: one participant per Platform reference.</summary>
     public const string PlatformRefIndex = "IX_Participants_PlatformRef";
+
+    /// <summary>T24: the suspended and the removed participants, by sub.</summary>
+    public const string NotShownIndex = "IX_Participants_NotShown";
+
+    /// <summary>The index's filter, the same text on both databases.</summary>
+    public const string NotShownFilter = "NOT \"IsActive\" OR \"DeletedAt\" IS NOT NULL";
+}
+
+/// <summary>
+/// T24 (E6.8, task document 3.9, 3.10): the blocks. At most one live row per pair (a unique index
+/// filtered on <c>RemovedAt</c>, the same text on both databases), which also serves the start's
+/// check, a person's list and their count. No foreign key. The API may change the table (an unblock
+/// marks the row).
+/// </summary>
+public class ParticipantBlockEntityConfiguration : IEntityTypeConfiguration<ParticipantBlock>
+{
+    public const string LivePairIndex = "IX_ParticipantBlocks_LivePair";
+
+    public const string LiveFilter = "\"RemovedAt\" IS NULL";
+
+    public void Configure(EntityTypeBuilder<ParticipantBlock> builder)
+    {
+        builder.ToTable(ParticipantBlock.TableName);
+        builder.HasKey(b => b.Id);
+        builder.Property(b => b.OwnerSub).IsRequired().HasMaxLength(ParticipantBlock.SubMax);
+        builder.Property(b => b.BlockedSub).IsRequired().HasMaxLength(ParticipantBlock.SubMax);
+        builder.Property(b => b.CreatedAt).IsRequired();
+        builder.Property(b => b.RemovedAt);
+
+        builder.HasIndex(b => new { b.OwnerSub, b.BlockedSub })
+            .IsUnique()
+            .HasFilter(LiveFilter)
+            .HasDatabaseName(LivePairIndex);
+    }
 }
 
 public class ApiKeyCredentialEntityConfiguration : IEntityTypeConfiguration<ApiKeyCredential>

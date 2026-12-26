@@ -56,6 +56,20 @@
  * defaultSelected, the owner's data-initial), never from what a browser put
  * back on reload or Back; the form also has autocomplete="off".
  *
+ * A box that goes with another control (T24: the reason of a suspension or a
+ * reinstatement, data-with="isActive") is shown, and sent, only while that
+ * control differs from the page's value; then it is always sent. An empty one
+ * that must be filled in (data-required, the server's own sentence) is refused
+ * here in the server's place, so that no dialog asks about a save the server
+ * would not take.
+ *
+ * A save that changes a control with data-asks (T24: Active or Suspended) asks
+ * first, in the same confirm dialog as an action, with the words that control
+ * carries: what will happen to the person. Its confirm button sends the one
+ * PATCH of the save. A 400 with "fields" closes the dialog and shows the
+ * sentences in the form; Cancel, Escape or the backdrop goes back to the form
+ * with the typed values kept, and nothing is sent.
+ *
  * Nothing is stored. Text goes into the page through textContent only.
  *
  * One record a page, #record, as a rule. A page may hold more (T13: S-E1's
@@ -253,6 +267,13 @@
     return reply.status === 200 && !!reply.body && text(reply.body.id).toLowerCase() === recordId && recordId !== "";
   }
 
+  /** A 400 that names fields, each with the server's sentence. */
+  function refusesFields(reply) {
+    var body = reply.body || {};
+    return reply.status === 400 && body.error === BAD_REQUEST
+      && !!body.fields && typeof body.fields === "object" && !Array.isArray(body.fields);
+  }
+
   /* ---- Dialogs ---- */
 
   var busy = false;
@@ -354,6 +375,10 @@
   var editing = false;
   // Takes edit mode's history entry off before the page goes; a page without edit mode has none.
   var leaveEditEntry = function (then) { then(); };
+  // The confirm dialog as a save uses it (T24), set below where the page has that dialog: opened
+  // with a control's words, a body to send and what to do with refused fields; and closed.
+  var askToSave = null;
+  var closeSaveDialog = function () {};
 
   if (actions && actions.querySelector("button")) AdminDom.show(actions, true);
 
@@ -426,12 +451,55 @@
       return read(control) !== initial[keyOf(control)];
     };
 
+    /** The control a box goes with (data-with), or null for a box of its own. */
+    var companionOf = function (control) {
+      var key = control.getAttribute("data-with");
+      return key ? form.querySelector("[data-key=\"" + key + "\"]") : null;
+    };
+
+    /** What a save sends: a control that differs, or a box whose companion does. */
+    var sent = function (control) {
+      var companion = companionOf(control);
+      return changed(companion || control);
+    };
+
     var dirty = function () {
       if (!editing) return false;
       for (var i = 0; i < keyed.length; i += 1) {
-        if (changed(keyed[i])) return true;
+        if (sent(keyed[i])) return true;
       }
       return false;
+    };
+
+    /** The boxes that must be filled in and are not, each with its sentence (data-required); null when there is none. */
+    var missing = function () {
+      var fields = {};
+      var any = false;
+      for (var i = 0; i < keyed.length; i += 1) {
+        var rule = keyed[i].getAttribute("data-required");
+        if (!rule || !sent(keyed[i]) || read(keyed[i]).trim() !== "") continue;
+        fields[keyOf(keyed[i])] = rule;
+        any = true;
+      }
+      return any ? fields : null;
+    };
+
+    /** The changed control whose save asks first (data-asks), or null. */
+    var asking = function () {
+      for (var i = 0; i < keyed.length; i += 1) {
+        if (keyed[i].hasAttribute("data-asks") && changed(keyed[i])) return keyed[i];
+      }
+      return null;
+    };
+
+    /** Shows each box that goes with another control while that control differs; hidden, its error goes too. */
+    var updateCompanions = function () {
+      for (var i = 0; i < keyed.length; i += 1) {
+        if (!companionOf(keyed[i])) continue;
+        var on = editing && sent(keyed[i]);
+        AdminDom.show(el("edit-" + keyOf(keyed[i]) + "-box"), on);
+        if (!on) setFieldError(keyed[i], "");
+      }
     };
 
     var updateSave = function () {
@@ -491,6 +559,7 @@
         for (var k = 0; k < keyed.length; k += 1) write(keyed[k], initial[keyOf(keyed[k])]);
         if (ownerBox) ownerBox.value = ownerShown;
       }
+      updateCompanions();
       updateSave();
     };
 
@@ -555,6 +624,8 @@
         stay();
         return;
       }
+      // Back is about the page: a save's question over it goes first.
+      closeSaveDialog();
       if (guarded && dirty()) {
         var at = document.activeElement;
         askDiscard(at && at !== form && form.contains(at) ? at : cancelButton, function () {
@@ -887,7 +958,7 @@
       var any = false;
       for (var i = 0; i < keyed.length; i += 1) {
         var control = keyed[i];
-        if (!changed(control)) continue;
+        if (!sent(control)) continue;
         var key = keyOf(control);
         var value = read(control);
         if (key === "isActive") body.isActive = value === "true";
@@ -961,9 +1032,13 @@
     form.addEventListener("input", function (event) {
       var control = event.target.closest ? event.target.closest("[data-key]") : null;
       if (control && control !== ownerValue) setFieldError(control, "");
+      updateCompanions();
       updateSave();
     });
-    form.addEventListener("change", updateSave);
+    form.addEventListener("change", function () {
+      updateCompanions();
+      updateSave();
+    });
 
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -974,6 +1049,16 @@
         return;
       }
       clearErrors();
+      var unfilled = missing();
+      if (unfilled) {
+        showFieldErrors(unfilled);
+        return;
+      }
+      var question = asking();
+      if (question && askToSave) {
+        askToSave(question, saveButton, body, showFieldErrors);
+        return;
+      }
       setSaving(true);
       patch(body).then(function (reply) {
         if (leaving) return;
@@ -988,7 +1073,7 @@
           afterTokenRefused(showAlert);
         } else if (reply.status === 409) {
           showConflict(b);
-        } else if (reply.status === 400 && b.error === BAD_REQUEST && b.fields && typeof b.fields === "object" && !Array.isArray(b.fields)) {
+        } else if (refusesFields(reply)) {
           showFieldErrors(b.fields);
         } else if (reply.status === 400 && b.error === BAD_REQUEST) {
           showAlert(copy.refused);
@@ -1029,7 +1114,7 @@
     setMode(false);
   }
 
-  /* ---- Actions: Close, Expire, Cancel offer ---- */
+  /* ---- Actions: Close, Expire, Cancel offer; and a save that asks first (T24) ---- */
 
   var actionNode = el("action-dialog");
   if (actionNode) {
@@ -1040,7 +1125,10 @@
     var actionConfirm = el("action-dialog-confirm");
     var actionReload = el("action-dialog-reload");
     var actionCancel = el("action-dialog-cancel");
+    // The control whose words the dialog shows, and what its confirm button sends:
+    // { body, made(reply), note, refused(fields) or null }.
     var current = null;
+    var request = null;
 
     var setActionBusy = function (on) {
       busy = on;
@@ -1061,25 +1149,52 @@
       actionConfirm.focus();
     };
 
-    var openAction = function (button) {
-      current = button;
-      AdminDom.setText(title, button.getAttribute("data-title") || "");
-      AdminDom.setText(bodyText, button.getAttribute("data-body") || "");
+    var openAction = function (words, opener, asked) {
+      current = words;
+      request = asked;
+      AdminDom.setText(title, words.getAttribute("data-title") || "");
+      AdminDom.setText(bodyText, words.getAttribute("data-body") || "");
       AdminDom.setText(actionAlert, "");
-      AdminDom.setText(actionConfirm, button.getAttribute("data-confirm") || "");
-      AdminDom.setText(actionCancel, button.getAttribute("data-cancel") || "");
+      AdminDom.setText(actionConfirm, words.getAttribute("data-confirm") || "");
+      AdminDom.setText(actionCancel, words.getAttribute("data-cancel") || "");
       AdminDom.show(actionConfirm, true);
       AdminDom.show(actionReload, false);
       actionConfirm.disabled = false;
       actionCancel.disabled = false;
-      action.open(button, actionCancel);
+      action.open(opener, actionCancel);
+    };
+
+    /** Closed by the page itself: the focus goes where the page puts it next. */
+    closeSaveDialog = function () {
+      if (!actionNode.open) return;
+      action.opener = null;
+      actionNode.close();
+    };
+
+    askToSave = function (words, opener, body, showRefused) {
+      openAction(words, opener, {
+        body: body,
+        made: isThisRecord,
+        note: "saved",
+        refused: function (fields) {
+          closeSaveDialog();
+          showRefused(fields);
+        }
+      });
     };
 
     var buttons = root.querySelectorAll("button.record-action");
     for (var b = 0; b < buttons.length; b += 1) {
       buttons[b].addEventListener("click", function (event) {
         if (busy || editing || shared.active) return;
-        openAction(event.currentTarget);
+        var button = event.currentTarget;
+        var status = button.getAttribute("data-status") || "";
+        openAction(button, button, {
+          body: { status: status },
+          made: function (reply) { return isThisRecord(reply) && text(reply.body.status) === status; },
+          note: button.getAttribute("data-note") || "",
+          refused: null
+        });
       });
     }
 
@@ -1089,20 +1204,21 @@
 
     actionReload.addEventListener("click", function () {
       guarded = false;
-      location.reload();
+      leaveEditEntry(function () {
+        location.reload();
+      });
     });
 
     actionConfirm.addEventListener("click", function () {
-      if (busy || !current) return;
-      var status = current.getAttribute("data-status") || "";
-      var note = current.getAttribute("data-note") || "";
+      if (busy || !current || !request) return;
+      var asked = request;
       AdminDom.setText(actionAlert, "");
       setActionBusy(true);
-      patch({ status: status }).then(function (reply) {
+      patch(asked.body).then(function (reply) {
         if (leaving) return;
         var body = reply.body || {};
-        if (isThisRecord(reply) && text(body.status) === status) {
-          done(note);
+        if (asked.made(reply)) {
+          done(asked.note);
           return;
         }
         if (signedOut(reply)) return;
@@ -1114,6 +1230,9 @@
           AdminDom.show(actionConfirm, false);
           AdminDom.show(actionReload, true);
           actionReload.focus();
+        } else if (asked.refused && refusesFields(reply)) {
+          setActionBusy(false);
+          asked.refused(body.fields);
         } else if (reply.status === 400 && body.error === BAD_REQUEST) {
           actionFailed(copy.nothing);
         } else {

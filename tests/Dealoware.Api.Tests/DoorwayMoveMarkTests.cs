@@ -97,8 +97,9 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
     [Fact]
     public void T64_01_Record_RefusesTheMark_OnEveryOtherType_AndOnACloseThatIsNotAPartys()
     {
-        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).ToList();
-        Assert.Equal(EngineEvent.Types.Count - Moves.Length, others.Count);
+        // T24's participant-suspended names no negotiation, so it is recorded in its own form below.
+        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended]).ToList();
+        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 1, others.Count);
         foreach (var type in others)
         {
             foreach (var reason in new[] { null, EngineEvent.ReasonParty })
@@ -111,6 +112,13 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
                      EngineEvent.ReasonPauseLimit, "Party"
                  })
             AssertTakesNoMark(EngineEvent.NegotiationClosed, reason, "sub-a", Guid.NewGuid());
+
+        EngineEvent Suspended(Guid? bot) => EngineEvent.Record(
+            EngineEvent.ParticipantSuspended, DateTimeOffset.UtcNow, EngineEvent.ActorOperator,
+            participantId: Guid.NewGuid(), participantSub: "sub-a", doorwayBotId: bot);
+        var refused = Assert.Throws<ArgumentException>(() => Suspended(Guid.NewGuid()));
+        Assert.StartsWith(EngineEvent.TakesNoMarkText, refused.Message, StringComparison.Ordinal);
+        Assert.Null(Suspended(null).DoorwayBotId);
     }
 
     private static EngineEvent RecordOf(string type, string? reason, string actor, Guid? bot)

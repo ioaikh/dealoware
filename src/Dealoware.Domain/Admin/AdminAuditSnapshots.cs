@@ -445,6 +445,8 @@ public static class AdminAuditSnapshots
     /// quote is a normal character, and quoted prose is still searched for
     /// assignments. Separators are NFKC-normalized and %3D/%3A are decoded.
     /// The same pass also redacts Bearer/Basic/Digest/Token values and JWT-shaped words.
+    /// A picture (<see cref="PictureLength"/>) counts as white space around a name, its separator and its
+    /// value: beside one, no less is taken out than without it.
     /// </summary>
     private static string RedactForbiddenAssignments(string text)
     {
@@ -459,7 +461,8 @@ public static class AdminAuditSnapshots
         {
             if (!IsWordStart(text, i))
             {
-                i++;
+                // By whole characters: an emoji is two chars, and there is no character at its second one.
+                i += RuneLength(text, i);
                 continue;
             }
 
@@ -469,10 +472,14 @@ public static class AdminAuditSnapshots
                 i += RuneLength(text, i);
             var nameEnd = i;
             var word = span[nameStart..nameEnd];
+            var name = span[nameStart..TrimmedNameEnd(text, nameStart, nameEnd)];
 
-            if (IsAuthScheme(word))
+            if (IsAuthScheme(name))
             {
+                var value = SkipWhiteSpaceAndPictures(text, nameEnd, out _);
                 var afterScheme = SkipWhiteSpace(span, nameEnd);
+                if (afterScheme == nameEnd)
+                    afterScheme = value;
                 if (afterScheme > nameEnd
                     && afterScheme < span.Length
                     && !TryReadSeparator(span, afterScheme, out _))
@@ -483,7 +490,7 @@ public static class AdminAuditSnapshots
                         continue;
                     }
 
-                    var lineEnd = ConsumeToEndOfLine(span, afterScheme);
+                    var lineEnd = ConsumeToEndOfLine(span, value);
                     if (lineEnd > afterScheme)
                     {
                         builder.Append(text, copyFrom, afterScheme - copyFrom);
@@ -495,22 +502,26 @@ public static class AdminAuditSnapshots
                 }
             }
 
-            if (TryRedactJwtsInWord(text, word, nameStart, builder, ref copyFrom))
+            if (TryRedactJwtsInWord(text, name, nameStart, builder, ref copyFrom))
             {
                 i = nameEnd;
                 continue;
             }
 
             var look = nameEnd;
-            if (look < span.Length && span[look] is '"' or '\'')
+            var closed = look < span.Length && span[look] is '"' or '\'';
+            if (closed)
                 look++;
-            look = SkipWhiteSpace(span, look);
+            look = SkipWhiteSpaceAndPictures(text, look, out var picture);
+            // The name's closing quote can come after the picture.
+            if (picture && !closed && look < span.Length && span[look] is '"' or '\'')
+                look = SkipWhiteSpaceAndPictures(text, look + 1, out _);
 
             if (!TryReadSeparator(span, look, out var afterSep)
-                || !IsForbiddenKey(word.ToString()))
+                || !(IsForbiddenKey(word.ToString()) || IsForbiddenKey(name.ToString())))
                 continue;
 
-            var valueEnd = ConsumeAssignmentValue(span, afterSep, nameStart);
+            var valueEnd = ConsumeAssignmentValue(text, afterSep, nameStart);
             var redactFrom = nameStart;
             if (redactFrom > 0 && span[redactFrom - 1] is '"' or '\'')
                 redactFrom--;
@@ -564,6 +575,11 @@ public static class AdminAuditSnapshots
             return true;
         }
 
+        // Half of a character outside the first plane (an emoji): none of them is a separator, and
+        // half of one, like U+FFFE, cannot be normalized.
+        if (char.IsSurrogate(span[index]) || span[index] == '\uFFFE')
+            return false;
+
         var nfkc = span[index].ToString().Normalize(NormalizationForm.FormKC);
         if (nfkc is "=" or ":")
         {
@@ -574,9 +590,10 @@ public static class AdminAuditSnapshots
         return false;
     }
 
-    private static int ConsumeAssignmentValue(ReadOnlySpan<char> span, int index, int lineContextStart)
+    private static int ConsumeAssignmentValue(string text, int index, int lineContextStart)
     {
-        index = SkipWhiteSpace(span, index);
+        var span = text.AsSpan();
+        index = SkipWhiteSpaceAndPictures(text, index, out var picture);
         if (index >= span.Length)
             return index;
         if (span[index] is '"' or '\'')
@@ -600,7 +617,8 @@ public static class AdminAuditSnapshots
                     }
 
                     var after = index + 1;
-                    if (index == innerStart)
+                    // Behind a picture the quotes need not hold the whole value: the line goes.
+                    if (index == innerStart || picture)
                         return ConsumeUnquotedToLineEnd(span, after, lineContextStart);
                     return after;
                 }
@@ -658,10 +676,84 @@ public static class AdminAuditSnapshots
         return index;
     }
 
+    /// <summary>
+    /// As <see cref="SkipWhiteSpace"/>, and over invisible characters and pictures. No word starts inside
+    /// what is skipped, so no place is skipped for two words and the scan stays linear.
+    /// </summary>
+    private static int SkipWhiteSpaceAndPictures(string text, int index, out bool picture)
+    {
+        picture = false;
+        while (index < text.Length)
+        {
+            var rune = Rune.GetRuneAt(text, index);
+            if (Rune.IsWhiteSpace(rune) || IsIgnorableRune(rune))
+            {
+                index += rune.Utf16SequenceLength;
+                continue;
+            }
+
+            // Some separators are signs outside ASCII too.
+            var length = PictureLength(text, index);
+            if (length == 0 || TryReadSeparator(text, index, out _))
+                break;
+            picture = true;
+            index += length;
+        }
+
+        return index;
+    }
+
+    /// <summary>
+    /// The length of the picture at <paramref name="index"/>, 0 when there is none: an emoji, or any other
+    /// sign outside ASCII that is no letter, digit or punctuation mark. Three kinds of emoji are not told by
+    /// that: a keycap (a digit, # or * with U+20E3), the information sign (a letter to Unicode) and a
+    /// punctuation mark shown as a picture (U+FE0F after it). The joiners, the variation selectors and the
+    /// marks of direction around one are invisible characters.
+    /// </summary>
+    private static int PictureLength(string text, int index)
+    {
+        var rune = Rune.GetRuneAt(text, index);
+        var next = index + rune.Utf16SequenceLength;
+        var shownAsPicture = next < text.Length && text[next] == '\uFE0F';
+        if (rune.IsAscii)
+        {
+            if (!char.IsAsciiDigit(text[index]) && text[index] is not ('#' or '*'))
+                return 0;
+            if (shownAsPicture)
+                next++;
+            return next < text.Length && text[next] == '\u20E3' ? next + 1 - index : 0;
+        }
+
+        if (rune.Value == InformationSign)
+            return 1;
+        if (Rune.IsLetterOrDigit(rune) || (rune.IsBmp && Rune.IsPunctuation(rune) && !shownAsPicture))
+            return 0;
+        return rune.Utf16SequenceLength;
+    }
+
+    private const int InformationSign = 0x2139;
+
+    /// <summary>
+    /// Where the name in a word ends, without the invisible characters and the pictures at its end: a
+    /// keycap begins with a digit, so the word runs on over it.
+    /// </summary>
+    private static int TrimmedNameEnd(string text, int start, int end)
+    {
+        while (end > start)
+        {
+            Rune.DecodeLastFromUtf16(text.AsSpan(start, end - start), out var rune, out var length);
+            if (!IsIgnorableRune(rune) && PictureLength(text, end - length) == 0)
+                break;
+            end -= length;
+        }
+
+        return end;
+    }
+
     private static bool IsWordStart(string text, int index)
     {
         var rune = Rune.GetRuneAt(text, index);
-        return Rune.IsLetter(rune) || rune.Value == '_';
+        return (Rune.IsLetter(rune) && rune.Value != InformationSign) || rune.Value == '_';
     }
 
     private static bool IsWordContinue(string text, int index)
@@ -671,6 +763,9 @@ public static class AdminAuditSnapshots
         if (IsLookalikeColon(text[index]))
             return false;
         var rune = Rune.GetRuneAt(text, index);
+        // A keycap begins with a digit, and the information sign is a letter to Unicode.
+        if (!IsIgnorableRune(rune) && PictureLength(text, index) > 0)
+            return false;
         return Rune.IsLetterOrDigit(rune)
                || IsIgnorableRune(rune)
                || rune.Value is '_' or '-' or '.';

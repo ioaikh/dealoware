@@ -83,6 +83,9 @@ public static class DependencyInjection
         services.TryAddSingleton(new ListingSearchOptions());
         services.AddSingleton(provider => new ListingSearchGate(provider.GetRequiredService<ListingSearchOptions>().Places));
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
+        // T24 (E6.8, E8.1): blocks, and the reporter's side of the reports.
+        services.AddScoped<IParticipantBlockRepository, ParticipantBlockRepository>();
+        services.AddScoped<Dealoware.Domain.Reports.IReportRepository, ReportRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
         // T18 (task document §2.8): each token recorded at issue, so a revoke by its ID is the owner's.
@@ -154,6 +157,9 @@ public static class DependencyInjection
         services.AddScoped<IAdminCoreOwnerAccountRepository, AdminCoreOwnerAccountRepository>();
         services.AddScoped<IAdminAuditUnitOfWork, AdminAuditUnitOfWork>();
         services.AddScoped<IAdminAuditRecorder, AdminAuditRecorder>();
+        // T24 (E6.7, A4): the one way to suspend and to reinstate a participant.
+        services.AddScoped<ParticipantSuspension>();
+        services.AddScoped<ReportSettlement>();
 
         return services;
     }

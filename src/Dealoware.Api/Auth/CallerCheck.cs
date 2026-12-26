@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
 using System.Text;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.Extensions.Caching.Memory;
@@ -64,6 +65,10 @@ public sealed record CheckedCaller(
 /// <item>The full check of a token: signature, lifetime, its <c>jti</c> not revoked, the key in
 /// <c>dlw_key</c> not revoked and the participant's, the participant active and not deleted. Of a
 /// key: found, not revoked, the participant active and not deleted.</item>
+/// <item>T24 (E6.7, T24 task document 3.2): whether the participant is active is looked at last, when
+/// the rest of the check has passed. When it is the only failing point there is no caller, as
+/// before, and the request gets a <see cref="SuspensionNotice"/> for its 401's body. A refused
+/// check is never kept, so a reinstatement acts on the next call.</item>
 /// <item>On the copy that made a change, the change acts at once: a cancelled key, a revoked
 /// <c>jti</c> or a deactivated or deleted participant marks the moment, and an entry whose check
 /// began before it is not used.</item>
@@ -127,6 +132,18 @@ public sealed class CallerCheck : IDisposable
 
     private sealed record Entry(CheckedCaller Caller, DateTimeOffset StartedAt, DateTimeOffset ExpiresAt);
 
+    /// <summary>T24: a check's result: the caller, or why a working credential has none.</summary>
+    private readonly record struct Result(CheckedCaller? Caller, SuspensionNotice? Suspension = null);
+
+    /// <summary>
+    /// T24: the last step of every full check: the caller, unless its participant is suspended; then
+    /// no caller, and the notice for the answer.
+    /// </summary>
+    private static Result Decide(Participant participant, CheckedCaller caller, IServiceProvider services)
+        => participant.IsActive
+            ? new Result(caller)
+            : new Result(null, SuspensionNotice.Of(participant, caller.IsAssistantScope, services.GetRequiredService<IFieldPolicy>()));
+
     /// <summary>The credential the request carries in its Authorization header, if any, and whether it is a key.</summary>
     public static (string Credential, bool IsApiKey)? CredentialOf(HttpContext context)
     {
@@ -170,7 +187,11 @@ public sealed class CallerCheck : IDisposable
             if (isPass && !signed)
                 context.Items[PassUnsignedItemKey] = true;
             else
-                caller = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken, tokenWithoutKeyAllowed, signed);
+            {
+                (caller, var suspension) = await CheckAsync(credential.Credential, credential.IsApiKey, fresh, context.RequestServices, cancellationToken, tokenWithoutKeyAllowed, signed);
+                if (suspension is not null)
+                    context.Items[SuspensionNotice.ItemKey] = suspension;
+            }
         }
 
         context.Items[ItemKey] = (object?)caller ?? NoCaller;
@@ -183,30 +204,30 @@ public sealed class CallerCheck : IDisposable
     /// <paramref name="signed"/> (the request is a signed call of the Platform, decided on this
     /// request); a kept result of kind pass is not used otherwise.
     /// </summary>
-    public async Task<CheckedCaller?> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed = false, bool signed = false)
+    private async Task<Result> CheckAsync(string credential, bool isApiKey, bool fresh, IServiceProvider services, CancellationToken cancellationToken, bool tokenWithoutKeyAllowed, bool signed)
     {
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(credential)));
         var startedAt = _clock.GetUtcNow();
         if (!fresh && _cache.TryGetValue(hash, out Entry? entry) && entry is not null)
         {
             if (entry.Caller.IsPass && !signed)
-                return null;
+                return default;
             if (startedAt < entry.ExpiresAt && !Dropped(entry))
-                return entry.Caller;
+                return new Result(entry.Caller);
             _cache.Remove(hash);
         }
 
         var isPass = !isApiKey && JwtService.LooksLikePass(credential);
         if (isPass && !signed)
-            return null;
+            return default;
 
-        var caller = isApiKey
+        var result = isApiKey
             ? await CheckKeyAsync(credential, services, cancellationToken)
             : isPass
                 ? await CheckPassAsync(credential, startedAt, services, cancellationToken)
                 : await CheckTokenAsync(credential, fresh && !tokenWithoutKeyAllowed, services, cancellationToken);
-        if (caller is null)
-            return null;
+        if (result.Caller is not { } caller)
+            return result;
 
         var expiresAt = startedAt + Keep;
         if (caller.TokenExpiresAt is { } tokenExpiry && tokenExpiry < expiresAt)
@@ -222,7 +243,7 @@ public sealed class CallerCheck : IDisposable
             });
         }
 
-        return caller;
+        return result;
     }
 
     /// <summary>A key was cancelled: its results (and its tokens') are not used again on this copy.</summary>
@@ -258,43 +279,42 @@ public sealed class CallerCheck : IDisposable
         return (metadata is not null, metadata?.AllowsTokenWithoutKey ?? false);
     }
 
-    private static async Task<CheckedCaller?> CheckKeyAsync(string apiKey, IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<Result> CheckKeyAsync(string apiKey, IServiceProvider services, CancellationToken cancellationToken)
     {
         var keyPrefix = KeyPrefixOf(apiKey);
         if (keyPrefix is null)
-            return null;
+            return default;
 
         var keys = services.GetRequiredService<IApiKeyRepository>();
         var credential = await keys.GetByKeyPrefixAsync(keyPrefix, cancellationToken);
         if (credential is null || !credential.VerifyKey(apiKey))
-            return null;
+            return default;
 
         var participants = services.GetRequiredService<IParticipantRepository>();
         var participant = await participants.GetByIdAsync(credential.ParticipantId, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
-            return null;
+        if (participant is null || participant.DeletedAt is not null)
+            return default;
 
         // T20: the key's bot and scope, from the row already read.
-        return new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true,
-            Kind: CallerKind.Key, BotId: credential.BotId, Scope: credential.EffectiveScope);
+        return Decide(participant, new CheckedCaller(participant.Sub, participant.Id, credential.Id, null, null, IsApiKey: true,
+            Kind: CallerKind.Key, BotId: credential.BotId, Scope: credential.EffectiveScope), services);
     }
 
-    private static async Task<CheckedCaller?> CheckTokenAsync(string token, bool refuseWithoutKey, IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<Result> CheckTokenAsync(string token, bool refuseWithoutKey, IServiceProvider services, CancellationToken cancellationToken)
     {
         var jwt = services.GetRequiredService<JwtService>();
         var (isValid, principal, _) = await jwt.ValidateTokenAsync(token, cancellationToken);
         if (!isValid || principal is null)
-            return null;
+            return default;
 
         var sub = JwtService.GetSubFromPrincipal(principal);
         if (string.IsNullOrEmpty(sub))
-            return null;
+            return default;
 
-        // A soft-deleted participant is refused exactly like an inactive one.
         var participants = services.GetRequiredService<IParticipantRepository>();
         var participant = await participants.GetBySubAsync(sub, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
-            return null;
+        if (participant is null || participant.DeletedAt is not null)
+            return default;
 
         // A token from T18 on names its key; it stops working with the key. A token issued before
         // T18's release names none and is counted under its participant only until it expires.
@@ -307,14 +327,14 @@ public sealed class CallerCheck : IDisposable
         var scope = Bot.ScopeFull;
         var keyClaim = principal.FindFirst(KeyClaim)?.Value;
         if (keyClaim is null && refuseWithoutKey)
-            return null;
+            return default;
         if (keyClaim is { } keyText)
         {
             if (!Guid.TryParse(keyText, out var parsed))
-                return null;
+                return default;
             var key = await services.GetRequiredService<IApiKeyRepository>().GetByIdAsync(parsed, cancellationToken);
             if (key is null || !key.IsValid || key.ParticipantId != participant.Id)
-                return null;
+                return default;
             keyId = parsed;
             // T20 (E6.3): a token has its key's scope; a token with no dlw_key (from before T18,
             // from a participant key) is full.
@@ -326,8 +346,8 @@ public sealed class CallerCheck : IDisposable
         DateTimeOffset? expiresAt = long.TryParse(principal.FindFirst(JwtRegisteredClaimNames.Exp)?.Value, out var exp)
             ? DateTimeOffset.FromUnixTimeSeconds(exp)
             : null;
-        return new CheckedCaller(participant.Sub, participant.Id, keyId, jti, expiresAt, IsApiKey: false,
-            Kind: CallerKind.Token, BotId: botId, Scope: scope);
+        return Decide(participant, new CheckedCaller(participant.Sub, participant.Id, keyId, jti, expiresAt, IsApiKey: false,
+            Kind: CallerKind.Token, BotId: botId, Scope: scope), services);
     }
 
     /// <summary>
@@ -336,30 +356,30 @@ public sealed class CallerCheck : IDisposable
     /// clock), <c>jti</c> not revoked, the participant active and not deleted. A pass never names a
     /// key; it is <c>full</c> and has no bot.
     /// </summary>
-    private static async Task<CheckedCaller?> CheckPassAsync(string pass, DateTimeOffset now, IServiceProvider services, CancellationToken cancellationToken)
+    private static async Task<Result> CheckPassAsync(string pass, DateTimeOffset now, IServiceProvider services, CancellationToken cancellationToken)
     {
         var jwt = services.GetRequiredService<JwtService>();
         var (isValid, principal) = await jwt.ValidatePassAsync(pass, now, cancellationToken);
         if (!isValid || principal is null)
-            return null;
+            return default;
 
         var sub = JwtService.GetSubFromPrincipal(principal);
         if (string.IsNullOrEmpty(sub))
-            return null;
+            return default;
 
         var participants = services.GetRequiredService<IParticipantRepository>();
         var participant = await participants.GetBySubAsync(sub, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null)
-            return null;
+        if (participant is null || participant.DeletedAt is not null)
+            return default;
 
         var jti = principal.FindFirst(JwtRegisteredClaimNames.Jti)?.Value;
         if (string.IsNullOrEmpty(jti))
-            return null;
+            return default;
         DateTimeOffset? expiresAt = long.TryParse(principal.FindFirst(JwtRegisteredClaimNames.Exp)?.Value, out var exp)
             ? DateTimeOffset.FromUnixTimeSeconds(exp) + JwtService.PassClockSkew
             : null;
-        return new CheckedCaller(participant.Sub, participant.Id, null, jti, expiresAt, IsApiKey: false,
-            Kind: CallerKind.Pass, BotId: null, Scope: Bot.ScopeFull);
+        return Decide(participant, new CheckedCaller(participant.Sub, participant.Id, null, jti, expiresAt, IsApiKey: false,
+            Kind: CallerKind.Pass, BotId: null, Scope: Bot.ScopeFull), services);
     }
 
     private static string? KeyPrefixOf(string apiKey)

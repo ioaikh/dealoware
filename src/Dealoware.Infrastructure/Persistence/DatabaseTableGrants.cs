@@ -115,6 +115,11 @@ public static class DatabaseTableGrants
 
         // T49: a rating is changed in place by the Platform's power 4 (its history is the Platform's).
         "Ratings",
+
+        // T24: a report's status moves at the operator's decision, and an unblock marks its row;
+        // the engine deletes neither.
+        "ParticipantBlocks",
+        "Reports",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

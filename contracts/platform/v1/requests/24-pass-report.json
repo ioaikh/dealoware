@@ -1,0 +1,15 @@
+{
+  "description": "T24: the user reports a listing (or, with participantId in place of listingId, a person) with a pass. The report waits for the operator; nobody else is told of it, and no answer repeats its text. The same report again while the first is open is 200 with the same answer.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "Dna2mzD39tnW_rX4rU1f2f04aWnLS66o",
+  "method": "POST",
+  "target": "/reports",
+  "body": "{\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\",\"reason\":\"The pictures are of another bicycle.\"}",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "y2quNxtjUOOoadyOUNnhnT0NPdFx0z4iz1lFHW-J9ko",
+  "signedText": "v1\n1798038000\nDna2mzD39tnW_rX4rU1f2f04aWnLS66o\nPOST\n/reports\ny2quNxtjUOOoadyOUNnhnT0NPdFx0z4iz1lFHW-J9ko\nBearer example-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=Dna2mzD39tnW_rX4rU1f2f04aWnLS66o,sig=S-eRE9Gsuy3m_tSeBAN7ZsED6SHMI8Y_ATryTLs6th4",
+  "expectedStatus": 201
+}
