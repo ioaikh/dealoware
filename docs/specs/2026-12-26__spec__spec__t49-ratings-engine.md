@@ -8,7 +8,7 @@
 | Depends on | T20 (the Platform's first three powers) and T13 (the agreed state), both closed. Written at `main` `701bcf8`, after T22 and T63 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; `main` as it is now; the task documents of T13, T17, T20, T22 and T63 in `docs/`. The build of 13 December 2026 was read as a reference only (section 7, point S) |
-| Status | Written 26 December 2026. One question is open for the owner (section 8). Building goes ahead on the recommended answer; nothing merges before the owner answers |
+| Status | Written 26 December 2026; two independent reviews the same day, their findings applied. One question is open for the owner (section 8). Building goes ahead on the recommended answer; nothing merges before the owner answers |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 Short names: **HLS** is the High Level Specification, version 20; **GA** the General architecture, version 19; **PRD** the Product requirements, version 20. **The owner** is the owner of the product; the **owner** of a bot or a listing is the participant who holds it. A **subject** is what a rating is about: a participant, a bot or a listing. A **set** is one use of power 4. **Standing** is a participant's own level with its reasons. The **giver** is the party who gives feedback. **Platform-made** means `Participants.PlatformRef` is set (T20).
@@ -71,7 +71,7 @@ Short names: **HLS** is the High Level Specification, version 20; **GA** the Gen
 
 | Column | Type | Meaning |
 |--------|------|---------|
-| `NegotiationId`, `Side` | uuid, text of 1 | Primary key: once per side. `Side` is `a` or `b`. No foreign key and no participant column, as `NegotiationSideGoals` |
+| `NegotiationId`, `Side` | uuid, text of 1 | Primary key: once per side. `Side` is `a` (`PartyAParticipantId`) or `b` (`PartyBParticipantId`) (`CK_DealFeedbacks_Side`). No foreign key and no participant column, as `NegotiationSideGoals` |
 | `WentThrough` | bool | Did the deal go through |
 | `Thumb` | text, at most 8 | `up` or `down` (`CK_DealFeedbacks_Thumb`) |
 | `CreatedAt` | time | When it was given |
@@ -81,6 +81,8 @@ Short names: **HLS** is the High Level Specification, version 20; **GA** the Gen
 The checks are part of each table's own create, so they narrow nothing that exists.
 
 **The levels** are one ordered list in code, `RatingLevels.All`, lowest first: `low`, `new`, `known`, `trusted` (question 1). A level stands above another when it is later in the list.
+
+**A stored name that is not on the list** (after a later step changed the list) ranks below every listed name for a participant, so no set of its bots passes the cap, and above every listed name for a bot, so the next set of its participant lowers it. The standing reads it as `new` with no reasons, until the Platform sets the rating again. A step that changes the list has the Platform set every rating again, or renames the stored values in its own migration.
 
 **When a subject has no row:** a participant is at `new` with no reasons (E10.1, RAT-4). A bot or a listing with no row stands at its participant's level (RAT-5, RAT-11). Nothing is written at sign-up, at a bot's create or at a listing's create. The rule is written in the comment of `Rating`, where T51 finds it.
 
@@ -93,7 +95,7 @@ The checks are part of each table's own create, so they narrow nothing that exis
 | `SqliteDateTimeOffsetRewrite.Columns` (`:28`) | `DealFeedbacks.CreatedAt`, `Ratings.CreatedAt`, `Ratings.UpdatedAt` |
 | Migration pins | 27 becomes 28, and the last name changes, in `DatabaseMigrationBaselineTests`, `DefaultStrategyMigrationTests`, `DoorwayMigrationTests`, `PlatformMigrationTests`, `StrategyMigrationTests`, `StrategyStartMigrationTests`, `EventsMigrationTests`, `ListingSearchSchemaTests`, `ListingSearchWordStatisticsTests`, `NegotiationDealMigrationTests` and `DatabaseCheckPostgresTests`, wherever each names them |
 
-**New code files:** `src/Dealoware.Domain/Ratings/Rating.cs`, `RatingLevels.cs` and `DealFeedback.cs`; `src/Dealoware.Infrastructure/Persistence/RatingEntityConfiguration.cs`; a repository for each table beside the others; `src/Dealoware.Api/Endpoints/StandingEndpoints.cs` and `DealFeedbackEndpoints.cs`. Power 4 goes into `PlatformEndpoints.cs`.
+**New code files:** `src/Dealoware.Domain/Ratings/Rating.cs`, `RatingLevels.cs` and `DealFeedback.cs`; `src/Dealoware.Infrastructure/Persistence/RatingEntityConfiguration.cs`; a repository for each table beside the others (`IRatingRepository` and `IDealFeedbackRepository` with their classes); `src/Dealoware.Api/Endpoints/StandingEndpoints.cs` and `DealFeedbackEndpoints.cs`. Power 4 goes into `PlatformEndpoints.cs`.
 
 ### 2.3 Power 4: setting a rating
 
@@ -111,21 +113,23 @@ Body, the same for all three, every member required:
 {"score": 720, "level": "known", "reasons": ["Most of your deals went through."]}
 ```
 
-`score` is a whole number from 0 to 1000. `level` is a name from the list. `reasons` holds 1 to 5 texts, each 1 to 200 characters after trimming, with no control characters.
+`score` is a whole number from 0 to 1000. `level` is a name from the list. `reasons` holds 1 to 5 texts, each 1 to 200 characters after trimming, with no control characters and no contact details (`OfferTerms.HasContactDetails`, as T63 checks the platform's default strategies). That check refuses an email address, a link and a run of ten or more digits, so a date with its time in digits is refused too. The reasons are stored trimmed.
 
 Answer, 200: the subject (`participant`, `botId` or `listingId`), `score` and `level` as sent, and `repeat`: true when the stored rating already was exactly this one. A repeat changes no rating row, so the Platform can safely send a lost call again.
 
 **The order of a set**, after `BeginAsync` with the three write classes of 2.7:
 
 1. Find the subject and its participant. None: 404.
-2. Hold the participant's row: a new repository method like `ClaimForNewListingAsync`, but without the "active" condition. No row held: 404. Every set on a participant, its bots and its listings takes this one row first, so they run one after the other and cannot deadlock. The first insert of a rating is covered by the same hold.
-3. For a bot or a listing, read it again under the hold. Cancelled bot: 409. Removed listing: 404.
+2. Hold the participant's row: a new repository method like `ClaimForNewListingAsync`, but by its ID and without the "active" condition. No row held: 404. Every set on a participant, its bots and its listings takes this one row first, so they run one after the other and cannot deadlock. The first insert of a rating is covered by the same hold.
+3. For a bot or a listing, read it again under the hold. Cancelled bot: 409. A listing that is removed, or whose owner is no longer the held participant (the operator moved it in between): 404. The Platform sends again, and the new owner is then found and held.
 4. For a bot: a level above its participant's is refused (409) and changes nothing. The participant's level is its row's, or `new` with none (E10.4).
 5. Write the rating: insert, change, or nothing on a repeat.
-6. For a participant whose level goes down: every rating of its bots that is above the new level is lowered to it, in the same transaction. Their scores and reasons stay. When a participant's level goes up, its bots stay as they are until the Platform sets them.
+6. For a participant: every rating of its bots, cancelled ones included, that is above the level now set is lowered to it, in the same transaction. Their scores and reasons stay. So its bots fall with it. When a participant's level goes up or stays, its bots stay as they are until the Platform sets them (but for a name no longer on the list, 2.2).
 7. The `PlatformUses` row, with the new power name `rating-set`, the participant, and the bot or the listing.
 
 So at no committed moment is a stored bot level above its participant's. When two sets race, the last to commit is the one kept; the Platform sends one at a time for a subject.
+
+**One case has no common row:** two first sets of one listing whose owner is moved between them can hold two different participants, and the second insert then meets the primary key of `Ratings`. That refusal is a `Race` of `RunAsync`, as the create races of T20: the set is run once more in a second transaction, where the first one's row is found and changed. No path answers 500.
 
 **No history of ratings is kept in the engine:** the record of changes with their reasons is the Platform's (HLS P10.4). The engine's record of uses says when a rating was set and for whom, never the score, the level or the reasons.
 
@@ -161,6 +165,8 @@ So at no committed moment is a stored bot level above its participant's. When tw
 | Not agreed (Open, Paused, Closed, Expired) | 409 |
 | Not a party, a removed negotiation, or no such negotiation | 404 with no body |
 
+The two routes' endpoint names are `GiveDealFeedback` (the `POST`) and `GetDealFeedback` (the `GET`); neither makes a negotiation.
+
 **`GET /negotiations/{id}/feedback`** answers the caller's own side only: `{"given": false}`, or the body above. It never says whether the other side has given feedback. A party can read it in any status.
 
 **Rules**
@@ -175,7 +181,7 @@ The 22nd type, recorded in the feedback's own transaction.
 
 - **Actor:** the giver. **Told to:** the giver's proved callback addresses and the Platform, for the giver as recipient. It joins `IsToItsActorOnly`, so the other party is not told that feedback was given, let alone what it said.
 - **Members** beside the common ones: `by` (always `you`), `negotiationId`, `listingId`, `wentThrough` (true or false) and `thumb` (`up` or `down`). The Platform finds both parties by `negotiationId` in the `deal` message it already has.
-- The two answers are read from `DealFeedbacks` when the event is expanded, as `deal` reads its signed deal. The row never changes, so every message says the same. `EngineEvents` gets no column. If the row is missing, the message goes without the two members and a warning names the event's ID only.
+- The two answers are read from `DealFeedbacks` when the event is expanded, by the negotiation **and the giver's own side**: `a` when the event's `ActorSub` is the negotiation's `PartyAParticipantId`, `b` when it is its `PartyBParticipantId`; otherwise no row is read and no message is sent. Never by the negotiation alone: the table holds both sides' answers. The row never changes, so every message says the same. `EngineEvents` gets no column. If the row is missing, the message goes without the two members and a warning names the event's ID only.
 - **Dedupe key:** `deal-feedback:{negotiationId:N}:{side}`. **Format version:** stays 1, as a new type is an addition.
 - As with every event, a participant suspended or deleted before the event is expanded gets no message, and the Platform gets none for it (T17). The stored feedback stays.
 
@@ -192,7 +198,7 @@ Four new field classes in the one rulebook. Everything not in the table is denie
 
 - The other party, a stranger, an own assistant and an unsigned caller are denied all four. The Platform still reads no field of anyone; it learns the feedback from the event, as it learns every event.
 - The operator gets nothing here. T51 gives the operator what its review queue needs (HLS A7).
-- **Reasons are shown to the person they are about.** The engine stores them as sent and cannot judge them. The contract's README states the rule for the sender: a reason never names another person, a listing or a deal, and never lets the reader work out one single answer. T50 keeps it.
+- **Reasons are shown to the person they are about.** The engine refuses contact details in them (2.3) and otherwise stores them as sent. The contract's README states the rule for the sender: a reason never names another person, a listing or a deal, and never lets the reader work out one single answer. T50 keeps it.
 - **Logs:** no log line, warning or error text holds a score, a level, a reason or a feedback answer. T49 adds no log line except the warning of 2.6.
 - **The code is public and the scoring method is not (RAT-9):** the engine holds the finished score and the list of levels, and nothing about how a score is made.
 
@@ -200,16 +206,16 @@ Four new field classes in the one rulebook. Everything not in the table is denie
 
 | Status | When | Body |
 |--------|------|------|
-| 400 | Any wrong member | The validation shape, one entry per member: `score must be a whole number from 0 to 1000.`, `level must be one of: low, new, known, trusted.`, `reasons must be 1 to 5 texts of 1 to 200 characters each.`, `wentThrough must be true or false.`, `thumb must be one of: up, down.` |
+| 400 | Any wrong member | The validation shape, one entry per member: `score must be a whole number from 0 to 1000.`, `level must be one of: low, new, known, trusted.`, `reasons must be 1 to 5 texts of 1 to 200 characters each.`, `reasons cannot contain contact details.`, `wentThrough must be true or false.`, `thumb must be one of: up, down.` |
 | 401 | A bad or repeated signature on power 4; no sign-in on the two user calls | As built |
 | 403 | An assistant key on a user call; a class the Platform may not write | As built |
-| 404 | An unknown, deleted or not Platform-made subject; a non-party | No body |
+| 404 | An unknown, deleted or not Platform-made subject; a removed listing, or one moved to another owner during the set; a non-party | No body |
 | 409 | A cancelled bot | `The bot is cancelled.` (as built) |
 | 409 | A bot's level above its participant's | `A bot's level cannot be higher than its participant's.` |
 | 409 | Feedback before an accept | `Feedback can be given only after an accept.` |
 | 409 | A second, different feedback | `Feedback was already given.` |
 
-A value of the wrong JSON type is 400 as built: in a power's body with `body`: `A JSON object.` (T20), on the feedback call with the framework's bare 400. The speed limits count the new calls with no new rule: `POST` and `PUT` as changes, `GET` as reads (T18).
+A value of the wrong JSON type is 400 as built: in a power's body with `body`: `A JSON object.` (T20), on the feedback call with the framework's bare 400. A number in quotes is of the wrong type; a `score` that is a number but not a whole one gets the score's sentence. The speed limits count the new calls with no new rule: `POST` and `PUT` as changes, `GET` as reads (T18).
 
 ## 3. Surfaces
 
@@ -233,7 +239,7 @@ A new folder, `20-Standing-and-Feedback`, with its own two participants, listing
 | `requests/19-set-participant-rating.json`, `20-set-bot-rating.json`, `21-set-listing-rating.json` | The three sets |
 | `requests/22-pass-standing.json`, `23-pass-feedback.json` | A pass reads the user's standing and gives the user's feedback |
 | `messages/22-deal-feedback.json` | The new event |
-| `README.md` | A "Ratings and feedback (T49)" item under "How each is checked", with the rule on reasons (2.7) and the rule that lowers bots (2.3, step 6) |
+| `README.md` | A "Ratings and feedback (T49)" item under "How each is checked", with the rule on reasons (2.3, 2.7), the rule that lowers bots (2.3, step 6), and one line for the receiver: ignore a `deal-feedback` whose `by` is not `you`, or that lacks `wentThrough` or `thumb` (section 4, the known limit) |
 
 The files are written by the folder's own writer (`DEALOWARE_CONTRACT_WRITE=1`) and never by hand. The numbers move if another step's examples merge first. This is the engine's side of X13 for power 4. The Platform's side is T50's, in its own repository.
 
@@ -242,8 +248,8 @@ The files are written by the folder's own writer (`DEALOWARE_CONTRACT_WRITE=1`) 
 - **Release.** Migration 28 runs in the migrate step before the new version starts. The previous version runs on the new schema: it names none of the new tables, and its own rows leave `ArtifactId` null.
 - **What a release changes at once:** the standing and feedback calls work for every participant. Power 4 answers 404 until the engine is set up with a Platform identity. Until then everyone stands at `new`, which is correct.
 - **Rollback.** Additions stay in place; no down step is run. The previous version's migrate step refuses a database that holds a migration it does not know, so a rollback skips that step, as T63's task document says (2.18). The previous version answers 404 on the new calls and reads no rating.
-- **One known limit:** the previous version does not know that `deal-feedback` is told to one person. If it expands such an event, after a rollback or in the minutes when both versions run side by side during a release, it sends it to both parties, without the answers. The other party would learn that feedback was given, not what it said. For a rollback the operator's rule is the one T63 wrote for its own event (its 5.4, item 11): stop writes, let the delivery pass expand what is waiting, then roll back. For the release it can happen only in those minutes, and only to a caller of the bare API: the page that asks for feedback comes with T50.
-- **If the Platform's secret leaks,** its holder could set ratings of Platform-made subjects, beside what T20 already lists. It could not read one. Every use is in the record; the answer is T20's: replace the key, and the Platform sets the ratings again.
+- **One known limit:** the previous version does not know that `deal-feedback` is told to one person. If it expands such an event, after a rollback or while both versions run side by side during a release, it sends it to both parties, without the answers: the other party would learn that feedback was given, not what it said. The Platform gets that event without the answers too, and it is not sent again, so those answers are lost to it; the contract's README tells the receiver what to ignore (3.4). The operator's rule is T63's (its 5.4, item 11), both ways. **Before a rollback past T49:** stop writes, wait until no `EngineEvents` row of type `deal-feedback` has `ExpandedAt` null, then roll back and skip the migrate step. **For the release:** run it only while no outside user exists, or after the previous version's tasks have stopped. The operator note says both (section 6, part 3).
+- **If the Platform's secret leaks,** its holder can set ratings of Platform-made subjects and, with a pass or a `full` bot (T20, 4.6), read those people's level and reasons and give their feedback once in their name. Power 4's own answers tell it something too: `repeat` true confirms a rating sent exactly, and the 409 on a bot shows that its participant's level is lower than the one sent. Replacing the key stops it, and the Platform sets the ratings again. Forged feedback cannot be changed in the engine: the `pass-issue` and `bot-create` rows of `PlatformUses` made with the leaked key ID, with their participant and time, show which feedback to leave out (handed to T50, section 7).
 - **Nobody's search order or limits change** with any rating until T51.
 
 ## 5. Tests
@@ -252,29 +258,29 @@ New classes are in `tests/Dealoware.Api.Tests`. "PG" marks a test on a real Post
 
 | Id | Item | What it proves | Class |
 |----|------|----------------|-------|
-| T49-01 | E10.1 | The levels are the list of question 1, in order; a name outside the list, a score of -1 or 1001, 0 or 6 reasons, a reason of 201 characters or with a control character are refused | `RatingTests` |
+| T49-01 | E10.1 | The levels are the list of question 1, in order; a name outside the list, a score of -1 or 1001, 0 or 6 reasons, a reason of 201 characters, with a control character, or with an example.com address, a link or a 10-digit phone number are refused; a stored name not on the list ranks as 2.2 says for a participant, a bot and the standing | `RatingTests` |
 | T49-02 | E6.1, E10.1 | Each of the three routes: a first set and a change are stored exactly and recorded `done`; the same again answers `repeat`, and leaves the rating's version and times as they were | `PlatformRatingTests` |
-| T49-03 | E6.1 | Every 400 of 2.8, each naming its member; nothing is stored | `PlatformRatingTests` |
+| T49-03 | E6.1 | Every 400 of 2.8 for power 4, each naming its member, the contact details in a reason (an example.com address, a link, a 10-digit phone number) among them; nothing is stored | `PlatformRatingTests` |
 | T49-04 | E6.1 | 404 for an unknown, deleted or not Platform-made participant, an unknown bot, a bot or listing of such a participant, and a removed listing; the use row is `not-found` | `PlatformRatingTests` |
 | T49-05 | E6.1 | A cancelled bot is 409; a suspended participant can be rated | `PlatformRatingTests` |
 | T49-06 | E6.1 | 401 unsigned, with a wrong signature, with an `Authorization` header and for a used nonce, with nothing stored; 404 for all three with no Platform identity; an API key, a token, a pass and an admin session cannot set a rating | `PlatformRatingTests` |
 | T49-07 | E6.1 | One use row per set, with the participant, the bot or the listing, and no score, level or reason in it; the admin read shows `rating-set` and `listingId` | `PlatformRatingTests`, `AdminPlatformUsesTests` |
 | T49-08 | E10.4 | A bot above its participant is 409 and unchanged; equal and lower are taken; with no participant rating only `new` and lower are | `PlatformRatingTests` |
-| T49-09 | E10.4 | Lowering a participant lowers only its bots that stand above the new level, in one transaction, and touches neither their scores and reasons nor another participant's bots; raising it moves no bot | `PlatformRatingTests` |
+| T49-09 | E10.4 | Lowering a participant lowers only its bots that stand above the new level, in one transaction, and touches neither their scores and reasons nor another participant's bots; raising it moves no bot; a bot's stored name not on the list is lowered by the next set of its participant, and a participant's lets no set of its bots pass | `PlatformRatingTests` |
 | T49-10 | E10.4 | PG: a bot's set races its participant's lowering, 50 rounds, both orders: the bot never ends above; no deadlock, no 500 | `RatingPostgresTests` |
-| T49-11 | E10.1 | PG: two first sets of one subject at once: one row, both answered 200 | `RatingPostgresTests` |
+| T49-11 | E10.1 | PG: two first sets of one subject at once: one row, both answered 200. A listing's owner moved between the first read and the hold: 404 with nothing stored, and the next call holds the new owner. A set that meets another's first row of its subject (the primary key): run once more, 200, one row | `RatingPostgresTests` |
 | T49-12 | E10.1 | Sign-up, a bot's create and a listing's create write no rating row | `StandingTests` |
 | T49-13 | E10.3 | With no rating: `new` and no reasons. With one: the level and the reasons in order; never the score or a time | `StandingTests` |
 | T49-14 | E10.3 | A participant's key, a `full` bot's key and a pass read it; an assistant key is 403; no sign-in is 401 | `StandingTests` |
-| T49-15 | E10.3 | With marked ratings set on two people, a bot and a listing, no answer to the other party or a stranger (listing, search, negotiation, offers, history, accept, deal, profile, events) holds any mark | `StandingTests` |
+| T49-15 | E10.3 | With marked ratings set on two people, a bot and a listing, no answer to the other party or a stranger (listing, search, negotiation, offers, history, accept, deal, profile, events) holds any mark; nor does any answer of the doorway's tools to either side's assistant, any of the rated person's own listing, negotiation and profile answers (only `GET /profile/standing` holds the level and reasons), or any admin read of the participant, the listing, the negotiation or the platform uses | `StandingTests` |
 | T49-20 | E10.2 | Each side gives once: 201, its own read answers it, and the other side's read says `given` false before and after | `DealFeedbackTests` |
 | T49-21 | E10.2 | The same again is 200, with one row and one event; a different one is 409 and the first stays | `DealFeedbackTests` |
 | T49-22 | E10.2 | 409 on an Open, Paused, Closed and Expired negotiation; every 400 of 2.8 | `DealFeedbackTests` |
-| T49-23 | E10.2 | 404 with no body for a stranger and a removed negotiation, on both calls; an assistant key is 403; a pass and a `full` bot may give it | `DealFeedbackTests` |
+| T49-23 | E10.2 | 404 with no body for a stranger and a removed negotiation, on both calls; an assistant key is 403; a pass and a `full` bot may give it. The pinned route list of `T12_17` gains `GET /negotiations/{id:guid}/feedback GetDealFeedback` and `POST /negotiations/{id:guid}/feedback GiveDealFeedback`; neither makes a negotiation | `DealFeedbackTests`, `NegotiationStartPrivacyTests` |
 | T49-24 | E10.2 | A completed, a reopened and a removed listing: its agreed negotiation still takes feedback | `DealFeedbackTests` |
-| T49-25 | E10.2 | Giving feedback moves neither the negotiation's nor the listing's version or times; the other party's negotiation, history and listing reads are byte for byte the same before and after | `DealFeedbackTests` |
+| T49-25 | E10.2 | Giving feedback moves neither the negotiation's nor the listing's version or times; the other party's negotiation, history and listing reads are byte for byte the same before and after, and so is what the other party's assistant reads of the negotiation at the doorway | `DealFeedbackTests` |
 | T49-26 | E10.2 | PG: two calls at once for one side, the same and different: one row, one event, 201 with 200 or 409; both sides at once: two rows | `DealFeedbackPostgresTests` |
-| T49-27 | E10.2 | `deal-feedback` goes to the giver's callback and to the Platform for the giver, never to the other party; its members are exactly 2.6's; an actor who is not a party reaches no one | `DealFeedbackTests`, `EventPrivacyTests`, `EventEndToEndTests` |
+| T49-27 | E10.2 | `deal-feedback` goes to the giver's callback and to the Platform for the giver, never to the other party; its members are exactly 2.6's; an actor who is not a party reaches no one. Both sides give opposite answers (true and up, false and down) before one delivery pass: each giver's callback message, and each of the Platform's two messages, carries that giver's own answers and nothing of the other's | `DealFeedbackTests`, `EventPrivacyTests`, `EventEndToEndTests` |
 | T49-30 | GA C2 | The four classes over all caller types and actions: only the table of 2.7 is allowed; the Platform still reads nothing | `RatingFieldPolicyTests`, `FieldPolicyPlatformTests` and the class lists in `ListingSearchPrivacyTests`, `DoorwayFieldPolicyTests`, `StrategyFieldPolicyTests`, `PlatformDefaultFieldPolicyTests` |
 | T49-31 | 2.7 | No log line of a full run holds a marked score, reason or answer | `DealFeedbackTests`, `PlatformRatingTests` |
 | T49-32 | 2.2 | Migration 28 only adds, on both databases; the previous version's insert into `PlatformUses` still works; the checks refuse a wrong kind, score, side and thumb | `RatingMigrationTests` (PG and SQLite), `ReleaseMigrationRulesTests` |
@@ -282,19 +288,19 @@ New classes are in `tests/Dealoware.Api.Tests`. "PG" marks a test on a real Post
 | T49-34 | X13 | Every `/platform` route and every event type has its example; the six new files are taken byte for byte and pass through the real pipeline | `PlatformContractTests` |
 | T49-35 | 3.3 | The Postman folder keeps the collection's hygiene rules | `PostmanCollectionHygieneTests` |
 
-**Run locally:** the classes named above. The full run is CI's. No existing check is weakened, skipped or removed; a pinned list only grows by what T49 adds.
+**Run locally:** the classes named above, `NegotiationStartPrivacyTests` among them. The full run is CI's. No existing check is weakened, skipped or removed; a pinned list only grows by what T49 adds.
 
 ## 6. Order of building
 
 One branch, `claude/t49-ratings-engine`, and one pull request. The three parts are only the order of work on it.
 
 1. **The schema, power 4 and the standing** (2.2, 2.3, 2.4, 2.7 for the three rating classes, 3.1, contract requests 19 to 22). Tests T49-01 to T49-15 and T49-30 to T49-34 for these. Migration 28 has both tables from the start, so the step has one migration.
-2. **Feedback and its event** (2.5, 2.6, the class `DealFeedback`, contract request 23 and message 22). Tests T49-20 to T49-27, and T49-30, T49-31 and T49-34 for these.
-3. **The outside and the closing** (3.2, 3.3, the contract's README, the CI filter, T49-35), the privacy sweep over both halves (T49-15, T49-25, T49-31 run together), and the verification record in `docs/verification/`, with CI's own figures.
+2. **Feedback and its event** (2.5, 2.6, the class `DealFeedback`, contract request 23 and message 22). Tests T49-20 to T49-27, and T49-30, T49-31 and T49-34 for these. Run locally with them: `NegotiationStartPrivacyTests` (the pinned routes).
+3. **The outside and the closing** (3.2, 3.3, the contract's README, the CI filter checked against every PG class (each part adds its own), T49-35), the privacy sweep over both halves (T49-15, T49-25, T49-31 run together), **an operator note** in `docs/ops/`, and the verification record in `docs/verification/`, with CI's own figures. The note says: before a rollback past T49, stop writes and wait until no `EngineEvents` row of type `deal-feedback` has `ExpandedAt` null, then roll back and skip the migrate step; the same exposure while two versions run side by side in the release, and its rule (section 4); and, if the Platform's key is replaced after a leak, that the Platform sets the ratings again. The record names the engine commit that holds the new contract examples, for the Platform's pin.
 
 **Merging beside other steps.** Other steps are being built at the same time. The second to merge makes its migration ID again and moves the pins, the contract's file numbers and the Postman folder's number. `EventMessages.Build`, `EngineEvent.Types` and the field-class lists may conflict; both additions are kept.
 
-**Done when:** the Platform can set a rating on each of the three subjects and only within the cap; a person reads their own standing and nobody else's; both parties of an agreed negotiation can give feedback once, with the event sent as 2.6 says; the contract holds the examples; the pull request's CI is green; the owner has answered question 1; and it is merged.
+**Done when:** the Platform can set a rating on each of the three subjects and only within the cap; a person reads their own standing and nobody else's; both parties of an agreed negotiation can give feedback once, with the event sent as 2.6 says; the contract holds the examples, and the verification record names the engine commit to pin for them; the operator note is in place; the pull request's CI is green; the owner has answered question 1; and it is merged.
 
 ## 7. Settled points
 
@@ -326,9 +332,9 @@ Each is settled from the plan or the code. None is a question.
 
 | To | What |
 |----|------|
-| T50 | Power 4 with its rules (2.3); the reasons' rule (2.7); feedback arrives as `deal-feedback` and is paired with its `deal` by `negotiationId`; the feedback questions and the standing page use 3.2's words |
+| T50 | Power 4 with its rules (2.3); the reasons' rule (2.7); feedback arrives as `deal-feedback` and is paired with its `deal` by `negotiationId`; after a leaked key, the feedback given with passes or bots made with it is left out (section 4); the feedback questions and the standing page use 3.2's words |
 | T51 | The rule for a subject with no row (2.2); the names and number of levels are looked at again with beta data (GA O7); the operator's read of ratings |
-| T52 | `Ratings` is found by the participant's, its bots' and its listings' IDs. `DealFeedbacks` has no link to a person of its own, only the negotiation and the side. The grant on `DealFeedbacks` changes if T52 deletes from it |
+| T52 | `Ratings` is found by the participant's, its bots' and its listings' IDs. `DealFeedbacks` has no link to a person of its own, only the negotiation and the side. The grant on `DealFeedbacks` changes if T52 deletes from it. The answers are also in `EventDeliveries.Body` of every `deal-feedback` delivery, with the giver's sub in the body and in `RecipientSub`, and `EngineEvents.ActorSub` names the giver of each such event. Export and deletion cover these rows as well as `DealFeedbacks` |
 
 ## 8. The question for the owner
 
@@ -338,4 +344,4 @@ Each is settled from the plan or the code. None is a question.
 - **(b) Three levels: New, Known, Trusted.** A person with a bad record goes back to New and looks like a newcomer. This is gentler, but it hides the problem from the person and from later rules.
 - **(c) Four levels with other names,** which the owner gives.
 
-**Why it is asked:** people will read these words about themselves, and the GA (open point O7) leaves the names to the owner. **What another answer changes:** only the list in `RatingLevels`, its test T49-01, the 400 text and the README's words. No table and no route changes. The names can change again before the public launch, from what the beta shows.
+**Why it is asked:** people will read these words about themselves, and the GA (open point O7) leaves the names to the owner. **What another answer changes:** only the list in `RatingLevels`, its test T49-01, the 400 text, the README's words and the level names in contract requests 19 to 21. No table and no route changes. The names can change again before the public launch, from what the beta shows.
