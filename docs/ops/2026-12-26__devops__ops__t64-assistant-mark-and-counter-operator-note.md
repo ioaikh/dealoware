@@ -9,7 +9,7 @@ Each needs the owner's recorded OK, as every release does. The last part of this
 
 ## What release N changes
 
-- **The mark.** An offer, a counter, an accept that takes effect, a decline, a withdraw or a close made at the assistant doorway stores the assistant bot's ID on its event (`EngineEvents.DoorwayBotId`). The mover's own copy of the message, to the Platform and to the mover's own proved callback addresses, carries it as `botId`. The other side's copy does not change. No `botId` means a move by hand, by a `full` bot, or not known (README, "Events and Callback Addresses (T17)" and the doorway's "Events").
+- **The mark.** An offer, a counter, an accept that takes effect, a decline, a withdraw or a close made at the assistant doorway stores the assistant bot's ID on its event (`EngineEvents.DoorwayBotId`). The mover's own copy of the message, to the Platform and to the mover's own proved callback addresses, carries it as `botId`. The other side's copy does not change. On these moves, no `botId` means by hand, by a `full` bot, or not known; the events that follow from a move (a cancelled offer, a pause, a reservation, the deal) never have it, whoever made the move (README, "Events and Callback Addresses (T17)" and the doorway's "Events").
 - **The counter.** Registration and the Platform's participant create make no `ParticipantBudgets` row any more, and no code reads the table. The safety limit (T22) is another counter and does not change: `GET /budget/status` answers it as before.
 - **No new setting, log line, alert or console page.** The console's list of undelivered events shows neither a message's body nor the mark.
 

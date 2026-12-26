@@ -6,7 +6,7 @@
 | Task document | `docs/specs/2026-12-26__spec__spec__t64-assistant-mark-and-counter.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | **T64 is not closed.** It is one step with two pull requests. This record covers the first, branch `claude/t64-mark-counter`: the mark, the counter's writes and its unused code. The second drops the table (task document, section 3); it can merge only after a release that carries the first is live and tagged, and it ends this record and closes T64 |
 | Built from | `main` at `701bcf8` (T63's close, release 18) |
-| Reviews | The task document: two independent reviews on 26 December 2026, their findings applied in `c77fd9e`. The code: not yet reviewed independently when this was written; the pull request names the review and its fixes |
+| Reviews | The task document: two independent reviews on 26 December 2026, their findings applied in `c77fd9e`. The first pull request: reviewed independently at `48f60c6` on 26 December 2026. Four findings, all in the documents and none in the code, each checked and fixed ("The review's findings", below) |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md` |
 
 ## What was built
@@ -33,6 +33,17 @@
 2. The check that no statement names the table has a control: the test then writes a counter row itself through the same context and sees that statement, so an empty log cannot pass it.
 3. Migration 28's comment first said that the previous release's migrate step refuses the new schema. CI's upgrade rehearsal shows that it passes (exit 0): it refuses a table it does not know, and this migration adds none. The comment and the operator's note now say so. A rollback skips that step all the same.
 4. The SQL that makes the counter's table again (task document, section 3; the operator's note) was run on PostgreSQL 16: its columns, key and index are the same as those the migrations make (compared by `pg_dump`), its owner is `dealoware_migrate`, and `dealoware_app` may read, add, change and remove.
+
+## The review's findings
+
+Of the first pull request, at `48f60c6`. No code, test, example or signature changed for them.
+
+| Finding | What was wrong | Checked by | Fixed in |
+|---------|----------------|------------|----------|
+| FID-1 | Section 3 of the task document did not name `Compare_Postgres_FrozenSpec_MatchesNpgsqlGeneratedModel`, which fails once the counter's entity is gone | Tried, not kept: with the entity out of the model the test fails ("Sequence contains no matching element"); with the change section 3 now describes it passes, and it still fails on a wrong frozen entry | Section 3 and T64-12 |
+| FID-2 | A wrong section number in 2.1 | Read | 2.1 |
+| T64-COR-1 | Both READMEs said that `by` `you` with no `botId` means by hand. That holds for the six moves only: the events that follow from an assistant's move, and `approval-needed`, have `by` `you` and no `botId` too | Read in the code that stages those events; T64-01, T64-02 and T64-08 pin that they have no mark | Both READMEs, the operator's note, 2.6 and section 5 |
+| T64-COR-2 | 2.7 listed too little to change if migration 28 is renumbered | A search for the ID and the number | 2.7 and the pull request's text |
 
 ## Tests
 
@@ -65,8 +76,9 @@ Counts are from each run's results files (`.trx`), over every `UnitTestResult`. 
 |------|--------|-----------------------|----------------------|
 | `adda418` (the mark) | 51947553836 | 5,878 passed, 0 failed (350 not executed) | 3,329 passed, 0 failed (3) |
 | `7e8d811` (the counter) | 51950586532 | 5,872 passed, 0 failed (350 not executed) | 3,323 passed, 0 failed (3) |
+| `48f60c6` (the documents; the pull request's run) | 51954106326 | 5,872 passed, 0 failed (350 not executed) | 3,323 passed, 0 failed (3) |
 
-Ten tests went and four came between the two heads, in both jobs. The commits after `7e8d811` change only documents and one comment of the migration; the pull request's own run covers them.
+Ten tests went and four came between `adda418` and `7e8d811`, in both jobs. The commits after `7e8d811` change only documents and one comment of the migration. The pull request's checks on `48f60c6` all passed, the Admin UI's three browsers (run 51954106260) included; the review's fixes, documents only, have the pull request's next run.
 
 The classes of T64's rows at `7e8d811`:
 
@@ -96,5 +108,5 @@ After a release that carries this pull request is live and tagged `release-<N>`:
 ## Handed to later steps
 
 - **T25**: the Platform's copy of `contracts/platform/v1` moves to this pull request's merge commit. In the folder, the 21 messages change (`03` its body, all their signatures, and `08` its deal's signature) and so does the `README.md`; the requests, `contract.json` and `test-keys.json` do not.
-- **T29**: `botId` on the six types says which of the person's assistants moved; no `botId` means by hand or not known.
+- **T29**: `botId` on the six types says which of the person's assistants moved; there, no `botId` means by hand or not known. The events that follow from a move never have it.
 - **T30, T32, T38**: as the task document's section 5 says.
