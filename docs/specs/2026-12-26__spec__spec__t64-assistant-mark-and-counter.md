@@ -7,7 +7,7 @@
 | Depends on | T22 (closed 25 December 2026). Written at `main` `701bcf8`, after T63's close. T29 and T38 depend on T64 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; GA, version 19, C3 and its events part; PRD, version 20, NTF-1, NTF-5, AST-18 and decision 25; T22's question 18, answered (a), and items 3 and 18 of its 5.5 (`docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md`); `main` as it is now |
-| Status | Written 26 December 2026. Not built |
+| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. In build on `claude/t64-mark-counter` |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 Short names: **the mark** is the assistant bot's engine ID on a move's event and on the mover's copy of its message. **The counter** is the usage counter of 28 September 2026, table `ParticipantBudgets`. **The mover** is the participant whose assistant moved. **Release N** is the first release that carries this document's first pull request; **N+1** is the first that carries the second. **By hand** has T22's meaning: every move not made at the doorway, a `full` bot's included.
@@ -68,25 +68,25 @@ Example, the mover's copy (the other side's copy has `"by":"other-party"` and go
 - **Privacy (E7.3, S7).** A bot's ID is the same in every negotiation, so on the other side's copy it would let a counterparty recognise one person across negotiations before an accept. It is therefore written on the mover's own copy only, decided in one place (`EventMessages.Build`, by the same `By` that writes `by`), and tests look for it in every message to the other side (T64-04 to T64-06). The mover's callback addresses are the mover's own, proved by them.
 - **Who may set it.** No request names it: it comes from the authenticated assistant key, or a token made from one (S6). No route answers it, and no field policy class is added; the history's answer still does not show `DoorwayBotId`.
 - **Concurrency.** The mark is a value on a row the move already writes, in the same transaction, under the same locks. A repeat answered from its receipt (T16) makes no event, so no second mark. Registration does one save fewer; the Platform's create writes one row fewer in its transaction.
-- **Errors.** No new answer, status or refusal. **Logs**: none added, and the bot's ID is not logged.
+- **Errors.** No new answer, status or refusal. **Logs**: T64 adds no line and changes none. The doorway's own line for each call names the assistant bot and the target, as T22 built it (its 4.5, T22-35), and stays. The lines on an event's expansion and delivery do not name the bot.
 
 ### 2.6 Console, README, Postman, contract
 
 - **Admin console**: no change. Its list of undelivered events shows neither a message's body nor the mark.
 - **README**: the message's members (`:714`) gain "`botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it)", with one sentence that a member may be added under the same `formatVersion`, so a receiver skips a member it does not know. The sentence of `:1222` is replaced: a doorway move is marked for its own side only, on six types, and no `botId` means by hand, by a `full` bot, or not known.
 - **Postman**: no change; no route, request or answer changes, and no request reads an event message.
-- **Contract folder** (`contracts/platform/v1`): it keeps one message of each type (`PlatformContractTests.cs:77-84`), so one example is rewritten: `03-offer-countered.json` becomes "The buyer's assistant countered it at the doorway; to the buyer", with `by` `you` and `botId` the contract's fixed bot. `MessageSpec` gains an optional bot. The test's real moves already hold a doorway counter by the buyer's assistant, so the example's shape is one the engine sends. The other side's copy of a move stays shown by `02`, `04`, `05` and `07`. The folder is written again with `DEALOWARE_CONTRACT_WRITE=1`, which gives every message a new signature, and its README gains a paragraph "The assistant's mark (T64)". If another step changes the folder first, it is written again, never merged by hand.
+- **Contract folder** (`contracts/platform/v1`): it keeps one message of each type (`PlatformContractTests.cs:77-84`), so one example is rewritten: `03-offer-countered.json` becomes "The buyer's assistant countered it at the doorway; to the buyer", with `by` `you` and `botId` a new fixed ID, the buyer's assistant (`BuyerAssistant = Id("bot:buyer-assistant")` in `PlatformContractExamples`): the bot whose key requests `12` to `14` show, never `Bot`, which is the seller's (requests `03` to `05`). `MessageSpec` gains an optional bot. The test's real moves already hold a doorway counter by the buyer's assistant, so the example's shape is one the engine sends. The other side's copy of a move stays shown by `02`, `04`, `05` and `07`. The folder is written again with `DEALOWARE_CONTRACT_WRITE=1`, which gives every message a new signature, and its README gains a paragraph "The assistant's mark (T64)", which names whose bot that is. If another step changes the folder first, it is written again, never merged by hand.
 
 ### 2.7 Migration 28
 
-`<yyyyMMddHHmmss>_T64DoorwayMoveMark`, written as the repository's others are: one file with the `[DbContext]` and `[Migration(MigrationId)]` attributes, the snapshot edited, no Designer file, no raw SQL.
+`<yyyyMMddHHmmss>_T64DoorwayMoveMark`, written as the repository's others are: one file with the `[DbContext]` and `[Migration(MigrationId)]` attributes, the snapshot edited, no Designer file, no raw SQL in `Up`; `Down` drops the column by plain SQL that both databases run, as T22's and T63's do (EF's own `DropColumn` rebuilds the table on SQLite, from a target model these migrations do not carry).
 
 ```csharp
 protected override void Up(MigrationBuilder migrationBuilder)
     => migrationBuilder.AddColumn<Guid>(name: "DoorwayBotId", table: "EngineEvents", nullable: true);
 
 protected override void Down(MigrationBuilder migrationBuilder)
-    => migrationBuilder.DropColumn(name: "DoorwayBotId", table: "EngineEvents");
+    => migrationBuilder.Sql("ALTER TABLE \"EngineEvents\" DROP COLUMN \"DoorwayBotId\";");
 ```
 
 It adds no table, so `DatabaseTableGrants` and `DatabaseCheck.CreatedColumns` do not change; it adds no time, so `ChangedColumns` and `SqliteDateTimeOffsetRewrite` do not either. The column is written once, with its row, so the restore test's hash keeps it (no `UnhashedColumns` entry). If another step's migration merges first, this one is given a new ID that sorts last: the file's name, its constant and the pins (T64-09), nothing else.
@@ -96,7 +96,7 @@ It adds no table, so `DatabaseTableGrants` and `DatabaseCheck.CreatedColumns` do
 - **Release N.** Migration 28 only adds. The previous release does not name the column, so its inserts stay valid and read null (closing rule 4).
 - **While N is rolling out**, and after a rollback from it, the previous release may send an event N recorded: that copy has no `botId`. The mark is lost and nothing else is; it fails towards saying less. No wait or clean-up is needed for T64's sake (T63's own rollback rules still hold).
 - **A rollback from N.** Participants made under N have no counter row. Release 18 does not read one. Release 17 does: its `GET /budget/status` answers 404 and its sample doorway refuses for them. Both refuse, neither lets anything through.
-- **Release N+1** (the drop) is section 3's.
+- **Release N+1** (the drop) is section 3's. It is deployed only while the live release has the first pull request; the tag alone does not show that.
 - The owner's OK is asked for each release, as always. No release is part of T64's close, but the second pull request waits for release N to be live and tagged.
 
 ## 3. The second pull request: the table is dropped
@@ -149,6 +149,7 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 - The list entries: `DatabaseTableGrants.cs:70`, `DatabaseCheck.cs:82` and `:173`, `SqliteDateTimeOffsetRewrite.cs:122-123`.
 - The comments that name the table: `AssistantService.cs:21-23`, `BudgetEndpoints.cs:43-45`.
 - Tests: the six `ParticipantBudget_*` unit tests of `StageCBudgetMeterTests`, and the lines that read the table in T22-16, T22-31, T64-10 and T64-11 (each test keeps its other checks).
+- The migration pins move to `T64DropParticipantBudgets_Contract`: the eleven classes of T64-09 and `MoveMarkMigrationTests` (the count, the last ID, and `DatabaseMigrationBaselineTests`' list of applied IDs).
 
 **Kept**: the Baseline migration, `BaselineSchema.cs:88-93` and `:155`, and `DatabaseMigrationBaseline.cs:105` and `:129`. They describe old databases, which still pass through that table before the drop.
 
@@ -174,7 +175,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public."ParticipantBudgets" TO dealoware
 COMMIT;
 ```
 
-- *Forward again after that*: first `DROP TABLE public."ParticipantBudgets";` by hand, as `dealoware_migrate`. The drop's migration is already recorded, so it does not run again, and the migrate step would refuse a table in neither list.
+- *Forward again after that*, in this order, because release 18 and earlier write the table for as long as they run: (1) deploy release N, or any release that has the first pull request and not the second; its lists know the table and its code does not use it; skip its migrate step, as above. (2) Once no older copy runs, `DROP TABLE public."ParticipantBudgets";` by hand, as `dealoware_migrate`. (3) Deploy N+1 or later. The drop's migration is already recorded, so it does not run again, and N+1's migrate step would refuse a table in neither list.
 - *The data*: the counter's rows are deleted by the drop and stay only in the backups, for as long as those are kept. This is the one table for which closing rule 4's "existing data survives" does not hold, on purpose (E6.4). Every other table's rows are untouched (T64-13).
 
 ## 4. Tests
@@ -190,11 +191,11 @@ Classes marked "both" also run in CI's PostgreSQL job, whose list (`.github/work
 | T64-05 | E7.3, S7 | Over the scenario of every event type: `botId` only on the six types and only beside `by` `you`; at least one message has it; no message to another party holds any bot's ID | `EventPrivacyTests` (`Fields` gains the member) |
 | T64-06 | S7 | End to end with assistant keys: the bot's ID joins each side's identifying values, so no doorway answer and no message to the other side holds it; the approved accept's message has none | `DoorwayEndToEndTests` (`:82`) |
 | T64-07 | E7.1 | Parity: the same moves by hand and at the doorway give the same event rows but for the mark, which is the mover's bot on one side and null on the other | `DoorwayParityTests` (the comparison and its summary) |
-| T64-08 | E7.1 | The contract: `03` rewritten, its body the writer's byte for byte, its shape one the engine sends; still one example of each type | `PlatformContractTests` |
-| T64-09 | E7.1 | Migration 28 is last, only adds one nullable column with no default, passes the release check, and leaves no pending model change. On both databases, from 27 with event rows: every row keeps its values and reads null; the previous release's insert, which does not name the column, works | `MoveMarkMigrationTests`; the pins in `DatabaseCheckPostgresTests`, `DatabaseMigrationBaselineTests`, `DefaultStrategyMigrationTests`, `DoorwayMigrationTests`, `EventsMigrationTests`, `ListingSearchSchemaTests`, `ListingSearchWordStatisticsTests`, `NegotiationDealMigrationTests`, `PlatformMigrationTests`, `StrategyMigrationTests`, `StrategyStartMigrationTests` |
+| T64-08 | E7.1 | The contract: `03` rewritten, its body the writer's byte for byte, its shape one the engine sends; its `botId` is the recipient's own assistant: it equals `BuyerAssistant`, not the seller's `Bot`, and no message example holds the ID of a bot that is not its recipient's; still one example of each type | `PlatformContractTests` |
+| T64-09 | E7.1 | Migration 28 is last, only adds one nullable column with no default, passes the release check, and leaves no pending model change. On both databases, from 27 with event rows: every row keeps its values and reads null; the previous release's insert, which does not name the column, works; down to T63's migration and up again, with the event rows kept | `MoveMarkMigrationTests`; the pins in `DatabaseCheckPostgresTests`, `DatabaseMigrationBaselineTests`, `DefaultStrategyMigrationTests`, `DoorwayMigrationTests`, `EventsMigrationTests`, `ListingSearchSchemaTests`, `ListingSearchWordStatisticsTests`, `NegotiationDealMigrationTests`, `PlatformMigrationTests`, `StrategyMigrationTests`, `StrategyStartMigrationTests` |
 | T64-10 | E6.4 | Registration and the Platform's create (once, repeated, and two at once) answer as before and make no counter row | `CounterWritesStoppedTests`, `PlatformParticipantTests` (T20-05), `PlatformCreatePostgresTests` |
 | T64-11 | E6.4 | No statement names `ParticipantBudgets` while a participant registers, the Platform makes one, `GET /budget/status` is read and a doorway call runs; a new participant's status is 200 with the safety limit | `CounterWritesStoppedTests`, `StageCBudgetMeterTests` |
-| T64-12 | E6.4 | *Second pull request.* The drop is the migration's only operation; the release check takes it with `release-<N>` tagged and refuses it without; `Down` makes the Baseline's table and index | `CounterTableDropTests` |
+| T64-12 | E6.4 | *Second pull request.* It is the last migration; the drop is its only operation; the release check takes it with `release-<N>` tagged and refuses it without; `Down` makes the Baseline's table and index | `CounterTableDropTests` |
 | T64-13 | E6.4 | *Second pull request.* From the schema before it, with counter rows beside participants, listings, negotiations, offers, history and events: the table is gone, every other table's rows are the same; the migrate step's grants and `dbcheck` pass; the SQL of section 3 gives release N's lists a table they accept | `CounterTableDropTests` |
 
 **Tests changed because the thing they test goes.** From `StageCBudgetMeterTests`, the tests of the removed types go with them: three of `BudgetCheckResult`, six of `BudgetService`, `BudgetStatus_FromBudget_MapsCorrectly` and the in-memory repository. `BudgetStatus_NoFieldClassLeakage` moves to `BudgetStatus.Of`. `Register_ProvisionsBudget` becomes the check that a new participant has its safety limit and no row. T20-05's "a budget" and T20-08a's one row become no row. `PlatformTestSupport.cs:214` stops writing one. T22-16 now writes the row itself, so that "the doorway leaves it alone" still tests something; T22-31 has no row to delete any more, and checks that there is none. No other check is loosened.
