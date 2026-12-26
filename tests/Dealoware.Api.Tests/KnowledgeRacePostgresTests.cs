@@ -14,10 +14,11 @@ namespace Dealoware.Api.Tests;
 /// an index that two transactions meet on, so they run on PostgreSQL only; the PostgreSQL CI job
 /// runs this class by its name. Each has a form with the order forced (the first holds its row
 /// inside its transaction, the second is started then and seen to wait) and one with no order
-/// arranged, sent together several times over.
+/// arranged, sent together several times over. The assistant's additions at once are in
+/// KnowledgeRacePostgresTests.Additions.cs.
 /// </summary>
 [Collection("WebAppTests")]
-public class KnowledgeRacePostgresTests
+public partial class KnowledgeRacePostgresTests
 {
     private const int Rounds = 5;
 
@@ -25,9 +26,10 @@ public class KnowledgeRacePostgresTests
 
     private readonly IsolatedWebApplicationFactory _factory;
 
-    public KnowledgeRacePostgresTests(IsolatedWebApplicationFactory factory)
+    public KnowledgeRacePostgresTests(IsolatedWebApplicationFactory factory, DoorwayKnowledgeRaceHost additions)
     {
         _factory = factory;
+        _additions = additions;
     }
 
     // From version 1 the second waits on the row; from version 0 on the index, since neither row was there to see.
