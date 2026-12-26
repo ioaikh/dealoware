@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.FieldCheckTestSupport;
+using static Dealoware.Api.Tests.KnowledgeTestSupport;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -22,7 +23,8 @@ namespace Dealoware.Api.Tests;
 /// refuses and one that would hold a listing are each a refusal with the check's own sentence, and no
 /// hold is made; with the starting setup an ordinary text passes. An outside service is asked once
 /// with the text as it is, within the share of the participant whose request it is, and a word the AI
-/// model proposes waits for the operator. The engine's own contact check of public knowledge
+/// model proposes waits for the operator. At the owner's rewrite a refusal is 400 with that sentence,
+/// and nothing is written. The engine's own contact check of public knowledge
 /// (<c>KnowledgeText</c>) comes before the seam and has no switch. Runs on SQLite, and in the
 /// PostgreSQL CI job, which runs this class by its name.
 /// </summary>
@@ -165,5 +167,59 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
             services.Says = _ => says;
             Assert.Equal(NotAccepted, await ReasonAsync(copy, Text, owner.Sub));
         }
+    }
+
+    // ---- At the owner's rewrite (2.4, 2.6) ----
+
+    [Fact]
+    public async Task T47_09_AtTheRewrite_ATextTheFieldCheckRefuses_Is400WithItsSentence_AndNothingIsWritten()
+    {
+        await AddTermAsync(_host, FieldKinds.Description, FieldTermLists.Refuse, "fireworks");
+        var owner = await DoorwayTestSupport.PartyAsync(_host, "owner");
+        var listing = await CreateIdAsync(owner.Client);
+        var subjects = new[] { OwnFiles, BotFiles(owner.BotId), ListingFiles(listing) };
+        const string refusedText = Text + "\n- We also sell FIREWORKS.";
+        foreach (var files in subjects)
+        {
+            using (var refused = await PutAsync(owner.Client, $"{files}/public", refusedText, 0))
+                Assert.Equal(["Public knowledge cannot contain \"fireworks\"."], await StrategyTestSupport.FaultsOfAsync(refused));
+            AssertNeverWritten(await ReadJsonAsync(owner.Client, $"{files}/public"));
+
+            // A private file is its owner's alone, and passes no such check (KNO-3).
+            await WriteOkAsync(owner.Client, $"{files}/private", refusedText);
+            await WriteOkAsync(owner.Client, $"{files}/public", Text);
+        }
+
+        // A text that would put a listing on hold is refused, and the file stays as it was.
+        var holds = await ReadAsync(_host, db => db.ListingHolds.CountAsync());
+        await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Hold);
+        foreach (var files in subjects)
+        {
+            using (var refused = await PutAsync(owner.Client, $"{files}/public", "Collection on weekdays.", 1))
+                Assert.Equal([NotAccepted], await StrategyTestSupport.FaultsOfAsync(refused));
+            var stored = await ReadJsonAsync(owner.Client, $"{files}/public");
+            Assert.Equal((Text, 1u), (stored.GetProperty("body").GetString(), stored.GetProperty("version").GetUInt32()));
+        }
+
+        Assert.Equal(holds, await ReadAsync(_host, db => db.ListingHolds.CountAsync()));
+    }
+
+    [Fact]
+    public async Task T47_09_AtTheRewrite_AnOutsideService_IsAskedForAPublicFileAlone_InTheShareOfTheOwnerWhoWrites()
+    {
+        var services = new FakeServices();
+        await using var copy = WithKeys(_host, services, jev: false);
+        await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Hold, Step(FieldCheckAdapters.Model));
+        await SetAsync(_host, FieldCheckSetting.ModelKey, FieldCheckSetting.On);
+        var owner = await RegisterAsync(_host, "owner");
+        using var client = ClientOf(copy, owner);
+
+        await WriteOkAsync(client, $"{OwnFiles}/private", Text);
+        Assert.Empty(services.Sent);
+        await WriteOkAsync(client, $"{OwnFiles}/public", Text);
+        Assert.Equal([Text], Assert.Single(services.Sent).Texts.Values);
+        Assert.Equal(
+            [SpeedWindow.FieldCheckWhoSubject(owner.Sub)],
+            await ReadAsync(_host, db => db.SpeedWindows.AsNoTracking().Where(w => w.Kind == SpeedWindow.FieldCheckWhoKind).Select(w => w.Subject).ToListAsync()));
     }
 }
