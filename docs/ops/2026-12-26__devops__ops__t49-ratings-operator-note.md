@@ -35,7 +35,7 @@ WHERE "Type" = 'deal-feedback' AND "ExpandedAt" IS NULL;
    Go on only when it reads 0, and read it again just before the rollback starts. An expanded event keeps the deliveries it was given (the giver's own addresses, and the Platform's when its address is set), so the previous release sends it to nobody else.
 3. **Roll back and skip the migrate step.** The previous release's migrate step refuses a database that holds a table it does not know, and T49 adds two. Run no down step: the additions stay.
 
-A rollback that also goes past T64 or T63 follows their notes too (`docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md`, `docs/ops/2026-12-25__devops__ops__t63-default-strategies-operator-note.md`). T63's steps wait for every event type, so they cover step 2 here.
+A rollback that also goes past T61, T24, T64 or T63 follows their notes too (`docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`, which has the order, `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md`, `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md`, `docs/ops/2026-12-25__devops__ops__t63-default-strategies-operator-note.md`). T63's steps wait for every event type, so they cover step 2 here.
 
 After a rollback the previous version answers 404 on the standing, the feedback and the rating calls. The stored ratings and feedback stay, and the next release with T49 reads them as they were.
 

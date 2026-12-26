@@ -46,6 +46,7 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 
 - **Migration 31** (`20261226165834_T61FieldChecks`) adds four tables and nothing else. The previous release runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
 - **It also carries T49 and T24** when they are in no release yet. Then T49's release rule holds: run it only while no outside user exists, or after the old copies have stopped. And suspend and reinstate nobody until they have (T24). The two notes are named in "A rollback past T61".
+- **If it also carries T64's second pull request**, which drops the September counter's table (migration 32), deploy it only while the live release has T64's first pull request (release 19), and follow [T64's note](2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md), "From release N+1 only". Release 19 runs on the new schema; release 18 does not, once the table is gone.
 - **While it is rolling out**, the copy of the previous release still takes listings with contact details, and accepts an offer whatever the hold says. No clean-up is needed: nothing can be on hold yet.
 - **After it**, look at the page "Field checks": six kinds with "Starting setup", empty lists, both services "Off. No key is set for this service."
 - **The restore test**: run it after the migrate step, never across it. The four tables are compared like any other.
@@ -63,10 +64,11 @@ The previous release does not know holds, lists or switches. It takes any text i
 
 1. Steps 1 to 3 above, while the console still has them. Leave a listing on hold whose owner is suspended: the previous release shows the Active listings of suspended people in search again.
 2. T49's: stop every outside write, and wait until every `deal-feedback` event is expanded.
-3. The rollback, once for all three, without the migrate step.
-4. T24's: what the previous release does with suspended people, blocks and reports, and what to look at after the return to a release with T24.
+3. Only when the release also carries T64's second pull request and the rollback goes to release 18 or earlier: make the counter's empty table again with the SQL of [T64's note](2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md), "A rollback past N". Release 19 does not need it.
+4. The rollback, once for all of them, without the migrate step.
+5. T24's: what the previous release does with suspended people, blocks and reports, and what to look at after the return to a release with T24.
 
-Forward again: the lists, the chains, the switches and the holds are still in the database and count as the steps above left them. So set the end rules back from "Allow" and turn the outside services on again, where you had them so (the audit log has the earlier values). Then choose the filter "has an open hold" again: it shows the listings left on hold, also one that became Active meanwhile, whose offers cannot be accepted until you release it. With T24, look at the suspended people too, as its note says. A listing the previous release took in the meantime is not read again until its owner edits it.
+Forward again (where the counter's table was made again, follow T64's note first, "Forward again after that"): the lists, the chains, the switches and the holds are still in the database and count as the steps above left them. So set the end rules back from "Allow" and turn the outside services on again, where you had them so (the audit log has the earlier values). Then choose the filter "has an open hold" again: it shows the listings left on hold, also one that became Active meanwhile, whose offers cannot be accepted until you release it. With T24, look at the suspended people too, as its note says. A listing the previous release took in the meantime is not read again until its owner edits it.
 
 ## Before any text goes to another company: the owner's steps
 

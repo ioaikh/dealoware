@@ -231,9 +231,9 @@ public class CounterTableDropTests(ITestOutputHelper log)
         Assert.Equal(rights, await PostgresRightsAsync(super));
 
         // Release N's lists are this commit's without the tables of later steps (T49's two, T24's
-        // two and T61's four), and with this one. This commit's step finds one table too many, this one, and none
-        // missing: no table release N lists is missing. Its step would still refuse all eight
-        // (the operator's note, "Forward again after that", step 1).
+        // two and T61's four), and with this one. This commit's step finds one table too many, this
+        // one, and none missing: no table release N lists is missing. Its step would still refuse
+        // the other eight (the operator's note, "Forward again after that", step 1).
         await using (var db = Migrate())
         {
             Assert.Empty(await RowsOfAsync(db, Table));
