@@ -6,7 +6,7 @@
 | Task document | `docs/specs/2026-12-26__spec__spec__t24-reports-suspension-blocking.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in one pull request from the branch `claude/t24-reports-suspension`. **T24 closes when that pull request is merged** |
 | Built from | `main` at `701bcf8` (T63's close, release 18); `main` at `eca45fd` (T64's first pull request) merged in with `1652e00`, and at `c0d2fa0` (T49) with the merge after `7cd07b7` |
-| Reviews | The task document: two independent reviews on 26 December 2026, their eighteen findings applied in `3962c7c`. The code: the pull request's own review is not in this record |
+| Reviews | The task document: two independent reviews on 26 December 2026, their eighteen findings applied in `3962c7c`. The code: three independent reviews on 26 December 2026, security and correctness at `ed6d8f6` (parts 1 and 2) and fidelity at `7cd07b7` (the whole step, with an extra look at the console), all three approved. Three small findings, all fixed ("The findings of the code's reviews", below) |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md` |
 
 ## The owner's answers
@@ -62,6 +62,14 @@ No question waits for the owner.
 | 51967955545, PostgreSQL | Both T24-24 tests of `AdminReportQueueTests` | The tests expected an empty queue; on PostgreSQL the test database is shared, and 66 reports of other classes were open. The engine was right | `66c22db`: the tests empty the queue first |
 | 51972286502, the three browsers | `audit.spec.ts`, the list of record types; `reports.spec.ts`, "Remove listing" | The first spec's list had no `Report`. The second read the removed listing's "Deleted" badge as the negotiation's status. The pages were right | `e776bbb` |
 
+## The findings of the code's reviews
+
+| Finding | What was wrong | Fixed in |
+|---------|----------------|----------|
+| SEC-1, minor | The audit's redaction kept a secret typed beside some emoji (joined emoji, first-plane signs, an emoji before a closing quote, one right after `Bearer` or `Basic`). Before this step such a text lost its whole row instead | `AdminAuditSnapshots`: a picture counts as white space around a name, its separator and its value; `AdminAuditSecretStripTests` has the review's forms and more, and ordinary texts that must stay as written |
+| T24-COR-1, minor | No test sent different targets together at the limits of 100 open reports and 1,000 blocks. The code was right | Two tests of `ReportRacePostgresTests` (T24-20, T24-30): one more is made, the others get the limit's answer. They fail when the count is read before the participant's row is held |
+| FID-1, nit | On the Reports page, unticking the only ticked state left its box empty over the same list | `console-audit.js` ticks it again; `reports.spec.ts` checks it |
+
 ## Tests
 
 The full requirement of each row is in the task document's section 7. "Both" means SQLite and CI's PostgreSQL job.
@@ -77,6 +85,7 @@ The full requirement of each row is in the task document's section 7. "Both" mea
 | T24-16 | A start and a suspension at once | `SuspensionRacePostgresTests` | PostgreSQL |
 | T24-17 to 19 | The event, what is dropped, the contract | `SuspensionEventTests` and `PlatformContractTests` (both), `ExitRunCheckTests` (SQLite) | As named |
 | T24-20, 22, 23 | Reports: each answer; nothing tells of a report; who may call | `ReportTests` | Both |
+| T24-20, 30 | The limits of open reports and of blocks, with different targets sent together | `ReportRacePostgresTests` | PostgreSQL |
 | T24-21, 29 | Two reports at once; a removal against an accept and the owner's own | `ReportRacePostgresTests` | PostgreSQL |
 | T24-24 to 26 | The queue, dismiss, suspend | `AdminReportQueueTests` | Both |
 | T24-27, 28 | The removal and its token | `AdminReportRemovalTests` | Both |
@@ -102,6 +111,8 @@ Counts are from each run's results files (`.trx`), over every `UnitTestResult`. 
 | `25188f3` (part 1) | 51960995187 | 5,911 passed, 0 failed (356 not executed) | 3,359 passed, 0 failed (3) |
 | `ed6d8f6` (part 2) | 51967955545 | 6,021 passed, 0 failed (364) | 3,448 passed, **2 failed** (3): above |
 | `5e63547` (part 3, with T64) | 51972283424 | 6,065 passed, 0 failed (365) | 3,474 passed, 0 failed (3) |
+
+The runs of later heads are the pull request's own checks; their counts are in its text, so that no figure needs another commit.
 
 In each run the other jobs passed: the database changes since the last release, the upgrade rehearsal from release 18, the new database rehearsal, the image build and, from part 2 on, the Postman collection. In the rehearsal release 18 runs on the new schema, and its migrate step refuses it with exit 1 and changes no grant, so a rollback skips that step.
 

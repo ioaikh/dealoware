@@ -510,6 +510,12 @@ test('The filter and the pages: a box ticked asks at once and says the count; Ne
   const openBox = page.getByRole('checkbox', { name: 'Open', exact: true });
   const dismissedBox = page.getByRole('checkbox', { name: 'Dismissed', exact: true });
 
+  // The only ticked box is the default: unticked, it leads to the same page and stays ticked.
+  await openBox.click();
+  await expect(openBox).toBeChecked();
+  await expect(openBox).toBeFocused();
+  await expect(page).toHaveURL(ORIGIN + REPORTS);
+
   await dismissedBox.check();
   await expect(page).toHaveURL(`${ORIGIN}${REPORTS}?status=open%2Cdismissed`);
   await expect(dismissedBox).toBeFocused();

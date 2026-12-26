@@ -114,7 +114,12 @@
 
   form.addEventListener("change", function (event) {
     var field = event.target;
-    if (field && field.hasAttribute("data-auto")) go(queryOf(form), field.id);
+    if (!field || !field.hasAttribute("data-auto")) return;
+    var query = queryOf(form);
+    // The last ticked box of a list that has a default (the open reports) leads to the page already
+    // shown: the box says so again, instead of standing empty over the same list.
+    if (field.type === "checkbox" && path + query === location.pathname + location.search) field.checked = field.defaultChecked;
+    go(query, field.id);
   });
 
   // Chips, Clear all, Clear filters and the pages: links that say where the focus goes.
