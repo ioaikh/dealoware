@@ -20,8 +20,8 @@ using Dealoware.Domain.Strategies;
 /// original is loaded and <c>strategyUsed</c> is never set: the copy that applies to the caller's
 /// side is what <c>get_strategy</c> reads. T22e2 (2.7; E6.4): the Stage C usage counter is gone
 /// from the doorway: the service neither checks nor records it (no <c>BUDGET_EXHAUSTED</c>, no
-/// <c>NO_BUDGET</c>), and nothing at the doorway reads or writes <c>ParticipantBudgets</c>. The
-/// safety limit, taken by the doorway's handler before the service runs, replaces it.
+/// <c>NO_BUDGET</c>). The safety limit, taken by the doorway's handler before the service runs,
+/// replaces it; T64 dropped the counter's table.
 /// 
 /// OUT: Fuller Assistant (V1); free-form engine (V1); A5 sandbox (V4); LLM provision.
 /// Soft OTel/audit touchpoints only — no 5th Story.

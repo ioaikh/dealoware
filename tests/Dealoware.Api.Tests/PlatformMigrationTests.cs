@@ -10,7 +10,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T20-28 (task document 3.6, 3.7): migration 23, <c>20261213175511_T20PlatformCaller</c>, is the
-/// 23rd, followed only by T21's (migration 24), T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's (migration 28), T49's (migration 29), T24's (migration 30) and T61's (migration 31); it only adds, and passes the release check; the database check's lists and the
+/// 23rd, followed only by T21's (migration 24), T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's first (migration 28), T49's (migration 29), T24's (migration 30), T61's (migration 31) and T64's drop (migration 32); it only adds, and passes the release check; the database check's lists and the
 /// grants hold the new tables; on both databases the new unique indexes hold (one live key per
 /// bot, one use per nonce, one participant and one bot per <c>platformRef</c>) and NULLs never
 /// collide in them, so the previous release's rows fit. SQLite always; the PostgreSQL case when
@@ -27,20 +27,21 @@ public class PlatformMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T21's migration (24), T62's (25), T22's (26), T63's (27), T64's (28), T49's (29), T24's (30) and T61's (31) come after it.
-        Assert.Equal(31, ordered.Count);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^1]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^2]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^3]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^4]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^5]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^6]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^7]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^8]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^9]);
+        // T21's migration (24), T62's (25), T22's (26), T63's (27), T64's first (28), T49's (29), T24's (30), T61's (31) and T64's drop (32) come after it.
+        Assert.Equal(32, ordered.Count);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^2]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^3]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^4]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^5]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^6]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^7]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^8]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^9]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^10]);
         Assert.Equal(22, ordered.IndexOf(T20PlatformCaller.MigrationId));
         Assert.Equal("20261213175511_T20PlatformCaller", T20PlatformCaller.MigrationId);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^10]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^11]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

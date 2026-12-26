@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T49-32, T49-33 (T49 task document 2.2, section 4): migration 29, <c>T49Ratings</c>, is the 29th,
-/// followed only by T24's (migration 30) and T61's (migration 31), and sorts after T64's; it only adds, with no raw SQL and no data, the tables
+/// followed only by T24's (migration 30), T61's (migration 31) and the counter's drop (migration 32), and sorts after T64's; it only adds, with no raw SQL and no data, the tables
 /// <c>Ratings</c> and <c>DealFeedbacks</c> with their keys and checks and the nullable column
 /// <c>PlatformUses.ArtifactId</c>, and passes the release check; the grants, the database check's
 /// lists and the SQLite time columns hold the new tables. On both databases: the previous release's
@@ -33,16 +33,17 @@ public class RatingMigrationTests
     private static readonly string[] NewTables = [DealFeedback.TableName, Rating.TableName];
 
     [Fact]
-    public void T49_32_TheMigration_Is29th_FollowedOnlyByT24sAndT61s_SortsAfterT64s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T49_32_TheMigration_Is29th_FollowedOnlyByT24sT61sAndTheCountersDrop_SortsAfterT64s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T24's migration (30) and T61's (31) come after it.
-        Assert.Equal(31, ordered.Count);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^1]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^2]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^3]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^4]);
+        // T24's migration (30), T61's (31) and the counter's drop (32) come after it.
+        Assert.Equal(32, ordered.Count);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^2]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^3]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^4]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^5]);
         Assert.EndsWith("_T49Ratings", T49Ratings.MigrationId, StringComparison.Ordinal);
         // Its ID was made when it was written, and it sorts after T64's, which merged first.
         Assert.True(string.CompareOrdinal(T49Ratings.MigrationId, T64DoorwayMoveMark.MigrationId) > 0);

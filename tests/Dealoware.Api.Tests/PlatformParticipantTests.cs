@@ -12,14 +12,14 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T20-05, T20-06 (power 1, task document 2.7, 3.2 to 3.4): the Platform makes a participant with
-/// its verified email and mark, no key and (T64) no counter row; a repeat answers the sub and creation time
+/// its verified email and mark and no key; a repeat answers the sub and creation time
 /// only; the contact set moves the email and mark together; the powers reach only participants
 /// the Platform made; under the rule <c>PATCH /profile</c> refuses <c>contactEmail</c>.
 /// </summary>
 public class PlatformParticipantTests
 {
     [Fact]
-    public async Task T20_05_Create_Is201_WithTheMark_NoCounterRow_AndNoKey()
+    public async Task T20_05_Create_Is201_WithTheMark_AndNoKey()
     {
         await using var host = new PlatformTestHost();
         var email = NewEmail();
@@ -42,8 +42,6 @@ public class PlatformParticipantTests
         var stored = await host.ReadAsync(db => db.Participants.AsNoTracking().SingleAsync(p => p.Sub == sub));
         Assert.NotNull(stored.ContactEmailVerifiedAt);
         Assert.NotNull(stored.PlatformRef);
-        // T64-10 (E6.4): the September counter's row is not made any more.
-        Assert.False(await host.ReadAsync(db => db.ParticipantBudgets.AnyAsync(b => b.ParticipantSub == sub)));
         Assert.Equal(0, await host.ReadAsync(db => db.ApiKeyCredentials.CountAsync(k => k.ParticipantId == stored.Id)));
     }
 

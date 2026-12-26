@@ -18,7 +18,7 @@ This can happen only while the previous release runs on a database that T49 has 
 ## The release
 
 1. Run it only while no outside user exists, or after the previous version's tasks have stopped. This is T63's rule for `parameters-needed` (its note, "Before the release"), for the same reason.
-2. The migrate step applies `20261226112752_T49Ratings`, which only adds, after the migration of any earlier step not yet released (T64's `20261226110454_T64DoorwayMoveMark`, which also only adds). T49 adds no line to what the step prints. The previous version runs on the new schema.
+2. The migrate step applies `20261226112752_T49Ratings`, which only adds, after the migration of any earlier step not yet released (T64's `20261226110454_T64DoorwayMoveMark`, which also only adds). T49 adds no line to what the step prints. If the release also carries T64's second pull request, the same step then applies `20261226170903_T64DropParticipantBudgets_Contract`, which drops the September counter's table: deploy it only while the live release has T64's first pull request (release 19), and follow T64's note, "From release N+1 only". The previous version, release 19, runs on the new schema; release 18 does not, once the table is gone.
 3. No setting is needed. With no Platform identity set, power 4 stays closed.
 
 ## A rollback past T49
@@ -35,7 +35,7 @@ WHERE "Type" = 'deal-feedback' AND "ExpandedAt" IS NULL;
    Go on only when it reads 0, and read it again just before the rollback starts. An expanded event keeps the deliveries it was given (the giver's own addresses, and the Platform's when its address is set), so the previous release sends it to nobody else.
 3. **Roll back and skip the migrate step.** The previous release's migrate step refuses a database that holds a table it does not know, and T49 adds two. Run no down step: the additions stay.
 
-A rollback that also goes past T64 or T63 follows their notes too (`docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md`, `docs/ops/2026-12-25__devops__ops__t63-default-strategies-operator-note.md`). T63's steps wait for every event type, so they cover step 2 here.
+A rollback that also goes past T61, T24, T64 or T63 follows their notes too (`docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`, which has the order, `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md`, `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md`, `docs/ops/2026-12-25__devops__ops__t63-default-strategies-operator-note.md`). T63's steps wait for every event type, so they cover step 2 here.
 
 After a rollback the previous version answers 404 on the standing, the feedback and the rating calls. The stored ratings and feedback stay, and the next release with T49 reads them as they were.
 

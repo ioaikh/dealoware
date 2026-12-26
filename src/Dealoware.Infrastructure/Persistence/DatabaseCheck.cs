@@ -89,7 +89,6 @@ public static class DatabaseCheck
             ["Offers"] = "CreatedAt",
             // T24: a block is made once; an unblock marks it.
             ["ParticipantBlocks"] = "CreatedAt",
-            ["ParticipantBudgets"] = "CreatedAt",
             // T63: a person's default choices, stamped at the row's first save.
             ["ParticipantDefaultChoices"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
@@ -191,7 +190,6 @@ public static class DatabaseCheck
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
             // T24: an unblock sets RemovedAt.
             ["ParticipantBlocks"] = ["RemovedAt"],
-            ["ParticipantBudgets"] = ["UpdatedAt"],
             // T63: every choice (the mark, the goal) sets UpdatedAt.
             ["ParticipantDefaultChoices"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],

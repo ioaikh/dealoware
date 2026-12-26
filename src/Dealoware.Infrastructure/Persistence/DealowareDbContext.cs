@@ -1,6 +1,5 @@
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
@@ -45,12 +44,6 @@ public class DealowareDbContext : DbContext
 
     /// <summary>T63: each side's goal in a negotiation, written once by the start, read and add only.</summary>
     public DbSet<NegotiationSideGoal> NegotiationSideGoals => Set<NegotiationSideGoal>();
-
-    /// <summary>
-    /// Stage C #68's usage counter. T64 (E6.4): no code reads or writes it; T64's second pull
-    /// request drops the table.
-    /// </summary>
-    public DbSet<ParticipantBudget> ParticipantBudgets => Set<ParticipantBudget>();
 
     /// <summary>
     /// A7: Admin sessions for CoreOwner authentication.
@@ -281,9 +274,6 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new PlatformDefaultStrategyEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ParticipantDefaultChoicesEntityConfiguration());
         modelBuilder.ApplyConfiguration(new NegotiationSideGoalEntityConfiguration());
-        
-        // Stage C #68: Per-Participant budgets
-        modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());
         
         // A7: Admin session and audit tables
         modelBuilder.ApplyConfiguration(new AdminSessionEntityConfiguration());
