@@ -8,7 +8,7 @@
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; the owner's answers of 25 December 2026 on offer terms ([T22's document](2026-12-23__spec__spec__t22-assistant-doorway-actions.md), "After acceptance", 05:25 to 05:37 ET); PRD decisions 80, 86, 88, 89, 125 and 130; General architecture, version 19, C17, section 6 and open point O16; `main` at `701bcf8` |
 | Reference only | The 13 December build (`2e21a4f`). Its idea of a chain is kept; its code is not (2.1) |
-| Status | Written 26 December 2026; the findings of its two independent reviews applied the same day. The owner's answers of 26 December 2026 settle the three questions of section 9, each as recommended: a contact detail in a listing is refused, with a switch that starts on; no refused words on the first day; no accept while a listing is on hold |
+| Status | Written 26 December 2026; the findings of its two independent reviews applied the same day. The owner's answers of 26 December 2026 settle the three questions of section 9, each as recommended: a contact detail in a listing is refused, with a switch that starts on; no refused words on the first day; no accept while a listing is on hold. The deviations of section 8 are accepted |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 **Short names.** **The owner** is the owner of the product; **a listing's owner** is the participant who made it; **the operator** is the signed-in user of the admin console. A **kind** is a kind of field (2.3). An **adapter** answers one question about a text: allow, deny or not sure. An **outside adapter** calls another company's service. A **hold** is a listing taken out of view until the operator looks at it.
@@ -323,7 +323,7 @@ One branch, one pull request, three parts, each built and tested before the next
 9. A refused write of a user says which word was refused. The console's own edit says only that the text holds a refused word, as its errors repeat no text.
 10. The first list of refused words is empty, by the owner's answer to question 2. This reads decision 89 (the beta starts with term lists on every field) as: the check runs on every field from the first day, and the owner fills the list.
 
-**Deviations from the plan documents**, for the owner to accept with this document (the plan documents are not edited here):
+**Deviations from the plan documents**, all settled by the owner (the plan documents are not edited here): D1, D3 and D8 are his answers of 25 and 26 December 2026; he accepted D2, D4, D5 and D7 on 26 December 2026; D6 comes with the steps of section 5, before any outside call.
 
 | | Plan item | Change |
 |---|-----------|--------|
