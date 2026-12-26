@@ -62,6 +62,14 @@ internal static class ReportTestSupport
 
     // ---- The queue ----
 
+    /// <summary>
+    /// No report in the store: for a test that reads the whole queue. On PostgreSQL the test database is
+    /// shared by every class, and the reports of the classes before it are still open there (the tests
+    /// run one at a time). SQLite's store is the host's own.
+    /// </summary>
+    public static Task EmptyQueueAsync(WebApplicationFactory<Program> host)
+        => ReadAsync(host, db => db.Reports.ExecuteDeleteAsync());
+
     public static string PathOf(Guid report, string? action = null)
         => $"{AdminReportEndpoints.BasePath}/{report}{(action is null ? string.Empty : "/" + action)}";
 

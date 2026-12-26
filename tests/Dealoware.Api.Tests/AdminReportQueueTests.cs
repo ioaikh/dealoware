@@ -36,6 +36,7 @@ public sealed class AdminReportQueueTests
     public async Task T24_24_TheQueue_OpenOnly_OldestFirst_WithPagesAndTheFilter()
     {
         await using var host = new PlatformTestHost();
+        await EmptyQueueAsync(host);
         var session = await ListingTestHarness.AdminSessionAsync(host);
         Assert.Equal(0, (await QueueAsync(host, session)).GetProperty("total").GetInt32());
 
@@ -89,6 +90,7 @@ public sealed class AdminReportQueueTests
     public async Task T24_24_AnItem_HasTheTarget_ItsOwner_ItsStateNow_TheReporter_AndTheTargetsOpenReports()
     {
         await using var host = new PlatformTestHost();
+        await EmptyQueueAsync(host);
         var session = await ListingTestHarness.AdminSessionAsync(host);
         var owner = await PlatformPartyAsync(host);
         var (first, second) = (await PlatformPartyAsync(host), await PlatformPartyAsync(host));
