@@ -190,7 +190,7 @@ The filter makes no claim that a kept line is true or harmless: knowledge is wei
 - **Who decides**: any of the owner's own keys or the pass, never an assistant key, as T22's approvals (its point E). The owner approves or rejects a suggestion as it stands, and may rewrite the file at once.
 - **"Private additions wait" changed**: turning it off adds no waiting suggestion; those stay for the owner. Turning it on acts at the next suggestion.
 - **Public suggestions always wait**: no setting, route or key makes one take effect without the owner (KNO-8).
-- **As built**: `KnowledgeSuggestionEndpoints`; the join is one method, `KnowledgeSuggestion.JoinTo`, for an approval and for an addition at once. The list's `status` is `waiting` or `all`; any other is 400 `status must be waiting or all.` The rulebook's List and Read are asked for the list, Read for one and for a rejection, Read and Write for an approval; its refusal is the 404.
+- **As built**: `KnowledgeSuggestionEndpoints`; the join is one method, `KnowledgeSuggestion.Join`, for an approval and for an addition at once. The list's `status` is `waiting` or `all`; any other is 400 `status must be waiting or all.` The rulebook's List and Read are asked for the list, Read for one and for a rejection, Read and Write for an approval; its refusal is the 404.
 
 ### 2.8 The connection to the secure store (E9.7, KNO-4, KNO-15, GA C9)
 

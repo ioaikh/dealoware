@@ -241,7 +241,7 @@ public static class KnowledgeSuggestionEndpoints
             return Results.NotFound();
 
         // The size is refused in the transaction, after the status there; no check reads a text past it.
-        var body = KnowledgeSuggestion.JoinTo(read?.File.Body ?? string.Empty, row.Lines);
+        var body = KnowledgeSuggestion.Join(read?.File.Body ?? string.Empty, row.Lines);
         if (await services.Checks.RefusalAsync(body, row.Audience, cancellationToken) is { } refusal && refusal != KnowledgeText.TooLong)
             return Refused(logger, row, via, refusal);
 
