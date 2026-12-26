@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
@@ -343,25 +344,32 @@ public class ListingContactRulesTests
     /// <summary>
     /// Every character that form KC turns into marks it has to sort is counted as one, whatever its
     /// category: 40 of it are read as 30. Such a character lets a mark of the lowest class pass before it.
+    /// So is every character .NET has no category for, since another computer's library may sort it.
     /// </summary>
     [Fact]
     public void T61_05_EveryCharacterThatBecomesASortedMark_IsCounted()
     {
         var sorted = 0;
+        var unknown = 0;
         foreach (var value in Enumerable.Range(0x80, 0x1FF80).Concat(Enumerable.Range(0xE0000, 0x200)))
         {
             if (value == 0xFFFE || !Rune.IsValid(value))
                 continue;
             var character = new Rune(value).ToString();
             var form = ("a" + character + "\u0334").Normalize(NormalizationForm.FormKD);
-            if (form[1] != '\u0334' || character == "\u0334")
+            var isUnknown = Rune.GetUnicodeCategory(new Rune(value)) == UnicodeCategory.OtherNotAssigned;
+            if (!isUnknown && (form[1] != '\u0334' || character == "\u0334"))
                 continue;
-            sorted++;
+            if (isUnknown)
+                unknown++;
+            else
+                sorted++;
             Assert.True(
                 CheckingForm.Of(string.Concat(Enumerable.Repeat(character, 40))) == CheckingForm.Of(string.Concat(Enumerable.Repeat(character, 30))),
                 $"U+{value:X4}");
         }
 
         Assert.True(sorted > 500, sorted.ToString());
+        Assert.True(unknown > 500, unknown.ToString());
     }
 }

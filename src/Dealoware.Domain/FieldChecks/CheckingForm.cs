@@ -59,11 +59,14 @@ public static class CheckingForm
 
     /// <summary>
     /// A combining mark, or one of the two half-width katakana sound marks (U+FF9E, U+FF9F), which are
-    /// letters by their category and become combining marks in form KC.
+    /// letters by their category and become combining marks in form KC. A character with no category
+    /// counts as one too: the categories are .NET's own table, while on Linux form KC comes from the
+    /// system's library, which can follow a newer Unicode and sort marks that the table does not know.
     /// </summary>
     private static bool IsMark(Rune rune)
         => rune.Value is 0xFF9E or 0xFF9F
            || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
                or UnicodeCategory.SpacingCombiningMark
-               or UnicodeCategory.EnclosingMark;
+               or UnicodeCategory.EnclosingMark
+               or UnicodeCategory.OtherNotAssigned;
 }
