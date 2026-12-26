@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T62-21 (task document 3.6, 3.7): migration 25, <c>T62StrategyCopyAtStart</c>, is the 25th,
-/// followed only by T22's (migration 26) and T63's (migration 27); it only adds, with no raw SQL, and passes the release check; the grants, the database
+/// followed only by T22's (migration 26), T63's (migration 27), T64's (migration 28) and T49's (migration 29); it only adds, with no raw SQL, and passes the release check; the grants, the database
 /// check's lists and the SQLite time columns hold the new table. On both databases: the previous
 /// release's inserts into <c>Negotiations</c> and <c>AttachedStrategies</c> (without the new
 /// columns) succeed and read back the marker false and <c>SourceCopyId</c> null; the fill's index
@@ -37,17 +37,18 @@ public class StrategyStartMigrationTests
     ];
 
     [Fact]
-    public void T62_21_TheMigration_Is25th_FollowedOnlyByT22sT63sAndT49s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T62_21_TheMigration_Is25th_FollowedOnlyByT22sT63sT64sAndT49s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T22's migration (26), T63's (27) and T49's (28) come after it.
-        Assert.Equal(28, ordered.Count);
+        // T22's migration (26), T63's (27), T64's (28) and T49's (29) come after it.
+        Assert.Equal(29, ordered.Count);
         Assert.Equal(T49Ratings.MigrationId, ordered[^1]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^5]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^2]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^3]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^4]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^5]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^6]);
         Assert.EndsWith("_T62StrategyCopyAtStart", T62StrategyCopyAtStart.MigrationId, StringComparison.Ordinal);
         // It sorts after T21's and after the 13 Dec build's T22 ID, so a later step taking a new ID sorts after it.
         Assert.True(string.CompareOrdinal(T62StrategyCopyAtStart.MigrationId, "20261213225913") > 0);

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Dealoware.Infrastructure.Persistence.Migrations;
 
 /// <summary>
-/// T49 (E6.1 power 4, E10.1, E10.2, task document 2.2): migration 28, the ratings and the feedback
+/// T49 (E6.1 power 4, E10.1, E10.2, task document 2.2): migration 29, the ratings and the feedback
 /// after a deal. Additions only; no row is written or changed; no raw SQL and no trigger.
 /// <list type="bullet">
 /// <item><c>Ratings</c>: one row per rated subject, keyed by its kind (a participant, a bot or a
@@ -20,7 +20,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 /// previous release, which does not name it, still inserts valid rows.</item>
 /// </list>
 /// The previous release maps neither new table; its migrate step refuses a database that holds a
-/// migration it does not know, so a rollback skips that step (task document section 4).
+/// table in neither of its lists, so a rollback skips that step (task document section 4).
 /// Incremental after the frozen 15-table stamp: nothing here goes into BaselineSchema.
 /// </summary>
 [DbContext(typeof(DealowareDbContext))]
@@ -84,7 +84,7 @@ public partial class T49Ratings : Migration
 
     /// <summary>
     /// Takes it all away again: the two tables, then the column by plain SQL that both providers
-    /// run, as T18's to T63's migrations do (EF's DropColumn needs a table rebuild on SQLite).
+    /// run, as T18's to T64's migrations do (EF's DropColumn needs a table rebuild on SQLite).
     /// </summary>
     protected override void Down(MigrationBuilder migrationBuilder)
     {

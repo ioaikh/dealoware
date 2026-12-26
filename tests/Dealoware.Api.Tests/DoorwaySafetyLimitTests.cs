@@ -242,8 +242,17 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
         await AwayFromMidnightAsync(_host);
         await SetLimitsAsync(_host, daily: 100, safety: 1_000);
         var deal = await DealAsync(_host);
+        // T64: the engine makes no such row any more, so the test writes one, as a release before T64 left it.
+        await ListingTestHarness.ReadAsync(_host, db =>
+        {
+            var row = Dealoware.Domain.Budget.ParticipantBudget.Create(deal.Buyer.Sub, 1_000);
+            row.RecordUsage(7);
+            db.ParticipantBudgets.Add(row);
+            return db.SaveChangesAsync();
+        });
         var before = await ListingTestHarness.ReadAsync(_host, db => db.ParticipantBudgets.AsNoTracking()
-            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits }).SingleOrDefaultAsync());
+            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits, b.UpdatedAt }).SingleAsync());
+        Assert.Equal((7L, 1_000L), (before.UsedUnits, before.LimitUnits));
 
         _host.Commands.Start();
         IReadOnlyList<string> statements;
@@ -265,7 +274,7 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
         Assert.NotEmpty(statements);
         Assert.DoesNotContain(statements, s => s.Contains("ParticipantBudgets", StringComparison.OrdinalIgnoreCase));
         var after = await ListingTestHarness.ReadAsync(_host, db => db.ParticipantBudgets.AsNoTracking()
-            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits }).SingleOrDefaultAsync());
+            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits, b.UpdatedAt }).SingleAsync());
         Assert.Equal(before, after);
         Assert.Equal(5, await CountAsync(deal.Buyer));
     }

@@ -13,14 +13,14 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T49-32, T49-33 (T49 task document 2.2, section 4): migration 28, <c>T49Ratings</c>, is the 28th
-/// and last and sorts after T63's; it only adds, with no raw SQL and no data, the tables
+/// T49-32, T49-33 (T49 task document 2.2, section 4): migration 29, <c>T49Ratings</c>, is the 29th
+/// and last and sorts after T64's; it only adds, with no raw SQL and no data, the tables
 /// <c>Ratings</c> and <c>DealFeedbacks</c> with their keys and checks and the nullable column
 /// <c>PlatformUses.ArtifactId</c>, and passes the release check; the grants, the database check's
 /// lists and the SQLite time columns hold the new tables. On both databases: the previous release's
 /// insert into <c>PlatformUses</c> (without the new column) succeeds and reads null; the checks
 /// refuse a wrong kind, score, side and thumb, and take every right one; a level's name is not
-/// checked; the keys refuse a second row of one subject and of one side; down to T63's migration and
+/// checked; the keys refuse a second row of one subject and of one side; down to T64's migration and
 /// up again. SQLite always; the PostgreSQL case when <c>DB_HOST</c> is set (the PostgreSQL CI job
 /// runs this class by name). The model matching the migrations is
 /// <c>DatabasePendingModelChangesTests</c>; the release rules of every migration,
@@ -33,16 +33,16 @@ public class RatingMigrationTests
     private static readonly string[] NewTables = [DealFeedback.TableName, Rating.TableName];
 
     [Fact]
-    public void T49_32_TheMigration_Is28thAndLast_SortsAfterT63s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T49_32_TheMigration_Is29thAndLast_SortsAfterT64s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(28, ordered.Count);
+        Assert.Equal(29, ordered.Count);
         Assert.Equal(T49Ratings.MigrationId, ordered[^1]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^2]);
         Assert.EndsWith("_T49Ratings", T49Ratings.MigrationId, StringComparison.Ordinal);
-        // Its ID was made when it was written, so it sorts after T63's.
-        Assert.True(string.CompareOrdinal(T49Ratings.MigrationId, T63DefaultStrategies.MigrationId) > 0);
+        // Its ID was made when it was written, and it sorts after T64's, which merged first.
+        Assert.True(string.CompareOrdinal(T49Ratings.MigrationId, T64DoorwayMoveMark.MigrationId) > 0);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
@@ -260,10 +260,10 @@ public class RatingMigrationTests
                 rows.Select(f => (f.NegotiationId, f.Side, f.WentThrough, f.Thumb)).ToArray());
         }
 
-        // Down to T63's migration: the two tables and the column go; the use's row stays.
+        // Down to T64's migration: the two tables and the column go; the use's row stays.
         await using (var db = new DealowareDbContext(options))
         {
-            await db.GetService<IMigrator>().MigrateAsync(T63DefaultStrategies.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T64DoorwayMoveMark.MigrationId);
             var columns = await db.Database.SqlQueryRaw<string>(columnsSql, "PlatformUses").ToListAsync();
             Assert.DoesNotContain("ArtifactId", columns);
             Assert.Contains("BotId", columns);
