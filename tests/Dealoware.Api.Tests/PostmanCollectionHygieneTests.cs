@@ -216,6 +216,36 @@ public class PostmanCollectionHygieneTests
         Assert.Equal("repeatable", kind.GetString());
     }
 
+    /// <summary>
+    /// T24-36 (task document 5): the folder of the reports and the blocks sends what it is said to, and
+    /// CI runs the whole collection against the commit's own engine (its job "Postman collection").
+    /// </summary>
+    [Fact]
+    public void T24_36_TheNegotiationsCollection_ReportsAndBlocks_AndCiRunsIt()
+    {
+        var file = Path.Combine(RepoRoot(), "postman", "Dealoware-PoC-Negotiations.postman_collection.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(file));
+        var folder = doc.RootElement.GetProperty("item").EnumerateArray()
+            .Single(f => f.GetProperty("name").GetString() == "20-Reports-and-Blocks");
+        Assert.Equal(
+            [
+                "POST {{baseUrl}}/reports 201", "POST {{baseUrl}}/reports 200", "POST {{baseUrl}}/reports 400",
+                "POST {{baseUrl}}/blocks 201", "GET {{baseUrl}}/blocks 200", "POST {{baseUrl}}/negotiations 409",
+                "DELETE {{baseUrl}}/blocks/{{buyerSub}} 204", "POST {{baseUrl}}/negotiations 201",
+                "POST {{baseUrl}}/negotiations/{{unblockedNegotiationId}}/close 200",
+            ],
+            folder.GetProperty("item").EnumerateArray().Select(i =>
+            {
+                var request = i.GetProperty("request");
+                var status = i.GetProperty("event")[0].GetProperty("script").GetProperty("exec").EnumerateArray()
+                    .Select(l => System.Text.RegularExpressions.Regex.Match(l.GetString()!, @"to\.have\.status\((\d+)\)")).Single(m => m.Success).Groups[1].Value;
+                return $"{request.GetProperty("method").GetString()} {request.GetProperty("url").GetProperty("raw").GetString()} {status}";
+            }));
+
+        var ci = File.ReadAllText(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+        Assert.Matches(@"npx --yes newman@\d+\.\d+\.\d+ run postman/Dealoware-PoC-Negotiations\.postman_collection\.json --env-var baseUrl=http://localhost:5287", ci);
+    }
+
     [Theory]
     [InlineData("https://api.core.dealoware.com")]
     [InlineData("http://localhost:5287@api.core.dealoware.com")]
