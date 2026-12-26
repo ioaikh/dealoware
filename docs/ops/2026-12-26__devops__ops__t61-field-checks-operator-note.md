@@ -42,7 +42,7 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 
 ## The release
 
-- **Migration 29** (`20261226113749_T61FieldChecks`) adds four tables and nothing else. The previous release runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
+- **Migration 30** (`20261226113749_T61FieldChecks`) adds four tables and nothing else. The previous release runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
 - **While it is rolling out**, the copy of the previous release still takes listings with contact details, and accepts an offer whatever the hold says. No clean-up is needed: nothing can be on hold yet.
 - **After it**, look at the page "Field checks": six kinds with "Starting setup", empty lists, both services "Off. No key is set for this service."
 - **The restore test**: run it after the migrate step, never across it. The four tables are compared like any other.

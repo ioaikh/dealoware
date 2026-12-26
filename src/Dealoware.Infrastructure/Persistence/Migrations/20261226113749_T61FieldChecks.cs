@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Dealoware.Infrastructure.Persistence.Migrations;
 
 /// <summary>
-/// T61 (E1.6, E1.8, A6, task document 3.1): migration 29, the field checks. Four new tables and
+/// T61 (E1.6, E1.8, A6, task document 3.1): migration 30, the field checks. Four new tables and
 /// nothing else: no change to an existing table, no row written, no raw SQL and no trigger.
 /// <list type="bullet">
 /// <item><c>FieldCheckChains</c>: the chain of each kind of field, written at the operator's first

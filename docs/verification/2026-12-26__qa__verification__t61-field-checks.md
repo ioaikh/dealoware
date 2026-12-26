@@ -5,7 +5,7 @@
 | Scope | General Plan step T61: HLS E1.8, with the parts of E1.6, E3.1, E3.12, S7 and A6 that name it. Nothing of T23 (photos, the prohibited list, the queue of held listings) |
 | Task document | `docs/specs/2026-12-26__spec__spec__t61-field-checks.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, on one branch, `claude/t61-field-checks`, with one pull request. T61 closes when that pull request is reviewed and merged |
-| Built from | `main` at `701bcf8`; `main` at `eca45fd` (T64's first pull request) was merged in on 26 December 2026 (`9856517`), and T61's migration is the 29th |
+| Built from | `main` at `701bcf8`; merged in since, on 26 December 2026: `eca45fd` (T64's first pull request, in `9856517`) and `c0d2fa0` (T49). T61's migration is the 30th |
 | Reviews | The task document: two independent reviews on 26 December 2026, their findings applied in `14a743e`. The pull request: reviewed independently before its merge |
 | The owner's answers | 26 December 2026, 09:24 ET, each as recommended: contact details in a listing are refused, with a switch that starts on; no refused words on the first day; no accept while a listing is on hold (task document, section 9) |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md` |
@@ -15,9 +15,9 @@
 
 **The engine's own checks** (`00cc977`, `2a429d9`; task document 2.2 to 2.6, 3.1, 3.2).
 
-- Migration 29, `20261226113749_T61FieldChecks`: `FieldCheckChains`, `FieldCheckTerms`, `FieldTermProposals` and `ListingHolds`, and nothing else.
+- Migration 30, `20261226113749_T61FieldChecks`: `FieldCheckChains`, `FieldCheckTerms`, `FieldTermProposals` and `ListingHolds`, and nothing else.
 - The contact rules for listings and for the intent of a start, and their switch; the switch of the contact check of offer terms and accepted terms; the word matcher; the chain of each of the six kinds of field and its runner; the check on the four writes.
-- Hold and release: `Held` with its row, the open hold of a paused listing, no accept while a hold is open, the release route, and the events `listing-held` and `listing-released` (contract messages 22 and 23).
+- Hold and release: `Held` with its row, the open hold of a paused listing, no accept while a hold is open, the release route, and the events `listing-held` and `listing-released` (contract messages 23 and 24).
 
 **The admin console** (`e277135`, `5ce3a8b`; task document 3.3). The page "Field checks" with its routes, the five settings, the Status column and the hold filter of the listings page, the hold and the Release button on a listing's page, the audit rows and the two field classes.
 
@@ -81,7 +81,7 @@ The full requirement of each row is in the task document's section 6. "Both" mea
 | T61-21 | The locks | `FieldCheckLockTests` | Both |
 | T61-22 | The limits | `FieldCheckLimitTests` (both), `FieldCheckRunnerTests` | As named |
 | T61-23 | The queue of proposed words | `FieldTermProposalTests` | Both |
-| T61-24 | Migration 29 | `FieldCheckMigrationTests` (both) and the pinned classes | As named |
+| T61-24 | Migration 30 | `FieldCheckMigrationTests` (both) and the pinned classes | As named |
 | T61-25 | The set and the tool | `FieldCheckSetTests` | SQLite job (no database) |
 | T61-26 | The README's and Postman's examples | `PostmanCollectionHygieneTests`, `ListingFieldCheckTests` (both) | As named |
 
@@ -138,5 +138,5 @@ Local runs on SQLite, 26 December 2026: `FieldCheckSetTests` 34 of 34 and `Listi
 
 - **T23**: `ListingHolds.Source`, `Artifact.Hold`, `Artifact.Release`, the two events, the hold filter and `FieldTextMatcher` are written to take the sources `prohibited-list` and `photo-check`. The queue page and the removal with a reason are T23's.
 - **T47**: whichever of T47 and T61 merges second connects `IPublicKnowledgeCheck` to the field check (task document, section 1).
-- **T25**: the Platform's copy of `contracts/platform/v1` gains messages 22 and 23 and the README's line.
+- **T25**: the Platform's copy of `contracts/platform/v1` gains messages 23 and 24 and the README's line.
 - **T38**: depends on T61, as the General Plan says.

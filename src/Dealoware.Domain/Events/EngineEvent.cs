@@ -97,6 +97,15 @@ public sealed class EngineEvent
     public const string ParametersNeeded = "parameters-needed";
 
     /// <summary>
+    /// T49 (E10.2, E7.1, T49 task document 2.6): a side of an agreed negotiation gave its feedback on
+    /// the deal. Its actor the giver, to the giver only, so the other party is not told that feedback
+    /// was given; it names the negotiation and its listing. The answers are not on the event: the
+    /// message's are read from the giver's own row when the event is expanded. Once per negotiation
+    /// and side, by its dedupe key (<see cref="DealFeedbackKey"/>).
+    /// </summary>
+    public const string DealFeedback = "deal-feedback";
+
+    /// <summary>
     /// T61 (E1.6, E7.1, T61 task document 2.6, 3.2): a listing became Held: a check was in doubt
     /// about it, and it waits for the operator. Its actor the engine, to the listing's owner only;
     /// its reason names the check (<see cref="ReasonFieldCheck"/>); no field and no text.
@@ -109,13 +118,14 @@ public sealed class EngineEvent
     /// </summary>
     public const string ListingReleased = "listing-released";
 
-    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's and T61's.</summary>
+    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's, T49's and T61's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, ListingHeld, ListingReleased
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, DealFeedback,
+        ListingHeld, ListingReleased
     ];
 
     // ---- Reasons ----
@@ -205,7 +215,7 @@ public sealed class EngineEvent
     /// <summary><c>offer-countered</c>: the offer the counter replaces.</summary>
     public Guid? ReplacesOfferId { get; private set; }
 
-    /// <summary>The listing, on listing events; null on a negotiation's events.</summary>
+    /// <summary>The listing, on listing events; null on a negotiation's events, but for <see cref="DealFeedback"/> (T49), which names both.</summary>
     public Guid? ArtifactId { get; private set; }
 
     public string? Reason { get; private set; }
@@ -359,6 +369,9 @@ public sealed class EngineEvent
     /// <summary>T63f (T63 2.10, "Once per copy"): the dedupe key of <c>parameters-needed</c>, one per default copy.</summary>
     public static string ParametersNeededKey(Guid copyId) => $"{ParametersNeeded}:{copyId:N}";
 
+    /// <summary>T49 (T49 2.6): the dedupe key of <c>deal-feedback</c>, one per negotiation and side (<c>a</c> or <c>b</c>).</summary>
+    public static string DealFeedbackKey(Guid negotiationId, string side) => $"{DealFeedback}:{negotiationId:N}:{side}";
+
     private static string DateText(DateOnly utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string GroupOf(Guid? negotiationId, Guid? artifactId, Guid? participantId)
@@ -379,11 +392,12 @@ public sealed class EngineEvent
     /// T22e2 (2.10, "One owner only, failing closed"): an event told to its actor alone, and to
     /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
     /// participant's safety limit; T22f: <c>approval-needed</c> and <c>approval-answered</c>, to the
-    /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10).
+    /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10); T49:
+    /// <c>deal-feedback</c>, to its giver (T49 2.6).
     /// Every other event goes to both parties of its negotiation, or to its listing's owner, as
     /// built. By type and reason, in this one place.
     /// </summary>
     public bool IsToItsActorOnly
-        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded
+        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded or DealFeedback
            || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
 }

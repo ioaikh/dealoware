@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -361,6 +362,10 @@ public sealed class EventDeliveryPass
                 .FirstOrDefaultAsync(cancellationToken);
         }
 
+        var feedback = engineEvent.Type == EngineEvent.DealFeedback && engineEvent.NegotiationId is { } agreed
+            ? await FeedbackOfAsync(engineEvent, agreed, cancellationToken)
+            : null;
+
         var toPlatform = _settings.PlatformUrl is not null
                          && platformFrom is { } from
                          && engineEvent.CreatedAt >= from;
@@ -380,13 +385,46 @@ public sealed class EventDeliveryPass
                 continue;
 
             var messageId = Guid.NewGuid();
-            var body = EventMessages.Build(messageId, engineEvent, recipient, otherParty, deal);
+            var body = EventMessages.Build(messageId, engineEvent, recipient, otherParty, deal, feedback);
             var signature = _signer.Sign(body);
             foreach (var callbackId in destinations)
                 deliveries.Add(EventDelivery.Create(messageId, engineEvent, recipient, callbackId, body, signature, _signer.KeyId, now));
         }
 
         return deliveries;
+    }
+
+    /// <summary>
+    /// T49 (T49 task document 2.6): the start of the Warning line written when a <c>deal-feedback</c>
+    /// event has no stored answers: its message goes without them. The event's ID follows; never a
+    /// sub, a side or an answer.
+    /// </summary>
+    public const string NoFeedbackMessageStart = "Feedback event with no stored answers: sent without them, event ";
+
+    /// <summary>
+    /// T49 (E10.2, T49 task document 2.6): the giver's own answers, read by the negotiation and the
+    /// side the event's actor has in it, never by the negotiation alone: the table holds both
+    /// sides' answers. The row never changes, so every message of the event says the same. Null,
+    /// with one Warning line, when there is no such row.
+    /// </summary>
+    private async Task<EventMessages.FeedbackAnswers?> FeedbackOfAsync(EngineEvent engineEvent, Guid negotiationId, CancellationToken cancellationToken)
+    {
+        var parties = await _db.Negotiations.AsNoTracking()
+            .Where(n => n.Id == negotiationId)
+            .Select(n => new { n.PartyAParticipantId, n.PartyBParticipantId })
+            .FirstOrDefaultAsync(cancellationToken);
+        var side = parties is null
+            ? null
+            : DealFeedback.SideOf(engineEvent.ActorSub, parties.PartyAParticipantId, parties.PartyBParticipantId);
+        var answers = side is null
+            ? null
+            : await _db.DealFeedbacks.AsNoTracking()
+                .Where(f => f.NegotiationId == negotiationId && f.Side == side)
+                .Select(f => new EventMessages.FeedbackAnswers(f.WentThrough, f.Thumb))
+                .FirstOrDefaultAsync(cancellationToken);
+        if (answers is null)
+            _logger.LogWarning(NoFeedbackMessageStart + "{EventId}", engineEvent.Id);
+        return answers;
     }
 
     /// <summary>

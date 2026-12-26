@@ -572,6 +572,9 @@ app.MapStrategyDefaultsEndpoints();
 app.MapNegotiationGoalEndpoints();
 // T63d: which default a person's side would get, and a person's reads of the platform defaults
 app.MapDefaultStrategyReadEndpoints();
+// T49: a person's own standing, and a side's feedback after a deal
+app.MapStandingEndpoints();
+app.MapDealFeedbackEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

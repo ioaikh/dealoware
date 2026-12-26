@@ -387,11 +387,33 @@ internal static class PlatformContractExamples
         new("18-pass-reject",
             "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
+        new("19-set-participant-rating",
+            "T49, power 4: set a participant's rating: the score (a whole number from 0 to 1000, never shown to anyone), the level (low, new, known or trusted) and 1 to 5 reasons, which the participant reads. "
+            + "The answer gives back the score and the level, with repeat true when the stored rating already was this one. A participant's lower level lowers its bots that stand above it.",
+            "PUT", $"/platform/participants/{SellerSub}/rating",
+            """{"score":720,"level":"known","reasons":["Most of your deals went through.","A second reason, as an example."]}""", null, null, 200),
+        new("20-set-bot-rating",
+            "T49, power 4: set a bot's rating. Its level is never above its participant's (409); a participant with no rating stands at new.",
+            "PUT", $"/platform/bots/{Bot}/rating",
+            """{"score":410,"level":"new","reasons":["An example reason for this bot."]}""", null, null, 200),
+        new("21-set-listing-rating",
+            "T49, power 4: set a listing's rating, in any status of the listing but removed.",
+            "PUT", $"/platform/listings/{Listing}/rating",
+            """{"score":655,"level":"known","reasons":["An example reason for this listing."]}""", null, null, 200),
+        new("22-pass-standing",
+            "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
+            "GET", "/profile/standing", "", Pass, null, 200),
+        new("23-pass-feedback",
+            "T49: the user's feedback after a deal, with a pass: did the deal go through (true or false), and a thumb about the other party (up or down). Once for each side of an agreed negotiation: "
+            + "the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
+            "POST", $"/negotiations/{Negotiation}/feedback",
+            """{"wentThrough":true,"thumb":"up"}""", Pass, null, 201),
     ];
 
     /// <summary>
     /// An event message to write as an example: its event, recipient and other party; T64: and, for
-    /// a move made at the assistant doorway, the mover's assistant bot.
+    /// a move made at the assistant doorway, the mover's assistant bot; T49: and, for feedback, the
+    /// giver's own answers.
     /// </summary>
     public sealed record MessageSpec(
         string Name,
@@ -409,7 +431,8 @@ internal static class PlatformContractExamples
         decimal? Amount = null,
         string? Currency = null,
         DateTimeOffset? EndsAt = null,
-        Guid? DoorwayBot = null)
+        Guid? DoorwayBot = null,
+        EventMessages.FeedbackAnswers? Feedback = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -426,7 +449,7 @@ internal static class PlatformContractExamples
         }
 
         /// <summary>The body, as the engine writes it for the recipient.</summary>
-        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal);
+        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal, Feedback);
     }
 
     public static IReadOnlyList<MessageSpec> Messages { get; } =
@@ -481,11 +504,16 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
-        new("22-listing-held",
+        new("22-deal-feedback",
+            "The buyer gave its feedback on the deal: it went through, and a thumb up about the seller; to the buyer only, never to the other party. "
+            + "Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
+            EngineEvent.DealFeedback, At.AddHours(48), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Listing: Listing,
+            Feedback: new EventMessages.FeedbackAnswers(WentThrough: true, Thumb: "up")),
+        new("23-listing-held",
             "A check was not sure about the listing's text, so the listing waits for the platform's operator; to its owner only. reason names the check, not the text and not the field. "
             + "What is on hold is read from the owner's GET /artifacts/{id} (hold).",
             EngineEvent.ListingHeld, At.AddHours(25), SellerSub, null, EngineEvent.ActorEngine, Listing: Listing, Reason: ListingHold.SourceFieldCheck),
-        new("23-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
+        new("24-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
             EngineEvent.ListingReleased, At.AddHours(25).AddMinutes(20), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
     ];
 
