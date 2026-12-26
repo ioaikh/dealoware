@@ -61,7 +61,7 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own
-    /// rules), a bare domain or a link that leaves its scheme out, in the normalised copy of
+    /// rules), a bare domain or a link to another site (<see cref="LinkAddress"/>), in the normalised copy of
     /// <paramref name="text"/> as it is sent, as it is with its character references and escapes
     /// read, or as a page that shows Markdown gives it. A copy that equals the one before is not
     /// judged again.
@@ -80,28 +80,33 @@ public static partial class KnowledgeText
         static bool Holds(string text)
         {
             var copy = Normalize(text);
-            return OfferTerms.HasContactDetails(copy) || BareDomain().IsMatch(copy) || LinkWithNoScheme().IsMatch(copy);
+            return OfferTerms.HasContactDetails(copy) || BareDomain().IsMatch(copy) || LinkAddress().IsMatch(copy);
         }
     }
 
     /// <summary>
     /// A direction control, a character of U+E0000 to U+E0FFF (the tag characters and the
-    /// supplementary variation selectors), or an HTML comment: text that shows one thing on a page
-    /// and says another to a model. The joiners and selectors emoji are written with (U+200D,
-    /// U+FE0F) are allowed.
+    /// supplementary variation selectors), also written as a character reference, or a comment or a
+    /// tag that turns the text round (<see cref="MarkdownText.HasHiddenPart"/>): text that shows one
+    /// thing on a page and says another to a model. The joiners and selectors emoji are written with
+    /// (U+200D, U+FE0F) are allowed.
     /// </summary>
     public static bool HasHiddenCharacters(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (MarkdownText.HasComment(text))
-            return true;
-        foreach (var rune in text.EnumerateRunes())
-        {
-            if (rune.Value is (>= 0x202A and <= 0x202E) or (>= 0x2066 and <= 0x2069) or (>= 0xE0000 and <= 0xE0FFF))
-                return true;
-        }
+        // A comment only as it is sent: written with a reference, it is text on the page.
+        return MarkdownText.HasHiddenPart(text) || Holds(text) || Holds(MarkdownText.Decoded(text));
 
-        return false;
+        static bool Holds(string text)
+        {
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (rune.Value is (>= 0x202A and <= 0x202E) or (>= 0x2066 and <= 0x2069) or (>= 0xE0000 and <= 0xE0FFF))
+                    return true;
+            }
+
+            return false;
+        }
     }
 
     /// <summary>True when <paramref name="text"/> holds a surrogate that is not half of a pair.</summary>
@@ -122,16 +127,103 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// The copy the checks and the filter judge, by code point, whatever the text: what is no
-    /// character and what a person does not see goes, every dash is <c>-</c>, the blank Braille cell
-    /// a space and the ideographic full stop a dot; then NFKC. Both twice, since NFKC can make such
-    /// characters, and a mark can meet its letter only once they are gone; so a second pass changes
-    /// nothing. Tabs and line breaks stay.
+    /// character and what a person does not see goes, every dash is <c>-</c> and the blank Braille
+    /// cell a space; then NFKC. Both twice, since NFKC can make such characters, and a mark can meet
+    /// its letter only once they are gone. Last, the ideographic full stops of an address are dots;
+    /// so a second pass changes nothing. Tabs and line breaks stay.
     /// </summary>
     public static string Normalize(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Fold(Fold(text));
+        return WithAddressDots(Fold(Fold(text)));
     }
+
+    /// <summary>
+    /// The same, and for each of its characters where in <paramref name="text"/> the piece it was made
+    /// of starts and ends, so that what is found in the copy can be taken out of the text itself. A
+    /// piece is a character with the marks, and what is not seen, after it.
+    /// </summary>
+    internal static string Normalize(string text, out List<(int Start, int End)> pieces)
+    {
+        var copy = new StringBuilder(text.Length);
+        pieces = new List<(int Start, int End)>(text.Length);
+        for (int start = 0, end; start < text.Length; start = end)
+        {
+            end = start + LengthAt(text, start);
+            while (end < text.Length && Continues(text, end))
+                end += LengthAt(text, end);
+            var piece = end == start + 1 && text[start] is >= ' ' and <= '~' ? text[start..end] : Fold(Fold(text[start..end]));
+            copy.Append(piece);
+            for (var i = 0; i < piece.Length; i++)
+                pieces.Add((start, end));
+        }
+
+        return WithAddressDots(copy.ToString());
+
+        static int LengthAt(string text, int index) => Rune.TryGetRuneAt(text, index, out var rune) ? rune.Utf16SequenceLength : 1;
+
+        static bool Continues(string text, int index)
+            => !Rune.TryGetRuneAt(text, index, out var rune) || IsNoncharacter(rune.Value) || IsNotSeen(rune) || CheckingForm.IsMark(rune);
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> to be stored and read, not a copy to be judged: its letters, digits and
+    /// signs as they are written, without what a person does not see. Of that, a joiner stays between
+    /// two characters that are not ASCII, as Persian and emoji are written, and a selector after one;
+    /// the keycap stays too. Of a run of marks the first <see cref="CheckingForm.MaxMarksInARow"/> stay.
+    /// </summary>
+    internal static string Readable(string text)
+    {
+        var kept = new StringBuilder(text.Length);
+        var marks = 0;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!Rune.TryGetRuneAt(text, i, out var rune) || IsNoncharacter(rune.Value))
+                continue;
+            var at = i;
+            i += rune.Utf16SequenceLength - 1;
+            var before = kept.Length == 0 ? ' ' : kept[^1];
+            if (IsNotSeen(rune) && !(rune.Value switch
+                {
+                    0x200C or 0x200D => before > '\u007F' && !IsJoiner(before) && i + 1 < text.Length
+                                        && Rune.TryGetRuneAt(text, i + 1, out var next) && next.Value > 0x7F && !IsNotSeen(next),
+                    >= 0xFE00 and <= 0xFE0F => (before > '\u007F' && !IsJoiner(before) && !IsSelector(before))
+                                               || (IsKey(before) && i + 1 < text.Length && text[i + 1] == '\u20E3'),
+                    0x20E3 => IsKey(before) || IsSelector(before),
+                    _ => false,
+                }))
+                continue;
+            marks = CheckingForm.IsMark(rune) ? marks + 1 : 0;
+            if (marks > CheckingForm.MaxMarksInARow)
+                continue;
+            if (rune.Value == 0x2800)
+                kept.Append(' ');
+            else
+                kept.Append(text, at, rune.Utf16SequenceLength);
+        }
+
+        return kept.ToString();
+
+        static bool IsJoiner(char c) => c is '\u200C' or '\u200D';
+
+        static bool IsSelector(char c) => c is >= '\uFE00' and <= '\uFE0F';
+
+        static bool IsKey(char c) => c is (>= '0' and <= '9') or '#' or '*';
+    }
+
+    /// <summary>True when a person sees nothing of <paramref name="text"/>.</summary>
+    internal static bool IsUnseen(string text) => Fold(text).Length == 0;
+
+    /// <summary>
+    /// <paramref name="copy"/> with U+3002, the ideographic full stop, as the dot a browser reads it as,
+    /// where it may stand in an address: after a Latin letter or a digit with a small Latin letter after
+    /// it, or before an ending that is no word. Elsewhere it ends a sentence, and the next one may
+    /// start with "US" or "AI", also after a size ("54 cm").
+    /// </summary>
+    private static string WithAddressDots(string copy) => copy.Contains('\u3002') ? AddressDot().Replace(copy, ".") : copy;
+
+    [GeneratedRegex(@"(?<=[0-9\p{L}-[^\u0000-\u024F]])\u3002(?=[a-z])|\u3002(?=(?i:com|net|org)(?![\p{L}\p{N}]))", RegexOptions.CultureInvariant)]
+    private static partial Regex AddressDot();
 
     /// <summary>
     /// One pass of <see cref="Normalize"/>. NFKC sorts each run of combining marks, in a time that
@@ -159,8 +251,6 @@ public static partial class KnowledgeText
                 seen.Append('-');
             else if (rune.Value == 0x2800)
                 seen.Append(' ');
-            else if (rune.Value == 0x3002)
-                seen.Append('.');
             else
                 seen.Append(text, at, rune.Utf16SequenceLength);
         }
@@ -192,14 +282,25 @@ public static partial class KnowledgeText
     /// only where a word does, so a long run is read once.
     /// </summary>
     [GeneratedRegex(
-        @"(?<![\p{L}\p{N}.-])[\p{L}\p{N}.-]*[\p{L}\p{N}-]\.(?:com|net|org|info|biz|io|co|app|dev|shop|xyz|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx)(?![\p{L}\p{N}])(?:[:/?#]\S*)?",
+        @"(?<![\p{L}\p{N}.-])[\p{L}\p{N}.-]*[\p{L}\p{N}-]\.(?:com|net|org|info|biz|io|co|app|dev|shop|xyz|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx)(?![\p{L}\p{N}])(?:[:/?#]" + RestOfAddress + ")?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex BareDomain();
 
     /// <summary>
-    /// Where a link goes when it leaves its scheme out, and a page adds its own:
-    /// <c>[our shop](//…)</c>, <c>[label]: //…</c>, <c>href="//…"</c>.
+    /// What follows the start of an address, up to a blank or to what ends the address in a link or a
+    /// tag, so that a removal takes no word after it.
     /// </summary>
-    [GeneratedRegex(@"(?:\]\(|\]:|=)\s*[""'<]?//\S*", RegexOptions.CultureInvariant)]
-    internal static partial Regex LinkWithNoScheme();
+    internal const string RestOfAddress = @"(?>(?:[^\s""<>()]+|\([^\s""<>()]*\))*)";
+
+    /// <summary>
+    /// Where a link goes (<c>to</c>), when it leaves the page's own site and has no <c>://</c> to be
+    /// known by: with no scheme, since a page adds its own, or as <c>http:shop</c>. In a link, a
+    /// definition or a tag's attribute: <c>[our shop](//…)</c>, <c>[label]: //…</c>,
+    /// <c>href="//…"</c>. A browser reads a backslash there as a slash. A comment in a line of code
+    /// (<c>x = // the size</c>) is none.
+    /// </summary>
+    [GeneratedRegex(
+        @"(?:\]\(\s*<?|\]:\s*<?|=\s*[""']\s*|=)(?<to>(?:[/\\]{2}|https?:)(?=[^\s""'<>()])" + RestOfAddress + ")",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    internal static partial Regex LinkAddress();
 }
