@@ -121,6 +121,13 @@ public static class DatabaseTableGrants
         // the engine deletes neither.
         "ParticipantBlocks",
         "Reports",
+
+        // T61: the field checks' chains, term lists and proposed words (the console writes them; a
+        // list's entry is deleted for good), and the holds of listings, which a release ends.
+        "FieldCheckChains",
+        "FieldCheckTerms",
+        "FieldTermProposals",
+        "ListingHolds",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

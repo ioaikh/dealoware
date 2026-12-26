@@ -3,14 +3,17 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -364,6 +367,8 @@ public static partial class AdminEditEndpoints
         IAdminAuditRecorder recorder,
         IAdminClock clock,
         IStrategyCopyRepository strategyCopies,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         TimeProvider engineClock,
         CancellationToken cancellationToken)
     {
@@ -462,6 +467,22 @@ public static partial class AdminEditEndpoints
                 return AdminDeny.BadRequestResult();
         }
 
+        // T61 (task document 2.5): the field check of the new texts, before the transaction, each
+        // only when it differs from the stored one. A doubt passes: a hold waits for the operator,
+        // whose edit this is.
+        var newTexts = new List<CheckedText>();
+        if (request.Has("name") && name != subject!.Name)
+            newTexts.Add(new CheckedText(FieldKinds.Subject, "name", name!));
+        if (request.Has("description") && !string.IsNullOrWhiteSpace(description) && description != subject!.Description)
+            newTexts.Add(new CheckedText(FieldKinds.Description, "description", description));
+        var check = await fieldCheck.CheckAsync(new FieldCheckRequest(newTexts), cancellationToken);
+        if (check.IsRefused)
+        {
+            db.ChangeTracker.Clear();
+            await proposals.KeepAsync(check);
+            return AdminDeny.ValidationResult(check.Refusals.ToDictionary(r => r.Field, FieldCheckRefusal));
+        }
+
         var version = artifact.Version;
         var hadOwner = artifact.OwnerParticipantId;
         var wasUpdatedAt = artifact.UpdatedAt;
@@ -494,7 +515,7 @@ public static partial class AdminEditEndpoints
             context, request, recorder, fieldPolicy, "Artifact", artifact.Id,
             before, version, after, artifact.Version, correlationId: null, now);
 
-        return await SaveAsync(
+        var saved = await SaveAsync(
             context,
             db,
             unitOfWork,
@@ -576,7 +597,18 @@ public static partial class AdminEditEndpoints
             () => AdminReadEndpoints.ReadArtifactAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the edit.
+        await proposals.KeepAsync(check);
+        return saved;
     }
+
+    /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>
+    private static string FieldCheckRefusal(FieldRefusal refusal) => refusal.Reason switch
+    {
+        FieldCheckReasons.ContactDetails => AdminEditCopy.TextHasContactDetails,
+        FieldCheckReasons.RefusedWord => AdminEditCopy.TextHasRefusedWord,
+        _ => AdminEditCopy.TextNotAccepted
+    };
 
     // ---- Negotiation: E6 endsAt, E7 Open or Paused to Closed, E8 Open to Expired ------
 

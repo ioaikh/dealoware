@@ -17,8 +17,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T24-33 (task document 3.10, 6): migration 30, <c>T24ReportsSuspensionBlocking</c>, is the 30th and
-/// last and sorts after T49's; it only adds, with no raw SQL and no data, the four nullable columns
+/// T24-33 (task document 3.10, 6): migration 30, <c>T24ReportsSuspensionBlocking</c>, is the 30th,
+/// followed only by T61's (migration 31), and sorts after T49's; it only adds, with no raw SQL and no data, the four nullable columns
 /// (<c>Participants.SuspensionReason</c> and <c>SuspendedAt</c>, <c>Artifacts.RemovalReason</c>,
 /// <c>EngineEvents.ParticipantSub</c>), the index <c>IX_Participants_NotShown</c> and the tables
 /// <c>Reports</c> and <c>ParticipantBlocks</c>, and passes the release check; the grants, the database
@@ -41,13 +41,15 @@ public class SuspensionMigrationTests
     ];
 
     [Fact]
-    public void T24_33_TheMigration_Is30thAndLast_SortsAfterT49s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T24_33_TheMigration_Is30th_FollowedOnlyByT61s_SortsAfterT49s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(30, ordered.Count);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^1]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^2]);
+        // T61's migration (31) comes after it.
+        Assert.Equal(31, ordered.Count);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^1]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^2]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^3]);
         Assert.EndsWith("_T24ReportsSuspensionBlocking", T24ReportsSuspensionBlocking.MigrationId, StringComparison.Ordinal);
         Assert.True(string.CompareOrdinal(T24ReportsSuspensionBlocking.MigrationId, T49Ratings.MigrationId) > 0);
 
@@ -298,7 +300,7 @@ public class SuspensionMigrationTests
 
         // Up: the previous release's own columns, read by name as it reads them, hold what they held.
         await using (var db = new DealowareDbContext(options))
-            await db.GetService<IMigrator>().MigrateAsync();
+            await db.GetService<IMigrator>().MigrateAsync(T24ReportsSuspensionBlocking.MigrationId);
         await using (var db = new DealowareDbContext(options))
         {
             var after = await ColumnsAsync(db, catalog);
@@ -354,7 +356,7 @@ public class SuspensionMigrationTests
             foreach (var (table, columns) in columnsBefore)
                 Assert.Equal(columns, down[table]);
             Assert.Equal(4, (await RowsAsync(db, columnsBefore))["Participants"].Count);
-            await db.GetService<IMigrator>().MigrateAsync();
+            await db.GetService<IMigrator>().MigrateAsync(T24ReportsSuspensionBlocking.MigrationId);
         }
 
         await using (var db = new DealowareDbContext(options))

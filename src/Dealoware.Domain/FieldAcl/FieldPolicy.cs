@@ -24,6 +24,8 @@ namespace Dealoware.Domain.FieldAcl;
 /// | ReportReason (T24) | Write | Deny         | Deny                  | Deny     | Deny                       |
 /// | ReportReporter, ReportStatus (T24) | Deny | Deny | Deny            | Deny     | Deny                       |
 /// | BlockedParticipant (T24) | R/W (own) | Deny | Deny                 | Deny     | Deny                       |
+/// | FieldCheckSetup (T61) | Deny | Deny          | Deny                  | Deny     | Deny                       |
+/// | ListingHold (T61) | Read | Deny              | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -76,7 +78,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.ReportReason.Name,
         FieldClass.ReportReporter.Name,
         FieldClass.ReportStatus.Name,
-        FieldClass.BlockedParticipant.Name
+        FieldClass.BlockedParticipant.Name,
+        FieldClass.FieldCheckSetup.Name,
+        FieldClass.ListingHold.Name
     };
 
     /// <summary>
@@ -234,6 +238,11 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.BlockedParticipant)
             return action == FieldAction.Read;
 
+        // T61 (task document 2.8): the operator keeps the chains, the lists and the queue, and
+        // reads and ends a listing's hold.
+        if (fieldClass == FieldClass.FieldCheckSetup || fieldClass == FieldClass.ListingHold)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
         return false;
     }
     
@@ -327,6 +336,11 @@ public sealed class FieldPolicy : IFieldPolicy
 
         if (fieldClass == FieldClass.BlockedParticipant)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
+        // T61 (task document 2.8): a listing's owner reads its hold and nobody else does.
+        // FieldCheckSetup has no rule here at all.
+        if (fieldClass == FieldClass.ListingHold)
+            return principalType == PrincipalType.User && action == FieldAction.Read;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

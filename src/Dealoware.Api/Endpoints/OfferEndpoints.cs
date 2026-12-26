@@ -55,6 +55,12 @@ public static class OfferEndpoints
     /// </summary>
     public const string CannotReserve = "This listing cannot be reserved now, so the offer cannot be accepted.";
 
+    /// <summary>
+    /// T61 (task document 2.6, 3.2; shared with T23): an accept while the listing waits for the
+    /// operator. The offer stays open.
+    /// </summary>
+    public const string ListingOnHold = "This listing is on hold, so the offer cannot be accepted now.";
+
     public static void MapOfferEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/offers");

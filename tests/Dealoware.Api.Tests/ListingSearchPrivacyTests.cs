@@ -351,6 +351,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "DealFeedback",
                 // T24 (task document 3.10): the two reasons, a report's text, reporter and status, a block.
                 "ParticipantSuspensionReason", "ListingRemovalReason", "ReportReason", "ReportReporter", "ReportStatus", "BlockedParticipant",
+                // T61 (task document 2.8): the field checks' setup and a listing's open hold.
+                "FieldCheckSetup", "ListingHold",
             },
             classes);
     }

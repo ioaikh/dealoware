@@ -77,7 +77,9 @@ public static class PlatformDefaultRules
         var (guardrails, faults) = StrategyRules.Validate(
             new StrategyGuardrailsInput(MaxRounds: maxRounds, AcceptedTerms: acceptedTerms),
             DateTimeOffset.MinValue,
-            stored: null);
+            stored: null,
+            // T61: always, whatever the switch of offer terms says: these reach every participant.
+            checkContact: true);
         return guardrails is null
             ? (null, null, faults)
             : (guardrails.MaxRounds, guardrails.AcceptedTerms.ToStored(), []);

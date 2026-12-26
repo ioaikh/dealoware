@@ -302,7 +302,8 @@ public class PlatformContractTests
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
     /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T49:
-    /// the buyer gives its feedback after the first deal, and the seller the opposite one. T24:
+    /// the buyer gives its feedback after the first deal, and the seller the opposite one. T61:
+    /// on a third listing an edit a check is not sure about, and the operator's release. T24:
     /// last, the operator's suspension of the other buyer.
     /// </summary>
     [Fact]
@@ -366,10 +367,18 @@ public class PlatformContractTests
         await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddMinutes(-2));
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
         await ListingTestHarness.RemoveOkAsync(owner, removed);
+
+        // T61: a listing whose edit a check is not sure about is held, then released by the operator.
+        var held = await ListingTestHarness.CreateIdAsync(owner);
+        await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
+        await FieldCheckTestSupport.ReleaseOkAsync(host, held);
+
+        // T24: last, the operator suspends the other buyer.
         await SuspensionTestSupport.SuspendAsync(host, other.Sub);
 
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
+            .Concat(await EventTestSupport.EventsOfListingAsync(host, held))
             .Concat(await SuspensionTestSupport.EventsAsync(host, other.Sub))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));

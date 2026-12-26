@@ -68,6 +68,15 @@ public class ArtifactRepository : IArtifactRepository
     public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts.AnyAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
 
+    public Task<bool> TakesStartOfAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id)
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
+            .AnyAsync(
+                a => !_context.ParticipantBlocks.Any(b =>
+                    b.OwnerSub == a.OwnerParticipantId && b.BlockedSub == callerParticipantId && b.RemovedAt == null),
+                cancellationToken);
+
     /// <remarks>
     /// The owner's edit relies on one snapshot: when the content it is sent is the content
     /// read, it writes nothing and answers 200 with the version read, so a read that took

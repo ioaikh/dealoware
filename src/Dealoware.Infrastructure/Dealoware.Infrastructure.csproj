@@ -7,6 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- T61 (task document 2.4): Anthropic's official client, for the field checks' AI model adapter. -->
+    <PackageReference Include="Anthropic" Version="13.25.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.4">
       <PrivateAssets>all</PrivateAssets>
@@ -20,6 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Dealoware.Application\Dealoware.Application.csproj" />
     <ProjectReference Include="..\Dealoware.Domain\Dealoware.Domain.csproj" />
   </ItemGroup>
 

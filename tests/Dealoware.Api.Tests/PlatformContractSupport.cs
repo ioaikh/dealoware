@@ -524,6 +524,12 @@ internal static class PlatformContractExamples
             + "the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). "
             + "It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
             EngineEvent.ParticipantSuspended, At.AddHours(49), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
+        new("24-listing-held",
+            "A check was not sure about the listing's text, so the listing waits for the platform's operator; to its owner only. reason names the check, not the text and not the field. "
+            + "What is on hold is read from the owner's GET /artifacts/{id} (hold).",
+            EngineEvent.ListingHeld, At.AddHours(25), SellerSub, null, EngineEvent.ActorEngine, Listing: Listing, Reason: ListingHold.SourceFieldCheck),
+        new("25-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
+            EngineEvent.ListingReleased, At.AddHours(25).AddMinutes(20), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

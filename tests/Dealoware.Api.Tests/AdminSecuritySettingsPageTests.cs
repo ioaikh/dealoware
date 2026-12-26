@@ -121,10 +121,10 @@ public partial class AdminSecuritySettingsPageTests
         Assert.DoesNotContain("name=\"referrer\"", html, StringComparison.Ordinal);
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"(?: aria-current=\"page\")?>([^<]+)</a></li>");
         Assert.Equal(
-            new[] { "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit", "/admin/settings/engine", "/admin/settings/default-strategies", PagePath },
+            new[] { "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit", "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", PagePath },
             links.Select(m => m.Groups[1].Value).ToArray());
         Assert.Equal(
-            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Security settings" },
+            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Security settings" },
             links.Select(m => WebUtility.HtmlDecode(m.Groups[2].Value)).ToArray());
         Assert.Contains(
             "<form id=\"sign-out-form\" method=\"post\" action=\"/admin/sign-out\""
@@ -584,6 +584,8 @@ public partial class AdminSecuritySettingsPageTests
     private async Task<(string Password, byte[] Key, IReadOnlyList<string> Codes)> SeedOwnerAsync()
     {
         var password = $"Pw-{Guid.NewGuid():N}-xY9!";
+        // The shared test clock stands still: a sign-in started by it would be over after five minutes of real time.
+        _factory.Services.GetRequiredService<TestAdminClock>().UtcNow = DateTimeOffset.UtcNow;
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var protector = scope.ServiceProvider.GetRequiredService<TotpSecretProtector>();

@@ -353,8 +353,8 @@ public sealed class DoorwayMoveRunner
     /// <summary>
     /// T22f (2.6): the doorway accept. T13's accept through <see cref="DealMoves.AcceptAsync"/>,
     /// with the first read and the decision hook; when either chose the wait, the wait path, after
-    /// the verified-email rule for a new wait (2.6: no owner is asked to approve what the engine
-    /// would refuse). A waiting row already there needs no new check: it is answered.
+    /// the verified-email rule and T61's open hold for a new wait (2.6: no owner is asked to approve
+    /// what the engine would refuse). A waiting row already there needs no new check: it is answered.
     /// </summary>
     private async Task<MoveResult> AcceptAsync(
         AgentTool tool,
@@ -373,11 +373,20 @@ public sealed class DoorwayMoveRunner
         var verdict = waitVerdict() ?? throw new InvalidOperationException("The wait path follows a decision to wait.");
         var offer = await _db.Offers.AsNoTracking()
             .Where(o => o.Id == offerId)
-            .Select(o => new { o.NegotiationId, o.FromParticipantId })
+            .Select(o => new
+            {
+                o.NegotiationId,
+                o.FromParticipantId,
+                ArtifactId = _db.Negotiations.Where(n => n.Id == o.NegotiationId).Select(n => n.ArtifactId).First()
+            })
             .SingleAsync(cancellationToken);
-        if (verdict.WaitingId is null
-            && await _moves.VerifiedEmailRefusalAsync(caller.Sub, offer.FromParticipantId, cancellationToken) is { } unverified)
-            return unverified;
+        if (verdict.WaitingId is null)
+        {
+            if (await _moves.VerifiedEmailRefusalAsync(caller.Sub, offer.FromParticipantId, cancellationToken) is { } unverified)
+                return unverified;
+            if (await _moves.OnHoldRefusalAsync(offer.ArtifactId, cancellationToken) is { } onHold)
+                return onHold;
+        }
 
         return await _accepts.WaitAsync(tool, key, caller, offerId, offer.NegotiationId, verdict, state, cancellationToken);
     }

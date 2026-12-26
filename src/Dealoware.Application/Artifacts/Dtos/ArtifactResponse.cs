@@ -54,6 +54,33 @@ public sealed record ArtifactResponse
     /// <summary>T10: the structured US location, or null.</summary>
     [JsonPropertyName("location")]
     public LocationDto? Location { get; init; }
+
+    /// <summary>T61 (E1.6): why the listing waits for the operator, or null. Only its owner is told.</summary>
+    [JsonPropertyName("hold")]
+    public ListingHoldDto? Hold { get; init; }
+}
+
+/// <summary>
+/// T61 (task document 2.6): a listing's open hold, as its owner sees it. The reason is always
+/// <c>not-sure</c>: the stored code tells whether a service was off or over its cap, and is the
+/// operator's.
+/// </summary>
+public sealed record ListingHoldDto
+{
+    /// <summary>Which check: <c>field-check</c>.</summary>
+    [JsonPropertyName("source")]
+    public string Source { get; init; } = string.Empty;
+
+    /// <summary>The kind of field in doubt, for example <c>description</c>.</summary>
+    [JsonPropertyName("field")]
+    public string Field { get; init; } = string.Empty;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = string.Empty;
+
+    /// <summary>Since when the listing waits.</summary>
+    [JsonPropertyName("since")]
+    public DateTimeOffset Since { get; init; }
 }
 
 /// <summary>T10: a US location in three parts; city and ZIP may be null.</summary>

@@ -3,7 +3,9 @@ using System.Text;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Negotiations;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -38,7 +40,8 @@ public class EventWriteTests
     {
         "start", "place", "counter", "accept", "decline", "withdraw", "close",
         "material-edit", "removal", "complete", "reopen",
-        "expiry-pass", "pause-limit-pass-close", "pause-limit-pass-expire", "expiry-on-read", "expiry-on-a-move"
+        "expiry-pass", "pause-limit-pass-close", "pause-limit-pass-expire", "expiry-on-read", "expiry-on-a-move",
+        "hold-at-create", "hold-at-edit", "hold-at-resume", "release"
     };
 
     [Theory]
@@ -281,10 +284,70 @@ public class EventWriteTests
                     new Ev(EngineEvent.OfferCancelled, deal.Negotiation, deal.Offer, null, EngineEvent.ReasonNegotiationEnded, Engine, 500m, "USD"));
                 break;
             }
+            // T61-15 (task document 2.6, 3.2): the hold is the engine's, with its source as the
+            // reason; the release the operator's. A listing that stays Paused writes neither.
+            case "hold-at-create":
+            {
+                var owner = await RegisterAsync(_factory, "owner");
+                await FieldCheckTestSupport.SetChainAsync(_factory, FieldKinds.Subject, FieldCheckEndRules.Hold);
+                try
+                {
+                    var listing = await CreateIdAsync(owner.Client, Body());
+                    AssertEvents(await EventsOfListingAsync(_factory, listing), Held(listing));
+                }
+                finally
+                {
+                    await FieldCheckTestSupport.ResetAsync(_factory);
+                }
+
+                break;
+            }
+            case "hold-at-edit":
+            {
+                var deal = await DealAsync(_factory);
+                var mark = await MarkAsync(_factory);
+                await FieldCheckTestSupport.HoldByEditAsync(_factory, deal.Owner.Client, deal.Listing);
+                // A second doubt on a listing already on hold tells nothing new.
+                await FieldCheckTestSupport.HoldByEditAsync(_factory, deal.Owner.Client, deal.Listing);
+                AssertEvents(await EventsOfListingAsync(_factory, deal.Listing, mark), Held(deal.Listing));
+                break;
+            }
+            case "hold-at-resume":
+            {
+                var owner = await RegisterAsync(_factory, "owner");
+                var listing = await CreateIdAsync(owner.Client, Body());
+                await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/pause", null));
+                await FieldCheckTestSupport.HoldByEditAsync(_factory, owner.Client, listing);
+                Assert.Empty(await EventsOfListingAsync(_factory, listing));
+                await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/resume", null));
+                AssertEvents(await EventsOfListingAsync(_factory, listing), Held(listing));
+                break;
+            }
+            case "release":
+            {
+                var owner = await RegisterAsync(_factory, "owner");
+                var listing = await CreateIdAsync(owner.Client, Body());
+                await FieldCheckTestSupport.HoldByEditAsync(_factory, owner.Client, listing);
+                var mark = await MarkAsync(_factory);
+                await FieldCheckTestSupport.ReleaseOkAsync(_factory, listing);
+                AssertEvents(
+                    await EventsOfListingAsync(_factory, listing, mark),
+                    new Ev(EngineEvent.ListingReleased, null, null, listing, null, EngineEvent.ActorOperator));
+
+                // A Paused listing's hold ended: its status stays, so its owner is told nothing.
+                await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/pause", null));
+                await FieldCheckTestSupport.HoldByEditAsync(_factory, owner.Client, listing);
+                mark = await MarkAsync(_factory);
+                await FieldCheckTestSupport.ReleaseOkAsync(_factory, listing);
+                Assert.Empty(await EventsOfListingAsync(_factory, listing, mark));
+                break;
+            }
             default:
                 throw new ArgumentOutOfRangeException(nameof(path));
         }
     }
+
+    private static Ev Held(Guid listing) => new(EngineEvent.ListingHeld, null, null, listing, ListingHold.SourceFieldCheck, Engine);
 
     [Fact]
     public async Task T17_01_ARefusedOrRolledBackMove_WritesNoEvent()

@@ -79,12 +79,12 @@ public class AdminEditPageTests
         var (bare, _) = Negotiation.Create(two.Id, alpha.Sub, beta.Sub, "sell", "buy");
         db.Negotiations.AddRange(open!, closed, lapsed!, bare!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", $"{prefix}-terms");
-        var (second, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", null);
-        var (third, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "EUR", null);
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 40m, "EUR", $"{prefix}-accepted");
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", $"{prefix}-terms", checkContact: true);
+        var (second, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", null, checkContact: true);
+        var (third, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "EUR", null, checkContact: true);
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 40m, "EUR", $"{prefix}-accepted", checkContact: true);
         accepted!.Accept(alpha.Sub);
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 50m, "USD", null);
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 50m, "USD", null, checkContact: true);
         db.Offers.AddRange(openOffer!, second!, third!, accepted, deletedOffer!);
 
         var (strategy, _) = Strategy.Create(alpha.Sub, $"{prefix}-strat", $"{prefix}-STRATEGY-TEXT");
@@ -505,9 +505,14 @@ public class AdminEditPageTests
             Assert.DoesNotContain(banned, script, StringComparison.Ordinal);
         }
 
-        // One write: the PATCH of this record, with the edit token and the anti-forgery token; no redirect followed.
+        // Two writes, through one place: the PATCH of this record and, for an action whose button names its address
+        // (T61's release), a POST under the record's own; each with the edit token and the anti-forgery token; no redirect followed.
         Assert.Single(Regex.Matches(script, @"fetch\("));
-        Assert.Single(Regex.Matches(script, "method: \"PATCH\""));
+        Assert.Single(Regex.Matches(script, "method: "));
+        Assert.Contains("method: method,", script, StringComparison.Ordinal);
+        Assert.Equal(2, Regex.Matches(script, @"(?<!function )\bsend\(").Count);
+        Assert.Contains("return send(\"PATCH\", api, changes);", script, StringComparison.Ordinal);
+        Assert.Contains("send(\"POST\", api + asked.post)", script, StringComparison.Ordinal);
         Assert.Contains("\"If-Match\": etag", script, StringComparison.Ordinal);
         Assert.Contains("\"X-CSRF-TOKEN\": csrfToken()", script, StringComparison.Ordinal);
         Assert.Contains("redirect: \"error\"", script, StringComparison.Ordinal);
