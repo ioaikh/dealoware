@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using Dealoware.Api.Knowledge;
@@ -14,6 +15,40 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>T47: the Platform's test host (a generated secret, open sign-up off), one for each knowledge class.</summary>
 public sealed class KnowledgeHost : PlatformTestHost;
+
+/// <summary>
+/// T47 (task document 2.8): a store of platform knowledge that answers one marker for every subject,
+/// and keeps what it was asked, so a test finds the marker in no answer and sees that no call asked.
+/// </summary>
+public sealed class MarkedStore : IPlatformKnowledgeReader
+{
+    private readonly ConcurrentQueue<PlatformKnowledgeSubject> _asked = new();
+
+    /// <summary>Letters alone, so no way of writing a text changes it.</summary>
+    public string Marker { get; } = "platformnote" + TestIds.Letters(16);
+
+    public IReadOnlyList<PlatformKnowledgeSubject> Asked => _asked.ToArray();
+
+    public Task<IReadOnlyList<PlatformKnowledgeNote>> ReadAsync(PlatformKnowledgeSubject subject, CancellationToken cancellationToken = default)
+    {
+        _asked.Enqueue(subject);
+        return Task.FromResult<IReadOnlyList<PlatformKnowledgeNote>>([new PlatformKnowledgeNote($"A note: {Marker}.", DateTimeOffset.UtcNow, Marker)]);
+    }
+
+    /// <summary>
+    /// The store is the one <paramref name="host"/> asks, and it holds the marker for every kind of
+    /// subject; without this a test that finds no marker would prove nothing. What it was asked is
+    /// forgotten.
+    /// </summary>
+    public async Task AssertIsTheHostsAsync(WebApplicationFactory<Program> host)
+    {
+        var reader = host.Services.GetRequiredService<IPlatformKnowledgeReader>();
+        Assert.Same(this, reader);
+        foreach (var kind in KnowledgeSubjectKind.All)
+            Assert.Contains(Marker, Assert.Single(await reader.ReadAsync(new PlatformKnowledgeSubject(kind, Guid.NewGuid()))).Text, StringComparison.Ordinal);
+        _asked.Clear();
+    }
+}
 
 /// <summary>
 /// T47's shared steps (task document 3.1 to 3.4): the paths of the files, a read, a rewrite and

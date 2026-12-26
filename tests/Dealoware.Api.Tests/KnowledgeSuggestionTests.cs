@@ -114,6 +114,34 @@ public sealed class KnowledgeSuggestionTests : IClassFixture<KnowledgeHost>
         Assert.Contains(id, await IdsAsync(client));
     }
 
+    // ---- T47-14: the join (2.7) ------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("", "Added.")]
+    [InlineData("Before.", "Before.\nAdded.")]
+    [InlineData("Before.\n", "Before.\nAdded.")]
+    [InlineData("Before.\r\n", "Before.\r\nAdded.")]
+    [InlineData("Before.\n\n", "Before.\n\nAdded.")]
+    // A carriage return alone ends a line in Markdown (CommonMark 2.1), so none is added after it.
+    [InlineData("Before.\r", "Before.\rAdded.")]
+    // Markdown takes neither of these as the end of a line: the added line would run on.
+    [InlineData("Before.\u2028", "Before.\u2028\nAdded.")]
+    [InlineData("Before.\u0085", "Before.\u0085\nAdded.")]
+    [InlineData(" ", " \nAdded.")]
+    public void T47_14_TheJoin_PutsOneLineBreakBetween_OnlyWhereTheBodyDoesNotEndWithOne(string body, string joined)
+        => Assert.Equal(joined, KnowledgeSuggestion.Join(body, "Added."));
+
+    [Fact]
+    public async Task T47_14_AnApproval_AfterABodyThatEndsWithACarriageReturnAlone_AddsNoBreak()
+    {
+        var owner = await OwnerAsync();
+        await WriteOkAsync(owner.Client, $"{OwnFiles}/private", "Before.\r");
+        var suggestion = await StoreAsync(_host, owner.ForOwn("Added."));
+        var (_, file) = await ApproveOkAsync(owner.Client, suggestion.Id);
+        Assert.Equal("Before.\rAdded.", file.GetProperty("body").GetString());
+        Assert.Equal("Before.\rAdded.", Assert.Single(await StoredFilesAsync(_host, owner.Id)).Body);
+    }
+
     // ---- T47-14: the list and the read ---------------------------------------------------------
 
     [Fact]

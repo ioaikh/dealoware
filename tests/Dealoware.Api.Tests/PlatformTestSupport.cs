@@ -87,6 +87,52 @@ public sealed record SignedCall(HttpMethod Method, string Target, byte[] Body, s
     }
 }
 
+/// <summary>Signs every request as the Platform does for a participant's pass: the signature covers the <c>Authorization</c> value and the key.</summary>
+internal sealed class PassSigner(PlatformTestHost host, string pass) : DelegatingHandler
+{
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);
+        var key = request.Headers.TryGetValues(PlatformSignature.IdempotencyKeyHeader, out var keys) ? keys.Single() : null;
+        var call = PlatformTestSupport.Sign(host, request.Method, request.RequestUri!.PathAndQuery, body, $"Bearer {pass}", key);
+        request.Headers.TryAddWithoutValidation(PlatformSignature.HeaderName, call.Header);
+        request.Headers.TryAddWithoutValidation("Authorization", call.Authorization);
+        return await base.SendAsync(request, cancellationToken);
+    }
+}
+
+/// <summary>
+/// T22h: one side that has an assistant key and no other: its participant, its assistant key's client,
+/// the owner's client, which acts through the Platform's pass alone, and every identifying value it has.
+/// </summary>
+internal sealed record PassSide(string Sub, HttpClient Assistant, HttpClient Owner, Guid BotId, IReadOnlyList<string> Identifying)
+{
+    /// <summary>
+    /// A participant through <c>POST /platform/participants</c>, its one bot, an <c>assistant</c>,
+    /// through <c>POST /platform/participants/{sub}/bots</c>, and a pass through
+    /// <c>POST /platform/passes</c>, every call signed by the Platform.
+    /// </summary>
+    public static async Task<PassSide> MakeAsync(PlatformTestHost host, string role)
+    {
+        var displayName = $"{role} {TestIds.Letters(10)}";
+        var email = PlatformTestSupport.NewEmail();
+        var platformRef = PlatformTestSupport.NewRef();
+        var (sub, _) = await PlatformTestSupport.CreateParticipantAsync(host, platformRef, email, displayName);
+        var botName = $"Helper of {displayName}";
+        var botRef = PlatformTestSupport.NewRef("bot");
+        var bot = await PlatformTestSupport.CreateBotAsync(host, sub, "assistant", botRef, botName);
+        var pass = await PlatformTestSupport.IssuePassAsync(host, sub, PlatformTestSupport.NewSession());
+
+        var participant = await ListingTestHarness.ReadAsync(host, db => db.Participants.AsNoTracking().Where(p => p.Sub == sub).Select(p => p.Id).SingleAsync());
+        var bots = await ListingTestHarness.ReadAsync(host, db => db.Bots.AsNoTracking()
+            .Where(b => b.ParticipantId == participant).Select(b => b.Scope).ToListAsync());
+        Assert.Equal(["assistant"], bots);
+
+        IReadOnlyList<string> identifying = [sub, platformRef, displayName, email, email.Split('@')[0], bot.ApiKey, bot.BotId.ToString("D"), botName, botRef, pass];
+        return new PassSide(sub, PlatformTestSupport.KeyClient(host, bot.ApiKey), host.CreateDefaultClient(new PassSigner(host, pass)), bot.BotId, identifying);
+    }
+}
+
 internal static class PlatformTestSupport
 {
     public static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);

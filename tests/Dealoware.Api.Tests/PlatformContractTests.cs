@@ -885,6 +885,20 @@ public class PlatformContractTests
             return;
         }
 
+        // T47: the file as written, one version after the one sent, in the pass's own person's profile.
+        if (path == "/knowledge/participant/public")
+        {
+            var sent = JsonDocument.Parse(body).RootElement;
+            Assert.Equal(["body", "version"], sent.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(sent.GetProperty("body").GetString(), answer.GetProperty("body").GetString());
+            Assert.Equal(sent.GetProperty("version").GetUInt32() + 1, answer.GetProperty("version").GetUInt32());
+            var file = Assert.Single(await host.ReadAsync(db => db.KnowledgeFiles.AsNoTracking().ToListAsync()));
+            var owner = await host.ReadAsync(db => db.Participants.Where(p => p.Sub == world.Buyer.Sub).Select(p => p.Id).SingleAsync());
+            Assert.Equal((owner, "participant", owner, "public"), (file.ParticipantId, file.SubjectKind, file.SubjectId, file.Audience));
+            Assert.Equal((sent.GetProperty("body").GetString(), 1u), (file.Body, file.Version));
+            return;
+        }
+
         if (body.Length > 0)
         {
             foreach (var member in JsonDocument.Parse(body).RootElement.EnumerateObject())

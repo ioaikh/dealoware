@@ -416,6 +416,10 @@ internal static class PlatformContractExamples
             "T24: the user blocks a person with a pass: that person can start no negotiation about the user's listings. Nobody is told; GET /blocks lists the user's own, and DELETE /blocks/{participantId} lifts one.",
             "POST", "/blocks",
             $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
+        new("26-pass-knowledge-rewrite",
+            "T47: the user rewrites one of their own knowledge files with a pass: here the public file of their profile (participant, bots/{id} or listings/{id}, then public or private). version is the version the user read, 0 for a file never written; the answer is the file with its new version, and 409 with the stored version when it changed in the meantime. The answer never says who wrote a line.",
+            "PUT", "/knowledge/participant/public",
+            """{"body":"Collection from the workshop, weekdays after five.","version":0}""", Pass, null, 200),
     ];
 
     /// <summary>

@@ -21,7 +21,8 @@ namespace Dealoware.Api.Tests;
 /// decision; and on its own, once the suggestion has committed: a fault in staging it, or a race
 /// lost, leaves the suggestion as it is and reaches nobody. The first of a day told twice at one
 /// moment is <see cref="KnowledgeRacePostgresTests"/>'. The suggestions are stored as their domain
-/// makes them, not through the assistant's tool. Runs on SQLite and, by name, in CI's PostgreSQL job.
+/// makes them; those of the assistant's tool are <see cref="DoorwayKnowledgeSuggestTests"/>'. Runs on
+/// SQLite and, by name, in CI's PostgreSQL job.
 /// </summary>
 [Collection("WebAppTests")]
 public class KnowledgeEventTests
@@ -251,7 +252,7 @@ public class KnowledgeEventTests
         Assert.Empty(await EventsNamingOnlyAsync(_factory, owner.Sub));
     }
 
-    private sealed class FailingLog : IEngineEventLog
+    internal sealed class FailingLog : IEngineEventLog
     {
         public const string Words = "the words of the fault";
 

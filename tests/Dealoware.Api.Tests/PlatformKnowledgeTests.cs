@@ -25,11 +25,12 @@ namespace Dealoware.Api.Tests;
 /// value (the real process too, as <see cref="EventStartupTests"/>); the start never calls the
 /// store. The <c>https</c> adapter against a local test server: the notes read, 404 as none, and
 /// every other answer (a redirect, a slow one, one over 1 MiB, a broken one) as the one fault, with
-/// neither the address nor the key in it, in a log or in a trace. Runs on SQLite, and in CI's
-/// PostgreSQL job too (.github/workflows/ci.yml).
+/// neither the address nor the key in it, in a log or in a trace. The marker walk is
+/// PlatformKnowledgeTests.Walk.cs. Runs on SQLite, and in CI's PostgreSQL job too
+/// (.github/workflows/ci.yml).
 /// </summary>
 [Collection("AdminHostProcessTests")]
-public sealed class PlatformKnowledgeTests
+public sealed partial class PlatformKnowledgeTests
 {
     private const string StoreAddress = "https://store.example.com/knowledge";
 

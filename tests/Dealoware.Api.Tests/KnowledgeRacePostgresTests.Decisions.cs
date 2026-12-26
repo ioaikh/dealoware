@@ -4,6 +4,7 @@ using Dealoware.Api.Knowledge;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.KnowledgeTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
@@ -251,6 +252,57 @@ public partial class KnowledgeRacePostgresTests
             foreach (var suggestion in suggestions)
                 await AssertStatusAsync(suggestion, KnowledgeSuggestion.Waiting, 0);
         }
+    }
+
+    // The same through the assistant's tool, whose suggestion commits before its owner is told.
+    [PostgresOnlyFact]
+    public async Task T47_21_PostgresOrdered_TwoSuggestionsAtTheDoorway_TheSecondWaitsOnTheDaysKey_BothAreAnswered_AndOneEventIsSent()
+    {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_additions);
+        var party = await DoorwayTestSupport.PartyAsync(_additions, "knowledge-race");
+        Task<HttpResponseMessage>? second = null;
+        await using var host = _additions.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped<IEngineUnitOfWork>(scope =>
+            {
+                var db = scope.GetRequiredService<DealowareDbContext>();
+                return new HoldingUnitOfWork(db, async () =>
+                {
+                    // Not in the suggestion's own transaction: in the one that writes the event.
+                    if (second is not null || !db.ChangeTracker.Entries<EngineEvent>().Any())
+                        return;
+                    second = DoorwayKnowledgeSupport.SuggestAsync(party.Assistant, KnowledgeSubjectKind.Participant, Private, "The second.");
+                    await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_additions);
+                    Assert.False(second.IsCompleted);
+                });
+            })));
+        using var assistant = DoorwayKnowledgeSupport.AssistantOf(host, party);
+
+        await DoorwayKnowledgeSupport.WaitsAsync(DoorwayKnowledgeSupport.SuggestAsync(assistant, KnowledgeSubjectKind.Participant, Public, "The first."));
+
+        Assert.NotNull(second);
+        await DoorwayKnowledgeSupport.WaitsAsync(second);
+        await AssertToldOnceAsync(party, 2);
+    }
+
+    [PostgresOnlyFact]
+    public async Task T47_21_SuggestionsAtTheDoorway_FirstOfTheDay_Together_AllWait_OneEvent()
+    {
+        await DoorwayLimitSupport.AwayFromMidnightAsync(_additions);
+        for (var round = 0; round < Rounds; round++)
+        {
+            var party = await DoorwayTestSupport.PartyAsync(_additions, "knowledge-race");
+            await Task.WhenAll(Enumerable.Range(0, 4).Select(i => DoorwayKnowledgeSupport.WaitsAsync(
+                DoorwayKnowledgeSupport.SuggestAsync(party.Assistant, KnowledgeSubjectKind.Participant, i % 2 == 0 ? Private : Public, $"Line {i}."))));
+            await AssertToldOnceAsync(party, 4);
+        }
+    }
+
+    private async Task AssertToldOnceAsync(DoorwayParty party, int suggestions)
+    {
+        Assert.Equal(EngineEvent.KnowledgeWaiting, Assert.Single(await EventsNamingOnlyAsync(_additions, party.Sub)).Type);
+        var stored = await DoorwayKnowledgeSupport.StoredSuggestionsAsync(_additions, party.Sub);
+        Assert.Equal(suggestions, stored.Count);
+        Assert.All(stored, s => Assert.Equal((KnowledgeSuggestion.Waiting, 0u), (s.Status, s.Version)));
     }
 
     /// <summary>The engine's transaction, held open once its rows are written while <paramref name="whileHeld"/> runs.</summary>

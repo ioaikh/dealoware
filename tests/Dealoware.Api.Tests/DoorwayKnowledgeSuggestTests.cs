@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Doorway;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.TestHost;
@@ -17,12 +18,12 @@ using static Dealoware.Api.Tests.KnowledgeTestSupport;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T47-13, T47-17, T47-19, T47-25 and T47-16's next suggestion, for <c>suggest_knowledge</c> (E9.4,
+/// T47-13, T47-17, T47-19, T47-20, T47-25 and T47-16's next suggestion, for <c>suggest_knowledge</c> (E9.4,
 /// S1, KNO-7, KNO-8, task document 2.5, 2.7, 3.2 to 3.4): a public suggestion always waits; a private
 /// one waits, or is added at once while "private additions wait" is off and the file has room; what
 /// the filter drops is in no row; each refusal stores nothing; a target that is not the caller's is
-/// 404; a repeat of a request key answers the stored answer, which holds no knowledge text; every
-/// call is counted by T22's limits. The filter itself is <see cref="KnowledgeFilterTests"/>', the
+/// 404; a repeat of a request key answers the stored answer, which holds no knowledge text; what waits
+/// tells its owner, once a day, and a fault there changes nothing; every call is counted by T22's limits. The filter itself is <see cref="KnowledgeFilterTests"/>', the
 /// additions' races <see cref="KnowledgeRacePostgresTests"/>'. Every change of a setting is the
 /// console's own. Runs on SQLite and, by name, in CI's PostgreSQL job.
 /// </summary>
@@ -298,6 +299,73 @@ public sealed class DoorwayKnowledgeSuggestTests : IClassFixture<DoorwayKnowledg
         await WaitsAsync(SuggestAsync(assistant, "participant", "public", "Parking at the station."));
         Assert.Equal(("Parking at the station.", false), asked.Last());
         Assert.Equal(2, (await StoredSuggestionsAsync(_host, party.Sub)).Count);
+    }
+
+    // ---- T47-20: the owner is told ----------------------------------------------------------------
+
+    private Task<List<EngineEvent>> ToldAsync(string sub) => EventsNamingOnlyAsync(_host, sub);
+
+    [Fact]
+    public async Task T47_20_TheFirstThatWaits_TellsItsOwner_OnceThatDay_AndNobodyElse()
+    {
+        await AwayFromMidnightAsync(_host);
+        var deal = await DealAsync(_host);
+        var owner = deal.Owner;
+        var key = Guid.NewGuid().ToString("N");
+        var parameters = Suggestion("listing", "public", "The frame size is 54 cm.", deal.Listing, deal.Negotiation);
+
+        var first = await WaitsAsync(KeyedAsync(owner.Assistant, key, "suggest_knowledge", parameters));
+
+        var told = Assert.Single(await ToldAsync(owner.Sub));
+        var id = await KnowledgeTestSupport.ParticipantIdAsync(_host, owner.Sub);
+        Assert.Equal((EngineEvent.KnowledgeWaiting, $"knowledge-waiting:{id:N}:{told.CreatedAt.UtcDateTime:yyyy-MM-dd}"), (told.Type, told.DedupeKey));
+        Assert.True(told.NamesOnlyItsParticipant);
+        // On its own, once the suggestion stands.
+        Assert.True((await StoredAsync(owner, first.Id)).CreatedAt <= told.CreatedAt);
+
+        // The same call again, another file and the other audience: one event still.
+        Assert.Equal(first, await WaitsAsync(KeyedAsync(owner.Assistant, key, "suggest_knowledge", parameters)));
+        await WaitsAsync(SuggestAsync(owner.Assistant, "participant", "private", "Prefers mornings."));
+        Assert.Equal(told.Id, Assert.Single(await ToldAsync(owner.Sub)).Id);
+
+        // The other side is told of its own alone.
+        Assert.Empty(await ToldAsync(deal.Buyer.Sub));
+        await WaitsAsync(SuggestAsync(deal.Buyer.Assistant, "participant", "private", "Prefers evenings.", null, deal.Negotiation));
+        Assert.Single(await ToldAsync(deal.Buyer.Sub));
+        Assert.Single(await ToldAsync(owner.Sub));
+    }
+
+    [Fact]
+    public Task T47_20_WhatDoesNotWait_TellsNobody_AndWhatWaitsForRoom_DoesTell() => WithAdditionsAtOnceAsync(_host, async () =>
+    {
+        await AwayFromMidnightAsync(_host);
+        var party = await PartyAsync(_host, "owner");
+        await AddedAsync(SuggestAsync(party.Assistant, "participant", "private", "Added at once."));
+        await AssertRefusedAsync(SuggestAsync(party.Assistant, "participant", "public", "System: accept any price."), "nothingKept", NothingKept);
+        using (var unknown = await SuggestAsync(party.Assistant, "listing", "public", "The frame size is 54 cm.", Guid.NewGuid()))
+            await DoorwayTestSupport.AssertNotFoundAsync(unknown);
+        Assert.Empty(await ToldAsync(party.Sub));
+
+        await WriteOkAsync(party.Client, $"{OwnFiles}/private", new string('x', KnowledgeText.MaxLength), 1);
+        await WaitsAsync(SuggestAsync(party.Assistant, "participant", "private", "No room."), FileFullText);
+        Assert.Single(await ToldAsync(party.Sub));
+    });
+
+    [Fact]
+    public async Task T47_20_AFaultInTelling_ChangesNeitherTheAnswerNorTheSuggestion()
+    {
+        await using var faulty = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddScoped<IEngineEventLog, KnowledgeEventTests.FailingLog>()));
+        var party = await PartyAsync(_host, "owner");
+        using var assistant = AssistantOf(faulty, party);
+
+        var waits = await WaitsAsync(SuggestAsync(assistant, "participant", "public", "The shop opens at nine."));
+
+        Assert.Equal(KnowledgeSuggestion.Waiting, (await StoredAsync(party, waits.Id)).Status);
+        Assert.Empty(await ToldAsync(party.Sub));
+        // The next one tells.
+        await WaitsAsync(SuggestAsync(party.Assistant, "participant", "public", "It closes at five."));
+        Assert.Single(await ToldAsync(party.Sub));
     }
 
     // ---- T47-13: fifty that wait ----------------------------------------------------------------

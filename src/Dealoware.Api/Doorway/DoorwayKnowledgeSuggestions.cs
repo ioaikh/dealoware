@@ -25,9 +25,10 @@ namespace Dealoware.Api.Doorway;
 /// <item>a private one waits while "private additions wait" is on, read there, and is added at once
 /// while it is off (<see cref="AddAtOnceAsync"/>); it waits too when the file has no room.</item>
 /// </list>
-/// The answer, which is also the receipt, says what became of the suggestion and holds none of its
-/// text. A write that lost to another is answered as a move's: the committed twin of its key, else
-/// 503. No text is logged.
+/// Once it has committed, the owner of one that waits is told so, once a day
+/// (<see cref="KnowledgeWaitingTeller"/>). The answer, which is also the receipt, says what became of
+/// the suggestion and holds none of its text. A write that lost to another is answered as a move's:
+/// the committed twin of its key, else 503. No text is logged.
 /// </summary>
 public sealed class DoorwayKnowledgeSuggestions
 {
@@ -64,6 +65,7 @@ public sealed class DoorwayKnowledgeSuggestions
     private readonly IEngineSettingRepository _settingRows;
     private readonly INegotiationRepository _negotiations;
     private readonly DoorwayLimits _limits;
+    private readonly KnowledgeWaitingTeller _teller;
     private readonly IEngineUnitOfWork _unitOfWork;
     private readonly DealowareDbContext _db;
     private readonly TimeProvider _clock;
@@ -77,6 +79,7 @@ public sealed class DoorwayKnowledgeSuggestions
         IEngineSettingRepository settingRows,
         INegotiationRepository negotiations,
         DoorwayLimits limits,
+        KnowledgeWaitingTeller teller,
         IEngineUnitOfWork unitOfWork,
         DealowareDbContext db,
         TimeProvider clock,
@@ -89,6 +92,7 @@ public sealed class DoorwayKnowledgeSuggestions
         _settingRows = settingRows;
         _negotiations = negotiations;
         _limits = limits;
+        _teller = teller;
         _unitOfWork = unitOfWork;
         _db = db;
         _clock = clock;
@@ -206,6 +210,8 @@ public sealed class DoorwayKnowledgeSuggestions
         }
 
         Log(caller, sent, kept, receipt.Outcome);
+        // 2.10: on its own, now that the suggestion stands; nothing it meets changes the answer.
+        await _teller.TellAsync(suggestion);
         return DoorwayMoveRunner.Moved(tool, receipt, Said);
     }
 
