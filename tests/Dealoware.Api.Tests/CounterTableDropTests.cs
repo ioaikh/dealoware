@@ -29,8 +29,10 @@ namespace Dealoware.Api.Tests;
 /// PostgreSQL, with the two logins of <c>dbroles</c>: the step's rights and <c>dbcheck</c> pass, and
 /// the SQL of the operator's note, read from the note itself, makes the table release N's lists
 /// ask for, with its owner and rights. The names and numbers of other migrations are not used
-/// here, so a new ID for this one changes nothing in this class. SQLite always; the PostgreSQL case
-/// when <c>DB_HOST</c> is set (the PostgreSQL CI job runs this class by name).
+/// here, so a new ID for this one changes nothing in this class; a later step's migration, whatever
+/// tables and columns it adds, changes one pin,
+/// <see cref="T64_12_TheMigration_IsLast_AndTheDropIsItsOnlyOperation"/>'s. SQLite always; the
+/// PostgreSQL case when <c>DB_HOST</c> is set (the PostgreSQL CI job runs this class by name).
 /// </summary>
 public class CounterTableDropTests(ITestOutputHelper log)
 {
@@ -45,8 +47,17 @@ public class CounterTableDropTests(ITestOutputHelper log)
     private static readonly IReadOnlyList<string> Ordered =
         ReleaseMigrationRules.MigrationsOfTheApp().Keys.Order(StringComparer.Ordinal).ToList();
 
+    /// <summary>The drop's own place, not counted from the end: other steps' migrations come after it.</summary>
+    private static readonly int At = Ordered.ToList().IndexOf(Drop);
+
     /// <summary>The migration before the drop, whichever it is.</summary>
-    private static readonly string Before = Ordered[^2];
+    private static readonly string Before = Ordered[At - 1];
+
+    /// <summary>
+    /// The schema before the drop: every table's columns but the counter's, and every row in them. A
+    /// later migration's tables and columns are not in it, so they are not compared.
+    /// </summary>
+    private sealed record Kept(IReadOnlyDictionary<string, string> Columns, List<string> Rows);
 
     // ---- T64-12: the migration ------------------------------------------------------------------
 
@@ -69,7 +80,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
         var source = ReadRepoFile($"{ReleaseMigrationRules.MigrationsFolder}/{Drop}.cs");
         var named = Assert.Single(ReleaseMigrationRules.ContractComment().Matches(source)).Groups[1].Value;
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
-            Ordered.Take(Ordered.Count - 1).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+            Ordered.Take(At).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         Assert.Contains("." + Table, releasedTables);
         var migration = ReleaseMigrationRules.Read(Drop, source, migrations[Drop]);
 
@@ -132,9 +143,13 @@ public class CounterTableDropTests(ITestOutputHelper log)
         await connection.OpenAsync();
         var options = new DbContextOptionsBuilder<DealowareDbContext>().UseSqlite(connection).Options;
 
-        var rows = await SeedAsync(() => new DealowareDbContext(options));
+        // The table as the Baseline makes it, then with the rows.
+        await using (var db = new DealowareDbContext(options))
+            await db.GetService<IMigrator>().MigrateAsync(Before);
         var table = await SqliteTableAsync(connection);
         Assert.Equal(2, table.Count);
+        var kept = await SeedAsync(() => new DealowareDbContext(options));
+        Assert.Equal(table, await SqliteTableAsync(connection));
 
         await using (var db = new DealowareDbContext(options))
         {
@@ -142,7 +157,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
             Assert.Equal(0, await DatabaseMigrateCommand.RunAsync(db, output, _ => null, DatabaseConnectionGate.Production));
         }
 
-        await AssertDroppedAsync(() => new DealowareDbContext(options), rows);
+        await AssertDroppedAsync(() => new DealowareDbContext(options), kept);
         Assert.Empty(await SqliteTableAsync(connection));
 
         await using (var db = new DealowareDbContext(options))
@@ -154,7 +169,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
             await db.GetService<IMigrator>().MigrateAsync();
         }
 
-        await AssertDroppedAsync(() => new DealowareDbContext(options), rows);
+        await AssertDroppedAsync(() => new DealowareDbContext(options), kept);
     }
 
     [PostgresOnlyFact("Reads PostgreSQL's catalog and rights; DB_HOST is not set.")]
@@ -167,7 +182,15 @@ public class CounterTableDropTests(ITestOutputHelper log)
             .UseNpgsql(setup.ConnectionString(DatabaseRoles.MigrateRole, setup.MigratePassword)).Options);
         await using var super = await Roles.OpenSuperAsync(Roles.Database);
 
-        var rows = await SeedAsync(Migrate);
+        // The table as the Baseline makes it, then with the rows.
+        await using (var db = Migrate())
+            await db.GetService<IMigrator>().MigrateAsync(Before);
+        var table = await PostgresTableAsync(super);
+        Assert.Contains($"owner {DatabaseRoles.MigrateRole}", table);
+        Assert.Equal(6, table.Count(l => l.StartsWith("column ", StringComparison.Ordinal)));
+        var kept = await SeedAsync(Migrate);
+        Assert.Equal(table, await PostgresTableAsync(super));
+
         // Release N's own step gives the API's login these rights on a table of its first list.
         await using (var db = Migrate())
         {
@@ -176,15 +199,12 @@ public class CounterTableDropTests(ITestOutputHelper log)
                 + $"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.\"{Table}\" TO {DatabaseRoles.AppRole}");
         }
 
-        var table = await PostgresTableAsync(super);
         var rights = await PostgresRightsAsync(super);
-        Assert.Contains($"owner {DatabaseRoles.MigrateRole}", table);
-        Assert.Equal(6, table.Count(l => l.StartsWith("column ", StringComparison.Ordinal)));
         Assert.Equal(4, rights.Count(r => r.StartsWith(DatabaseRoles.AppRole + " ", StringComparison.Ordinal)));
 
         // The whole migrate step: the drop, then the rights on every listed table.
         await AssertStepPassesAsync();
-        await AssertDroppedAsync(Migrate, rows);
+        await AssertDroppedAsync(Migrate, kept);
         await AssertDbcheckPassesAsync();
 
         // Down and up again: the table as the Baseline makes it, and empty.
@@ -196,7 +216,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
             await db.GetService<IMigrator>().MigrateAsync();
         }
 
-        await AssertDroppedAsync(Migrate, rows);
+        await AssertDroppedAsync(Migrate, kept);
 
         // A rollback past release N (the operator's note): its SQL, as the master login, makes the
         // very table release N's step left, with its owner and the API's rights, and empty.
@@ -232,7 +252,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
         await using (var db = Migrate())
             await db.Database.ExecuteSqlRawAsync($"DROP TABLE public.\"{Table}\";");
         await AssertStepPassesAsync();
-        await AssertDroppedAsync(Migrate, rows);
+        await AssertDroppedAsync(Migrate, kept);
         await AssertDbcheckPassesAsync();
 
         async Task AssertStepPassesAsync()
@@ -249,11 +269,13 @@ public class CounterTableDropTests(ITestOutputHelper log)
         {
             await using var app = new NpgsqlConnection(setup.ConnectionString(DatabaseRoles.AppRole, setup.AppPassword));
             var result = await DatabaseCheck.RunAsync(app, DateTimeOffset.UtcNow.AddMinutes(1));
-            Assert.Equal(Drop, result.Migration);
+            Assert.Equal(Ordered[^1], result.Migration);
             Assert.Equal(DatabaseCheck.CreatedColumns.Keys, result.Tables.Select(t => t.Table));
             Assert.DoesNotContain(result.Tables, t => t.Table == Table);
-            // It counts, in every table, the rows that were there before the drop.
-            Assert.All(result.Tables, t => Assert.Contains($"{t.Table} has {(t.Rows ?? 0) + t.UncutRows}", rows));
+            // It counts, in every table that was there before the drop, the rows that were there.
+            var counted = result.Tables.Where(t => kept.Columns.ContainsKey(t.Table)).ToList();
+            Assert.NotEmpty(counted);
+            Assert.All(counted, t => Assert.Contains($"{t.Table} has {(t.Rows ?? 0) + t.UncutRows}", kept.Rows));
         }
     }
 
@@ -282,15 +304,18 @@ public class CounterTableDropTests(ITestOutputHelper log)
     /// <summary>
     /// The schema before the drop with two participants, a listing, its negotiation, an offer, the
     /// offer's history and its event, and three counter rows as an older release wrote them (one of
-    /// a participant no longer there); then the data passes of release N's own migrate step, so that
-    /// the step under test finds nothing left to fill. Returns every row of every other table.
+    /// a participant no longer there), after the migrate step's own data passes, so that the step
+    /// under test finds nothing left to fill. The model and the passes ask for the newest schema, so
+    /// they run there; then the schema goes down to the one before the drop, where the counter's
+    /// rows are written. Returns what every other table has there.
     /// </summary>
-    private static async Task<List<string>> SeedAsync(Func<DealowareDbContext> open)
+    private static async Task<Kept> SeedAsync(Func<DealowareDbContext> open)
     {
         var now = DateTimeOffset.UtcNow;
+        (string Sub, long Units)[] used;
         await using (var db = open())
         {
-            await db.GetService<IMigrator>().MigrateAsync(Before);
+            await db.GetService<IMigrator>().MigrateAsync();
             var seller = Participant.Create("Seller");
             var buyer = Participant.Create("Buyer");
             var listing = Artifact.Create(
@@ -304,11 +329,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
             db.Add(OfferHistoryEntry.Of(offer!, OfferHistoryEntry.Placed, buyer.Sub, now));
             db.Add(EngineEvent.Record(EngineEvent.OfferPlaced, now, buyer.Sub, negotiation.Id, offer!.Id, amount: 90.5m, currency: "USD"));
             await db.SaveChangesAsync();
-            foreach (var (sub, used) in new[] { (seller.Sub, 0L), (buyer.Sub, 7L), ("participant:t64-gone", 1_000L) })
-            {
-                Assert.Equal(1, await db.Database.ExecuteSqlAsync(
-                    $"""INSERT INTO "ParticipantBudgets" ("Id", "ParticipantSub", "LimitUnits", "UsedUnits", "CreatedAt", "UpdatedAt") VALUES ({Guid.NewGuid()}, {sub}, {1_000L}, {used}, {now}, {now})"""));
-            }
+            used = [(seller.Sub, 0L), (buyer.Sub, 7L), ("participant:t64-gone", 1_000L)];
         }
 
         await using (var db = open())
@@ -322,16 +343,24 @@ public class CounterTableDropTests(ITestOutputHelper log)
 
         await using (var db = open())
         {
+            await db.GetService<IMigrator>().MigrateAsync(Before);
+            foreach (var (sub, units) in used)
+            {
+                Assert.Equal(1, await db.Database.ExecuteSqlAsync(
+                    $"""INSERT INTO "ParticipantBudgets" ("Id", "ParticipantSub", "LimitUnits", "UsedUnits", "CreatedAt", "UpdatedAt") VALUES ({Guid.NewGuid()}, {sub}, {1_000L}, {units}, {now}, {now})"""));
+            }
+
             Assert.Equal(3, (await RowsOfAsync(db, Table)).Count);
-            var rows = await OtherRowsAsync(db);
+            var columns = await OtherColumnsAsync(db);
+            var rows = await OtherRowsAsync(db, columns);
             foreach (var table in new[] { "Participants", "Artifacts", "SubjectEntities", "Negotiations", "Offers", OfferHistoryEntry.TableName, EngineEvent.TableName, "AttachedStrategies" })
                 Assert.Contains(rows, r => r.StartsWith(table + ": ", StringComparison.Ordinal));
-            return rows;
+            return new Kept(columns, rows);
         }
     }
 
-    /// <summary>The drop is the last migration applied, the table is gone, and every other table has the rows it had.</summary>
-    private static async Task AssertDroppedAsync(Func<DealowareDbContext> open, List<string> rows)
+    /// <summary>Every migration is applied, the table is gone, and every other table has the rows it had.</summary>
+    private static async Task AssertDroppedAsync(Func<DealowareDbContext> open, Kept kept)
     {
         await using var db = open();
         Assert.Equal(Ordered, await db.Database.GetAppliedMigrationsAsync());
@@ -340,27 +369,45 @@ public class CounterTableDropTests(ITestOutputHelper log)
         Assert.Equal(
             DatabaseTableGrants.MayChange.Concat(DatabaseTableGrants.ReadAndAddOnly).Order(StringComparer.Ordinal),
             tables.Where(t => t != "__EFMigrationsLock").Order(StringComparer.Ordinal)); // EF's own, on SQLite
-        Assert.Equal(rows, await OtherRowsAsync(db));
+        Assert.Equal(kept.Rows, await OtherRowsAsync(db, kept.Columns));
     }
 
-    /// <summary>Every table but the counter's (an empty one too), with every row as stored.</summary>
-    private static async Task<List<string>> OtherRowsAsync(DealowareDbContext db)
+    /// <summary>Every table but the counter's, with its columns as a SELECT names them.</summary>
+    private static async Task<IReadOnlyDictionary<string, string>> OtherColumnsAsync(DealowareDbContext db)
+    {
+        await db.Database.OpenConnectionAsync();
+        var columns = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var table in (await DatabaseMigrationBaseline.ListUserTablesAsync(db, CancellationToken.None)).Where(t => t != Table))
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = $"SELECT * FROM \"{table}\" WHERE 1 = 0";
+            await using var reader = await command.ExecuteReaderAsync();
+            columns.Add(table, string.Join(", ", Enumerable.Range(0, reader.FieldCount).Select(i => $"\"{reader.GetName(i)}\"")));
+        }
+
+        return columns;
+    }
+
+    /// <summary>Those tables (an empty one too), with every row of those columns as stored.</summary>
+    private static async Task<List<string>> OtherRowsAsync(DealowareDbContext db, IReadOnlyDictionary<string, string> columns)
     {
         var rows = new List<string>();
-        foreach (var table in (await DatabaseMigrationBaseline.ListUserTablesAsync(db, CancellationToken.None)).Where(t => t != Table).Order(StringComparer.Ordinal))
+        foreach (var (table, own) in columns.OrderBy(c => c.Key, StringComparer.Ordinal))
         {
-            var own = await RowsOfAsync(db, table);
-            rows.Add($"{table} has {own.Count}");
-            rows.AddRange(own.Select(r => $"{table}: {r}"));
+            var stored = await RowsOfAsync(db, table, own);
+            rows.Add($"{table} has {stored.Count}");
+            rows.AddRange(stored.Select(r => $"{table}: {r}"));
         }
 
         return rows;
     }
 
-    private static async Task<List<string>> RowsOfAsync(DealowareDbContext db, string table)
+    private static async Task<List<string>> RowsOfAsync(DealowareDbContext db, string table, string columns = "*")
     {
         // PostgreSQL gives a row's own text, which every type has; SQLite's cells are read one by one.
-        var sql = db.Database.IsNpgsql() ? $"SELECT t::text FROM public.\"{table}\" t" : $"SELECT * FROM \"{table}\"";
+        var sql = db.Database.IsNpgsql()
+            ? $"SELECT t::text FROM (SELECT {columns} FROM public.\"{table}\") t"
+            : $"SELECT {columns} FROM \"{table}\"";
         await db.Database.OpenConnectionAsync();
         return (await ReadAsync(db.Database.GetDbConnection(), sql)).Order(StringComparer.Ordinal).ToList();
     }
