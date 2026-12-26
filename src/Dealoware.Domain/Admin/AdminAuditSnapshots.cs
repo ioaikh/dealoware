@@ -481,9 +481,11 @@ public static class AdminAuditSnapshots
                 while (longEnd < text.Length && (IsWordContinue(text, longEnd) || IsSignInWord(text, longEnd)))
                     longEnd += RuneLength(text, longEnd);
                 if (longEnd > nameEnd
-                    && !IsAuthScheme(name)
                     && TryRedactAssignment(text, nameStart, longEnd, builder, ref copyFrom))
                 {
+                    // After a scheme's name the whole line goes.
+                    if (IsAuthScheme(name))
+                        copyFrom = ConsumeToEndOfLine(span, copyFrom);
                     i = copyFrom;
                     continue;
                 }
@@ -517,14 +519,11 @@ public static class AdminAuditSnapshots
                 }
             }
 
-            if (TryRedactJwtsInWord(text, name, nameStart, builder, ref copyFrom))
-            {
-                i = nameEnd;
-                continue;
-            }
-
+            // The assignment first: it takes out the name, a token in it, and the value.
             if (TryRedactAssignment(text, nameStart, nameEnd, builder, ref copyFrom))
                 i = copyFrom;
+            else if (TryRedactJwtsInWord(text, name, nameStart, builder, ref copyFrom))
+                i = nameEnd;
         }
 
         builder.Append(text, copyFrom, text.Length - copyFrom);
@@ -922,7 +921,7 @@ public static class AdminAuditSnapshots
         StringBuilder builder,
         ref int copyFrom)
     {
-        if (!TryMatchJwtPrefix(word, out var jwtStart, out var jwtLen) || jwtLen <= 0)
+        if (!TryMatchJwtPrefix(word, inWord: true, out var jwtStart, out var jwtLen) || jwtLen <= 0)
             return false;
 
         while (jwtLen > 0)
@@ -933,7 +932,7 @@ public static class AdminAuditSnapshots
             copyFrom = redactFrom + jwtLen;
             var next = SkipJwtDots(word, jwtStart + jwtLen);
             if (next >= word.Length
-                || !TryMatchJwtPrefix(word[next..], out var relStart, out jwtLen))
+                || !TryMatchJwtPrefix(word[next..], inWord: true, out var relStart, out jwtLen))
                 return true;
             jwtStart = next + relStart;
         }
@@ -962,6 +961,7 @@ public static class AdminAuditSnapshots
     /// </summary>
     private static bool TryMatchJwtPrefix(
         ReadOnlySpan<char> text,
+        bool inWord,
         out int matchStart,
         out int matchLength)
     {
@@ -1008,6 +1008,7 @@ public static class AdminAuditSnapshots
 
             if (TryMatchJwtFromSegment(
                     text,
+                    inWord,
                     segmentStart,
                     segmentEnd,
                     ref decodes,
@@ -1031,6 +1032,7 @@ public static class AdminAuditSnapshots
 
     private static bool TryMatchJwtFromSegment(
         ReadOnlySpan<char> text,
+        bool inWord,
         int segmentStart,
         int segmentEnd,
         ref int decodes,
@@ -1078,7 +1080,7 @@ public static class AdminAuditSnapshots
             if (!eyJ && !HeaderHasAlgOrEnc(header, ref decodes, ref decodeCapped))
                 continue;
 
-            if (!TryParseJwtFrom(text[headerAbs..], eyJ, out matchLength))
+            if (!TryParseJwtFrom(text[headerAbs..], inWord, eyJ, out matchLength))
                 continue;
 
             matchStart = headerAbs;
@@ -1117,7 +1119,7 @@ public static class AdminAuditSnapshots
         return false;
     }
 
-    private static bool TryParseJwtFrom(ReadOnlySpan<char> text, bool eyJ, out int matchLength)
+    private static bool TryParseJwtFrom(ReadOnlySpan<char> text, bool inWord, bool eyJ, out int matchLength)
     {
         matchLength = 0;
         Span<int> ends = stackalloc int[6];
@@ -1132,11 +1134,11 @@ public static class AdminAuditSnapshots
             var length = i - start;
             if (length > 0 && !IsBase64Url(text.Slice(start, length)))
             {
-                // The signature ends where its alphabet does: an invisible mark can stand before a full stop.
+                // In a word the signature ends where its alphabet does: an invisible mark can stand before a full stop.
                 var run = 0;
                 while (IsBase64Url(text.Slice(start + run, 1)))
                     run++;
-                if (segments < 2 || run == 0)
+                if (!inWord || segments < 2 || run == 0)
                     break;
                 ends[segments] = start + run;
                 lengths[segments] = run;
@@ -1273,7 +1275,7 @@ public static class AdminAuditSnapshots
     private static bool LooksLikeJwt(ReadOnlySpan<char> text)
     {
         text = TrimTrailingJwtPunct(text);
-        return TryMatchJwtPrefix(text, out var start, out var len)
+        return TryMatchJwtPrefix(text, inWord: false, out var start, out var len)
                && start + len == text.Length;
     }
 
