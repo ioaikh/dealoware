@@ -13,6 +13,7 @@ using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -292,6 +293,7 @@ public static partial class AdminEditEndpoints
         IAdminClock clock,
         IStrategyCopyRepository strategyCopies,
         FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         TimeProvider engineClock,
         CancellationToken cancellationToken)
     {
@@ -402,6 +404,7 @@ public static partial class AdminEditEndpoints
         if (check.IsRefused)
         {
             db.ChangeTracker.Clear();
+            await proposals.KeepAsync(check);
             return AdminDeny.ValidationResult(check.Refusals.ToDictionary(r => r.Field, FieldCheckRefusal));
         }
 
@@ -437,7 +440,7 @@ public static partial class AdminEditEndpoints
             context, request, recorder, fieldPolicy, "Artifact", artifact.Id,
             before, version, after, artifact.Version, correlationId: null, now);
 
-        return await SaveAsync(
+        var saved = await SaveAsync(
             context,
             db,
             unitOfWork,
@@ -519,6 +522,9 @@ public static partial class AdminEditEndpoints
             () => AdminReadEndpoints.ReadArtifactAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the edit.
+        await proposals.KeepAsync(check);
+        return saved;
     }
 
     /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>

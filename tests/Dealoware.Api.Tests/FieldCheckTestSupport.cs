@@ -5,10 +5,13 @@ using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Settings;
+using Dealoware.Infrastructure.FieldChecks;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
 namespace Dealoware.Api.Tests;
@@ -161,9 +164,38 @@ internal static class FieldCheckTestSupport
     {
         public string Name => name;
 
-        public Task<IReadOnlyList<FieldFinding>> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
+        public Task<OutsideFieldAnswer> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
             => throw new InvalidOperationException("No test asks this service.");
     }
+
+    /// <summary>
+    /// The same engine as another copy that was given these services' keys, with the engine's own
+    /// adapters and <paramref name="services"/> as their way out.
+    /// </summary>
+    public static WebApplicationFactory<Program> WithKeys(
+        WebApplicationFactory<Program> host, FakeServices services, bool jev = true, bool model = true)
+        => host.WithWebHostBuilder(builder =>
+        {
+            if (jev)
+                builder.UseSetting(FieldCheckAccess.JevKeyVariable, FakeServices.JevKey);
+            if (model)
+                builder.UseSetting(FieldCheckAccess.ModelKeyVariable, FakeServices.ModelKey);
+            builder.ConfigureTestServices(all =>
+            {
+                all.RemoveAll<FieldCheckTransport>();
+                all.AddSingleton<FieldCheckTransport>(services);
+            });
+        });
+
+    /// <summary>One of the five settings as the console reads it, with its token.</summary>
+    public static async Task<(JsonElement Body, string ETag)> SettingAsync(WebApplicationFactory<Program> host, Guid session, string key)
+    {
+        using var response = await AdminSendAsync(host, HttpMethod.Get, AdminEngineSettingsEndpoints.FieldCheckPaths[key], session);
+        return (await JsonOfAsync(response, HttpStatusCode.OK), Assert.Single(response.Headers.GetValues("ETag")));
+    }
+
+    public static Task<HttpResponseMessage> PatchSettingAsync(WebApplicationFactory<Program> host, Guid session, string key, string json, string etag)
+        => AdminSendAsync(host, HttpMethod.Patch, AdminEngineSettingsEndpoints.FieldCheckPaths[key], session, $$"""{"value":{{json}}}""", etag);
 
     /// <summary>The body of an answer with this status, or the test fails with the answer.</summary>
     public static async Task<JsonElement> JsonOfAsync(HttpResponseMessage response, HttpStatusCode status)

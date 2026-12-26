@@ -18,7 +18,7 @@ public interface IOutsideFieldCheck
     /// (time, failures, the caps) and answers "not sure" for them; the runner takes an exception and
     /// a wrong number of findings as an error of the adapter.
     /// </summary>
-    Task<IReadOnlyList<FieldFinding>> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken);
+    Task<OutsideFieldAnswer> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken);
 }
 
 /// <summary>One text of a call: its position among the write's texts, its kind and the text. Nothing else of it is sent.</summary>
@@ -29,12 +29,23 @@ public sealed record OutsideFieldText(int Position, string Kind, string Text);
 /// <paramref name="Texts"/> and the question are sent; <paramref name="ParticipantId"/> and
 /// <paramref name="DailyCalls"/> are for the counters.
 /// </summary>
-/// <param name="Texts">The texts, at most <see cref="FieldCheckRunner.MaxCallCharacters"/> characters together.</param>
+/// <param name="Texts">The texts, at most <see cref="FieldCheckRunner.MaxCallTexts"/> and <see cref="FieldCheckRunner.MaxCallCharacters"/> characters together.</param>
 /// <param name="AskAboutContactDetails">False with the listing contact check off: only whether the text fits its field is asked.</param>
 /// <param name="ParticipantId">Whose write it is, for that participant's share of the daily cap; null for the operator's.</param>
 /// <param name="DailyCalls">The daily cap in force.</param>
+/// <param name="TimeLimit">The time the whole call may take, the counters included; none left means no call.</param>
 public sealed record OutsideFieldCall(
     IReadOnlyList<OutsideFieldText> Texts,
     bool AskAboutContactDetails,
     string? ParticipantId,
-    int DailyCalls);
+    int DailyCalls,
+    TimeSpan TimeLimit);
+
+/// <summary>What an outside adapter answers: a finding for each text, in the call's order, and at most one word it proposes.</summary>
+public sealed record OutsideFieldAnswer(IReadOnlyList<FieldFinding> Findings, ProposedWord? Proposal = null);
+
+/// <summary>
+/// T61 (task document 2.7): a word an adapter proposes for a list, as it wrote it, from the text at
+/// this position. The runner decides whether it is kept.
+/// </summary>
+public sealed record ProposedWord(int Position, string List, string Word);

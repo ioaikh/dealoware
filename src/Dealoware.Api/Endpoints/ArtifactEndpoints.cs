@@ -10,6 +10,7 @@ using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
@@ -155,6 +156,7 @@ public static class ArtifactEndpoints
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
         FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
         JwtService jwtService,
@@ -187,7 +189,10 @@ public static class ArtifactEndpoints
             },
             cancellationToken);
         if (check.IsRefused)
+        {
+            await proposals.KeepAsync(check);
             return Invalid(check.Messages);
+        }
 
         var artifact = ArtifactMapper.ToDomain(request, sub);
 
@@ -196,6 +201,7 @@ public static class ArtifactEndpoints
         // second create by the same owner waits here and then counts this one. Then the count,
         // the limit in force (the owner's override, else the setting), and the listing.
         var signedOut = false;
+        var changedMeanwhile = false;
         var limit = 0;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
@@ -211,6 +217,13 @@ public static class ArtifactEndpoints
                 if (await artifactRepository.CountTowardListingLimitAsync(sub, ct) >= limit)
                     return false;
 
+                // T61 (2.4): not checked in full, since the owner was at the limit a moment ago.
+                if (check.NotAsked)
+                {
+                    changedMeanwhile = true;
+                    return false;
+                }
+
                 await artifactRepository.AddAsync(artifact, ct);
                 // T61 (2.6): a doubt stores the listing Held, in the same transaction.
                 if (check.Doubt is { } doubt)
@@ -218,13 +231,15 @@ public static class ArtifactEndpoints
                 return true;
             },
             cancellationToken);
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the write.
+        await proposals.KeepAsync(check);
 
         if (!stored)
         {
             // Rolled back, nothing stored.
             return signedOut
                 ? Results.Unauthorized()
-                : Results.Conflict(new { error = ListingLimitReached(limit) });
+                : Results.Conflict(new { error = changedMeanwhile ? EngineWriteConflictMiddleware.Message : ListingLimitReached(limit) });
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
@@ -299,6 +314,7 @@ public static class ArtifactEndpoints
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
         FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -351,7 +367,10 @@ public static class ArtifactEndpoints
                 new FieldCheckRequest(ListingFieldTexts.Of(request)) { ParticipantId = sub },
                 cancellationToken);
             if (check.IsRefused)
+            {
+                await proposals.KeepAsync(check);
                 return Invalid(check.Messages);
+            }
 
             var stored = await unitOfWork.ExecuteAsync(
                 async ct =>
@@ -375,6 +394,7 @@ public static class ArtifactEndpoints
                     return true;
                 },
                 cancellationToken);
+            await proposals.KeepAsync(check);
 
             if (!stored)
             {

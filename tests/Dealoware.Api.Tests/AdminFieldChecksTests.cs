@@ -753,15 +753,6 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         return adapters.Select(a => states[a]).ToArray();
     }
 
-    private static async Task<(JsonElement Body, string ETag)> SettingAsync(WebApplicationFactory<Program> host, Guid session, string key)
-    {
-        using var response = await AdminSendAsync(host, HttpMethod.Get, AdminEngineSettingsEndpoints.FieldCheckPaths[key], session);
-        return (await OkAsync(response), Assert.Single(response.Headers.GetValues("ETag")));
-    }
-
-    private static Task<HttpResponseMessage> PatchSettingAsync(WebApplicationFactory<Program> host, Guid session, string key, string json, string etag)
-        => AdminSendAsync(host, HttpMethod.Patch, AdminEngineSettingsEndpoints.FieldCheckPaths[key], session, $$"""{"value":{{json}}}""", etag);
-
     private Task<List<AdminAuditEntry>> AuditAsync(Guid id)
         => ReadAsync(_host, db => db.AdminAuditLog.AsNoTracking().Where(a => a.EntityId == id).ToListAsync());
 

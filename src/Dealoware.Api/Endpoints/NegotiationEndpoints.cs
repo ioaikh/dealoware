@@ -13,6 +13,7 @@ using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
@@ -214,6 +215,7 @@ public static class NegotiationEndpoints
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         Dealoware.Api.Platform.PlatformSettings platform,
         FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -230,7 +232,7 @@ public static class NegotiationEndpoints
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
             request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, strategyDefaults,
-            defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, fieldCheck, cancellationToken), cancellationToken);
+            defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, fieldCheck, proposals, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -249,6 +251,7 @@ public static class NegotiationEndpoints
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         bool verifiedEmailRule,
         FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         CancellationToken cancellationToken)
     {
         if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
@@ -304,6 +307,7 @@ public static class NegotiationEndpoints
             cancellationToken);
         if (check.IsRefused || check.Doubt is not null)
         {
+            await proposals.KeepAsync(check);
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {
                 { CallerIntentField, check.IsRefused ? check.Messages : [FieldCheckCopy.NotAccepted(CallerIntentField)] }
@@ -419,6 +423,14 @@ public static class NegotiationEndpoints
                     return false;
                 }
 
+                // T61 (task document 2.4): the intent was not checked in full, since the start would
+                // have been refused a moment ago; it would not be now, so the caller asks again.
+                if (check.NotAsked)
+                {
+                    refusal = Results.Conflict(new { error = EngineWriteConflictMiddleware.Message });
+                    return false;
+                }
+
                 await negotiationRepository.AddAsync(negotiation!, ct);
 
                 // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
@@ -479,6 +491,9 @@ public static class NegotiationEndpoints
                 return true;
             },
             cancellationToken);
+
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the start.
+        await proposals.KeepAsync(check);
 
         if (refusal is not null)
             return refusal;

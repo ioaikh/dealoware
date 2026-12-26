@@ -13,7 +13,8 @@ public sealed record FieldCheckRequest(IReadOnlyList<CheckedText> Texts)
 
     /// <summary>
     /// Asked at most once, just before a first outside call: whether the write would be refused
-    /// anyway (the listing limit, the start limit, the listing's status). True: no call is made.
+    /// anyway (the listing limit, the start limit, the listing's status). True: no call is made, and
+    /// the result may be <see cref="FieldCheckResult.NotAsked"/>.
     /// </summary>
     public Func<CancellationToken, Task<bool>>? RefusedAnyway { get; init; }
 }
@@ -25,11 +26,28 @@ public sealed record FieldRefusal(string Field, string Reason, string Message);
 public sealed record FieldDoubt(string Kind, string Reason);
 
 /// <summary>
+/// T61 (task document 2.7): a word for the operator's queue: the kind of the text it stands in, the
+/// list it is proposed for, the word, and the adapter that proposed it.
+/// </summary>
+public sealed record FieldTermSuggestion(string Kind, string List, string Word, string Adapter);
+
+/// <summary>
 /// T61 (task document 2.4): what the check says of one write, the worst answer of its texts:
 /// refused, then on hold, then allowed.
 /// </summary>
 public sealed record FieldCheckResult(IReadOnlyList<FieldRefusal> Refusals, FieldDoubt? Doubt)
 {
+    /// <summary>
+    /// Whether a text is left not sure, and its end rule would not allow it, because no outside
+    /// service was asked of a write that would be refused anyway (<see cref="FieldCheckRequest.RefusedAnyway"/>).
+    /// The caller gives that refusal, which is the built one and not the end rule's. When the write
+    /// would no longer be refused by then, the caller stores nothing and says that it changed meanwhile.
+    /// </summary>
+    public bool NotAsked { get; init; }
+
+    /// <summary>The words the AI model proposed for the operator's queue (2.7), which the caller keeps once the write is over.</summary>
+    public IReadOnlyList<FieldTermSuggestion> Suggestions { get; init; } = [];
+
     public static readonly FieldCheckResult Allowed = new([], null);
 
     public bool IsRefused => Refusals.Count > 0;

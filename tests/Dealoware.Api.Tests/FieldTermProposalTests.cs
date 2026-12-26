@@ -1,9 +1,14 @@
 using System.Net;
 using System.Text.Json;
 using Dealoware.Api.Admin;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.FieldChecks;
+using Dealoware.Domain.Settings;
+using Dealoware.Infrastructure.FieldChecks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using static Dealoware.Api.Tests.FieldCheckTestSupport;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
@@ -14,6 +19,8 @@ namespace Dealoware.Api.Tests;
 /// nothing while it waits. The operator's approve adds the entry in the same transaction, two audit
 /// rows under one correlation ID; a reject keeps nothing of the word but its hash, in the row, in the
 /// answer and in the audit log. Both take the word's token (428, 409), and a word is decided once.
+/// The intake: a word the model proposed waits once for its kind, never when it is an entry or was
+/// decided before, 200 at most, and what goes wrong there is not the write's.
 /// Runs on SQLite, and in the PostgreSQL CI job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
@@ -213,6 +220,139 @@ public class FieldTermProposalTests : IClassFixture<FieldCheckHost>, IAsyncLifet
     }
 
     // ---- harness ----
+
+    // ---- The intake -------------------------------------------------------------------------------------
+
+    private static FieldCheckResult Proposing(string word, string kind = FieldKinds.Description, string list = FieldTermLists.Refuse)
+        => FieldCheckResult.Allowed with { Suggestions = [new FieldTermSuggestion(kind, list, word, FieldCheckAdapters.Model)] };
+
+    private FieldTermIntake Intake => _host.Services.GetRequiredService<FieldTermIntake>();
+
+    private Task<List<string>> WaitingAsync() => ReadAsync(_host, db => db.FieldTermProposals.AsNoTracking()
+        .Where(p => p.State == FieldTermProposal.Pending).OrderBy(p => p.Kind).ThenBy(p => p.Term)
+        .Select(p => p.Kind + " " + p.List + " " + p.Term + " " + p.Adapter).ToListAsync());
+
+    [Fact]
+    public async Task T61_23_AProposedWord_IsKeptOnceForItsKind_AndNotWhenItIsAnEntry_OrWasDecidedBefore()
+    {
+        await Intake.KeepAsync(FieldCheckResult.Allowed);
+        Assert.Empty(await WaitingAsync());
+
+        await Intake.KeepAsync(Proposing("cash app"));
+        await Intake.KeepAsync(Proposing("cash app"));
+        await Intake.KeepAsync(Proposing("cash app", list: FieldTermLists.Accept));
+        await Intake.KeepAsync(Proposing("cash app", FieldKinds.Value));
+        Assert.Equal(["description refuse cash app model", "value refuse cash app model"], await WaitingAsync());
+
+        // An entry for the kind or for every kind, whichever list it is on.
+        await AddTermAsync(_host, FieldKinds.Subject, FieldTermLists.Accept, "gift card");
+        await AddTermAsync(_host, FieldKinds.Every, FieldTermLists.Refuse, "crypto only");
+        await Intake.KeepAsync(Proposing("gift card", FieldKinds.Subject));
+        await Intake.KeepAsync(Proposing("crypto only", FieldKinds.Subject));
+        await Intake.KeepAsync(Proposing("gift card"));
+        Assert.Equal(["description refuse cash app model", "description refuse gift card model", "value refuse cash app model"], await WaitingAsync());
+
+        // Rejected, only its hash is left, and it does not come back; approved, it is an entry.
+        var session = await AdminSessionAsync(_host);
+        var rows = await ReadAsync(_host, db => db.FieldTermProposals.AsNoTracking().Where(p => p.Kind == FieldKinds.Description).ToListAsync());
+        foreach (var row in rows)
+        {
+            using var decided = await DecideAsync(session, row.Id, row.Term == "cash app" ? "reject" : "approve", TagOf(row));
+            Assert.Equal(HttpStatusCode.OK, decided.StatusCode);
+        }
+
+        await Intake.KeepAsync(Proposing("cash app"));
+        await Intake.KeepAsync(Proposing("gift card"));
+        Assert.Equal(["value refuse cash app model"], await WaitingAsync());
+    }
+
+    [Fact]
+    public async Task T61_23_AtMost200WordsWait()
+    {
+        await ReadAsync(_host, db =>
+        {
+            db.FieldTermProposals.AddRange(Enumerable.Range(0, FieldTermProposal.MaxPending).Select(i => FieldTermProposal.Propose(
+                FieldKinds.Value, FieldTermLists.Accept, $"word {i}", FieldCheckAdapters.Model, DateTimeOffset.UtcNow)));
+            return db.SaveChangesAsync();
+        });
+        Assert.Equal(200, FieldTermProposal.MaxPending);
+        await Intake.KeepAsync(Proposing("one more"));
+        Assert.Equal(200, (await WaitingAsync()).Count);
+
+        await ReadAsync(_host, async db =>
+        {
+            (await db.FieldTermProposals.FirstAsync()).Reject(DateTimeOffset.UtcNow);
+            return await db.SaveChangesAsync();
+        });
+        await Intake.KeepAsync(Proposing("one more"));
+        Assert.Contains("description refuse one more model", await WaitingAsync());
+        await Intake.KeepAsync(Proposing("and another"));
+        Assert.Equal(200, (await WaitingAsync()).Count);
+    }
+
+    [Fact]
+    public async Task T61_23_TheSameWordAtTheSameMoment_WaitsOnce_AndNothingIsWarnedOf()
+    {
+        _host.LogCollector.Clear();
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => Intake.KeepAsync(Proposing("at once")))));
+        Assert.Equal(["description refuse at once model"], await WaitingAsync());
+        Assert.DoesNotContain(_host.LogCollector.Lines, l => l.Contains("proposed word could not be stored", StringComparison.Ordinal));
+    }
+
+    /// <summary>A word that cannot be stored is dropped with a warning that names the kind of failure alone.</summary>
+    [Fact]
+    public async Task T61_23_AFailureOfTheIntake_IsNeverTheWrites()
+    {
+        var logs = new CollectingLoggerProvider();
+        using var factory = LoggerFactory.Create(l => l.AddProvider(logs));
+        var warnings = new FieldCheckWarnings(TimeProvider.System, factory.CreateLogger<FieldCheckWarnings>());
+        var intake = new FieldTermIntake(new NoScopes(), warnings, TimeProvider.System);
+
+        await intake.KeepAsync(Proposing("zyxwword"));
+
+        var line = Assert.Single(logs.Lines);
+        Assert.Contains("|Warning|[FieldCheck] A proposed word could not be stored (InvalidOperationException).", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("zyxwword", line, StringComparison.Ordinal);
+    }
+
+    private sealed class NoScopes : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => throw new InvalidOperationException("zyxwword");
+    }
+
+    /// <summary>
+    /// Through the engine's own route and the model's own adapter: the word waits after a stored write
+    /// and after one refused for another reason, and none is kept from a text refused for a hidden
+    /// contact detail. It acts on nothing, and no log line holds it.
+    /// </summary>
+    [Fact]
+    public async Task T61_23_AWordTheModelProposes_WaitsAfterTheWrite_AndNoneFromATextWithHiddenContactDetails()
+    {
+        var services = new FakeServices { Proposes = sent => [new { key = sent.Texts.Keys.Single(), list = "refuse", word = "Zyxwword--Deal" }] };
+        await using var copy = WithKeys(_host, services, jev: false);
+        await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Hold, Step(FieldCheckAdapters.Model));
+        await SetAsync(_host, FieldCheckSetting.ModelKey, FieldCheckSetting.On);
+        var owner = ClientOf(copy, await RegisterAsync(_host, "owner"));
+        _host.LogCollector.Clear();
+
+        services.Says = _ => "contact-details";
+        using (var refused = await PostJsonAsync(owner, "/artifacts", WithDescription("a zyxwword deal, ask me where")))
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Empty(await WaitingAsync());
+
+        services.Says = _ => "wrong-kind";
+        using (var refused = await PostJsonAsync(owner, "/artifacts", WithDescription("a zyxwword deal, only today")))
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(["description refuse zyxwword deal model"], await WaitingAsync());
+
+        await ReadAsync(_host, db => db.FieldTermProposals.ExecuteDeleteAsync());
+        services.Says = _ => "fits";
+        Assert.Equal("Active", (await CreateAsync(owner, WithDescription("a zyxwword deal, only today"))).GetProperty("status").GetString());
+        Assert.Equal(["description refuse zyxwword deal model"], await WaitingAsync());
+        // It waits, so the same words pass again.
+        Assert.Equal("Active", (await CreateAsync(owner, WithDescription("a zyxwword deal, only today"))).GetProperty("status").GetString());
+        Assert.DoesNotContain(_host.LogCollector.Lines, l => l.Contains("zyxwword", StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>No token 428, a token that is none 400, another word's 409, a word that is not there 404: nothing is written.</summary>
     private async Task AssertRefusedWithoutItsTokenAsync(Guid session, Guid id, string what)

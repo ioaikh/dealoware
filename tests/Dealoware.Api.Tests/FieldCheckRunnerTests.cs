@@ -13,7 +13,8 @@ namespace Dealoware.Api.Tests;
 /// setup; each text on its own and the worst result of the write; the reason codes; the contact
 /// rules first; one call for each outside adapter in a write, in the kinds' order, within its size,
 /// never with a text that has a plain contact detail, a word of the intents table, or anything at
-/// all while the adapter is locked or the write would be refused anyway.
+/// all while the adapter is locked or the write would be refused anyway. T61-20 and T61-22: which
+/// proposed words are kept, the texts of one call, and the time both adapters have together.
 /// </summary>
 public class FieldCheckRunnerTests
 {
@@ -268,7 +269,36 @@ public class FieldCheckRunnerTests
         // Asked once for the two adapters.
         Assert.Equal(1, asked);
         Assert.Equal(refusedAnyway ? 0 : 2, bench.Calls.Count);
-        Assert.Equal(refusedAnyway ? new FieldDoubt(FieldKinds.Description, FieldCheckReasons.NotAsked) : null, result.Doubt);
+        Assert.Equal((refusedAnyway, null), (result.NotAsked, result.Doubt));
+        Assert.False(result.IsRefused);
+    }
+
+    /// <summary>
+    /// What was not asked is neither the end rule's refusal nor a hold: the caller gives the refusal the
+    /// write was going to have. A real denial of another text still comes first, a chain that allows what
+    /// it is not sure of asks nothing more, and a later step that is sure settles the text.
+    /// </summary>
+    [Fact]
+    public async Task T61_22_WhatWasNotAsked_IsLeftToTheBuiltRefusal_ButADenialStands()
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Refuse, "sword"));
+        bench.Outside(Jev);
+        bench.Chain(FieldKinds.Subject, Refuse, TermsStep, Step(Jev));
+        bench.Chain(FieldKinds.Value, FieldCheckEndRules.Allow, Step(Jev));
+        bench.Chain(FieldKinds.Location, Refuse, Step(Jev), Step(FieldCheckAdapters.AlwaysAllow));
+        Task<FieldCheckResult> CheckAsync(params (string, string)[] texts) => bench.CheckAsync(_ => Task.FromResult(true), texts);
+
+        var left = await CheckAsync(Text(FieldKinds.Subject, "A steel frame"));
+        Assert.Equal((true, false, null), (left.NotAsked, left.IsRefused, left.Doubt));
+
+        var denied = await CheckAsync(Text(FieldKinds.Subject, "A steel frame"), Text(FieldKinds.Subject, "A sword"));
+        Assert.Equal(["subject 1 cannot contain \"sword\"."], denied.Messages);
+        Assert.False(denied.NotAsked);
+
+        var allowed = await CheckAsync(Text(FieldKinds.Value, "USD"), Text(FieldKinds.Location, "near the river"));
+        Assert.Equal((false, false, null), (allowed.NotAsked, allowed.IsRefused, allowed.Doubt));
+        Assert.Empty(bench.Calls);
     }
 
     [Fact]
@@ -289,6 +319,95 @@ public class FieldCheckRunnerTests
         Assert.Equal([3, 0, 2], call.Texts.Select(t => t.Position));
         Assert.Equal(FieldCheckRunner.MaxCallCharacters, call.Texts.Sum(t => t.Text.Length));
         Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.OverLimit), result.Doubt);
+    }
+
+    [Fact]
+    public async Task T61_22_OneCall_HoldsAtMost35Texts_TheShortFieldsFirst()
+    {
+        var bench = new Bench();
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Property, Hold, Step(Model));
+        bench.Chain(FieldKinds.Subject, Hold, Step(Model));
+
+        var texts = Enumerable.Range(0, 40).Select(i => Text(FieldKinds.Property, $"value {i}")).Append(Text(FieldKinds.Subject, "Bike")).ToArray();
+        var result = await bench.CheckAsync(texts);
+
+        var (_, call) = Assert.Single(bench.Calls);
+        Assert.Equal(35, FieldCheckRunner.MaxCallTexts);
+        Assert.Equal([40, .. Enumerable.Range(0, 34)], call.Texts.Select(t => t.Position));
+        Assert.Equal(new FieldDoubt(FieldKinds.Property, FieldCheckReasons.OverLimit), result.Doubt);
+    }
+
+    /// <summary>1,500 ms for each adapter and 2,000 ms for both: the second gets what the first left, and nothing when none is left.</summary>
+    [Theory]
+    [InlineData(100, 1_500)]
+    [InlineData(500, 1_500)]
+    [InlineData(1_200, 800)]
+    [InlineData(2_000, 0)]
+    [InlineData(2_300, -300)]
+    public async Task T61_22_TheTimeOfAWrite_IsSharedByTheTwoAdapters(int firstTakes, int leftForTheSecond)
+    {
+        var bench = new Bench();
+        bench.Outside(Jev, _ => { bench.Time.Pass(TimeSpan.FromMilliseconds(firstTakes)); return FieldFinding.NotSure(FieldCheckReasons.Timeout); });
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Description, Hold, Step(Jev), Step(Model));
+
+        await bench.CheckAsync(Text(FieldKinds.Description, "A steel frame"));
+
+        Assert.Equal([1_500, leftForTheSecond], bench.Calls.Select(c => c.Call.TimeLimit.TotalMilliseconds));
+    }
+
+    [Fact]
+    public async Task T61_20_AProposedWord_IsKeptInItsMatchingForm_WithItsKind_OnlyWhenItStandsInItsText()
+    {
+        var bench = new Bench();
+        bench.Outside(Model);
+        bench.Chain(FieldKinds.Description, Hold, Step(Model));
+        var texts = new[] { Text(FieldKinds.Subject, "Lamp"), Text(FieldKinds.Description, "Steel frame, as new"), Text(FieldKinds.Description, "Call bell") };
+
+        bench.Proposal = new ProposedWord(1, FieldTermLists.Accept, "STEEL frame");
+        Assert.Equal(
+            new FieldTermSuggestion(FieldKinds.Description, FieldTermLists.Accept, "steel frame", Model),
+            Assert.Single((await bench.CheckAsync(texts)).Suggestions));
+
+        foreach (var none in new ProposedWord?[]
+                 {
+                     null,
+                     new(1, FieldTermLists.Accept, "wooden frame"),
+                     new(1, FieldTermLists.Accept, "tee"),
+                     new(1, "maybe", "steel frame"),
+                     // A text of another position, one that was not sent, and one there is not.
+                     new(2, FieldTermLists.Accept, "steel frame"),
+                     new(0, FieldTermLists.Accept, "lamp"),
+                     new(7, FieldTermLists.Accept, "steel frame")
+                 })
+        {
+            bench.Proposal = none;
+            Assert.Empty((await bench.CheckAsync(texts)).Suggestions);
+        }
+    }
+
+    [Fact]
+    public async Task T61_20_NoWordIsKept_FromATextDeniedForContactDetails_ByEitherAdapter()
+    {
+        foreach (var denies in new[] { Jev, Model })
+        {
+            var bench = new Bench();
+            bench.Outside(Jev, _ => denies == Jev ? FieldFinding.Deny(FieldCheckReasons.ContactDetails) : FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
+            bench.Outside(Model, _ => denies == Model ? FieldFinding.Deny(FieldCheckReasons.ContactDetails) : FieldFinding.Allow(FieldCheckReasons.Fits));
+            bench.Chain(FieldKinds.Description, Hold, Step(Jev, onDeny: "next"), Step(Model));
+            bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "ring me");
+            Assert.Empty((await bench.CheckAsync(Text(FieldKinds.Description, "ring me, jane at example dot com"))).Suggestions);
+        }
+
+        // From a text refused for another reason it is kept: that is where a refused word comes from.
+        var wrong = new Bench();
+        wrong.Outside(Model, _ => FieldFinding.Deny(FieldCheckReasons.WrongKind));
+        wrong.Chain(FieldKinds.Description, Hold, Step(Model));
+        wrong.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "ring me");
+        var refused = await wrong.CheckAsync(Text(FieldKinds.Description, "ring me"));
+        Assert.True(refused.IsRefused);
+        Assert.Equal("ring me", Assert.Single(refused.Suggestions).Word);
     }
 
     [Theory]
@@ -424,6 +543,12 @@ public class FieldCheckRunnerTests
 
         public List<string> Warnings { get; } = [];
 
+        /// <summary>The word the AI model's fake proposes.</summary>
+        public ProposedWord? Proposal { get; set; }
+
+        /// <summary>The time the runner measures the calls by; it stands still unless a fake moves it.</summary>
+        public StillClock Time { get; } = new();
+
         public int Reads { get; private set; }
 
         public void Chain(string kind, string endRule, params FieldCheckStep[] steps)
@@ -455,7 +580,7 @@ public class FieldCheckRunnerTests
             => CheckAsync(refusedAnyway, default, texts);
 
         private Task<FieldCheckResult> CheckAsync(Func<CancellationToken, Task<bool>>? refusedAnyway, CancellationToken ct, (string Kind, string Text)[] texts)
-            => new FieldCheckRunner(this, this, new FieldCheckSettings(_warnings), _warnings, _outside).CheckAsync(
+            => new FieldCheckRunner(this, this, new FieldCheckSettings(_warnings), _warnings, Time, _outside).CheckAsync(
                 new FieldCheckRequest(texts.Select((t, i) => new CheckedText(t.Kind, $"{t.Kind} {i}", t.Text)).ToList())
                 {
                     ParticipantId = "participant:x",
@@ -496,11 +621,24 @@ public class FieldCheckRunnerTests
         {
             public string Name => name;
 
-            public Task<IReadOnlyList<FieldFinding>> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
+            public Task<OutsideFieldAnswer> AskAsync(OutsideFieldCall call, CancellationToken cancellationToken)
             {
                 bench.Calls.Add((name, call));
-                return Task.FromResult<IReadOnlyList<FieldFinding>>(call.Texts.Take(answers ?? call.Texts.Count).Select(answer).ToList());
+                var findings = call.Texts.Take(answers ?? call.Texts.Count).Select(answer).ToList();
+                return Task.FromResult(new OutsideFieldAnswer(findings, name == Model ? bench.Proposal : null));
             }
+        }
+
+        /// <summary>A clock whose measured time moves only when told to.</summary>
+        public sealed class StillClock : TimeProvider
+        {
+            private long _timestamp;
+
+            public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+            public override long GetTimestamp() => _timestamp;
+
+            public void Pass(TimeSpan time) => _timestamp += time.Ticks;
         }
     }
 }

@@ -5,6 +5,7 @@ using Dealoware.Api.Events;
 using Dealoware.Api.Observability;
 using Dealoware.Api.Platform;
 using Dealoware.Infrastructure;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
@@ -123,6 +124,10 @@ builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
 builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckWarnings>();
 builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckSettings>();
 builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>();
+// T61 (task document 2.4, "Two locks"): an outside service has a client here only when this copy was
+// given its key. The second lock, its switch, is an engine setting and starts off.
+var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
+builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
 
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
@@ -403,6 +408,11 @@ app.Logger.LogInformation(
     rateLimitOptions.AuthRegister.PermitLimit, rateLimitOptions.AuthRegister.WindowSeconds,
     rateLimitOptions.AuthToken.PermitLimit, rateLimitOptions.AuthToken.WindowSeconds,
     Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes);
+
+// T61: which outside field checks this copy could ask, said once at start-up. Never a key.
+app.Logger.LogInformation("[FieldCheck] Outside services: {Services}", fieldCheckAccess.ToString());
+foreach (var problem in fieldCheckAccess.Problems)
+    app.Logger.LogWarning("[FieldCheck] {Problem}", problem);
 
 // The search's settings, said once at start-up (spec §10.2): the release checks them here.
 var searchOptions = app.Services.GetRequiredService<Dealoware.Infrastructure.Persistence.ListingSearchOptions>();

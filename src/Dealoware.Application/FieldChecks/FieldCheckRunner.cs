@@ -20,10 +20,23 @@ public sealed class FieldCheckRunner
     /// <summary>The most characters of text in one call to an outside adapter.</summary>
     public const int MaxCallCharacters = 16_000;
 
+    /// <summary>
+    /// The most texts in one call: the AI model answers each text in at most 1,000 output tokens
+    /// together, and an answer cut off there would make every text not sure.
+    /// </summary>
+    public const int MaxCallTexts = 35;
+
+    /// <summary>The longest one outside adapter may take in a write.</summary>
+    public static readonly TimeSpan CallLimit = TimeSpan.FromMilliseconds(1_500);
+
+    /// <summary>The longest both outside adapters may take together in a write.</summary>
+    public static readonly TimeSpan WriteLimit = TimeSpan.FromMilliseconds(2_000);
+
     private readonly IFieldCheckRepository _setup;
     private readonly IEngineSettingRepository _settingRows;
     private readonly FieldCheckSettings _settings;
     private readonly FieldCheckWarnings _warnings;
+    private readonly TimeProvider _clock;
     private readonly IReadOnlyList<IOutsideFieldCheck> _outside;
 
     public FieldCheckRunner(
@@ -31,12 +44,14 @@ public sealed class FieldCheckRunner
         IEngineSettingRepository settingRows,
         FieldCheckSettings settings,
         FieldCheckWarnings warnings,
+        TimeProvider clock,
         IEnumerable<IOutsideFieldCheck> outside)
     {
         _setup = setup;
         _settingRows = settingRows;
         _settings = settings;
         _warnings = warnings;
+        _clock = clock;
         _outside = outside.ToList();
     }
 
@@ -64,17 +79,18 @@ public sealed class FieldCheckRunner
         var paths = request.Texts
             .Select((text, position) => new TextPath(position, text, chains[text.Kind].Steps, chains[text.Kind].EndRule))
             .ToList();
-        bool? refusedAnyway = null;
+        var outside = new OutsideCalls(request, switches);
         foreach (var adapter in FieldCheckAdapters.Outside)
         {
             TakeOwnSteps(paths, matcher);
             var waiting = paths.Where(p => p.Adapter == adapter).ToList();
             if (waiting.Count > 0)
-                refusedAnyway = await AskAsync(adapter, waiting, request, switches, refusedAnyway, cancellationToken);
+                await AskAsync(adapter, waiting, outside, cancellationToken);
         }
 
         TakeOwnSteps(paths, matcher);
-        return Worst(paths);
+        var result = Worst(paths);
+        return outside.Proposals.Count == 0 ? result : result with { Suggestions = Kept(outside.Proposals, paths) };
     }
 
     /// <summary>The chain of each kind: the stored row's, or the starting setup.</summary>
@@ -130,17 +146,11 @@ public sealed class FieldCheckRunner
     /// The one call of a write to an outside adapter. Never sent: an intent of the table, which is
     /// allowed here; a text with a plain contact detail (possible only with the contact check off);
     /// any text while the adapter is locked, or when the write would be refused anyway. The call is
-    /// filled in the kinds' order with whole texts, and one that does not fit is not sent. Returns
-    /// whether the write would be refused anyway, once that was asked.
+    /// filled in the kinds' order with whole texts, and one that does not fit is not sent.
     /// </summary>
-    private async Task<bool?> AskAsync(
-        string adapter,
-        List<TextPath> waiting,
-        FieldCheckRequest request,
-        FieldCheckSwitches switches,
-        bool? refusedAnyway,
-        CancellationToken cancellationToken)
+    private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, CancellationToken cancellationToken)
     {
+        var switches = outside.Switches;
         var toSend = new List<TextPath>();
         foreach (var path in waiting)
         {
@@ -153,27 +163,27 @@ public sealed class FieldCheckRunner
         }
 
         if (toSend.Count == 0)
-            return refusedAnyway;
+            return;
 
         var service = _outside.FirstOrDefault(o => o.Name == adapter);
         if (service is null || !switches.IsOn(adapter))
         {
             TakeAll(toSend, FieldCheckReasons.Locked);
-            return refusedAnyway;
+            return;
         }
 
-        refusedAnyway ??= request.RefusedAnyway is { } ask && await ask(cancellationToken);
-        if (refusedAnyway == true)
+        outside.RefusedAnyway ??= outside.Request.RefusedAnyway is { } ask && await ask(cancellationToken);
+        if (outside.RefusedAnyway == true)
         {
             TakeAll(toSend, FieldCheckReasons.NotAsked);
-            return refusedAnyway;
+            return;
         }
 
         var sent = new List<TextPath>();
         var room = MaxCallCharacters;
         foreach (var path in toSend.OrderBy(p => IndexInCall(p.Text.Kind)).ThenBy(p => p.Position))
         {
-            if (path.Text.Text.Length > room)
+            if (sent.Count == MaxCallTexts || path.Text.Text.Length > room)
             {
                 path.Take(FieldFinding.NotSure(FieldCheckReasons.OverLimit));
                 continue;
@@ -184,29 +194,52 @@ public sealed class FieldCheckRunner
         }
 
         if (sent.Count == 0)
-            return refusedAnyway;
+            return;
 
-        var findings = await FindOutsideAsync(
+        var left = WriteLimit - outside.Taken;
+        var started = _clock.GetTimestamp();
+        var answer = await FindOutsideAsync(
             service,
             new OutsideFieldCall(
                 sent.Select(p => new OutsideFieldText(p.Position, p.Text.Kind, p.Text.Text)).ToList(),
                 AskAboutContactDetails: switches.ListingContactCheck,
-                request.ParticipantId,
-                switches.DailyCalls),
+                outside.Request.ParticipantId,
+                switches.DailyCalls,
+                left < CallLimit ? left : CallLimit),
             cancellationToken);
+        outside.Taken += _clock.GetElapsedTime(started);
+
         for (var i = 0; i < sent.Count; i++)
-            sent[i].Take(findings is null ? FieldFinding.NotSure(FieldCheckReasons.Error) : findings[i]);
-        return refusedAnyway;
+            sent[i].Take(answer is null ? FieldFinding.NotSure(FieldCheckReasons.Error) : answer.Findings[i]);
+        if (answer?.Proposal is { } word && sent.Any(p => p.Position == word.Position))
+            outside.Proposals.Add((adapter, word));
     }
 
-    /// <summary>The adapter's findings, one for each text; null when it failed.</summary>
-    private async Task<IReadOnlyList<FieldFinding>?> FindOutsideAsync(IOutsideFieldCheck service, OutsideFieldCall call, CancellationToken cancellationToken)
+    /// <summary>
+    /// The proposed words that may wait for the operator (2.7), by the engine's own rules
+    /// (<see cref="ProposedWords"/>). None from a text an adapter denied for a hidden contact detail.
+    /// </summary>
+    private static List<FieldTermSuggestion> Kept(List<(string Adapter, ProposedWord Word)> proposals, List<TextPath> paths)
+    {
+        var kept = new List<FieldTermSuggestion>();
+        foreach (var (adapter, word) in proposals)
+        {
+            var path = paths[word.Position];
+            if (FieldTermLists.IsList(word.List) && !path.HidContactDetails && ProposedWords.MayWait(word.Word, path.Text.Text))
+                kept.Add(new FieldTermSuggestion(path.Text.Kind, word.List, FieldTextMatcher.MatchingForm(word.Word), adapter));
+        }
+
+        return kept;
+    }
+
+    /// <summary>The adapter's answer, with a finding for each text; null when it failed.</summary>
+    private async Task<OutsideFieldAnswer?> FindOutsideAsync(IOutsideFieldCheck service, OutsideFieldCall call, CancellationToken cancellationToken)
     {
         try
         {
-            var findings = await service.AskAsync(call, cancellationToken);
-            if (findings.Count == call.Texts.Count)
-                return findings;
+            var answer = await service.AskAsync(call, cancellationToken);
+            if (answer.Findings.Count == call.Texts.Count)
+                return answer;
             _warnings.AdapterFailed(service.Name, "wrong number of findings");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -238,12 +271,15 @@ public sealed class FieldCheckRunner
     {
         var refusals = new List<FieldRefusal>();
         FieldDoubt? doubt = null;
+        var notAsked = false;
         foreach (var path in paths)
         {
             var finding = path.Result;
             if (finding.Answer == FieldAnswer.Allow)
                 continue;
-            if (finding.Answer == FieldAnswer.Deny || path.EndRule == FieldCheckEndRules.Refuse)
+            if (finding.Answer == FieldAnswer.NotSure && path.WasNotAsked && path.EndRule != FieldCheckEndRules.Allow)
+                notAsked = true;
+            else if (finding.Answer == FieldAnswer.Deny || path.EndRule == FieldCheckEndRules.Refuse)
             {
                 if (refusals.Count < FieldCheckCopy.MaxRefusals)
                     refusals.Add(new FieldRefusal(path.Text.Field, finding.Reason, FieldCheckCopy.For(path.Text.Field, finding)));
@@ -254,7 +290,23 @@ public sealed class FieldCheckRunner
             }
         }
 
-        return refusals.Count > 0 ? new FieldCheckResult(refusals, null) : new FieldCheckResult([], doubt);
+        return refusals.Count > 0 ? new FieldCheckResult(refusals, null) : new FieldCheckResult([], doubt) { NotAsked = notAsked };
+    }
+
+    /// <summary>What the outside calls of one write share.</summary>
+    private sealed class OutsideCalls(FieldCheckRequest request, FieldCheckSwitches switches)
+    {
+        public FieldCheckRequest Request => request;
+
+        public FieldCheckSwitches Switches => switches;
+
+        /// <summary>Whether the write would be refused anyway, once that was asked.</summary>
+        public bool? RefusedAnyway { get; set; }
+
+        /// <summary>The time the calls have taken together.</summary>
+        public TimeSpan Taken { get; set; }
+
+        public List<(string Adapter, ProposedWord Word)> Proposals { get; } = [];
     }
 
     /// <summary>One text on its way through its chain.</summary>
@@ -271,12 +323,22 @@ public sealed class FieldCheckRunner
 
         public string EndRule => endRule;
 
+        /// <summary>Whether a step denied it for a contact detail.</summary>
+        public bool HidContactDetails { get; private set; }
+
+        /// <summary>Whether an outside step was passed over because the write would be refused anyway.</summary>
+        public bool WasNotAsked { get; private set; }
+
         /// <summary>The adapter of the step the text waits at; null once its chain has ended.</summary>
         public string? Adapter => _stopped is null && _step < steps.Count ? steps[_step].Adapter : null;
 
         /// <summary>The answer of the step the text waits at.</summary>
         public void Take(FieldFinding finding)
         {
+            if (finding is { Answer: FieldAnswer.Deny, Reason: FieldCheckReasons.ContactDetails })
+                HidContactDetails = true;
+            if (finding.Reason == FieldCheckReasons.NotAsked)
+                WasNotAsked = true;
             if (finding.Answer == FieldAnswer.NotSure)
                 _lastUnsure = finding;
             else

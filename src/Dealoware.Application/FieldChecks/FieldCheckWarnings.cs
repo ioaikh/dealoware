@@ -41,6 +41,13 @@ public sealed class FieldCheckWarnings
             _logger.LogWarning("[FieldCheck] The adapter {Adapter} failed ({Failure}); its texts are not sure.", adapter, failure);
     }
 
+    /// <summary>A word proposed for the operator's queue could not be stored; the write it came from is not touched.</summary>
+    public void ProposalNotKept(string failure)
+    {
+        if (IsDue("proposal"))
+            _logger.LogWarning("[FieldCheck] A proposed word could not be stored ({Failure}).", failure);
+    }
+
     private bool IsDue(string subject)
     {
         var now = _clock.GetUtcNow();
