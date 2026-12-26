@@ -68,6 +68,15 @@ public class ArtifactRepository : IArtifactRepository
     public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts.AnyAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
 
+    public Task<bool> TakesStartOfAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .Where(a => a.Id == id)
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
+            .AnyAsync(
+                a => !_context.ParticipantBlocks.Any(b =>
+                    b.OwnerSub == a.OwnerParticipantId && b.BlockedSub == callerParticipantId && b.RemovedAt == null),
+                cancellationToken);
+
     /// <remarks>
     /// The owner's edit relies on one snapshot: when the content it is sent is the content
     /// read, it writes nothing and answers 200 with the version read, so a read that took
@@ -86,6 +95,13 @@ public class ArtifactRepository : IArtifactRepository
                 ct),
             cancellationToken);
     }
+
+    public Task<string?> GetRemovalReasonAsync(Guid id, string ownerParticipantId, CancellationToken cancellationToken = default)
+        => _context.Artifacts
+            .AsNoTracking()
+            .Where(a => a.Id == id && a.OwnerParticipantId == ownerParticipantId && a.DeletedAt != null)
+            .Select(a => a.RemovalReason)
+            .FirstOrDefaultAsync(cancellationToken);
 
     /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByIdForOwnerAsync"/>.</remarks>
     public async Task<IReadOnlyList<Artifact>> GetByOwnerAsync(string ownerParticipantId, CancellationToken cancellationToken = default)
@@ -308,7 +324,7 @@ public class ArtifactRepository : IArtifactRepository
         => _context.Artifacts
             .AsNoTracking()
             .Where(a => a.Id == id)
-            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
             .Select(a => new ListingIntent(a.Intent))
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -316,7 +332,7 @@ public class ArtifactRepository : IArtifactRepository
         => _context.Artifacts
             .AsNoTracking()
             .Where(a => a.Id == id)
-            .Where(ListingSearchStore.WhoIsShown(callerParticipantId))
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
             .Select(a => (string?)a.OwnerParticipantId)
             .FirstOrDefaultAsync(cancellationToken);
 

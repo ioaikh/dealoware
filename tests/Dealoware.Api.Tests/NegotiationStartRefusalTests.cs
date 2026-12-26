@@ -290,8 +290,12 @@ public class NegotiationStartRefusalTests
         return (await response.Content.ReadAsByteArrayAsync(), response.Content.Headers.ContentType?.ToString());
     }
 
+    /// <summary>Suspended with a reason, as the console leaves it (T24), or active again.</summary>
     private Task SetOwnerActiveAsync(string sub, bool active)
         => ReadAsync(_factory, db => db.Participants
             .Where(p => p.Sub == sub)
-            .ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, active)));
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(p => p.IsActive, active)
+                .SetProperty(p => p.SuspensionReason, active ? null : "TEST reason.")
+                .SetProperty(p => p.SuspendedAt, active ? null : DateTimeOffset.UtcNow)));
 }

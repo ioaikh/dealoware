@@ -29,11 +29,17 @@ public static class AdminConsoleCopy
     public const string NavOffers = "Offers";
     public const string NavSecuritySettings = "Security settings";
 
+    /// <summary>T24 (A3, task document 4.3): the reports queue's nav entry, title and heading.</summary>
+    public const string NavReports = "Reports";
+
     /// <summary>Screen S-E1's nav entry, title and heading (T10 spec §8.3).</summary>
     public const string NavEngineSettings = "Engine settings";
 
     /// <summary>T63c (A8, task document 2.5): the platform default strategies' nav entry, title and heading.</summary>
     public const string NavDefaultStrategies = "Default strategies";
+
+    /// <summary>T61 (A6, task document 3.3): screen S-E3's nav entry, title and heading.</summary>
+    public const string NavFieldChecks = "Field checks";
 
     public const string SignOut = "Sign out";
 
@@ -83,6 +89,15 @@ public static class AdminConsoleCopy
 
     /// <summary>Filter labels (TD-ADM-UI-na-B05, draft #39).</summary>
     public const string FilterStatus = "Status";
+
+    /// <summary>T61 (task document 3.3): the artifact list's filter "has an open hold", and its chip.</summary>
+    public const string FilterOnHold = "Has an open hold";
+
+    /// <inheritdoc cref="FilterOnHold"/>
+    public const string ChipHold = "Hold";
+
+    /// <inheritdoc cref="FilterOnHold"/>
+    public const string ChipHoldOpen = "Open";
     public const string FilterParticipant = "Participant";
     public const string FilterOwner = "Owner participant";
     public const string FilterArtifact = "Artifact";
@@ -126,6 +141,38 @@ public static class AdminConsoleCopy
     /// <summary>Participant statuses, and Superseded as its badge reads (status-list note; TD-ADM-063).</summary>
     public const string StatusActive = "Active";
     public const string StatusSuspended = "Suspended";
+
+    /// <summary>
+    /// T24 (task document 4): the reason boxes and their notes. The suspension's note stands beside
+    /// every box whose text the person reads.
+    /// </summary>
+    public const string SuspensionReasonLabel = "Reason for the suspension";
+    public const string SuspensionReasonHint = "The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.";
+    public const string ReinstatementReasonLabel = "Reason for the reinstatement";
+    public const string ReinstatementReasonHint = "Kept in the audit log for good. Do not write names, emails or phone numbers.";
+
+    /// <summary>
+    /// T24 (task document 4.1): the confirm dialog a save of the edit page opens over a suspension or
+    /// a reinstatement. It says what will happen; <paramref name="name"/> is the participant's.
+    /// </summary>
+    public static string SuspendTitle(string name) => "Suspend participant " + name + "?";
+    public static string ReinstateTitle(string name) => "Reinstate participant " + name + "?";
+
+    public const string SuspendEffects =
+        "They are signed out everywhere within a minute. Their listings leave search. Their negotiations stay open."
+        + " Every open report about them is settled.";
+
+    public const string ReinstateEffects =
+        "They can sign in again at once. Their listings are in search again. Their negotiations stay as they are.";
+
+    public const string SuspendParticipant = "Suspend participant";
+    public const string Suspending = "Suspending…";
+    public const string ReinstateParticipant = "Reinstate participant";
+    public const string Reinstating = "Reinstating…";
+
+    /// <summary>T24 (task document 4.2): a suspended participant's record, beside its status.</summary>
+    public const string SuspendedAt = "Suspended at";
+    public const string SuspensionReason = "Suspension reason";
     public const string SupersededLabel = "Superseded (countered)";
 
     /// <summary>The badge beside the status of a soft-deleted row (TD-ADM-UI-na-B08).</summary>
@@ -323,6 +370,44 @@ public static class AdminConsoleCopy
     public const string CancelOfferBody = "Its amount, currency and terms stay as sent. Cancelled is final.";
 
     public static string CancelOfferTitle(string id) => "Cancel offer " + id + "?";
+
+    /// <summary>T61: beside the status of a listing that is not Held but has an open hold.</summary>
+    public const string OnHold = "On hold";
+
+    /// <summary>T61: the row of a listing's page that says why it is on hold.</summary>
+    public const string Hold = "Hold";
+    public const string HoldSince = "since";
+
+    /// <summary>T61 (task document 2.4, 2.6): which check holds the listing, about which kind of field, and why.</summary>
+    public static string HoldWhy(string? source, string? field, string? reason)
+    {
+        var by = source == Dealoware.Domain.Artifacts.ListingHold.SourceFieldCheck ? "Field check" : source;
+        var about = Dealoware.Domain.FieldChecks.FieldKinds.IsKind(field) ? AdminFieldChecksCopy.KindName(field!) : field;
+        return $"{by}, {about}: {HoldReason(reason)}";
+    }
+
+    private static string? HoldReason(string? code) => code switch
+    {
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.NotListed => "the text is on no list",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.LowConfidence => "the outside service was not sure enough",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.Timeout => "the outside service did not answer in time",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.Error => "the outside service failed",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.OverLimit => "the text did not fit in the call to the outside service",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.Capped => "the calls of the day were used up",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.Locked => "the outside service is off or has no key",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.NotAsked => "the outside service was not asked",
+        _ => code
+    };
+
+    /// <summary>T61 (task document 2.6): the release of a listing on hold, and its dialog.</summary>
+    public const string ReleaseListing = "Release listing";
+    public const string Releasing = "Releasing…";
+    public const string KeepOnHold = "Keep on hold";
+    public const string ReleaseListingTitle = "Release this listing?";
+    public const string ReleaseHeldBody = "It becomes Active: search shows it, and it takes negotiations and accepts again. Its owner is told.";
+    public static string ReleaseKeepsStatusBody(string status) => $"It stays {status} and is no longer on hold. Offers on it can be accepted again.";
+    public const string ListingReleased = "Listing released.";
     public static string OfferCancelled(string id) => "Offer " + id + " cancelled.";
 
     // ---- The listing limit (T10, spec §7 and §8): S-E1 and the participant's own limit ----
@@ -434,14 +519,70 @@ public static class AdminConsoleCopy
     /// <summary>T22: an assistant setting's Edit on S-E1, by its name.</summary>
     public static string EditAssistantSetting(string key) => "Edit " + AssistantSettingName(key).ToLowerInvariant();
 
-    /// <summary>T22, T47: a switch as S-E1 shows it when it is on, and the choice that turns it on.</summary>
-    public const string AssistantSwitchOn = "On";
+    /// <summary>T61 (task document 3.3): the heading of S-E1's field check settings.</summary>
+    public const string FieldChecksHeading = "Field checks";
 
-    /// <summary>T22, T47: a switch that is off, and the choice that turns it off.</summary>
-    public const string AssistantSwitchOff = "Off";
+    /// <summary>T61: each field check setting's name on S-E1, by its key.</summary>
+    public static string FieldCheckSettingName(string key) => key switch
+    {
+        Dealoware.Domain.Settings.FieldCheckSetting.OfferTermsContactCheckKey => "Contact check of offer terms",
+        Dealoware.Domain.Settings.FieldCheckSetting.ListingContactCheckKey => "Contact check of listings",
+        Dealoware.Domain.Settings.FieldCheckSetting.JevKey => "Ask Jev (TypeSafe AI)",
+        Dealoware.Domain.Settings.FieldCheckSetting.ModelKey => "Ask the AI model (Anthropic)",
+        Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey => "Outside calls in a day",
+        _ => key,
+    };
 
-    /// <summary>T22, T47: S-E1 with no row stored for a switch: on, the default, in use.</summary>
-    public const string AssistantSwitchSettingMissing = "No setting is stored, so the default, on, is in use. Saving a value stores it.";
+    /// <summary>
+    /// T61 (task document 2.4): what goes to an outside service with the words, and which of them stay
+    /// here. Only what <c>ListingContactRules</c> finds stays; a hidden contact detail is what the
+    /// service is there to find, so it goes.
+    /// </summary>
+    private const string WhatIsNotSent =
+        "Nothing of the account, no price and no date is sent with them. "
+        + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
+        + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.";
+
+    /// <summary>
+    /// T61 (task document 2.2, 2.4, 3.3): what each field check setting does, beside it on S-E1: for an
+    /// outside service, what is sent and to whom; for the listings' check, that off also turns off
+    /// the search for hidden contact details.
+    /// </summary>
+    public static string FieldCheckSettingAbout(string key) => key switch
+    {
+        Dealoware.Domain.Settings.FieldCheckSetting.OfferTermsContactCheckKey =>
+            "When on, an offer's terms and a strategy's accepted terms cannot hold an email address, a link or a phone number. A change acts on the next offer.",
+        Dealoware.Domain.Settings.FieldCheckSetting.ListingContactCheckKey =>
+            "When on, a listing's texts and the intent of a start cannot hold an email address, a link or a phone number. "
+            + "Off also turns off the search for hidden contact details by the outside services. A change acts on the next listing or start.",
+        Dealoware.Domain.Settings.FieldCheckSetting.JevKey =>
+            "When on, a chain on the Field checks page can ask Jev. The words of a listing, its locations included, and the intent of a start are sent to TypeSafe AI, another company. "
+            + WhatIsNotSent,
+        Dealoware.Domain.Settings.FieldCheckSetting.ModelKey =>
+            "When on, a chain on the Field checks page can ask the AI model. The words of a listing, its locations included, and the intent of a start are sent to Anthropic, another company. "
+            + WhatIsNotSent,
+        Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey =>
+            "The most calls the engine makes to each outside service in a UTC day. Past it a text is not sure. A whole number from 0 to 100,000. A change acts on the next call.",
+        _ => string.Empty,
+    };
+
+    /// <summary>T61: the edit button's words for a field check setting.</summary>
+    public static string EditFieldCheckSetting(string key) => key switch
+    {
+        Dealoware.Domain.Settings.FieldCheckSetting.JevKey => "Edit asking Jev",
+        Dealoware.Domain.Settings.FieldCheckSetting.ModelKey => "Edit asking the AI model",
+        _ => "Edit " + FieldCheckSettingName(key).ToLowerInvariant(),
+    };
+
+    /// <summary>T22, T47, T61: a setting that is on or off, as S-E1 shows it, and its two choices.</summary>
+    public const string SettingOn = "On";
+
+    /// <inheritdoc cref="SettingOn"/>
+    public const string SettingOff = "Off";
+
+    /// <summary>T22, T47, T61: S-E1 with no row stored for a setting that is on or off: its default is in use.</summary>
+    public static string SwitchSettingMissing(bool on)
+        => $"No setting is stored, so the default, {(on ? "on" : "off")}, is in use. Saving a value stores it.";
 
     /// <summary>A participant with no limit of their own: the setting applies.</summary>
     public const string ListingLimitFromSetting = "Uses the listing limit setting";

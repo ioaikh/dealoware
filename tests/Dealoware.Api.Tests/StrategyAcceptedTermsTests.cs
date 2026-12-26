@@ -137,5 +137,5 @@ public class StrategyAcceptedTermsTests
     }
 
     private static (StrategyGuardrails? Guardrails, IReadOnlyList<string> Errors) Validate(params string?[] terms)
-        => StrategyRules.Validate(new StrategyGuardrailsInput(AcceptedTerms: terms), Now, stored: null);
+        => StrategyRules.Validate(new StrategyGuardrailsInput(AcceptedTerms: terms), Now, stored: null, checkContact: true);
 }

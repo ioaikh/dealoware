@@ -3,14 +3,17 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -25,7 +28,8 @@ namespace Dealoware.Api.Admin;
 /// <para>
 /// What can be written is what the field policy lets the Core owner write
 /// (no second list of permissions) and this API has a path for: a
-/// participant's display name and active flag (E1, E2) and own listing
+/// participant's display name and active flag (E1, E2), the flag with the
+/// <c>reason</c> of the suspension or the reinstatement (T24), and own listing
 /// limit (T10, spec §8.4); an artifact's
 /// subject name and description and its owner (E3 to E5); a negotiation's
 /// end time, and Open to Closed or Expired (E6 to E8); an offer's Open to
@@ -93,6 +97,9 @@ public static partial class AdminEditEndpoints
     /// </summary>
     public const string EntityIdKey = "entityId";
 
+    /// <summary>T24 (task document 3.8): a report's entity type in the audit log.</summary>
+    public const string ReportEntityType = "Report";
+
     /// <summary>
     /// A body key: the field class the policy is asked about, and whether this
     /// API has a path that writes it. A key outside the table, a key with no
@@ -117,6 +124,7 @@ public static partial class AdminEditEndpoints
     private static readonly Dictionary<string, Key> ParticipantKeys = Keys(
         ("displayName", new(FieldClass.DisplayName, HasEditPath: true)),
         ("isActive", new(FieldClass.ParticipantActive, HasEditPath: true)),
+        ("reason", new(FieldClass.ParticipantSuspensionReason, HasEditPath: true)),
         ("listingLimitOverride", new(FieldClass.ParticipantListingLimit, HasEditPath: true)),
         ("loginEmail", new(FieldClass.LoginEmail)),
         ("contactEmail", new(FieldClass.ContactEmail)));
@@ -162,6 +170,7 @@ public static partial class AdminEditEndpoints
         IAdminAuditUnitOfWork unitOfWork,
         IAdminAuditRecorder recorder,
         IAdminClock clock,
+        ParticipantSuspension suspension,
         CancellationToken cancellationToken)
     {
         var (request, refusal) = await ReadRequestAsync(context, fieldPolicy, ParticipantKeys, cancellationToken);
@@ -198,6 +207,20 @@ public static partial class AdminEditEndpoints
             }
         }
 
+        // T24 (task document 3.1): the reason of a suspension or a reinstatement, trimmed, its line
+        // breaks kept. Whether one is needed is known once the participant is read.
+        string? reason = null;
+        if (request.Fields.TryGetValue("reason", out var reasonValue))
+        {
+            if (!TryOptionalText(reasonValue, out reason))
+                return AdminDeny.BadRequestResult();
+            reason = reason?.Trim();
+            if (reason is { Length: > Domain.Participants.Participant.SuspensionReasonMax })
+                errors["reason"] = AdminEditCopy.ReasonTooLong;
+            else if (StoredText.HasNul(reason))
+                errors["reason"] = AdminEditCopy.ReasonHasNul;
+        }
+
         // T10 (spec §8.4): null, or a whole number from 1 to 10,000. Any other value gets the
         // rule's sentence: 0 is not a stop for one participant (that is suspension).
         int? listingLimit = null;
@@ -217,6 +240,17 @@ public static partial class AdminEditEndpoints
         if (!AdminEditToken.Matches(request.IfMatch, AdminEditToken.For(participant)))
             return AdminDeny.ConflictResult();
 
+        // T24 (task document 4.1): a reason is required when the state changes, and refused when it
+        // does not.
+        var stateChanges = isActive is { } chosen && chosen != participant.IsActive;
+        if (stateChanges ? string.IsNullOrEmpty(reason) : request.Has("reason"))
+        {
+            return AdminDeny.ValidationResult(new Dictionary<string, string>
+            {
+                ["reason"] = stateChanges ? AdminEditCopy.ReasonRequired : AdminEditCopy.ReasonWithoutChange
+            });
+        }
+
         // The row as this write was prepared against it.
         var version = participant.Version;
         var wasActive = participant.IsActive;
@@ -224,56 +258,100 @@ public static partial class AdminEditEndpoints
         var wasUpdatedAt = participant.UpdatedAt;
 
         // The participant's claim and token do not cover the override: only an admin write
-        // changes it, and every admin write moves the version they cover (spec §8.4).
-        Dictionary<FieldClass, object?> Values() => Named(
-            request,
-            ("displayName", FieldClass.DisplayName, participant.DisplayName),
-            ("isActive", FieldClass.ParticipantActive, participant.IsActive),
-            ("listingLimitOverride", FieldClass.ParticipantListingLimit, participant.ListingLimitOverride));
+        // changes it, and every admin write moves the version they cover (spec §8.4). T24: a
+        // change of the state has an audit row of its own, so it is not among these.
+        Dictionary<FieldClass, object?> Values()
+        {
+            var values = Named(
+                request,
+                ("displayName", FieldClass.DisplayName, participant.DisplayName),
+                ("isActive", FieldClass.ParticipantActive, participant.IsActive),
+                ("listingLimitOverride", FieldClass.ParticipantListingLimit, participant.ListingLimitOverride));
+            if (stateChanges)
+                values.Remove(FieldClass.ParticipantActive);
+            return values;
+        }
 
         var before = Values();
         if (request.Has("displayName"))
             participant.UpdateDisplayName(displayName);
-        if (isActive == true)
-            participant.Activate();
-        else if (isActive == false)
-            participant.Deactivate();
         if (request.Has("listingLimitOverride"))
             participant.SetListingLimitOverride(listingLimit);
 
         var after = Values();
-        if (Same(before, after))
+        var othersChange = !Same(before, after);
+        if (!stateChanges && !othersChange)
             return NoChanges(db);
 
         var now = EditTime(clock);
-        participant.MarkEdited(now);
-        var audit = Audit(
-            context, request, recorder, fieldPolicy, "Participant", participant.Id,
-            before, version, after, participant.Version, correlationId: null, now);
+        if (!stateChanges)
+            participant.MarkEdited(now);
 
+        // T24 (task document 3.1): the suspension or the reinstatement runs inside the transaction,
+        // after the claim, and writes the first row; the other fields changed by the same save go in
+        // a second one. A suspension settles the open reports about the participant (3.8), each with
+        // a row of its own. More than one row: all tied by one correlation ID.
+        var audits = new List<AdminAuditEntry>(2);
+        ParticipantSuspension.Change? change = null;
+        var written = false;
         var saved = await SaveAsync(
             context,
             db,
             unitOfWork,
-            [audit],
-            ct => ClaimAsync(
-                db.Participants
-                    .Where(p => p.Id == id
-                                && p.DeletedAt == null
-                                && p.Version == version
-                                && p.IsActive == wasActive
-                                && p.DisplayName == hadDisplayName
-                                && p.UpdatedAt == wasUpdatedAt)
-                    .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), ct)),
-            () => AdminReadEndpoints.ReadParticipantAsync(
-                db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
+            audits,
+            async ct =>
+            {
+                await ClaimAsync(
+                    db.Participants
+                        .Where(p => p.Id == id
+                                    && p.DeletedAt == null
+                                    && p.Version == version
+                                    && p.IsActive == wasActive
+                                    && p.DisplayName == hadDisplayName
+                                    && p.UpdatedAt == wasUpdatedAt)
+                        .ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version), ct));
+
+                if (stateChanges)
+                {
+                    change = (isActive == true
+                                 ? suspension.Reinstate(participant, reason!, now)
+                                 : await suspension.SuspendAsync(participant, reason!, now, ct))
+                             ?? throw new StaleEditException();
+                }
+
+                var correlationId = change is not null && (othersChange || change.Reports.Count > 0) ? Guid.NewGuid() : (Guid?)null;
+                if (change is not null)
+                {
+                    audits.Add(Audit(
+                        context, request, recorder, fieldPolicy, "Participant", participant.Id,
+                        change.Before, change.VersionBefore, change.After, change.VersionAfter, correlationId, now));
+                }
+
+                if (othersChange)
+                {
+                    audits.Add(Audit(
+                        context, request, recorder, fieldPolicy, "Participant", participant.Id,
+                        before, version, after, participant.Version, correlationId, now));
+                }
+
+                foreach (var report in change?.Reports ?? [])
+                    audits.Add(ReportAudit(context, request.Principal, request.ActorEmail, recorder, fieldPolicy, report, correlationId, now));
+            },
+            () =>
+            {
+                written = true;
+                return AdminReadEndpoints.ReadParticipantAsync(
+                    db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken);
+            },
             cancellationToken);
 
-        // T18 (E6.6, task document §2.8): a deactivated participant's kept credential checks stop
+        // T18 (E6.6, task document §2.8): a suspended participant's kept credential checks stop
         // on this copy at once, after the write (other copies within 50 seconds). A drop after a
         // write that failed only costs a full check.
         if (isActive == false && wasActive)
             context.RequestServices.GetRequiredService<Dealoware.Api.Auth.CallerCheck>().DropParticipant(participant.Id);
+        if (change is not null && written)
+            suspension.Committed(participant, change);
 
         return saved;
     }
@@ -289,6 +367,8 @@ public static partial class AdminEditEndpoints
         IAdminAuditRecorder recorder,
         IAdminClock clock,
         IStrategyCopyRepository strategyCopies,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         TimeProvider engineClock,
         CancellationToken cancellationToken)
     {
@@ -387,6 +467,22 @@ public static partial class AdminEditEndpoints
                 return AdminDeny.BadRequestResult();
         }
 
+        // T61 (task document 2.5): the field check of the new texts, before the transaction, each
+        // only when it differs from the stored one. A doubt passes: a hold waits for the operator,
+        // whose edit this is.
+        var newTexts = new List<CheckedText>();
+        if (request.Has("name") && name != subject!.Name)
+            newTexts.Add(new CheckedText(FieldKinds.Subject, "name", name!));
+        if (request.Has("description") && !string.IsNullOrWhiteSpace(description) && description != subject!.Description)
+            newTexts.Add(new CheckedText(FieldKinds.Description, "description", description));
+        var check = await fieldCheck.CheckAsync(new FieldCheckRequest(newTexts), cancellationToken);
+        if (check.IsRefused)
+        {
+            db.ChangeTracker.Clear();
+            await proposals.KeepAsync(check);
+            return AdminDeny.ValidationResult(check.Refusals.ToDictionary(r => r.Field, FieldCheckRefusal));
+        }
+
         var version = artifact.Version;
         var hadOwner = artifact.OwnerParticipantId;
         var wasUpdatedAt = artifact.UpdatedAt;
@@ -419,7 +515,7 @@ public static partial class AdminEditEndpoints
             context, request, recorder, fieldPolicy, "Artifact", artifact.Id,
             before, version, after, artifact.Version, correlationId: null, now);
 
-        return await SaveAsync(
+        var saved = await SaveAsync(
             context,
             db,
             unitOfWork,
@@ -501,7 +597,18 @@ public static partial class AdminEditEndpoints
             () => AdminReadEndpoints.ReadArtifactAsync(
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the edit.
+        await proposals.KeepAsync(check);
+        return saved;
     }
+
+    /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>
+    private static string FieldCheckRefusal(FieldRefusal refusal) => refusal.Reason switch
+    {
+        FieldCheckReasons.ContactDetails => AdminEditCopy.TextHasContactDetails,
+        FieldCheckReasons.RefusedWord => AdminEditCopy.TextHasRefusedWord,
+        _ => AdminEditCopy.TextNotAccepted
+    };
 
     // ---- Negotiation: E6 endsAt, E7 Open or Paused to Closed, E8 Open to Expired ------
 
@@ -1138,18 +1245,57 @@ public static partial class AdminEditEndpoints
         uint versionAfter,
         Guid? correlationId,
         DateTimeOffset now)
+        => Audit(
+            context, request.Principal, request.ActorEmail, recorder, fieldPolicy, entityType, entityId,
+            before, versionBefore, after, versionAfter, correlationId, now);
+
+    /// <summary>T24: the same row, for a write whose request is not an <see cref="EditRequest"/> (the reports queue).</summary>
+    internal static AdminAuditEntry Audit(
+        HttpContext context,
+        FieldPrincipal principal,
+        string actorEmail,
+        IAdminAuditRecorder recorder,
+        IFieldPolicy fieldPolicy,
+        string entityType,
+        Guid entityId,
+        Dictionary<FieldClass, object?> before,
+        uint versionBefore,
+        Dictionary<FieldClass, object?> after,
+        uint versionAfter,
+        Guid? correlationId,
+        DateTimeOffset now,
+        string action = AdminAuditActions.EntityEdit)
     {
         return recorder.Entity(
-            AdminAuditActions.EntityEdit,
-            request.ActorEmail,
+            action,
+            actorEmail,
             AdminAuthService.NormalizeIp(context.Connection.RemoteIpAddress?.ToString()),
             entityType,
             entityId,
-            Snapshot(fieldPolicy, request.Principal, before, versionBefore),
-            Snapshot(fieldPolicy, request.Principal, after, versionAfter),
+            Snapshot(fieldPolicy, principal, before, versionBefore),
+            Snapshot(fieldPolicy, principal, after, versionAfter),
             correlationId,
             now);
     }
+
+    /// <summary>
+    /// T24 (task document 3.8): the row of one report settled: its status and version before and
+    /// after. Never its text, nor who reported.
+    /// </summary>
+    internal static AdminAuditEntry ReportAudit(
+        HttpContext context,
+        FieldPrincipal principal,
+        string actorEmail,
+        IAdminAuditRecorder recorder,
+        IFieldPolicy fieldPolicy,
+        ReportSettlement.Settled report,
+        Guid? correlationId,
+        DateTimeOffset now)
+        => Audit(
+            context, principal, actorEmail, recorder, fieldPolicy, ReportEntityType, report.ReportId,
+            new Dictionary<FieldClass, object?> { [FieldClass.ReportStatus] = report.StatusBefore }, report.VersionBefore,
+            new Dictionary<FieldClass, object?> { [FieldClass.ReportStatus] = report.StatusAfter }, report.VersionAfter,
+            correlationId, now);
 
     private static string Snapshot(
         IFieldPolicy fieldPolicy,
@@ -1157,11 +1303,17 @@ public static partial class AdminEditEndpoints
         Dictionary<FieldClass, object?> values,
         uint version)
     {
-        var fields = values.ToDictionary(kv => kv.Key, kv => kv.Value is string text ? Clip(text) : kv.Value);
+        var fields = values.ToDictionary(kv => kv.Key, kv => kv.Value is string text && !KeptWhole.Contains(kv.Key) ? Clip(text) : kv.Value);
         fields[FieldClass.EntityVersion] = version;
         return AdminAuditSnapshots.FromAllowedFields(
             fieldPolicy, principal, fields, FieldResourceContext.ForSelfProfile(string.Empty));
     }
+
+    /// <summary>
+    /// T24 (task document 3.1, 3.8): the operator's reasons are never cut to a beginning: 500
+    /// characters take at most 3,000 of a snapshot's 4,096, in a row that holds no other text.
+    /// </summary>
+    private static readonly HashSet<FieldClass> KeptWhole = [FieldClass.ParticipantSuspensionReason, FieldClass.ListingRemovalReason];
 
     /// <summary>Room one text gets in a snapshot, counted as it is written in JSON.</summary>
     internal const int SnapshotTextBudget = 1500;

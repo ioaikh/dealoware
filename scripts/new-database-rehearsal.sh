@@ -206,7 +206,7 @@ run_api_command "$WORK/dbcheck.log" dealoware_app "$APP_PW" dbcheck --cutoff "$(
   || { show_log "$WORK/dbcheck.log"; fail "dbcheck exited non-zero"; }
 show_log "$WORK/dbcheck.log"
 [ "$(grep -c . "$WORK/dbcheck.log")" -eq 1 ] || fail "dbcheck printed more than one line"
-grep -q '^{"check":"dbcheck","cutoff":"[0-9T:.-]*Z","migration":"[0-9]\{14\}_[A-Za-z0-9]*","tables":\[' "$WORK/dbcheck.log" \
+grep -q '^{"check":"dbcheck","cutoff":"[0-9T:.-]*Z","migration":"[0-9]\{14\}_[A-Za-z0-9_]*","tables":\[' "$WORK/dbcheck.log" \
   || fail "dbcheck did not print its JSON line"
 
 step "No password, host or connection string in the output of dbroles, migrate and dbcheck"

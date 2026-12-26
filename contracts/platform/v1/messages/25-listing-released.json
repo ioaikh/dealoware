@@ -1,0 +1,10 @@
+{
+  "description": "The platform's operator released the listing, which is Active again; to its owner only.",
+  "type": "listing-released",
+  "headers": {
+    "Dealoware-Message-Id": "3d2c8940-fad4-4a1a-a7cb-885d17985760",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "QFjmhIyki6Y7O9sOvZw1U-FZmH0VE7gYKJYilj3OCxh52O64Z6gHpcNlSloVwK02KNWK174smfyy0T7pQQaP1w"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"3d2c8940-fad4-4a1a-a7cb-885d17985760\",\"eventId\":\"6079c1c6-e128-45f4-b31a-632f82879e2b\",\"type\":\"listing-released\",\"formatVersion\":1,\"time\":\"2026-12-24T16:20:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"operator\",\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\"}"
+}

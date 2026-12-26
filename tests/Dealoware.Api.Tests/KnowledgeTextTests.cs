@@ -191,9 +191,9 @@ public class KnowledgeTextTests
     {
         // The filter shares OfferTerms' patterns; what terms refuse has not moved.
         foreach (var refused in new[] { "a@example.com", "http://", "WWW.", "555 555 5555", "12345\n67890" })
-            Assert.Equal(OfferTerms.ContactDetails, OfferTerms.Refusal("Terms " + refused));
+            Assert.Equal(OfferTerms.ContactDetails, OfferTerms.Refusal("Terms " + refused, checkContact: true));
         foreach (var accepted in new[] { "example.com", "555 555 555", "2026-12-24", "555\u2013123\u20134567" })
-            Assert.Null(OfferTerms.Refusal("Terms " + accepted));
+            Assert.Null(OfferTerms.Refusal("Terms " + accepted, checkContact: true));
     }
 
     private sealed class Recording(PublicKnowledgeCheckResult answer) : IPublicKnowledgeCheck

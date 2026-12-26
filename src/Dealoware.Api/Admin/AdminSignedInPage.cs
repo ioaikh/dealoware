@@ -11,11 +11,17 @@ public enum AdminConsoleSection
     Artifacts,
     Negotiations,
     Offers,
+
+    /// <summary>T24 (A3): the reports queue.</summary>
+    Reports,
     AuditLog,
     EngineSettings,
 
     /// <summary>T63c (A8): the platform default strategies.</summary>
     DefaultStrategies,
+
+    /// <summary>T61 (A6): the field checks: chains, word lists, proposed words.</summary>
+    FieldChecks,
     SecuritySettings
 }
 
@@ -56,7 +62,8 @@ public sealed record AdminSignedInPageContent
     /// <see cref="AdminSignedInPage.LiveReservedClass"/>), so a count or a note
     /// said into it a moment after load moves nothing below it. For a list that
     /// says its number of results, or a page that says a note a moment after it
-    /// has loaded itself anew (S-E2, <see cref="AdminPlatformDefaultsPage"/>); a
+    /// has loaded itself anew (S-E2, <see cref="AdminPlatformDefaultsPage"/>, and S-E3,
+    /// <see cref="AdminFieldChecksPage"/>); a
     /// page with only occasional messages leaves it off.
     /// </summary>
     public bool ReservesLiveRegion { get; init; }
@@ -71,7 +78,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Audit log, Engine settings, Default strategies, Security settings, and Sign out (a POST form, driven by
+/// Reports, Audit log, Engine settings, Default strategies, Field checks, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -106,6 +113,9 @@ public static class AdminSignedInPage
     public const string Artifacts = "/admin/artifacts";
     public const string Negotiations = "/admin/negotiations";
     public const string Offers = "/admin/offers";
+
+    /// <summary>T24 (A3, task document 4.3): the reports queue.</summary>
+    public const string Reports = "/admin/reports";
     public const string AuditLog = "/admin/audit";
     public const string SecuritySettings = "/admin/settings/security";
 
@@ -115,6 +125,9 @@ public static class AdminSignedInPage
     /// <summary>T63c (A8, task document 2.5, 3.1): the platform default strategies, under the engine settings.</summary>
     public const string DefaultStrategies = "/admin/settings/default-strategies";
 
+    /// <summary>T61 (A6, task document 3.3): the field checks, after the default strategies.</summary>
+    public const string FieldChecks = "/admin/settings/field-checks";
+
     /// <summary>The nav, in order: path, label, the section it marks as current.</summary>
     public static readonly IReadOnlyList<(string Path, string Label, AdminConsoleSection Section)> Nav =
     [
@@ -123,9 +136,11 @@ public static class AdminSignedInPage
         (Artifacts, AdminConsoleCopy.NavArtifacts, AdminConsoleSection.Artifacts),
         (Negotiations, AdminConsoleCopy.NavNegotiations, AdminConsoleSection.Negotiations),
         (Offers, AdminConsoleCopy.NavOffers, AdminConsoleSection.Offers),
+        (Reports, AdminConsoleCopy.NavReports, AdminConsoleSection.Reports),
         (AuditLog, AdminConsoleCopy.NavAuditLog, AdminConsoleSection.AuditLog),
         (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
         (DefaultStrategies, AdminConsoleCopy.NavDefaultStrategies, AdminConsoleSection.DefaultStrategies),
+        (FieldChecks, AdminConsoleCopy.NavFieldChecks, AdminConsoleSection.FieldChecks),
         (SecuritySettings, AdminConsoleCopy.NavSecuritySettings, AdminConsoleSection.SecuritySettings)
     ];
 

@@ -3,6 +3,7 @@ using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using ListingStatus = Dealoware.Domain.Artifacts.ListingStatus;
 
 namespace Dealoware.Api.Admin;
 
@@ -62,6 +63,13 @@ public static class AdminReadEndpoints
 
     /// <summary>Participant statuses, as the list filters them (from <c>IsActive</c>).</summary>
     public static readonly IReadOnlyList<string> ParticipantStatuses = ["Active", "Suspended"];
+
+    /// <summary>
+    /// T61 (task document 3.3): the statuses a listing can be in, as the artifact list filters them:
+    /// the stored ones. A removed listing keeps the one it had, and is shown as deleted.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ListingStatuses =
+        Enum.GetValues<ListingStatus>().Where(s => s != ListingStatus.Removed).Select(s => s.ToString()).ToArray();
 
     public static readonly IReadOnlyList<string> NegotiationStatuses = Enum.GetNames<NegotiationStatus>();
 
@@ -232,6 +240,10 @@ public static class AdminReadEndpoints
             return deny!;
         if (!AdminListQuery.TryParse(context.Request.Query, AdminListQuery.ArtifactSortKeys, allowAmount: false, out var query, out var error))
             return error!;
+        if (!TryWithStatuses(query, ListingStatuses, out query, out error)
+            || !AdminListQuery.TryParseOnHold(context.Request.Query, out var onHold, out error))
+            return error!;
+        query = query with { OnHold = onHold };
 
         var principal = AdminReadProjection.CoreOwnerFrom(context);
         return Page(query, await ListArtifactsAsync(db, fieldPolicy, principal, query, cancellationToken));
@@ -246,8 +258,20 @@ public static class AdminReadEndpoints
     {
         var ctx = FieldResourceContext.ForSelfProfile(string.Empty);
         var canSearchName = fieldPolicy.Evaluate(principal, FieldClass.ArtifactName, FieldAction.Read, ctx);
+        // T61: a listing's status and hold are one class of the policy; a filter on what may not be read finds nothing.
+        var canReadHold = fieldPolicy.Evaluate(principal, FieldClass.ListingHold, FieldAction.List, ctx);
 
         var rows = db.Artifacts.AsNoTracking().AsQueryable();
+        if (!canReadHold && (query.Statuses.Count > 0 || query.OnHold))
+            rows = rows.Where(a => false);
+        if (query.Statuses.Count > 0)
+        {
+            var statuses = query.Statuses.Select(Enum.Parse<ListingStatus>).ToArray();
+            rows = rows.Where(a => statuses.Contains(a.StoredStatus));
+        }
+
+        if (query.OnHold)
+            rows = rows.Where(a => db.ListingHolds.Any(h => h.ArtifactId == a.Id && h.EndedAt == null));
         if (!query.IncludeDeleted)
             rows = rows.Where(a => a.DeletedAt == null);
 
@@ -273,10 +297,16 @@ public static class AdminReadEndpoints
         var ordered = ApplyArtifactSort(rows, query).Include(a => a.Entities);
         var (total, items) = await PageQueryAsync(rows, ordered, query, cancellationToken);
         var related = await RelatedRowsAsync(db, items.Select(a => a.OwnerParticipantId), [], [], query.IncludeDeleted, cancellationToken);
+        var ids = items.Select(a => a.Id).ToArray();
+        var holds = ids.Length == 0
+            ? []
+            : await db.ListingHolds.AsNoTracking()
+                .Where(h => ids.Contains(h.ArtifactId) && h.EndedAt == null)
+                .ToDictionaryAsync(h => h.ArtifactId, cancellationToken);
 
         return new ListResult(
             total,
-            items.Select(a => AdminReadProjection.Artifact(a, fieldPolicy, principal, detail: false, related)).ToList());
+            items.Select(a => AdminReadProjection.Artifact(a, fieldPolicy, principal, detail: false, related, holds.GetValueOrDefault(a.Id))).ToList());
     }
 
     private static async Task<IResult> GetArtifact(
@@ -321,8 +351,12 @@ public static class AdminReadEndpoints
             return null;
 
         var related = await RelatedRowsAsync(db, [artifact.OwnerParticipantId], [], [], includeDeleted, cancellationToken);
+        // After the listing: every write of a hold moves the listing's version, so a hold that changed
+        // between the two reads leaves an edit token that no longer matches.
+        var hold = await db.ListingHolds.AsNoTracking()
+            .FirstOrDefaultAsync(h => h.ArtifactId == id && h.EndedAt == null, cancellationToken);
         return new Detail(
-            AdminReadProjection.Artifact(artifact, fieldPolicy, principal, detail: true, related),
+            AdminReadProjection.Artifact(artifact, fieldPolicy, principal, detail: true, related, hold),
             AdminReadProjection.CanReadEditToken(fieldPolicy, principal) ? AdminEditToken.For(artifact) : null);
     }
 

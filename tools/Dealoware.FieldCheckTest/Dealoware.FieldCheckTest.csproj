@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- T61 (task document 5): the accuracy test of the field checks' outside services. It runs the
+       engine's own adapter classes over the example set, offline unless it is told otherwise, and
+       measures the time of a listing's create and edit (task document 2.8). -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Dealoware.FieldCheckTest</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dealoware.Domain\Dealoware.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Dealoware.Application\Dealoware.Application.csproj" />
+    <ProjectReference Include="..\..\src\Dealoware.Infrastructure\Dealoware.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- FieldCheckSetTests drives the tool's parts directly. -->
+    <InternalsVisibleTo Include="Dealoware.Api.Tests" />
+  </ItemGroup>
+
+  <!-- The example set, beside the program, read at run time; its hashes are checked first. -->
+  <ItemGroup>
+    <Content Include="..\..\tests\field-check-sets\**\*" LinkBase="field-check-sets" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

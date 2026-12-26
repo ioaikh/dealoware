@@ -1,0 +1,15 @@
+{
+  "description": "T49: the user's feedback after a deal, with a pass: did the deal go through (true or false), and a thumb about the other party (up or down). Once for each side of an agreed negotiation: the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "IISMUs-uky7RV0hi6Mxbc98USLLg5ulm",
+  "method": "POST",
+  "target": "/negotiations/941dda6d-a8ea-425c-b8af-f09fb941cf0a/feedback",
+  "body": "{\"wentThrough\":true,\"thumb\":\"up\"}",
+  "authorization": "Bearer example-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "UozY53DaFNXyi-dSREVtS0xZw7ZlzwLFzRvsK0vSE8s",
+  "signedText": "v1\n1798038000\nIISMUs-uky7RV0hi6Mxbc98USLLg5ulm\nPOST\n/negotiations/941dda6d-a8ea-425c-b8af-f09fb941cf0a/feedback\nUozY53DaFNXyi-dSREVtS0xZw7ZlzwLFzRvsK0vSE8s\nBearer example-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=IISMUs-uky7RV0hi6Mxbc98USLLg5ulm,sig=yp5r0oDEPQmLFEqUMo33ZpzwmlVKkqVLBSI2egTr0X0",
+  "expectedStatus": 201
+}

@@ -60,6 +60,8 @@ public static class DatabaseCheck
             ["Bots"] = "CreatedAt",
             ["CallbackAddresses"] = "CreatedAt",
             ["CallbackChallengeWindows"] = null,
+            // T49: a side's feedback after a deal, written once.
+            ["DealFeedbacks"] = "CreatedAt",
             ["DealRecords"] = "CreatedAt",
             ["DeliveryAttempts"] = "At",
             ["DeliveryDestinations"] = null,
@@ -71,11 +73,17 @@ public static class DatabaseCheck
             ["EntityProperties"] = null,
             ["EventDeliveries"] = "CreatedAt",
             ["EventDeliveryLease"] = null,
+            // T61: a chain's first save stamps CreatedAt; an entry and a proposal are made once.
+            ["FieldCheckChains"] = "CreatedAt",
+            ["FieldCheckTerms"] = "CreatedAt",
+            ["FieldTermProposals"] = "CreatedAt",
             ["IssuedTokens"] = "CreatedAt",
             // T47: a file is made by its first write; a revision and a suggestion are made once.
             ["KnowledgeFiles"] = "CreatedAt",
             ["KnowledgeRevisions"] = "CreatedAt",
             ["KnowledgeSuggestions"] = "CreatedAt",
+            // T61: a hold is opened once, by the check in doubt.
+            ["ListingHolds"] = "HeldAt",
             ["ListingReservations"] = "ReservedAt",
             // T63: a side's goal is written once by the start.
             ["NegotiationSideGoals"] = "CreatedAt",
@@ -83,7 +91,8 @@ public static class DatabaseCheck
             ["OfferHistory"] = "CreatedAt",
             ["OfferOpenSlots"] = "CreatedAt",
             ["Offers"] = "CreatedAt",
-            ["ParticipantBudgets"] = "CreatedAt",
+            // T24: a block is made once; an unblock marks it.
+            ["ParticipantBlocks"] = "CreatedAt",
             // T63: a person's default choices, stamped at the row's first save.
             ["ParticipantDefaultChoices"] = "CreatedAt",
             ["Participants"] = "CreatedAt",
@@ -94,6 +103,10 @@ public static class DatabaseCheck
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
+            // T49: a rating's first set stamps CreatedAt; UpdatedAt moves with every change.
+            ["Ratings"] = "CreatedAt",
+            // T24: a report is made once, by the reporter.
+            ["Reports"] = "CreatedAt",
             ["RequestReceipts"] = "CreatedAt",
             ["RevokedTokens"] = "RevokedAt",
             // T18: a counter has no creation time of its own, as AdminResetIpCounters.
@@ -170,6 +183,11 @@ public static class DatabaseCheck
             ["EngineEvents"] = ["ExpandedAt"],
             ["EngineSettings"] = ["UpdatedAt"],
             ["EventDeliveries"] = ["LastTriedAt", "DeliveredAt", "GaveUpAt", "DroppedAt"],
+            // T61: every save of a chain sets UpdatedAt; the operator's decision on a proposed word
+            // DecidedAt; a new doubt and the end of a hold UpdatedAt (the end with EndedAt).
+            ["FieldCheckChains"] = ["UpdatedAt"],
+            ["FieldTermProposals"] = ["DecidedAt"],
+            ["ListingHolds"] = ["UpdatedAt", "EndedAt"],
             // T47: every change of a file sets UpdatedAt; the approval and the rejection of a
             // suggestion set DecidedAt with the status. A revision never changes.
             ["KnowledgeFiles"] = ["UpdatedAt"],
@@ -178,7 +196,8 @@ public static class DatabaseCheck
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
-            ["ParticipantBudgets"] = ["UpdatedAt"],
+            // T24: an unblock sets RemovedAt.
+            ["ParticipantBlocks"] = ["RemovedAt"],
             // T63: every choice (the mark, the goal) sets UpdatedAt.
             ["ParticipantDefaultChoices"] = ["UpdatedAt"],
             ["Participants"] = ["UpdatedAt", "DeletedAt"],
@@ -187,6 +206,10 @@ public static class DatabaseCheck
             // T63: the console's change and in-use choice set UpdatedAt, its soft delete DeletedAt,
             // as on Artifacts.
             ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
+            // T49: every change of a rating, a bot's lowering with its participant's included.
+            ["Ratings"] = ["UpdatedAt"],
+            // T24: the operator's decision sets DecidedAt with the status.
+            ["Reports"] = ["DecidedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],
@@ -227,6 +250,8 @@ public static class DatabaseCheck
         // A listing's content rows: the owner's edit deletes them and writes new ones (T10 spec §10.1).
         "ArtifactValues",
         "EntityProperties", // by cascade, with its subject entity
+        // T61: the operator deletes an entry of a term list for good; its audit row stays.
+        "FieldCheckTerms",
         // T18: the clean-up deletes expired token records and counters of old windows.
         "IssuedTokens",
         // T47: a knowledge file's history keeps its latest 100 changes (KnowledgeHistory).

@@ -178,6 +178,8 @@ public class NegotiationStartPrivacyTests
                 "GET /assistant/capabilities GetAssistantCapabilities",
                 "GET /negotiations/ ListNegotiations",
                 "GET /negotiations/{id:guid} GetNegotiation",
+                // T49: the caller's own feedback after a deal (.../feedback, read and given); neither makes a negotiation.
+                "GET /negotiations/{id:guid}/feedback GetDealFeedback",
                 "GET /negotiations/{id:guid}/history GetNegotiationHistory",
                 // T47: the public knowledge files a party may read; a read.
                 "GET /negotiations/{id:guid}/knowledge GetNegotiationKnowledge",
@@ -186,6 +188,7 @@ public class NegotiationStartPrivacyTests
                 "POST /assistant/invoke InvokeAssistant",
                 "POST /negotiations/ CreateNegotiation",
                 "POST /negotiations/{id:guid}/close CloseNegotiation",
+                "POST /negotiations/{id:guid}/feedback GiveDealFeedback",
                 "POST /negotiations/{id:guid}/offers PlaceOffer",
                 // T62c: saving the caller's copy as a new template; it makes an original, not a negotiation.
                 "POST /negotiations/{id:guid}/strategy/template SaveNegotiationStrategyAsTemplate",

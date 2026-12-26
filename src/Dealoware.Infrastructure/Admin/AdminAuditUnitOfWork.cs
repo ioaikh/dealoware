@@ -32,13 +32,14 @@ public sealed class AdminAuditUnitOfWork : IAdminAuditUnitOfWork
     {
         ArgumentNullException.ThrowIfNull(mutateAsync);
         ArgumentNullException.ThrowIfNull(auditEntries);
-        if (auditEntries.Count == 0)
-            throw new ArgumentException("At least one audit entry is required.", nameof(auditEntries));
 
         await using var tx = await _db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await mutateAsync(cancellationToken).ConfigureAwait(false);
+            // Read after the mutation, which may have added its own rows (T24); none: nothing is kept.
+            if (auditEntries.Count == 0)
+                throw new ArgumentException("At least one audit entry is required.", nameof(auditEntries));
             foreach (var entry in auditEntries)
             {
                 await _audit.AddAsync(entry, cancellationToken).ConfigureAwait(false);

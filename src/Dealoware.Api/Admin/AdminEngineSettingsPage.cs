@@ -17,7 +17,10 @@ namespace Dealoware.Api.Admin;
 /// with no row stored, each shows the default the engine uses, says so, and offers the change that
 /// stores it. T22 (task document 2.9) adds the assistant's under a heading of their own, "The
 /// assistant", each a record whose parts' ids end in <see cref="AssistantSuffix"/> of its key, built
-/// as the speed limits (a switch as two radio buttons, On and Off); T47 adds one switch more.
+/// as the speed limits (a switch as two radio buttons, On and Off); T47 adds one switch more. T61
+/// (task document 3.3) adds the field checks' five under the heading "Field checks", each a record
+/// whose parts' ids end in <see cref="FieldCheckSuffix"/> of its key; what each does, and for an
+/// outside service what is sent and to whom, stands beside it as text, in view before anyone edits.
 /// <para>
 /// The page is a detail page in the console's edit pattern (S-B6,
 /// <see cref="AdminEditPage"/>): the value as text, its input hidden beside
@@ -46,6 +49,12 @@ public static class AdminEngineSettingsPage
 
     /// <summary>T22: an assistant setting's record's suffix, from its key.</summary>
     public static string AssistantSuffix(string key) => "-" + key;
+
+    /// <summary>T61: a field check setting's record's suffix, from its key.</summary>
+    public static string FieldCheckSuffix(string key) => "-" + key;
+
+    /// <summary>T61: the id of the heading "Field checks", which screen S-E3 links to.</summary>
+    public const string FieldChecksHeadingId = "field-checks-heading";
 
     public static async Task<IResult> RenderAsync(
         HttpContext http,
@@ -88,6 +97,18 @@ public static class AdminEngineSettingsPage
                 : null;
             speedEditable |= settingPlan is not null;
             speedHtml.Append(AssistantSettingBody(key, setting, settingPlan));
+        }
+
+        // T61 (task document 3.3): the field checks' five, under theirs.
+        speedHtml.Append($"<h2 id=\"{FieldChecksHeadingId}\">{E(AdminConsoleCopy.FieldChecksHeading)}</h2>");
+        foreach (var key in FieldCheckSetting.Keys)
+        {
+            var setting = await AdminEngineSettingsEndpoints.ReadFieldCheckSettingAsync(key, db, policy, principal, http.RequestServices, cancellationToken);
+            var settingPlan = Editable(setting, policy, principal)
+                ? new AdminEditPage.Plan(setting.EditToken!, false, false, false, false, false, false, false, false, false, Suffix: FieldCheckSuffix(key), FieldCheckSettingKey: key)
+                : null;
+            speedEditable |= settingPlan is not null;
+            speedHtml.Append(FieldCheckSettingBody(key, setting, settingPlan));
         }
 
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
@@ -187,7 +208,7 @@ public static class AdminEngineSettingsPage
         if (missing)
         {
             var sentence = isSwitch
-                ? AdminConsoleCopy.AssistantSwitchSettingMissing
+                ? AdminConsoleCopy.SwitchSettingMissing(on: true)
                 : AdminConsoleCopy.SpeedLimitSettingMissing(AssistantSetting.DefaultOf(key));
             html.Append($"<p id=\"assistant-missing{x}\" class=\"hint\">{E(sentence)}</p>");
         }
@@ -201,7 +222,7 @@ public static class AdminEngineSettingsPage
         if (isSwitch)
         {
             var on = record.TryGetValue("value", out var v) && v is string text ? (bool?)AssistantSetting.SwitchFrom(text) : null;
-            valueHtml = E(on switch { true => AdminConsoleCopy.AssistantSwitchOn, false => AdminConsoleCopy.AssistantSwitchOff, null => AdminConsoleCopy.NoValue });
+            valueHtml = E(on switch { true => AdminConsoleCopy.SettingOn, false => AdminConsoleCopy.SettingOff, null => AdminConsoleCopy.NoValue });
             editHtml = plan is null || on is null ? null : AdminEditPage.AssistantSwitchSetting(plan, on.Value);
         }
         else
@@ -212,6 +233,56 @@ public static class AdminEngineSettingsPage
         }
 
         var name = E(AdminConsoleCopy.AssistantSettingName(key));
+        html.Append(editHtml is null
+            ? $"<div class=\"detail\"><dt>{name}</dt><dd>{valueHtml}</dd></div>"
+            : $"<div class=\"detail editable\"><dt>{name}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");
+        html.Append("</dl>");
+        if (plan is not null)
+            html.Append(AdminEditPage.End(plan));
+        return html.ToString();
+    }
+
+    /// <summary>
+    /// T61 (task document 3.3): one field check setting, a record of its own, as an assistant
+    /// setting. Its words come first, always in view: for an outside service they say what is sent
+    /// and to whom. With no row stored, the default and the sentence that says so.
+    /// </summary>
+    private static string FieldCheckSettingBody(string key, AdminReadEndpoints.Detail detail, AdminEditPage.Plan? plan)
+    {
+        var record = detail.Dto;
+        var x = FieldCheckSuffix(key);
+        var calls = key == FieldCheckSetting.DailyCallsKey;
+        var html = new StringBuilder(4096);
+        html.Append($"<p id=\"field-check-about{x}\">{E(AdminConsoleCopy.FieldCheckSettingAbout(key))}</p>");
+        var missing = record.TryGetValue("version", out var version) ? version is 0u : record.GetValueOrDefault("updatedAt") is null;
+        if (missing)
+        {
+            var sentence = calls
+                ? AdminConsoleCopy.SpeedLimitSettingMissing(FieldCheckSetting.DailyCallsDefault)
+                : AdminConsoleCopy.SwitchSettingMissing(on: FieldCheckSetting.IsContactCheckKey(key));
+            html.Append($"<p id=\"field-check-missing{x}\" class=\"hint\">{E(sentence)}</p>");
+        }
+
+        if (plan is not null)
+            html.Append(AdminEditPage.StartSetting((Guid)record["id"]!, AdminEngineSettingsEndpoints.FieldCheckPaths[key], plan, AdminConsoleCopy.EditFieldCheckSetting(key)));
+
+        html.Append($"<dl id=\"details{x}\" class=\"details\">");
+        string valueHtml;
+        string? editHtml;
+        if (calls)
+        {
+            var limit = ValueOf(record);
+            valueHtml = E(limit is { } value ? value.ToString("N0", CultureInfo.InvariantCulture) : AdminConsoleCopy.NoValue);
+            editHtml = plan is null || limit is null ? null : AdminEditPage.FieldCheckDailyCalls(plan, limit.Value);
+        }
+        else
+        {
+            var on = record.TryGetValue("value", out var v) && v is string text ? (bool?)(text == FieldCheckSetting.On) : null;
+            valueHtml = E(on switch { true => AdminConsoleCopy.SettingOn, false => AdminConsoleCopy.SettingOff, null => AdminConsoleCopy.NoValue });
+            editHtml = plan is null || on is null ? null : AdminEditPage.FieldCheckSwitch(plan, on.Value);
+        }
+
+        var name = E(AdminConsoleCopy.FieldCheckSettingName(key));
         html.Append(editHtml is null
             ? $"<div class=\"detail\"><dt>{name}</dt><dd>{valueHtml}</dd></div>"
             : $"<div class=\"detail editable\"><dt>{name}</dt><dd><div class=\"view\">{valueHtml}</div>{editHtml}</dd></div>");

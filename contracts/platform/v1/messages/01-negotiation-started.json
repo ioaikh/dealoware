@@ -4,7 +4,7 @@
   "headers": {
     "Dealoware-Message-Id": "10bc4bd2-4735-405c-85c1-446b2648d56e",
     "Dealoware-Key-Id": "contract-test-events",
-    "Dealoware-Signature": "uTUx3idZyFB5pmcMfEtchH9tKUfOj28803x7eGiKzL2pNovmbRrzA-K0dO11rsh45Daj4xgTl_Im9ldsXZ7Jfg"
+    "Dealoware-Signature": "HE6GZP1im5bBcj1ohaPjpipYKM8FB3OYNlQZ5lFdBPRGcIRne2FBmFZ_VTKTxgTrUfqKTDqlaHvh0Z-iLRPmEQ"
   },
   "body": "{\"kind\":\"dealoware.event\",\"id\":\"10bc4bd2-4735-405c-85c1-446b2648d56e\",\"eventId\":\"18ee2021-52e4-4a6c-9d5a-b9d371672bc4\",\"type\":\"negotiation-started\",\"formatVersion\":1,\"time\":\"2026-12-23T15:00:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"other-party\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\"}"
 }

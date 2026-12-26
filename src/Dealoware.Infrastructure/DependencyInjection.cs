@@ -2,8 +2,8 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Assistant;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
@@ -86,6 +86,9 @@ public static class DependencyInjection
         services.TryAddSingleton(new ListingSearchOptions());
         services.AddSingleton(provider => new ListingSearchGate(provider.GetRequiredService<ListingSearchOptions>().Places));
         services.AddScoped<IParticipantRepository, ParticipantRepository>();
+        // T24 (E6.8, E8.1): blocks, and the reporter's side of the reports.
+        services.AddScoped<IParticipantBlockRepository, ParticipantBlockRepository>();
+        services.AddScoped<Dealoware.Domain.Reports.IReportRepository, ReportRepository>();
         services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         services.AddScoped<IRevokedTokenRepository, RevokedTokenRepository>();
         // T18 (task document §2.8): each token recorded at issue, so a revoke by its ID is the owner's.
@@ -132,10 +135,17 @@ public static class DependencyInjection
         services.AddScoped<DefaultStrategyCopies>();
         // T21c: the copy that applies to one side of one negotiation (task document 2.5)
         services.AddScoped<IStrategyResolver, StrategyResolver>();
+        // T49: the ratings the Platform sets, and the feedback after a deal
+        services.AddScoped<Dealoware.Domain.Ratings.IRatingRepository, RatingRepository>();
+        services.AddScoped<Dealoware.Domain.Ratings.IDealFeedbackRepository, DealFeedbackRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
+        // T61 (E1.6, E1.8): the field checks' chains and term lists, and the holds of listings.
+        // The runner and its settings are registered by the API project.
+        services.AddScoped<IFieldCheckRepository, FieldCheckRepository>();
+        services.AddScoped<IListingHoldRepository, ListingHoldRepository>();
 
         // T47 (task document 2.6): the listing checks of a public knowledge text. The default one
-        // passes; the prohibited list and the field check are registered beside it.
+        // passes; the field check is registered beside it by the API project, the prohibited list later.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPublicKnowledgeCheck, PassingPublicKnowledgeCheck>());
         services.TryAddScoped<PublicKnowledgeChecks>();
         services.AddScoped<KnowledgeRepository>();
@@ -155,17 +165,14 @@ public static class DependencyInjection
         // Mandatory bind to #67 gateway; OwnAgent 1:1 only; no LoginEmail
         services.AddScoped<IAssistantService, AssistantService>();
         
-        // Stage C #68: Per-Participant meters + hard budgets (cutoff)
-        // A8-minimum: hard cutoff fail-closed; cross-tenant isolation
-        // Primary consumer: #66; metered path wall-bound (#67)
-        services.AddScoped<IBudgetRepository, BudgetRepository>();
-        services.AddScoped<IBudgetService, BudgetService>();
-
         services.AddScoped<IAdminSessionRepository, AdminSessionRepository>();
         services.AddScoped<IAdminAuditRepository, AdminAuditRepository>();
         services.AddScoped<IAdminCoreOwnerAccountRepository, AdminCoreOwnerAccountRepository>();
         services.AddScoped<IAdminAuditUnitOfWork, AdminAuditUnitOfWork>();
         services.AddScoped<IAdminAuditRecorder, AdminAuditRecorder>();
+        // T24 (E6.7, A4): the one way to suspend and to reinstate a participant.
+        services.AddScoped<ParticipantSuspension>();
+        services.AddScoped<ReportSettlement>();
 
         return services;
     }

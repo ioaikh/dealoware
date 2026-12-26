@@ -329,16 +329,18 @@ public partial class AdminRouteDenialTests
         var seed = await SeedAsync();
         var session = await NewSessionAsync();
         var tables = await EntityTablesAsync();
-        var etag = await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session);
+        var etag = await EditTokenAsync(row, seed, session);
 
         foreach (var method in row.Methods)
         {
             var ask = new Ask
             {
                 Session = session,
-                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? "{}" : null,
-                IfMatch = method == "PATCH" ? etag : null,
-                ConfirmToken = method == "DELETE" ? new string('0', 64) : null
+                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? GoodActionOf(row.Pattern) : null,
+                // T24: every action on a report names the state it was read in, as an edit does; T61: a
+                // listing's release and a decision on a proposed word too.
+                IfMatch = method == "PATCH" || IsRelease(row.Pattern) || TypeOf(row) is "reports" or "proposals" ? etag : null,
+                ConfirmToken = method == "DELETE" || row.Pattern.EndsWith("/remove", StringComparison.Ordinal) ? new string('0', 64) : null
             };
             var missing = await SendAsync(method, row.PathFor(AdminRouteTable.NoSuchId), ask);
             var deleted = await SendAsync(method, row.PathFor(seed.DeletedId(row)), ask);
@@ -349,7 +351,8 @@ public partial class AdminRouteDenialTests
             // there can give. So the DELETE's answer (the token refusal, 409) cannot tell missing from
             // deleted either. A record "hidden" by the policy is not a third case here: the policy gives
             // the Core owner every record of the four types, and hides fields, never whether a record exists.
-            Assert.True(missing.Status == (method == "DELETE" ? 409 : 404), $"{what}, missing: {missing}");
+            // An entry of a word list is deleted without a token (T61): its row is gone, and the answer is the 404.
+            Assert.True(missing.Status == (method == "DELETE" && !IsTermDelete(row) ? 409 : 404), $"{what}, missing: {missing}");
             Assert.True(missing.Status == deleted.Status, $"{what}: missing {missing} / deleted {deleted}");
             Assert.Equal(WithoutPerReplyValues(missing.Body), WithoutPerReplyValues(deleted.Body));
             Assert.Equal(missing.Length, deleted.Length);
@@ -358,6 +361,15 @@ public partial class AdminRouteDenialTests
 
         Assert.Equal(tables, await EntityTablesAsync());
     }
+
+    /// <summary>T61's release: a POST with no body that takes the record's edit token.</summary>
+    private static bool IsRelease(string pattern) => pattern.EndsWith("/release", StringComparison.Ordinal);
+
+    /// <summary>
+    /// T61's delete of an entry of a word list: one word of the operator's own, with no delete intent
+    /// and no confirm token; the page asks before it sends.
+    /// </summary>
+    private static bool IsTermDelete(AdminRoute row) => TypeOf(row) == "terms" && row.Methods.Contains("DELETE");
 
     /// <summary>An edit the record's type takes, so that a refusal can only be about the record.</summary>
     private static string GoodEditOf(string type) => type switch
@@ -368,6 +380,12 @@ public partial class AdminRouteDenialTests
         "platform-defaults" => """{"name":"Renamed"}""",
         _ => """{"status":"Cancelled"}"""
     };
+
+    /// <summary>T24: a body the action takes, so that a refusal can only be about the record; the others read none.</summary>
+    private static string GoodActionOf(string pattern)
+        => pattern.EndsWith("/suspend", StringComparison.Ordinal) ? """{"reason":"Why","participantId":"participant:nobody"}"""
+            : pattern.EndsWith("/remove", StringComparison.Ordinal) ? """{"reason":"Why"}"""
+            : "{}";
 
     // ---- A write never repeats what was sent, nor a field the policy hides (TD-ADM-005, TD-ADM-141) ----
 
@@ -381,15 +399,17 @@ public partial class AdminRouteDenialTests
         var row = Row(key);
         var seed = await SeedAsync();
         var session = await NewSessionAsync();
-        var tables = await EntityTablesAsync();
+        // The delete of an entry of a word list reads no body, so it goes through: that entry and nothing else.
+        var taken = IsTermDelete(row) ? seed.Term : (Guid?)null;
+        var tables = await EntityTablesAsync(taken);
         var probe = "probe" + Guid.NewGuid().ToString("N");
         // A write that takes an edit token gets the record's real one, so that the refusal can
-        // only come from the body (the listing-limit setting is such a write, with no id).
-        var etag = TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults"
-            ? await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session)
-            : row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
-                ? await ETagAsync(row.Pattern, session)
-                : "\"0\"";
+        // only come from the body (the listing-limit setting is such a write, with no id). T24: a
+        // dismissal of a report, and T61: a decision on a proposed word, read no body: each gets the
+        // token of another state, so nothing may change.
+        var etag = TypeOf(row) == "proposals" || row.Pattern.EndsWith("/dismiss", StringComparison.Ordinal)
+            ? "\"7-0123456789abcdef\""
+            : await EditTokenAsync(row, seed, session);
 
         // Editable fields with values that break their rules, and every field the owner may not write.
         var body = JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -398,6 +418,7 @@ public partial class AdminRouteDenialTests
             ["name"] = probe + new string('n', 4100),
             ["description"] = probe + new string('d', 4100),
             ["isActive"] = probe,
+            ["reason"] = probe + new string('r', 600),
             ["status"] = probe,
             ["endsAt"] = probe,
             ["ownerParticipantId"] = probe,
@@ -414,7 +435,12 @@ public partial class AdminRouteDenialTests
             ["newPassword"] = probe,
             ["password"] = probe,
             ["code"] = probe,
-            ["recoveryCode"] = probe
+            ["recoveryCode"] = probe,
+            ["steps"] = probe,
+            ["endRule"] = probe,
+            ["kind"] = probe,
+            ["list"] = probe,
+            ["term"] = probe
         });
 
         foreach (var method in row.Methods.Where(IsChange))
@@ -429,7 +455,9 @@ public partial class AdminRouteDenialTests
             Assert.True(reply.Status == ExpectedWriteStatus(method, row.Pattern), $"{what}: {reply}");
         }
 
-        Assert.Equal(tables, await EntityTablesAsync());
+        Assert.Equal(tables, await EntityTablesAsync(taken));
+        if (taken is not null)
+            Assert.Equal(tables, await EntityTablesAsync());
     }
 
     /// <summary>
@@ -441,16 +469,28 @@ public partial class AdminRouteDenialTests
     {
         if (method == "PATCH")
             return 400; // the generic refusal: a field the owner may not write, or a value that breaks its rule
+        if (pattern == AdminFieldChecksEndpoints.TermsPath + "/{id:guid}")
+            return 204; // reads no body and takes no token: the entry is deleted
         if (method == "DELETE")
             return 428; // no confirm token: refused before anything is read
+        if (pattern.StartsWith(AdminFieldChecksEndpoints.ProposalsPath + "/", StringComparison.Ordinal))
+            return 409; // reads no body; the token is not the proposal's
+        if (pattern is AdminFieldChecksEndpoints.TermsPath or AdminFieldChecksEndpoints.ChainsPath + "/{kind}")
+            return 400; // a member no rule names, the generic refusal
         if (pattern == AdminPlatformDefaultsEndpoints.BasePath)
             return 400; // the create: a member no rule names, the generic refusal
         if (pattern.EndsWith("/delete-intent", StringComparison.Ordinal))
             return pattern.StartsWith("/admin/api/artifacts/", StringComparison.Ordinal)
                 ? 409  // reads no body; the seeded artifact has a negotiation, so its delete is blocked
                 : 200; // reads no body: asks for a confirm token, changes no record
+        if (IsRelease(pattern))
+            return 409; // reads no body; the seeded artifact is not on hold
         return pattern switch
         {
+            AdminReportEndpoints.BasePath + "/{id:guid}/dismiss" => 409,        // reads no body; its If-Match names another state
+            AdminReportEndpoints.BasePath + "/{id:guid}/suspend" => 400,        // a member the action does not take
+            AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent" => 200, // reads no body: asks for a confirm token, changes no record
+            AdminReportEndpoints.BasePath + "/{id:guid}/remove" => 428,         // no confirm token: refused before anything is read
             AdminSecuritySettingsEndpoints.PasswordPath => 400,
             AdminSecuritySettingsEndpoints.StepUpPath => 400,
             AdminSecuritySettingsEndpoints.RecoveryCodesPath => 400,

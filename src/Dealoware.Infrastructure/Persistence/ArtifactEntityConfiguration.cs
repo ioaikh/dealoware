@@ -75,6 +75,11 @@ public class ArtifactEntityConfiguration : IEntityTypeConfiguration<Artifact>
             .HasFilter(ListingSearchRules.ActiveCondition);
         
         builder.Property(e => e.DeletedAt);
+
+        // T24 (ADM-2, task document 3.8): the operator's reason for a removal from a report,
+        // nullable with no default: null on every other listing.
+        builder.Property(e => e.RemovalReason)
+            .HasMaxLength(Artifact.RemovalReasonMax);
         
         builder.Property(e => e.Version)
             .IsConcurrencyToken()

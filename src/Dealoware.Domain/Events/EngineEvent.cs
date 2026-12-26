@@ -14,6 +14,10 @@ namespace Dealoware.Domain.Events;
 /// message never sends it: each recipient is told <c>you</c>, <c>other-party</c>, <c>engine</c>
 /// or <c>operator</c> (E7.3, task document 2.3).
 /// </para>
+/// <para>
+/// T64 (E7.1): the event of a move made at the assistant doorway also keeps the assistant bot
+/// that made it (<see cref="DoorwayBotId"/>, the mark). A message shows it to the mover alone.
+/// </para>
 /// </summary>
 public sealed class EngineEvent
 {
@@ -92,13 +96,44 @@ public sealed class EngineEvent
     /// </summary>
     public const string ParametersNeeded = "parameters-needed";
 
-    /// <summary>Every type the engine writes: T17's seventeen, T22's and T63's.</summary>
+    /// <summary>
+    /// T49 (E10.2, E7.1, T49 task document 2.6): a side of an agreed negotiation gave its feedback on
+    /// the deal. Its actor the giver, to the giver only, so the other party is not told that feedback
+    /// was given; it names the negotiation and its listing. The answers are not on the event: the
+    /// message's are read from the giver's own row when the event is expanded. Once per negotiation
+    /// and side, by its dedupe key (<see cref="DealFeedbackKey"/>).
+    /// </summary>
+    public const string DealFeedback = "deal-feedback";
+
+    /// <summary>
+    /// T24 (E6.7, E7.1, T24 task document 3.6): the operator suspended a participant. Its actor the
+    /// operator, to that participant only; it names no negotiation, no listing and no reason: the
+    /// reason is in the refused pass and the refused sign-in. It is one of the two events a
+    /// suspended recipient still gets (<see cref="IsToldWhileSuspended"/>).
+    /// </summary>
+    public const string ParticipantSuspended = "participant-suspended";
+
+    /// <summary>
+    /// T61 (E1.6, E7.1, T61 task document 2.6, 3.2): a listing became Held: a check was in doubt
+    /// about it, and it waits for the operator. Its actor the engine, to the listing's owner only;
+    /// its reason names the check (<see cref="ReasonFieldCheck"/>); no field and no text.
+    /// </summary>
+    public const string ListingHeld = "listing-held";
+
+    /// <summary>
+    /// T61 (E1.6, E7.1, T61 task document 2.6, 3.2): the operator released a Held listing, which is
+    /// Active again. Its actor the operator, to the listing's owner only.
+    /// </summary>
+    public const string ListingReleased = "listing-released";
+
+    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's, T49's, T24's and T61's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, DealFeedback, ParticipantSuspended,
+        ListingHeld, ListingReleased
     ];
 
     // ---- Reasons ----
@@ -151,8 +186,14 @@ public sealed class EngineEvent
     /// <summary>T63f: <c>parameters-needed</c>: the copy came from the side's own default (T63 2.10).</summary>
     public const string ReasonOwnDefault = "own-default";
 
+    /// <summary>T61: <c>listing-held</c>: the field check was not sure of a text.</summary>
+    public const string ReasonFieldCheck = Artifacts.ListingHold.SourceFieldCheck;
+
     /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";
+
+    /// <summary>T64: the start of the text <see cref="Record"/> refuses a mark with, on an event that cannot carry one.</summary>
+    public const string TakesNoMarkText = "Only a participant's own move at the assistant doorway names its assistant bot.";
 
     /// <summary>T22e2 (2.10): the start of a participant's order group, <c>p:{participantId:D}</c>.</summary>
     public const string ParticipantGroupPrefix = "p:";
@@ -182,7 +223,7 @@ public sealed class EngineEvent
     /// <summary><c>offer-countered</c>: the offer the counter replaces.</summary>
     public Guid? ReplacesOfferId { get; private set; }
 
-    /// <summary>The listing, on listing events; null on a negotiation's events.</summary>
+    /// <summary>The listing, on listing events; null on a negotiation's events, but for <see cref="DealFeedback"/> (T49), which names both.</summary>
     public Guid? ArtifactId { get; private set; }
 
     public string? Reason { get; private set; }
@@ -200,6 +241,12 @@ public sealed class EngineEvent
     /// <summary>The sub of the participant who moved; null for the engine and the operator.</summary>
     public string? ActorSub { get; private set; }
 
+    /// <summary>
+    /// T24 (3.6): <c>participant-suspended</c>: the sub of the participant it is about, its one
+    /// recipient; null on every other event.
+    /// </summary>
+    public string? ParticipantSub { get; private set; }
+
     /// <summary>Set only where one event per fact must be enforced by the unique index (the 24-hour warning).</summary>
     public string? DedupeKey { get; private set; }
 
@@ -213,11 +260,22 @@ public sealed class EngineEvent
     /// </summary>
     public string OrderGroup { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// T64 (E7.1, task document 2.2), the mark: the assistant bot whose key made this move at the
+    /// doorway. Null for a move by hand (a <c>full</c> bot's, a pass's and an approved waiting
+    /// accept included), for every event that is not a participant's own move, and for one recorded
+    /// before T64. No foreign key: a cancelled bot's past moves keep its ID. The mover's own copy of
+    /// the message shows it (<c>botId</c>); the other party's never does.
+    /// </summary>
+    public Guid? DoorwayBotId { get; private set; }
+
     private EngineEvent() { }
 
     /// <summary>
     /// A new event. <paramref name="actor"/> follows the offer history's convention: a
-    /// participant's sub, <c>engine</c> or <c>operator</c>.
+    /// participant's sub, <c>engine</c> or <c>operator</c>. T64: <paramref name="doorwayBotId"/> is
+    /// the assistant bot of a move made at the doorway, taken only for the six moves
+    /// (<see cref="IsMove"/>) of a participant; anything else with one is a fault in the code.
     /// </summary>
     public static EngineEvent Record(
         string type,
@@ -232,7 +290,9 @@ public sealed class EngineEvent
         string? currency = null,
         DateTimeOffset? endsAt = null,
         string? dedupeKey = null,
-        Guid? participantId = null)
+        Guid? participantId = null,
+        string? participantSub = null,
+        Guid? doorwayBotId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentException.ThrowIfNullOrWhiteSpace(actor);
@@ -246,14 +306,26 @@ public sealed class EngineEvent
 
         // T22e2 (2.10): an event that names neither a negotiation nor a listing is taken only for
         // the safety-limit stop, its actor a participant's sub and that participant's ID given for
-        // its order group; every other one is refused with the built text. A participant's ID is
-        // given for nothing else.
+        // its order group; T24 (3.6): and for the operator's participant-suspended, with the
+        // participant's ID and sub. Every other one is refused with the built text. A participant's
+        // ID is given for nothing else, and their sub for participant-suspended alone.
+        var hasParticipant = participantId is { } p && p != Guid.Empty;
+        var isSafetyStop = type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant
+            && hasParticipant && participantSub is null;
+        var isSuspension = type == ParticipantSuspended && kind == ActorOperator && reason is null
+            && hasParticipant && !string.IsNullOrWhiteSpace(participantSub);
         var namesOnlyItsParticipant = negotiationId is null && artifactId is null;
         if (namesOnlyItsParticipant
-            ? !(type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant && participantId is { } p && p != Guid.Empty)
-            : participantId is not null)
+            ? !(isSafetyStop || isSuspension)
+            : participantId is not null || participantSub is not null || type == ParticipantSuspended)
         {
             throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
+        }
+
+        // T64 (2.2): the mark is a participant's own move's, so it cannot reach another event by mistake.
+        if (doorwayBotId is { } bot && (bot == Guid.Empty || kind != ActorParticipant || !IsMove(type, reason)))
+        {
+            throw new ArgumentException(TakesNoMarkText, nameof(doorwayBotId));
         }
 
         // An offer with no amount sends neither field (task document 2.3).
@@ -274,10 +346,22 @@ public sealed class EngineEvent
             Currency = hasAmount ? currency : null,
             ActorKind = kind,
             ActorSub = sub,
+            ParticipantSub = participantSub,
             DedupeKey = dedupeKey,
-            OrderGroup = GroupOf(negotiationId, artifactId, participantId)
+            OrderGroup = GroupOf(negotiationId, artifactId, participantId),
+            DoorwayBotId = doorwayBotId
         };
     }
+
+    /// <summary>
+    /// T64 (task document 2.2): whether an event of this type and reason is one of the six moves a
+    /// party makes in a negotiation: a place, a counter, an accept, a decline, a withdraw and a
+    /// party's close. The events that follow from a move (a cancelled offer, a pause, a
+    /// reservation, the deal) are not moves.
+    /// </summary>
+    public static bool IsMove(string type, string? reason)
+        => type is OfferPlaced or OfferCountered or OfferAccepted or OfferDeclined or OfferWithdrawn
+           || (type == NegotiationClosed && reason == ReasonParty);
 
     /// <summary>The dedupe key of the 24-hour warning: one per negotiation and end time.</summary>
     public static string ExpiringKey(Guid negotiationId, DateTimeOffset endsAt)
@@ -307,6 +391,9 @@ public sealed class EngineEvent
     /// <summary>T63f (T63 2.10, "Once per copy"): the dedupe key of <c>parameters-needed</c>, one per default copy.</summary>
     public static string ParametersNeededKey(Guid copyId) => $"{ParametersNeeded}:{copyId:N}";
 
+    /// <summary>T49 (T49 2.6): the dedupe key of <c>deal-feedback</c>, one per negotiation and side (<c>a</c> or <c>b</c>).</summary>
+    public static string DealFeedbackKey(Guid negotiationId, string side) => $"{DealFeedback}:{negotiationId:N}:{side}";
+
     private static string DateText(DateOnly utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string GroupOf(Guid? negotiationId, Guid? artifactId, Guid? participantId)
@@ -320,18 +407,28 @@ public sealed class EngineEvent
     /// </summary>
     public bool IsListingEvent => NegotiationId is null && ArtifactId is not null;
 
-    /// <summary>T22e2 (2.10): the safety-limit stop, which names neither a negotiation nor a listing.</summary>
+    /// <summary>T22e2 (2.10): the safety-limit stop, and T24's participant-suspended, which name neither a negotiation nor a listing.</summary>
     public bool NamesOnlyItsParticipant => NegotiationId is null && ArtifactId is null;
 
     /// <summary>
     /// T22e2 (2.10, "One owner only, failing closed"): an event told to its actor alone, and to
     /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
     /// participant's safety limit; T22f: <c>approval-needed</c> and <c>approval-answered</c>, to the
-    /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10).
+    /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10); T49:
+    /// <c>deal-feedback</c>, to its giver (T49 2.6).
     /// Every other event goes to both parties of its negotiation, or to its listing's owner, as
     /// built. By type and reason, in this one place.
     /// </summary>
     public bool IsToItsActorOnly
-        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded
+        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded or DealFeedback
            || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
+
+    /// <summary>
+    /// T24 (3.6): the two events a suspended recipient still gets, at the making of the deliveries
+    /// and again before each send: that they were suspended, and that the operator removed their
+    /// listing. Neither holds a reason's text. Everything else to a suspended participant is
+    /// dropped, as built. A deleted one gets nothing.
+    /// </summary>
+    public bool IsToldWhileSuspended
+        => Type == ParticipantSuspended || (Type == ListingRemoved && ActorKind == ActorOperator);
 }

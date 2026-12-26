@@ -109,6 +109,14 @@ public static class AdminReadProjection
             dto["contactEmail"] = participant.ContactEmail;
         if (Can(policy, principal, FieldClass.ParticipantActive, action, ctx))
             dto["isActive"] = participant.IsActive;
+        // T24 (task document 3.10, 4.2): why the participant is suspended, and since when, on the detail
+        // only, never in a list row. Both null while not suspended, and on one suspended before T24.
+        if (detail && Can(policy, principal, FieldClass.ParticipantSuspensionReason, action, ctx))
+        {
+            dto["suspensionReason"] = participant.SuspensionReason;
+            dto["suspendedAt"] = participant.SuspendedAt;
+        }
+
         // T10 (spec §8.4): the participant's own listing limit, on the detail only, never in a list row.
         if (detail && Can(policy, principal, FieldClass.ParticipantListingLimit, action, ctx))
             dto["listingLimitOverride"] = participant.ListingLimitOverride;
@@ -203,12 +211,14 @@ public static class AdminReadProjection
         return dto;
     }
 
+    /// <param name="hold">T61: the listing's open hold, or null when it has none.</param>
     public static Dictionary<string, object?> Artifact(
         Artifact artifact,
         IFieldPolicy policy,
         FieldPrincipal principal,
         bool detail,
-        AdminRelatedRows? related = null)
+        AdminRelatedRows? related = null,
+        ListingHold? hold = null)
     {
         related ??= AdminRelatedRows.None;
         var ctx = FieldResourceContext.ForSelfProfile(artifact.OwnerParticipantId);
@@ -246,6 +256,22 @@ public static class AdminReadProjection
                 ["id"] = e.Id,
                 ["description"] = e.Description
             }).ToList();
+        }
+
+        // T61 (task document 2.6, 3.3): the stored status, which a removed listing keeps beside its
+        // deletedAt, and the open hold with the check's own reason code, which only the operator reads.
+        if (Can(policy, principal, FieldClass.ListingHold, action, ctx))
+        {
+            dto["status"] = artifact.StoredStatus.ToString();
+            dto["hold"] = hold is null
+                ? null
+                : new Dictionary<string, object?>
+                {
+                    ["source"] = hold.Source,
+                    ["field"] = hold.Field,
+                    ["reason"] = hold.Reason,
+                    ["since"] = hold.HeldAt
+                };
         }
 
         AddTimes(dto, artifact.CreatedAt, artifact.UpdatedAt, policy, principal, action, ctx);

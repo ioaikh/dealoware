@@ -164,6 +164,16 @@ curl -X POST http://localhost:5287/auth/revoke \
 
 A token issued from a key stops working when that key is revoked or rotated away. A token issued before the speed limits (T18) names no key: until it expires (at most 61 minutes after that release) it works on other routes, but not on the routes that always check in full, except `POST /auth/revoke`, where it may revoke only itself (its own `jti`; any other `jti` is answered 204 and changes nothing, and it cannot revoke a key). A revoked key, a revoked token or a participant deactivated by the operator is refused by every copy of the engine within one minute, and at once on the copy that made the change. `POST /auth/revoke`, `POST /auth/rotate-key` and the callback add, challenge and prove routes always check the credential in full.
 
+#### A Suspended Participant (T24)
+
+The operator can suspend a participant, with a reason. Within the same minute every key, token and pass of that participant, and `POST /auth/token` with their key, answers 401 with this body, until the operator lifts the suspension:
+
+```json
+{ "error": "This account is suspended.", "reason": "The reason the operator wrote." }
+```
+
+`reason` is left out when none is stored, and always for an assistant key or its token: it is for the person. A wrong, revoked or expired credential still gets the empty 401, so nobody without a working credential learns of a suspension. See [Reports, Suspension and Blocking](#reports-suspension-and-blocking-t24).
+
 #### OIDC Principal Mapping
 
 The Participant `sub` claim is OIDC-shaped and maps directly to `Artifact.OwnerParticipantId`:
@@ -189,7 +199,7 @@ Every route except `GET /health` is counted; static files (pages, scripts, style
 | Negotiation starts (setting) | Participant | `POST /negotiations` that stores a start | Any 24 hours | 100 |
 | Platform calls (setting, T20) | The Platform | Every call with a valid `Dealoware-Platform` signature (counted here, not against its address, so the address's limits above, `POST /auth/token`'s 30 among them, do not apply to it) | 1 minute | 30,000 |
 
-Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only.
+Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only, and so does one from a suspended participant (T24), whose 401 has a body (see [A Suspended Participant](#a-suspended-participant-t24)).
 
 ```text
 # Over a limit: 429, Retry-After in whole seconds (at least 1), and
@@ -211,7 +221,7 @@ A search page may hold fewer listings than `limit` asks for: a page stops once i
 
 ### The Platform, Bots and Passes (T20)
 
-The Platform is the website that people use. It proves who it is with a signature on each call; the engine then lets it make participants, give them bots with their own keys, and act for a signed-in user with a short pass.
+The Platform is the website that people use. It proves who it is with a signature on each call; the engine then lets it make participants, give them bots with their own keys, act for a signed-in user with a short pass, and set the ratings of those participants, their bots and their listings ([T49](#ratings-and-feedback-after-a-deal-t49)).
 
 #### Settings
 
@@ -241,10 +251,13 @@ Each needs a signed call with no `Authorization` header. A participant in a path
 | `POST /platform/participants/{sub}/bots` | `{"platformRef","name","scope"}` (`full` or `assistant`) | 201 with the bot's key, shown once; at most 50 bots per participant |
 | `POST /platform/bots/{botId}/key` | none | 200 with a new key, shown once; the old key stops at once |
 | `POST /platform/bots/{botId}/cancel` | none | 200; the bot's key stops; the same answer on a repeat |
-| `POST /platform/passes` | `{"participant","session"}` | 201 `{"pass","participant","expiresAt"}` |
+| `POST /platform/passes` | `{"participant","session"}` | 201 `{"pass","participant","expiresAt"}`; 409 `{"error":"The participant is not active.","reason":"..."}` for a suspended participant (T24) |
 | `POST /platform/sessions/end` | `{"session"}` | 204; every pass of that session stops |
+| `PUT /platform/participants/{sub}/rating` | `{"score","level","reasons"}` | 200 `{"participant","score","level","repeat"}`; a lower level lowers the participant's bots that stand above it ([T49](#ratings-and-feedback-after-a-deal-t49)) |
+| `PUT /platform/bots/{botId}/rating` | the same | 200 `{"botId","score","level","repeat"}`; 409 above its participant's level, or when the bot is cancelled |
+| `PUT /platform/listings/{id}/rating` | the same | 200 `{"listingId","score","level","repeat"}` |
 
-The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass or session.
+The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass, session or rating.
 
 #### Bots and scopes
 
@@ -253,6 +266,8 @@ A bot's key works as any key (`ApiKey`, or exchanged at `POST /auth/token`; the 
 #### Passes
 
 A pass acts for its participant for five minutes, and only on a call the Platform signed: send `Authorization: Bearer <pass>` with a `Dealoware-Platform` header whose signature covers that value. A pass cannot rotate or revoke a key or run the assistant (403 `{"error":"A pass cannot be used here."}`); it can list, approve and reject its participant's [waiting accepts](#waiting-accepts). It stops when its session is ended or when it is presented to `POST /auth/revoke`.
+
+**While its participant is suspended (T24)** no pass is given: `POST /platform/passes` is 409 with the operator's `reason`, left out when none is stored. A pass already given answers 401 with the same `reason` ([A Suspended Participant](#a-suspended-participant-t24)). The reason is for that signed-in person only: show it to them, as text, and never log it, store it or pass it on.
 
 #### The verified-email rule
 
@@ -263,6 +278,104 @@ New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailV
 #### The contract (T25e)
 
 [`contracts/platform/v1/`](contracts/platform/v1/README.md) holds fixed examples of every signed call above and of a message of every event type (the `deal` message among them), signed with published test-only keys, and `maxMessageBytes`, the largest message the engine can send. `PlatformContractTests` checks the engine against them on SQLite and on PostgreSQL, so a change to the signed text, a route, a body, a query parameter or a message's form fails the build. The note is [docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md](docs/specs/2026-12-23__spec__spec__t25e-platform-contract-note.md).
+
+### Ratings and Feedback After a Deal (T49)
+
+The engine keeps one rating for each rated subject, a participant, a bot or a listing: a score, a level and the reasons. Only the Platform sets it, with a signed call. How a score is made is the Platform's; the engine holds the finished values and nothing about the method. A person reads their own standing (the level and the reasons) and nobody else's. After a deal, each side may say once whether it went through and how the other person was to deal with. A rating has no effect in the engine yet: no search order, limit or review reads it. The task document is [docs/specs/2026-12-26__spec__spec__t49-ratings-engine.md](docs/specs/2026-12-26__spec__spec__t49-ratings-engine.md); the operator's note is [docs/ops/2026-12-26__devops__ops__t49-ratings-operator-note.md](docs/ops/2026-12-26__devops__ops__t49-ratings-operator-note.md).
+
+#### The levels
+
+Four, lowest first. The API uses the names; an app shows the words.
+
+| Name | Word shown |
+|------|------------|
+| `low` | Low |
+| `new` | New |
+| `known` | Known |
+| `trusted` | Trusted |
+
+A participant the Platform has not rated stands at `new`, with no reasons. A bot or a listing without a rating of its own stands at its participant's level. Nothing is written at a sign-up, a bot's create or a listing's create.
+
+#### Setting a rating (the Platform)
+
+Three signed calls, as the other [Platform routes](#routes): no `Authorization` header, and only for participants the Platform made, their bots and their listings. Each replaces the subject's whole rating.
+
+```text
+PUT /platform/participants/{sub}/rating
+PUT /platform/bots/{botId}/rating
+PUT /platform/listings/{id}/rating
+{"score": 720, "level": "known", "reasons": ["Most of your deals went through."]}
+
+200 {"participant": "participant:<id>", "score": 720, "level": "known", "repeat": false}
+    (botId or listingId in place of participant)
+```
+
+- **Every member is required.** `score` is a whole number from 0 to 1000, `level` a name from the list, `reasons` 1 to 5 texts of 1 to 200 characters each after trimming, with no control characters and no contact details: an email address, a link or a run of ten or more digits is refused.
+- **`repeat`** is true when the stored rating already was exactly this one. Nothing is changed then, so a call whose answer was lost can be sent again.
+- **A bot never stands above its participant.** A level above the participant's is refused (409) and changes nothing; under a participant with no rating, `new` and `low` pass. When a participant's level is set lower, its bots that stand above it are lowered to it in the same transaction; their scores and reasons stay. When it goes up, its bots stay as they are until the Platform sets them. A listing's rating is not held to its participant's.
+- **A suspended participant can be rated, a cancelled bot cannot.** A listing can be rated in any status but removed.
+- **The reasons are read by the person they are about.** The engine refuses contact details in them and otherwise stores them as sent, so the sender keeps the rest: a reason never names another person, a listing or a deal, and never lets the reader work out one single answer ([the contract's README](contracts/platform/v1/README.md)).
+
+| Status | When |
+|--------|------|
+| 400 | A wrong member, in the validation shape, one entry per member (for example `errors.level` `["level must be one of: low, new, known, trusted."]`) |
+| 401 | The signature refused, or its nonce already used |
+| 404 | No Platform identity; or, with no body, a subject that is unknown, deleted, removed or not the Platform's |
+| 409 | `{"error":"The bot is cancelled."}`, or `{"error":"A bot's level cannot be higher than its participant's."}` |
+
+#### A person's own standing
+
+```bash
+curl http://localhost:5287/profile/standing -H "Authorization: ApiKey <apiKey>"
+# 200 {"level":"known","reasons":["Most of your deals went through."]}
+# 200 {"level":"new","reasons":[]} when the Platform has not rated the caller
+# 401 without a sign-in; 403 for an assistant key
+```
+
+It answers the caller's own account and nothing else: never the score, never when it last changed, not the ratings of the caller's bots and listings, and no route takes another participant.
+
+#### Feedback after a deal
+
+Each side of an `Agreed` negotiation answers two questions, once. The wording offered to an app that asks them:
+
+| Member | Question | Answers |
+|--------|----------|---------|
+| `wentThrough` | **"Did the deal go through?"** | Yes (`true`) / No (`false`) |
+| `thumb` | **"How was the other person to deal with?"** | Thumbs up (`up`) / thumbs down (`down`) |
+
+```bash
+# Give it: both members are required
+curl -X POST http://localhost:5287/negotiations/<negotiationId>/feedback \
+  -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
+  -d '{"wentThrough": true, "thumb": "up"}'
+# 201 {"given":true,"wentThrough":true,"thumb":"up","givenAt":"..."} the first time
+# 200 with the stored answer when the same is sent again: nothing is written, so the call is safe to repeat
+#   and takes no Idempotency-Key
+# 409 {"error":"Feedback was already given."} for a different answer later; the first stays
+# 409 {"error":"Feedback can be given only after an accept."} on a negotiation that is not Agreed
+# 400 with one entry per wrong member; 404, no body, for a negotiation the caller is not a party to, a removed
+#   or an unknown one; 401 without a sign-in; 403 for an assistant key
+
+# Read your own side's, in any status
+curl http://localhost:5287/negotiations/<negotiationId>/feedback -H "Authorization: ApiKey <apiKey>"
+# 200 {"given":false}, or the answer above
+```
+
+There is no time limit, and an agreed negotiation still takes feedback when its listing was completed, reopened or removed later. Feedback changes nothing else in the engine: not the negotiation, not the listing, no rating. The event is `deal-feedback` (see [Messages](#messages)): it goes to the giver's proved callback addresses and to the Platform for the giver, with `negotiationId`, `listingId`, `wentThrough` and `thumb`.
+
+#### Who sees what
+
+| Caller | The score | The level and the reasons | Feedback on a deal |
+|--------|-----------|---------------------------|--------------------|
+| The person, by a participant key, a `full` bot key, a token of either or a [pass](#passes) | Never | Their own account's | Their own side's |
+| The other party, or anyone else | Never | Never | Never, nor whether it was given |
+| An `assistant` key | Never | 403 | 403; no doorway tool gives or reads either |
+| The Platform | Sets it | Sets them | The giver's own answers, from the event |
+| The operator | No | No | No; the list of undelivered events can name the event's type, never its answers |
+
+The operator's `GET /admin/api/platform-uses` shows that a rating was set (`rating-set`), when and for which participant, bot or listing (`listingId`), never the score, the level or a reason. No log line holds any of them, or a feedback answer.
+
+The two person's calls count toward the [speed limits](#speed-limits-t18) as any (`POST` as a changing call), and the Platform's as Platform calls. The Postman collection's `20-Standing-and-Feedback` walks the standing and the feedback; setting a rating needs the Platform's signature, which the collection does not send. The contract folder's `requests/19` to `23` and `messages/22-deal-feedback.json` are the signed examples ([contracts/platform/v1](contracts/platform/v1/README.md)).
 
 ### Artifact API (PoC)
 
@@ -299,10 +412,45 @@ curl -X POST http://localhost:5287/artifacts \
   }'
 # Returns 201 with artifact including server-generated id
 # OwnerParticipantId = authenticated principal's sub claim
-# status "Active"; kind "single" (left out above)
+# status "Active"; kind "single" (left out above); hold null
+# 400 if a text holds contact details or a word on a refused list (see Field Checks)
 ```
 
 `kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
+
+#### Field Checks (T61)
+
+Every free text of a listing, at its create and at each edit, and the `callerIntent` of a negotiation's start pass a check before anything is stored. An edit checks every text of the listing, not only the changed ones; an edit that changes nothing is not checked, and a listing already stored is not read again until its owner edits it.
+
+- **Contact details** are refused in every one of these fields: an email address, a link, a US phone number in its usual forms (`202-555-0143`, `202.555.0143`, `202 555 0143`, `(202) 555-0143`, `2025550143`, with or without the leading 1) or an international one written with `+`. Full-width letters, the digits of other scripts and invisible characters inside a number or an address do not get past it. ISBNs, bar codes, dates, times, sizes, ranges, tolerances, coordinates, ZIPs and IDs pass. Where a number can be a phone's or the thing's own, the listing passes, but for a few number lists that have exactly the shape of a phone number; the task document, section 2.2, names both.
+- **Term lists.** Each kind of field (`intent`, `subject`, `description`, `property`, `location`, `value`) has an accepted and a refused list that the operator keeps, empty at first. A refused word is found as whole words, in any case and with any punctuation between them. The 44 intent words of the start's table are always known.
+- **Not sure.** What happens to a text on neither list is the kind's end rule: allow (the default for every kind), hold or refuse.
+
+| Answer | When |
+|--------|------|
+| 400, `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` | A contact detail. One line in the list `errors.errors` for each refused field, named as in any validation error, at most 10 |
+| 400, `Entities[0]: Name cannot contain "<word>".` | A word on a refused list |
+| 400, `Entities[0]: Name was not accepted. Write it another way.` | The kind's end rule is refuse, and the text is on no accepted list |
+| 201 or 200 with `status` `Held` | The end rule is hold, and the check was not sure: the listing waits for the operator |
+
+At a start the same sentences come under `callerIntent`, and an intent the check is not sure about is refused where the rule is hold: a negotiation is never held.
+
+**On hold.** A new or an Active listing the check was not sure about becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release, or the listing's removal by its owner or the operator, ends the hold. A suspension of its owner (T24) does not. The owner's own answers have `hold`, `null` or `{"source": "field-check", "field": "description", "reason": "not-sure", "since": "..."}`; nobody else is shown it. The events are `listing-held` and `listing-released`.
+
+**The switches.** The operator can turn the contact check off for listings and intents (`listing-contact-check`) and, on its own, for offer terms and a strategy's accepted terms (`offer-terms-contact-check`). Both are on unless the stored value is exactly `off`, and each write reads them. With the switch of offer terms off, terms are stored as written, and only their length and the character U+0000 are refused: nothing else in the engine judges what offer terms say.
+
+**The outside checks, off.** For a text the rules and lists cannot settle, the engine can ask one of two services of other companies: TypeSafe AI's Jev, a decision engine, or an AI model, Anthropic's Claude Haiku 5.5. Both are built and both are off: **no text of a listing or an intent is sent anywhere until the operator has given the engine a key, turned the service on and added it to a kind's chain** in the admin console's page "Field checks". They would be asked two things about each text: does it hide a way to contact someone (a number in words, a handle), and is it the kind of text the field is for. Offer terms are never sent. A text in which the engine's own rules find an email address, a link or a phone number is never sent. A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for. No answer of a service, right or wrong, undoes a refusal by the rules, nor one by the lists as long as the word lists' step stops on a refused word, as it does at first.
+
+| Variable | Holds |
+|----------|-------|
+| `DEALOWARE_FIELD_CHECK_JEV_KEY` | TypeSafe AI's key. Without it the engine makes no client for Jev, whatever the settings say |
+| `DEALOWARE_FIELD_CHECK_JEV_MODEL` | The fixed Jev version to ask; `jev-1.14.0` without it |
+| `DEALOWARE_FIELD_CHECK_MODEL_KEY` | Anthropic's key. Without it the engine makes no client for the AI model |
+| `DEALOWARE_FIELD_CHECK_MODEL` | The AI model to ask; `claude-haiku-5-5` without it |
+
+The keys are secrets: they come from the environment only and are never logged. The second lock is a setting for each service (`field-check-jev`, `field-check-model`), off at first, which cannot be turned on without its key. A write asks each service at most once, for all its texts together, with no second try: at most 1.5 seconds for one service and 2 for both, 16,000 characters and 35 texts in a call, 11 texts for the AI model. Five failed calls in a row, of at least three different participants, pause a service for a minute on that copy of the engine. All copies of the engine together make at most `field-check-daily-calls` calls a day to each service (1,000 at first), and one participant's writes at most a twentieth of them (but 10 at the least). Whatever the reason, a text that was not checked is "not sure" and takes the kind's end rule.
+
+Before a service is turned on it has to pass the accuracy test, over 330 made-up texts: [tools/Dealoware.FieldCheckTest](tools/Dealoware.FieldCheckTest/README.md). The task document is [docs/specs/2026-12-26__spec__spec__t61-field-checks.md](docs/specs/2026-12-26__spec__spec__t61-field-checks.md); the operator's note, with the owner's steps, is [docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md](docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md).
 
 #### Get Artifact
 
@@ -311,6 +459,10 @@ curl http://localhost:5287/artifacts/{artifact-id} \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
 # Returns 200 if owned, 404 if not found or not owned (no cross-owner leak)
 ```
+
+When the operator removed the listing from a report (T24), its owner's 404 has a body that says why: `{"error":"This listing was removed by the operator.","reason":"..."}`. Everyone else, and the owner's assistant, gets the empty 404.
+
+The search (`GET /search/artifacts`), its count and its pages leave out the listings of a suspended or removed owner (T24), and so do the doorway's `get_listing` and `list_artifacts` for anyone but the owner. The listings keep their status and are found again as soon as the suspension is lifted.
 
 #### List Own Artifacts
 
@@ -329,9 +481,9 @@ curl http://localhost:5287/health
 
 #### Error Responses
 
-- **401 Unauthorized**: Missing or invalid `Authorization` header
-- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency)
-- **404 Not Found**: Artifact not found or not owned by requester (authn ≠ authz)
+- **401 Unauthorized**: Missing or invalid `Authorization` header, or a suspended participant (with a [body](#a-suspended-participant-t24))
+- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency), or a text the [field checks](#field-checks-t61) refuse
+- **404 Not Found**: Artifact not found or not owned by requester (authn ≠ authz); a body only for the owner of a listing the operator removed
 - **413 Payload Too Large**: A body over 1,048,576 bytes; a listing's create and edit too
 - **429 Too Many Requests** and **503 Service Unavailable**: see [Speed Limits](#speed-limits-t18)
 
@@ -353,13 +505,13 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 |--------|---------|---------------------|
 | `Open` | Taking offers | Place, counter, accept, decline, close |
 | `Paused` | Another negotiation agreed the same single item. Its open offers are kept, frozen | Read and close; place, counter, accept and decline are refused with 409 |
-| `Agreed` | The deal is made. Final | Read; place, counter, accept, decline and close are refused with 409 |
+| `Agreed` | The deal is made. Final | Read, and give [feedback on the deal](#feedback-after-a-deal) once; place, counter, accept, decline and close are refused with 409 |
 | `Closed` | Closed by a party, the operator, or the owner's removal of the listing; when Paused, also by the owner's complete, a reopen after the pause limit, or the pause limit. Final | Read |
 | `Expired` | Its `endsAt` passed while it was Open or Paused, or the operator expired it. Final | Read |
 
 A Paused negotiation leaves that status when the owner completes or reopens the listing (see [Complete or Reopen a Reserved Listing](#complete-or-reopen-a-reserved-listing-t13)), or when the engine ends it: Closed once it has been paused for the pause limit (7 days by default; the operator can set 1 to 90), or Expired when its `endsAt` passes first. Its parties see the status only: nothing says who made the deal.
 
-**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held`, `Reserved` (a single item with an agreed deal), `Completed`.
+**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held` (a check was not sure about its text; it waits for the operator, see [Field Checks](#field-checks-t61)), `Reserved` (a single item with an agreed deal), `Completed`.
 
 **Authentication:** All negotiation/offer endpoints require a valid `Authorization` header (fail-closed). Non-party requests return 404 (no information leak).
 
@@ -383,11 +535,13 @@ curl -X POST http://localhost:5287/negotiations \
 
 The body is `artifactId` and `callerIntent` (required, at most 50 characters), with `startsAt` and `endsAt` if wanted. Neither side needs the other's ID first: the engine reads the listing's owner and makes them the other party. The old fields `counterpartyParticipantId` and `counterpartyIntent` are retired (T12): a request that carries either, with any value but `null`, is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller who already has an open negotiation on the listing is refused (409, with that negotiation's `negotiationId`).
 
+**A listing that takes no negotiation from this caller.** A start is refused with 409 `{"error":"This listing is not taking new negotiations."}` when the listing is not `Active`, when its owner is suspended or removed, and when its owner has [blocked](#blocks) the caller (T24). The words are the same for all of them, so the answer never says which.
+
 **Strategies at the start (T62, T63).** When the listing's owner has a copy of a strategy on the listing, the start gives the owner's side of the new negotiation its own copy of it (see [A Copy at the Start](#a-copy-at-the-start-t62)). The caller may also name one of their own strategies, `strategyId`, with `strategyParameters` and `saveAsMyDefaults`, and the caller's side gets a copy of it in the same request (see [Naming a Strategy at the Start](#naming-a-strategy-at-the-start-t62)). From T63 each side left without a copy gets its default copy in the same transaction: the owner's side when the listing had no copy, the caller's side when no `strategyId` was named (see [Default Strategies](#default-strategies-t63)). The caller may also send `goal`, one of seven codes, for their own side of this negotiation; a code not in the list is 400 under `errors.goal`. The answer is the negotiation as before: neither side's strategy, default or goal is in it, and no refusal depends on a default.
 
 **Complementary Intent Pairs (PoC):**
 
-The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. Common examples:
+The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with contact details or a refused word is 400 under `errors.callerIntent`. Common examples:
 
 | Seeker Intent | Provider Intent | Use Case |
 |--------------|-----------------|----------|
@@ -447,7 +601,8 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 # Caller = fromParticipantId, other party = toParticipantId
 # 400 if caller already has an open offer (one-open-per-side)
 # 400 if terms are longer than 2000 characters, or hold contact details
-#   (an email address, a link, or a phone number of 10 or more digits)
+#   (an email address, a link, or a phone number of 10 or more digits),
+#   unless the operator has turned this contact check off
 # 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
@@ -467,7 +622,7 @@ curl -X POST http://localhost:5287/offers/{offer-id}/accept \
 The accept makes the deal, in one transaction. What else it does depends on the listing's `kind`:
 
 - **A single item** (`"kind": "single"`, the default): the listing becomes `Reserved` (out of search, no new negotiation), and every other live negotiation on it becomes `Paused` (or `Expired`, if it is past its `endsAt`), its open offers kept but frozen. The owner then [completes or reopens](#complete-or-reopen-a-reserved-listing-t13) the listing. The owner must be a party of the negotiation, and the listing must be `Active` or `Paused` (paused by its owner).
-- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked, and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one. The one exception is the owner's strategy: when the copy that applies to the owner's side says `stricterAfterDeal`, the accept treats the listing as a single item (see [The Stricter After-Deal Rule](#the-stricter-after-deal-rule)).
+- **A repeatable listing** (`"kind": "repeatable"`): nothing else changes. The listing is not reserved and its status is not checked (but no offer is accepted while it is on hold), and no other negotiation is touched. While it is `Active` it keeps taking negotiations, from the same buyer too: an Agreed negotiation does not count as the caller's open one. The one exception is the owner's strategy: when the copy that applies to the owner's side says `stricterAfterDeal`, the accept treats the listing as a single item (see [The Stricter After-Deal Rule](#the-stricter-after-deal-rule)).
 
 Refusals (409, `{ "error": "..." }`):
 
@@ -475,14 +630,17 @@ Refusals (409, `{ "error": "..." }`):
 |------|---------|
 | The negotiation is Paused | `This negotiation is paused: the item was agreed in another negotiation. It can only be closed, until the owner reopens the listing.` |
 | The negotiation is Agreed | `This negotiation is Agreed: the deal is made. Nothing more can be offered, accepted, declined, countered or closed in it.` |
+| The listing is on hold, single or repeatable, in any status with an open hold (T61) | `This listing is on hold, so the offer cannot be accepted now.` |
 | The single item was just agreed in another negotiation (the listing is Reserved, or another accept got there first) | `This item has just been agreed in another negotiation.` |
-| The single item cannot be reserved: the listing is `Held` or `Completed`, or its owner is not a party | `This listing cannot be reserved now, so the offer cannot be accepted.` |
+| The single item cannot be reserved: the listing is `Completed`, or its owner is not a party | `This listing cannot be reserved now, so the offer cannot be accepted.` |
 | The negotiation is Expired, or has just passed its `endsAt` (it is expired now) | `Negotiation has expired` |
 | The negotiation is Closed | `Negotiation is Closed, cannot accept offer` |
 | The offer is not Open | `Offer is {status}, cannot accept` |
 | Another request changed the negotiation or the offer first | `The record was changed by another request. Read it again and retry.` |
 
 When two buyers accept on the same single item at once, one deal is made; the other accept gets 409 with `This item has just been agreed in another negotiation.` or, if its negotiation was already Paused when it was read, the Paused message.
+
+**While a party is suspended (T24)** the negotiation stays as it is, and the other party can still accept, counter, decline and close; nothing tells them of the suspension. The suspended party's email is held back: the contact reads and the accept's answer have no `counterpartyContactEmail` for them, and a deal signed meanwhile holds none, with `contactEmailVerified` false. Once the suspension is lifted the contact reads show the email again. A signed deal is never rewritten.
 
 #### Decline Offer (D8)
 
@@ -657,16 +815,16 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal` → `20-Standing-and-Feedback` → `21-Reports-and-Blocks`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal. `20-Standing-and-Feedback` registers a seller and a buyer of its own and makes a deal: a new participant's standing, feedback refused before the accept, given, repeated and refused when changed, the other party's read that shows none, a stranger's 404, and the standing that feedback does not change. `21-Reports-and-Blocks` reports the seller's listing as the buyer and repeats the report, shows a report of one's own listing refused, blocks the buyer, shows the blocked buyer's start refused, unblocks, starts and closes that negotiation; a suspension and the operator's queue are the console's, so the collection has neither.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
 #### Negotiation Error Responses
 
-- **401 Unauthorized**: Missing or invalid `Authorization` header
+- **401 Unauthorized**: Missing or invalid `Authorization` header, or a suspended participant (with a [body](#a-suspended-participant-t24))
 - **400 Bad Request**: Non-complementary intents, a retired start field (`counterpartyParticipantId`, `counterpartyIntent`), a blank or too long `callerIntent`, already has open offer
 - **404 Not Found**: Negotiation/Offer not found OR caller is not a party (no information leak); the listing of a start not found
-- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition; a start on a listing that is not taking negotiations (a `Reserved` listing among them), on the caller's own listing, or while the caller has an open negotiation on it; place, counter, accept or decline in a `Paused` negotiation; any of them, or a close, in an `Agreed` one; an accept on a single item just agreed in another negotiation, or one that cannot be reserved (see [Accept Offer](#accept-offer-d8)); a complete or reopen of a listing that is not `Reserved`; a request that lost a race with another (`The record was changed by another request. Read it again and retry.`)
+- **409 Conflict**: Negotiation Closed/Expired, offer not Open, illegal state transition; a start on a listing that is not taking negotiations (a `Reserved` listing, a suspended owner's and one whose owner blocked the caller among them), on the caller's own listing, or while the caller has an open negotiation on it; place, counter, accept or decline in a `Paused` negotiation; any of them, or a close, in an `Agreed` one; an accept on a single item just agreed in another negotiation, or one that cannot be reserved (see [Accept Offer](#accept-offer-d8)); a complete or reopen of a listing that is not `Reserved`; a request that lost a race with another (`The record was changed by another request. Read it again and retry.`)
 
 ### Events and Callback Addresses (T17)
 
@@ -686,7 +844,7 @@ curl -X POST http://localhost:5287/callbacks \
 #   10 add attempts per participant per hour that reach the name lookup (refused ones counted),
 #   with the body of the speed limits (see Speed Limits);
 #   503 with Retry-After: 5 when the engine is busy with other adds
-# Every callback route: 401 without a valid sign-in or for a suspended participant; 413 for a body over 4096 bytes;
+# Every callback route: 401 without a valid sign-in, or for a suspended participant (with a body, T24); 413 for a body over 4096 bytes;
 #   400 for a body that is not JSON of the route's form
 
 # Prove it: the engine sends the address one signed message with a fresh code ...
@@ -711,8 +869,9 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 #### Messages
 
 - One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
-- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount). Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
-- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), and `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)).
+- The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), `botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount), `wentThrough` and `thumb` (on `deal-feedback`). A member may be added under the same `formatVersion`, so skip a member you do not know. Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
+- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `listing-held` and `listing-released` (T61: to the listing's owner, `listing-held` with reason `field-check`; see [Field Checks](#field-checks-t61)), `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)), `deal-feedback` (T49: a side of an agreed negotiation gave its feedback; `by` is always `you`, with `negotiationId`, `listingId`, and the giver's own `wentThrough`, `true` or `false`, and `thumb`, `up` or `down`; to the giver only, so the other party is not told, see [Feedback after a deal](#feedback-after-a-deal)), and `participant-suspended` (T24: the operator suspended the recipient; `by` `operator`, with no other ID and no reason text; to that person only).
+- **A suspended recipient (T24)** is sent two events only: `participant-suspended`, and a `listing-removed` made by the operator, to the listing's owner. Every other message to them is dropped, not kept for later; the other party's go out as always. Lifting a suspension sends nothing.
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 - The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).
@@ -754,7 +913,7 @@ The same members on an original and on a copy, always as one object, `guardrails
 | `latestEndAt` | On an original (`POST`, `PUT`, `PATCH /strategies`): sent with a value (`latestEndAt is not kept in a strategy: give endsAfterMinutes, a duration.`); JSON `null` counts as not sent. On a copy: not after the time of the request; checked only when sent as another instant than the stored one, so a rename or a `PATCH` that sends back what it read never fails on an end time that has since passed. Stored and answered in UTC | none |
 | `noLimit` | Naming anything but `endTime`, `lowestValue` and `highestValue`, or a parameter also given a value. On an original: the parameters whose default is "no limit". Sorted and each name kept once | `[]` |
 | `acceptNeedsOwner` | — | `true` |
-| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
+| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get, and the same switch turns the contact check off); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
 | `stricterAfterDeal` | — | `false` |
 
 A member sent as `null` or left out takes its default. An original's answer carries `lowestValue`, `highestValue`, `currency`, `maxRounds`, `endsAfterMinutes`, `noLimit`, `acceptNeedsOwner`, `acceptedTerms` and `stricterAfterDeal`; a copy's carries T21's eight (with `latestEndAt`), and a listing copy whose end time is a duration also `endsAfterMinutes` (its `latestEndAt` then null). From T63 a copy's also carries `notSet`: the parameters a default copy was made without, `[]` on every other copy (see [Not set, and prices first](#not-set-and-prices-first)). A wrong body is 400 in the validation shape, every fault listed in `errors.errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead. A `version` below 0 or above 4,294,967,295 is the listed fault `version must be a whole number from 0 up.`
@@ -941,7 +1100,7 @@ curl -X POST http://localhost:5287/negotiations/<negotiationId>/strategy/templat
   2. The policy refuses: 404 with no body.
   3. `name` too long or holding U+0000: 400 (`name must be at most 500 characters.`, `name cannot contain the character U+0000.`).
   4. The caller has no live copy there (never attached, or detached): 404 `{"error":"No strategy is attached here."}`. On a negotiation started before T62 and not yet given its copy, an owner's listing copy may apply there; save it from the listing's route.
-  5. The caller was deactivated since signing in: 401.
+  5. The caller was suspended or removed since signing in: 401 with no body. A suspended caller's next call says why ([A Suspended Participant](#a-suspended-participant-t24)).
   6. The caller already has 100 originals: 409 `{"error":"You have the most strategies allowed. Delete one first."}`.
   7. The copy was detached while the save ran: 404 `No strategy is attached here.`.
 
@@ -1087,7 +1246,7 @@ The Postman collection's `19-Default-Strategies-and-the-Goal` walks these routes
 
 #### The Stricter After-Deal Rule
 
-When an offer is accepted on a `repeatable` listing and the copy that applies to the listing owner's side of that negotiation has `stricterAfterDeal` true, the accept treats the listing as a single item: the listing becomes `Reserved` and every other live negotiation on it `Paused`, with the same events, and the owner then completes or reopens it (see [Accept Offer](#accept-offer-d8)). From T62 that copy is the owner's copy on the negotiation, so turning `stricterAfterDeal` on or off in the listing's copy changes only negotiations started afterwards. A listing that cannot be reserved (`Held` or `Completed`) then refuses the accept, as for a single item. No route sets `Held` before T23, which decides what such an accept does, since its refusal would show the owner's flag before a deal. The rule applies to every accept, whoever accepts and with whatever credential. The other party's copy never decides it, and it only makes a listing stricter: nothing makes a single item repeatable. A default copy's `stricterAfterDeal` decides as any copy's does (T63); the five built-in platform defaults hold it false.
+When an offer is accepted on a `repeatable` listing and the copy that applies to the listing owner's side of that negotiation has `stricterAfterDeal` true, the accept treats the listing as a single item: the listing becomes `Reserved` and every other live negotiation on it `Paused`, with the same events, and the owner then completes or reopens it (see [Accept Offer](#accept-offer-d8)). From T62 that copy is the owner's copy on the negotiation, so turning `stricterAfterDeal` on or off in the listing's copy changes only negotiations started afterwards. A listing that cannot be reserved (`Held` or `Completed`) then refuses the accept, as for a single item. On a listing on hold no offer is accepted, with this rule or without it (T61, see [Field Checks](#field-checks-t61)). The rule applies to every accept, whoever accepts and with whatever credential. The other party's copy never decides it, and it only makes a listing stricter: nothing makes a single item repeatable. A default copy's `stricterAfterDeal` decides as any copy's does (T63); the five built-in platform defaults hold it false.
 
 #### What the Other Side Can Learn
 
@@ -1111,6 +1270,7 @@ An owner's assistant acts in a negotiation through one door, the **doorway**: `P
 | A participant key, a `full` bot key, or a token of either | 403 `{"error":"Only an assistant key works at the assistant doorway."}` | Its own: list, read, approve, reject |
 | The Platform with a [pass](#passes) | 403 `{"error":"A pass cannot be used here."}` | As the pass's participant (the website's approvals page) |
 | No credential | 401 | 401 |
+| A suspended participant's (T24) | 401 `{"error":"This account is suspended."}`, no reason; no tool runs and no counter moves | 401, with the reason for the person's own key, token or pass |
 
 #### The eleven tools
 
@@ -1219,7 +1379,7 @@ Three event types (see [Events and Callback Addresses](#events-and-callback-addr
 | `doorway-stopped` | `daily-limit` | A side's daily call limit first refuses it that day | That side's owner only |
 | `doorway-stopped` | `safety-limit` | The safety limit first refuses a participant that day | That participant only: the message holds no `negotiationId` and no `listingId`, with `by` `you` |
 
-Each is sent once (a dedupe key per stop and day). The move events do not say that an assistant made the move. T63's `parameters-needed`, to one owner only, asks for a default copy's prices (see [The event that asks for prices](#the-event-that-asks-for-prices)).
+Each is sent once (a dedupe key per stop and day). A move made at the doorway is marked for its own side only (T64): on the mover's copy of `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn` and `negotiation-closed` with `reason` `party`, `botId` is the mover's assistant bot that made it. The other side's copy is the same as for a move by hand. On those six, no `botId` means by hand (the accept an approval makes included), by a `full` bot, or not known (a move recorded before T64, or recorded or sent by a release without it). The events that follow from a move (`offer-cancelled`, `negotiation-paused`, `listing-reserved`, `deal`) never have it, whoever made the move. T63's `parameters-needed`, to one owner only, asks for a default copy's prices (see [The event that asks for prices](#the-event-that-asks-for-prices)).
 
 #### Not covered here
 
@@ -1256,6 +1416,94 @@ tests/assistant-sets/v3/quality.json    Q01 to Q10 as in version 2
 dotnet test tests/Dealoware.Api.Tests --filter "FullyQualifiedName~AssistantTestSetTests"
 ```
 
+### Reports, Suspension and Blocking (T24)
+
+A signed-in person can report a listing or another person, and can block a person from starting negotiations with them. The operator works through the reports in the admin console and can suspend a person, with a reason that person reads. The task document is [docs/specs/2026-12-26__spec__spec__t24-reports-suspension-blocking.md](docs/specs/2026-12-26__spec__spec__t24-reports-suspension-blocking.md); the operator's note is [docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md](docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md).
+
+#### Who may call
+
+`/reports` and `/blocks` take a participant key, a `full` bot key, a token of either, or a [pass](#passes). An assistant key or its token is 403 `{"error":"An assistant key works only at the assistant doorway."}`. A write counts as a change for the [speed limits](#speed-limits-t18).
+
+#### Reports
+
+```bash
+curl -X POST http://localhost:5287/reports \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..." -H "Content-Type: application/json" \
+  -d '{"listingId": "{artifact-id}", "reason": "The photos are of another car."}'
+# or "participantId": "participant:..." in place of listingId
+# Returns 201 { "id", "status": "open", "createdAt" }
+```
+
+| Answer | When |
+|--------|------|
+| 201 | The report is stored and waits for the operator |
+| 200, the same body as the first time | You already have an open report about the same listing or person; nothing new is stored |
+| 400, the messages under `errors` | Not exactly one of `listingId` and `participantId`; a `listingId` that is not a GUID; a blank `reason`, or one over 1,000 characters after trimming, or holding U+0000; your own listing; yourself |
+| 401 | Not signed in, or suspended |
+| 404, no body | No such listing or person, or it is removed. A paused listing, a suspended person and a suspended person's listing can be reported |
+| 409 `{"error":"You have 100 reports waiting to be looked at."}` | You already have 100 open reports |
+
+No answer repeats the reason or what was reported, and no route outside the console reads a report. The person reported is never told, by an answer, an event or a list, that a report exists or who made it.
+
+#### Blocks
+
+```bash
+curl -X POST http://localhost:5287/blocks \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..." -H "Content-Type: application/json" \
+  -d '{"participantId": "participant:..."}'
+# Returns 201 { "participantId", "createdAt" }; 200 with the same body when already blocked
+# 400 under errors for a missing participantId or yourself; 404, no body, for an unknown or removed person
+# 409 { "error": "You have blocked 1,000 people. Unblock one first." } at 1,000 blocks
+
+curl http://localhost:5287/blocks -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# 200, an array of your own blocks, the newest first
+
+curl -X DELETE http://localhost:5287/blocks/participant:... -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# 204, also when there was no block, so the answer does not say whether the person exists
+```
+
+- A blocked person can start no negotiation on a listing of the person who blocked them. The answer is a paused listing's: 409 `{"error":"This listing is not taking new negotiations."}`. No answer and no event names the block.
+- It works in one direction: the person who blocked can still start on the other's listings.
+- Negotiations that already exist go on, and the listings stay in search. So a blocked person can work it out from a listing they find and cannot start on (known limit).
+
+#### Suspension
+
+Only the operator suspends and lifts a suspension, each time with a reason of 1 to 500 characters: on the participant's edit page, through `PATCH /admin/api/participants/{id}` with `isActive` and `reason`, or from a report. Both are audited with the reason. While a participant is suspended:
+
+| What | How it behaves |
+|------|----------------|
+| Their key, token, pass and `POST /auth/token` | 401 with the reason ([A Suspended Participant](#a-suspended-participant-t24)); a new pass is 409 with it ([Passes](#passes)) |
+| Their assistant | 401 with no reason; no tool runs |
+| Their listings | Out of search; a start on one is 409, in a paused listing's words. Each keeps its status |
+| Their negotiations, offers and waiting accepts | Unchanged. The other party is not told, sees nothing special and can go on. Waiting accepts end with their offer, as always |
+| Their contact email | Not given to anyone, nor written in a deal signed meanwhile ([Accept Offer](#accept-offer-d8)) |
+| Events | They are sent `participant-suspended` and the operator's removal of a listing of theirs, and nothing else |
+
+Lifting it acts on their next call: they can sign in, their listings are in search and their email is shown to the parties of their deals again.
+
+#### The operator's queue
+
+`/admin/reports`, in the console's menu after Offers, shows the open reports, the oldest first, with a filter by status and 50, 100 or 200 reports to a page. On each report the operator can:
+
+- **Dismiss** it. Only this report is closed; nothing changes for anyone.
+- **Remove the listing**, with a reason its owner reads on `GET /artifacts/{id}` (404, with a body). It does what the owner's own removal does, with `by` `operator` in the events: Open and Paused negotiations end, their open offers are cancelled, an Agreed one and its deal stay. The dialog shows these numbers first. Every open report about the listing is settled.
+- **Suspend the participant** reported, or the listing's owner, with a reason they read. Every open report about them is settled, and from a listing's report every open report about that listing too.
+
+| Route (the admin session, `CoreOwner`) | What |
+|-------|------|
+| `GET /admin/api/reports?status=&offset=&limit=` | The queue: `open` by default; `status` takes one or more of `open`, `dismissed`, `removed`, `suspended`, with commas |
+| `GET /admin/api/reports/{id}` | One report, with its `version` and an `ETag` over all that the actions act on |
+| `POST /admin/api/reports/{id}/dismiss` | `If-Match` |
+| `POST /admin/api/reports/{id}/suspend` | `If-Match`, `{"reason","participantId"}`: the person the operator was shown |
+| `POST /admin/api/reports/{id}/removal-intent` | `If-Match`. What the removal will change, and a confirm token for five minutes and one use |
+| `POST /admin/api/reports/{id}/remove` | `If-Match`, `X-Admin-Confirm-Token`, `{"reason"}` |
+
+An action on something that changed since it was read is 409 and changes nothing. Every action is audited; no audit row holds a report's text or who reported, and no log line holds a reason, a report's text or who reported.
+
+#### Not covered here
+
+How a suspended person asks for a second look is a later step's (T55), and so are the data file and the deletion of an account, which have to cover the reports and the reasons (T52).
+
 ### Identity Seal (PoC Stub)
 
 The identity-seal feature protects counterparty contact information until a deal is accepted. In PoC, this is implemented as a **stub** — the foundation for MVP contact-on-accept (P7/A9).
@@ -1264,7 +1512,7 @@ The identity-seal feature protects counterparty contact information until a deal
 
 - **Opaque IDs only**: All Negotiation/Offer responses expose participant identifiers in opaque format (`participant:{uuid}`). No phone, address or login email ever; the only contact field is the other party's contact email after an accept (below)
 - **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true` until an accept. The accept's answer, and a later read of that negotiation or of the accepted offer, carry `false` and the other party's contact email
-- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release, no PII. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`. Afterwards either party can read the other's contact email on `GET /negotiations/{id}` and on `GET /offers/{id}` for the accepted offer. The login email is never included. A list, and any offer that was not accepted, stay sealed. If the other party has no contact email set, `includesContactEmail` is `true` and the address is absent; if the other party's account was deleted, the read stays sealed
+- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release, no PII. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`. Afterwards either party can read the other's contact email on `GET /negotiations/{id}` and on `GET /offers/{id}` for the accepted offer. The login email is never included. A list, and any offer that was not accepted, stay sealed. If the other party has no contact email set, or is suspended (T24), `includesContactEmail` is `true` and the address is absent; if the other party's account was deleted, the read stays sealed
 - **Leak-proof design**: the contact field is filled only when an accept grant names the caller; tests verify no PII leaks on any other flow
 
 #### Example Response

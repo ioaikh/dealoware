@@ -14,6 +14,14 @@ public interface IArtifactRepository
     Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T61 (task document 2.4): whether the listing takes a start of this caller, read with no claim:
+    /// Active and not removed, not the caller's own, and (T24) its owner neither suspended nor
+    /// removed and with no block of the caller. Asked before a text of a start would be sent to an
+    /// outside service, which a start that is refused anyway does not need. The start itself decides.
+    /// </summary>
+    Task<bool> TakesStartOfAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets an artifact by ID only if the caller is the owner.
     /// Returns null if the artifact doesn't exist OR if the caller is not the owner.
     /// This enforces owner-scope authorization at the query plane (not fetch-then-filter).
@@ -194,6 +202,13 @@ public interface IArtifactRepository
     Task<IReadOnlyList<ListingPageBudget.Size>> ReadSearchSizesAsync(
         IReadOnlyList<Guid> ids,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T24 (ADM-2, task document 3.8): why the operator removed this listing, for the person who
+    /// owns it; null for every other listing: not theirs, not there, not removed, or removed in
+    /// another way.
+    /// </summary>
+    Task<string?> GetRemovalReasonAsync(Guid id, string ownerParticipantId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T63d (P4.3, task document 2.11): the intent of a listing a search would show the caller

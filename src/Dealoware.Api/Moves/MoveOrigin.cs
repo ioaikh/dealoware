@@ -107,7 +107,10 @@ public sealed record MoveOrigin
     /// <summary>T16's request key of the move, or null when the request has none.</summary>
     public DealKey? Key { get; }
 
-    /// <summary>The assistant bot of a doorway move, written to the history's <c>DoorwayBotId</c>; null by hand.</summary>
+    /// <summary>
+    /// The assistant bot of a doorway move, written to the history's <c>DoorwayBotId</c> and, from
+    /// T64, to the move's event, whose message shows it to the mover alone; null by hand.
+    /// </summary>
     public Guid? DoorwayBotId { get; }
 
     /// <summary>True for a move made at the doorway.</summary>

@@ -12,7 +12,8 @@
 # 2. Run the previous release's migrations.
 # 3. Load a small fixed data set through the previous release's own API (records.mjs).
 # 4. Run this commit's migrations; then run the previous release's migrate step again, which
-#    must exit 0, or exit 1 refusing a table it does not know with no grant changed (T13).
+#    must exit 0, or exit 1 refusing a table it does not know, or one it lists and this commit
+#    dropped, with no grant changed (T13, T64).
 # 5. Start the previous release again on the result.
 # 6. /health/ready must answer 200, and each seeded record must read back unchanged.
 # 7. The previous release writes one record of each kind on the new schema, and reads it back.
@@ -156,11 +157,13 @@ migrate "$work/new"
 # ---- 4b. The previous release's migrate step, run again on this commit's schema -----------
 # T13 spec §15.2 rule 3 and §16.2: a rollback redeploys the previous release on the new schema.
 # Its migrate step gives the API's login its rights after the migrations and refuses a database
-# that holds a table in neither of its lists, so on a schema with a table it does not know it is
-# expected to exit 1 before it changes any grant. The step passes on either of the two settled
-# outcomes: exit 0 (the previous release knows every table), or exit 1 with that refusal and
-# dealoware_app's table rights exactly as before (its search-text refill may have run first).
-# Anything else fails. Steps 5 and 6 then prove its API still runs on the schema.
+# whose tables are not the ones in its two lists: a table in neither list (this commit added one),
+# or a listed table that is missing (this commit dropped one the previous release no longer uses,
+# T64). On such a schema it is expected to exit 1 before it changes any grant. The step passes on
+# either of the two settled outcomes: exit 0 (the previous release's lists are the tables), or exit
+# 1 with that refusal, whose one message counts both cases, and dealoware_app's table rights exactly
+# as before (its search-text refill may have run first). Anything else fails. Steps 5 to 7 then
+# prove its API still runs on the schema.
 app_table_rights() {
   docker exec -i "$pg_name" psql -v ON_ERROR_STOP=1 -q -At -U postgres -d dealoware -c     "SELECT c.relname || ':' || a.privilege_type FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE n.nspname = 'public' AND a.grantee = 'dealoware_app'::regrole ORDER BY 1"
 }
@@ -179,9 +182,10 @@ elif [ "$prev_migrate_exit" -eq 1 ] && grep -q "in neither list" "$work/prev-mig
   if ! diff -u "$work/app-rights-before.txt" "$work/app-rights-after.txt"; then
     echo "FAIL: $prev_tag's migrate step refused this commit's schema but changed dealoware_app's rights"; exit 1
   fi
-  say "PASS (settled outcome): $prev_tag's migrate step refuses this commit's schema (exit 1, a table in neither list) and changes no grant; a rollback skips it (T13 spec §16.2)"
+  counts="$(grep -oE '[0-9]+ table\(s\) in the database are in neither list; [0-9]+ listed table\(s\) are missing' "$work/prev-migrate-again.log" | head -n 1 || true)"
+  say "PASS (settled outcome): $prev_tag's migrate step refuses this commit's schema (exit 1: ${counts:-a table in neither list, or a listed table missing}) and changes no grant; a rollback skips it (T13 spec §16.2)"
 else
-  echo "FAIL: $prev_tag's migrate step on this commit's schema: exit $prev_migrate_exit, not 0 and not the refusal of a table in neither list"; exit 1
+  echo "FAIL: $prev_tag's migrate step on this commit's schema: exit $prev_migrate_exit, not 0 and not the refusal of a table in neither list or of a listed table that is missing"; exit 1
 fi
 
 # ---- 5. and 6. The previous release on the new schema -------------------------------------

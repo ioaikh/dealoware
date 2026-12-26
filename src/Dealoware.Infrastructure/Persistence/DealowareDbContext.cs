@@ -1,10 +1,11 @@
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
-using Dealoware.Domain.Budget;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Ratings;
 using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Microsoft.EntityFrameworkCore;
@@ -44,11 +45,6 @@ public class DealowareDbContext : DbContext
 
     /// <summary>T63: each side's goal in a negotiation, written once by the start, read and add only.</summary>
     public DbSet<NegotiationSideGoal> NegotiationSideGoals => Set<NegotiationSideGoal>();
-
-    /// <summary>
-    /// Stage C #68: Per-Participant budgets for metered Assistant/LLM usage.
-    /// </summary>
-    public DbSet<ParticipantBudget> ParticipantBudgets => Set<ParticipantBudget>();
 
     /// <summary>
     /// A7: Admin sessions for CoreOwner authentication.
@@ -186,6 +182,29 @@ public class DealowareDbContext : DbContext
     /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
     public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
 
+    /// <summary>T49 (E10.1): the rating of a participant, a bot or a listing, one row per rated subject.</summary>
+    public DbSet<Rating> Ratings => Set<Rating>();
+
+    /// <summary>T49 (E10.2): the feedback after a deal, one row per negotiation and side, read and add only.</summary>
+    public DbSet<DealFeedback> DealFeedbacks => Set<DealFeedback>();
+
+    /// <summary>T24 (E8.1): the reports of listings and participants, for the operator's queue.</summary>
+    public DbSet<Dealoware.Domain.Reports.Report> Reports => Set<Dealoware.Domain.Reports.Report>();
+
+    /// <summary>T24 (E6.8): who has blocked whom, one live row per pair.</summary>
+    public DbSet<ParticipantBlock> ParticipantBlocks => Set<ParticipantBlock>();
+
+    /// <summary>T61 (E1.8): the stored chains of the field checks, one per kind of field.</summary>
+    public DbSet<FieldCheckChain> FieldCheckChains => Set<FieldCheckChain>();
+
+    /// <summary>T61 (E1.8): the entries of the term lists.</summary>
+    public DbSet<FieldCheckTerm> FieldCheckTerms => Set<FieldCheckTerm>();
+
+    /// <summary>T61 (E1.8, A6): the words the AI model proposed for the lists.</summary>
+    public DbSet<FieldTermProposal> FieldTermProposals => Set<FieldTermProposal>();
+
+    /// <summary>T61 (E1.6): the holds of listings; one open hold per listing at most.</summary>
+    public DbSet<ListingHold> ListingHolds => Set<ListingHold>();
     /// <summary>T47 (E9.1): the knowledge files, one per kind, subject, audience and owner.</summary>
     public DbSet<KnowledgeFile> KnowledgeFiles => Set<KnowledgeFile>();
 
@@ -265,9 +284,6 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new ParticipantDefaultChoicesEntityConfiguration());
         modelBuilder.ApplyConfiguration(new NegotiationSideGoalEntityConfiguration());
         
-        // Stage C #68: Per-Participant budgets
-        modelBuilder.ApplyConfiguration(new ParticipantBudgetEntityConfiguration());
-        
         // A7: Admin session and audit tables
         modelBuilder.ApplyConfiguration(new AdminSessionEntityConfiguration());
         modelBuilder.ApplyConfiguration(new AdminAuditEntryEntityConfiguration());
@@ -318,6 +334,17 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
+        // T49: the ratings and the feedback after a deal
+        modelBuilder.ApplyConfiguration(new RatingEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new DealFeedbackEntityConfiguration());
+        // T24: the reports and the blocks
+        modelBuilder.ApplyConfiguration(new ReportEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ParticipantBlockEntityConfiguration());
+        // T61: the field checks' chains, term lists and proposed words, and the holds of listings
+        modelBuilder.ApplyConfiguration(new FieldCheckChainEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldCheckTermEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldTermProposalEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ListingHoldEntityConfiguration());
         // T47: the knowledge files, their history and the suggestions
         modelBuilder.ApplyConfiguration(new KnowledgeFileEntityConfiguration());
         modelBuilder.ApplyConfiguration(new KnowledgeRevisionEntityConfiguration());

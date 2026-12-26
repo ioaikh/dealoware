@@ -24,17 +24,19 @@ public static class AdminReturnPath
         "/admin/artifacts",
         "/admin/negotiations",
         "/admin/offers",
-        "/admin/audit"
+        "/admin/audit",
+        AdminSignedInPage.Reports
     };
 
     /// <summary>
     /// Pages that are not lists, returned to by their exact path and with no query: S-E1
-    /// Engine settings (T10), S-E2 Default strategies (T63c).
+    /// Engine settings (T10), S-E2 Default strategies (T63c), S-E3 Field checks (T61).
     /// </summary>
     private static readonly HashSet<string> PagePaths = new(StringComparer.OrdinalIgnoreCase)
     {
         AdminSignedInPage.EngineSettings,
-        AdminSignedInPage.DefaultStrategies
+        AdminSignedInPage.DefaultStrategies,
+        AdminSignedInPage.FieldChecks
     };
 
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)

@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Events;
 using Dealoware.Api.Platform;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
 using Microsoft.AspNetCore.Http;
@@ -36,7 +37,8 @@ namespace Dealoware.Api.Tests;
 /// not deterministic, so a signature is verified, never compared); one changed byte fails both.
 /// The deal inside the <c>deal</c> example is the deal the engine writes on a real accept, and each
 /// message's <c>by</c>, <c>reason</c> and members are those of a message the engine sends for an
-/// event it records on real moves.</item>
+/// event it records on real moves. T64-08: the counter's example is the mover's own copy of a
+/// move its assistant made at the doorway, and names that assistant bot, never another's.</item>
 /// <item>The largest deal message the engine can make stays within <c>maxMessageBytes</c>.</item>
 /// <item>Outside Development the engine refuses the published test-only keys.</item>
 /// </list>
@@ -84,7 +86,7 @@ public class PlatformContractTests
 
         // The powers' routes, a pass, a request key and an encoded target are all among the calls.
         var requests = PlatformContract.Names("requests").Select(RequestExample.Read).ToList();
-        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end" })
+        foreach (var route in new[] { "/platform/participants", "/contact", "/bots", "/key", "/cancel", "/platform/passes", "/platform/sessions/end", "/rating" })
             Assert.Contains(requests, r => r.Target.Contains(route, StringComparison.Ordinal));
         Assert.Contains(requests, r => r.Authorization is not null && r.IdempotencyKey is not null);
         Assert.Contains(requests, r => r.Target.Contains('%', StringComparison.Ordinal) && r.Target.Contains('?', StringComparison.Ordinal));
@@ -174,6 +176,10 @@ public class PlatformContractTests
         var example = RequestExample.Read(name);
         await using var host = new PlatformTestHost();
         var world = await ContractWorld.MakeAsync(host);
+
+        // T49: feedback is given after an accept, so the example's negotiation is agreed first.
+        if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
+            await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
 
         var call = world.Call(host, example);
         var sent = $"{call.Target}\n{Utf8(call.Body)}\n{call.Authorization}";
@@ -295,7 +301,10 @@ public class PlatformContractTests
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
-    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side.
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T49:
+    /// the buyer gives its feedback after the first deal, and the seller the opposite one. T61:
+    /// on a third listing an edit a check is not sure about, and the operator's release. T24:
+    /// last, the operator's suspension of the other buyer.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -320,6 +329,8 @@ public class PlatformContractTests
         var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
         var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
         await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
+        await DealFeedbackSupport.GivenAsync(buyer.Client, first, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(owner, first, wentThrough: false, "down");
         await ListingTestHarness.OkAsync(NegotiationDealHelper.ReopenAsync(owner, listing));
         var last = await ListingTestHarness.StartIdAsync(third.Client, listing);
         var secondDeal = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, last, 429.99m));
@@ -357,8 +368,18 @@ public class PlatformContractTests
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
         await ListingTestHarness.RemoveOkAsync(owner, removed);
 
+        // T61: a listing whose edit a check is not sure about is held, then released by the operator.
+        var held = await ListingTestHarness.CreateIdAsync(owner);
+        await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
+        await FieldCheckTestSupport.ReleaseOkAsync(host, held);
+
+        // T24: last, the operator suspends the other buyer.
+        await SuspensionTestSupport.SuspendAsync(host, other.Sub);
+
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
+            .Concat(await EventTestSupport.EventsOfListingAsync(host, held))
+            .Concat(await SuspensionTestSupport.EventsAsync(host, other.Sub))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains(events, e => e.Type == EngineEvent.NegotiationPaused && e.NegotiationId == paused);
@@ -377,14 +398,62 @@ public class PlatformContractTests
             var sent = new List<string>();
             foreach (var engineEvent in events.Where(e => e.Type == spec.Type))
             {
-                if ((await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
-                    sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal)));
+                if (!(await PartiesOfAsync(host, engineEvent)).Contains((recipient, otherParty)))
+                    continue;
+                var feedback = engineEvent.Type == EngineEvent.DealFeedback
+                    ? await DealFeedbackSupport.AnswersAsync(host, engineEvent.NegotiationId!.Value, engineEvent.ActorSub!)
+                    : null;
+                sent.Add(ShapeOf(EventMessages.Build(Guid.NewGuid(), engineEvent, recipient, otherParty, example.Deal, feedback)));
+                // T49: the answers sent are the example's, the giver's own.
+                if (feedback is not null)
+                    Assert.Equal(spec.Feedback, feedback);
             }
 
             Assert.True(
                 sent.Contains(ShapeOf(example.Body)),
                 $"{spec.Name}: {ShapeOf(example.Body)} is not among the messages the engine sends that recipient for a {spec.Type} event: {string.Join(" / ", sent.Distinct())}.");
         }
+    }
+
+    /// <summary>
+    /// T64-08 (E7.1, E7.3; T64 task document 2.6): the counter's example is the mover's own copy of
+    /// a move its assistant made at the doorway, and its <c>botId</c> is that assistant: the
+    /// buyer's, never the seller's bot of requests 03 to 05. No other example has the member, and
+    /// none, the deal's included, holds the ID of a bot that is not its recipient's.
+    /// </summary>
+    [Fact]
+    public void T64_08_TheAssistantsCounter_NamesItsRecipientsOwnBot_AndNoExampleNamesAnothers()
+    {
+        var counter = MessageExample.Read("03-offer-countered");
+        Assert.Equal(EngineEvent.OfferCountered, counter.Type);
+        Assert.Equal(BuyerSub, counter.Json.GetProperty("recipient").GetString());
+        Assert.Equal(
+            ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "botId", "negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
+            counter.Json.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal((EventMessages.ByYou, BuyerAssistant), (counter.Json.GetProperty("by").GetString(), counter.Json.GetProperty("botId").GetGuid()));
+        Assert.NotEqual(Bot, BuyerAssistant);
+
+        // Whose bots they are: the seller's by the call that makes it, the buyer's by its key's calls.
+        Assert.Equal($"/platform/participants/{SellerSub}/bots", RequestExample.Read("03-create-bot").Target);
+        Assert.Contains(Bot.ToString("D"), RequestExample.Read("04-replace-bot-key").Target, StringComparison.Ordinal);
+        var ownerOf = new Dictionary<Guid, string> { [Bot] = SellerSub, [BuyerAssistant] = BuyerSub };
+        foreach (var example in PlatformContract.Names("messages").Select(MessageExample.Read))
+        {
+            Assert.Equal(example.Name == counter.Name, example.Json.TryGetProperty("botId", out _));
+            var recipient = example.Json.GetProperty("recipient").GetString();
+            foreach (var (bot, owner) in ownerOf)
+            {
+                Assert.True(
+                    owner == recipient || !example.Body.Contains(bot.ToString("D"), StringComparison.OrdinalIgnoreCase),
+                    $"{example.Name}: the message holds another participant's bot.");
+            }
+        }
+
+        // The same event, to the seller: the copy of any counter, with no sign of the assistant.
+        var others = EventMessages.Build(Guid.NewGuid(), Messages.Single(m => m.Name == counter.Name).Event(), SellerSub, BuyerSub, null);
+        Assert.Contains("\"by\":\"other-party\",\"negotiationId\"", others, StringComparison.Ordinal);
+        Assert.DoesNotContain(BuyerAssistant.ToString("D"), others, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("botId", others, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -841,13 +910,64 @@ public class PlatformContractTests
                         Assert.Equal(HttpStatusCode.Unauthorized, read.StatusCode);
                         break;
                     }
+                    // T49: the answer never gives the reasons back; the rating stored for the subject
+                    // the path names holds them, with the score and the level sent.
+                    case "reasons" when path.EndsWith("/rating", StringComparison.Ordinal):
+                    {
+                        var sent = JsonDocument.Parse(body).RootElement;
+                        var (kind, subject) = path.Split('/')[2] switch
+                        {
+                            "participants" => (Rating.KindParticipant, await host.ReadAsync(db => db.Participants.Where(p => p.Sub == world.Seller.Sub).Select(p => p.Id).SingleAsync())),
+                            "bots" => (Rating.KindBot, world.Bot),
+                            _ => (Rating.KindListing, world.Listing)
+                        };
+                        var stored = await host.ReadAsync(db => db.Ratings.AsNoTracking().SingleAsync(r => r.Kind == kind && r.SubjectId == subject));
+                        Assert.Equal(member.Value.EnumerateArray().Select(r => r.GetString()), stored.Reasons);
+                        Assert.Equal((sent.GetProperty("score").GetInt32(), sent.GetProperty("level").GetString()), (stored.Score, stored.Level));
+                        Assert.False(answer.GetProperty("repeat").GetBoolean());
+                        break;
+                    }
+                    // T24: a report's answer repeats neither its target nor its text.
+                    case "listingId" when path == "/reports":
+                        Assert.Equal(member.Value.GetString(), (await ReportAsync()).SubjectId);
+                        break;
+                    case "reason" when path == "/reports":
+                        Assert.Equal(member.Value.GetString(), (await ReportAsync()).Reason);
+                        break;
                     default:
                         Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
                         break;
                 }
             }
 
+            // T49: the feedback given is the buyer's side's one row, and the other side has none.
+            if (path.EndsWith("/feedback", StringComparison.Ordinal))
+            {
+                Assert.Equal(["given", "wentThrough", "thumb", "givenAt"], answer.EnumerateObject().Select(p => p.Name).ToArray());
+                var row = Assert.Single(await host.ReadAsync(db => db.DealFeedbacks.AsNoTracking().Where(f => f.NegotiationId == world.Negotiation).ToListAsync()));
+                Assert.Equal((DealFeedback.SideA, true, DealFeedback.ThumbUp), (row.Side, row.WentThrough, row.Thumb));
+            }
+
+            // T24: made by the pass's own person, about the listing, or against the other party.
+            if (path == "/reports")
+            {
+                var report = await ReportAsync();
+                Assert.Equal((world.Buyer.Sub, "listing", "open"), (report.ReporterSub, report.SubjectKind, report.Status));
+            }
+            else if (path == "/blocks")
+            {
+                var block = await host.ReadAsync(db => db.ParticipantBlocks.AsNoTracking().SingleAsync(b => b.OwnerSub == world.Buyer.Sub));
+                Assert.Equal((world.Seller.Sub, null), (block.BlockedSub, block.RemovedAt));
+            }
+
             return;
+
+            Task<Dealoware.Domain.Reports.Report> ReportAsync()
+                => host.ReadAsync(db =>
+                {
+                    var id = answer.GetProperty("id").GetGuid();
+                    return db.Reports.AsNoTracking().SingleAsync(r => r.Id == id);
+                });
         }
 
         if (path.StartsWith("/platform/bots/", StringComparison.Ordinal))
@@ -874,6 +994,11 @@ public class PlatformContractTests
             Assert.True(
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else if (path == "/profile/standing")
+        {
+            // T49: the buyer has no rating in this world, so its standing is new with no reasons.
+            Assert.Equal("""{"level":"new","reasons":[]}""", answerText);
         }
         else if (path == "/waiting-accepts")
         {
@@ -967,6 +1092,10 @@ public class PlatformContractTests
                     ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList()
                     : both;
             }
+
+            // T24 (T24 3.6): the participant it is about, alone.
+            if (engineEvent.Type == EngineEvent.ParticipantSuspended)
+                return new List<(string, string?)> { (engineEvent.ParticipantSub!, null) };
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();
             return new List<(string, string?)> { (listingOwner!, null) };

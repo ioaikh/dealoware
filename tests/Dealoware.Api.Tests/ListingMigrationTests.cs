@@ -603,7 +603,7 @@ public class ListingMigrationTests
             Assert.Equal(["Austin"], listing.Locations.ToArray());
             Assert.Equal("Heirloom clock", Assert.Single(listing.Entities).Name);
 
-            var answer = ArtifactMapper.ToResponse(listing);
+            var answer = ArtifactMapper.ToResponse(listing, openHold: null);
             Assert.Equal("Active", answer.Status);
             Assert.Equal("single", answer.Kind);
             Assert.Equal("other", answer.Category);

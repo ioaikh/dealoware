@@ -137,18 +137,18 @@ public class AdminReadApiTests
         expiredN!.CheckAndApplyExpiration();
         db.Negotiations.AddRange(openN!, closedN, expiredN, deletedN!);
 
-        var (openO, _) = Offer.Create(openN!.Id, partyA.Sub, partyB.Sub, 100m, "USD", $"{prefix}-open-terms");
-        var (acceptedO, _) = Offer.Create(openN.Id, partyB.Sub, partyA.Sub, 200m, "USD", $"{prefix}-accepted-terms");
+        var (openO, _) = Offer.Create(openN!.Id, partyA.Sub, partyB.Sub, 100m, "USD", $"{prefix}-open-terms", checkContact: true);
+        var (acceptedO, _) = Offer.Create(openN.Id, partyB.Sub, partyA.Sub, 200m, "USD", $"{prefix}-accepted-terms", checkContact: true);
         acceptedO!.Accept(partyA.Sub);
-        var (declinedO, _) = Offer.Create(closedN.Id, partyA.Sub, partyB.Sub, 50m, "USD", $"{prefix}-declined-terms");
+        var (declinedO, _) = Offer.Create(closedN.Id, partyA.Sub, partyB.Sub, 50m, "USD", $"{prefix}-declined-terms", checkContact: true);
         declinedO!.Decline(partyB.Sub);
-        var (withdrawnO, _) = Offer.Create(closedN.Id, partyB.Sub, partyA.Sub, 75m, "USD", $"{prefix}-withdrawn-terms");
+        var (withdrawnO, _) = Offer.Create(closedN.Id, partyB.Sub, partyA.Sub, 75m, "USD", $"{prefix}-withdrawn-terms", checkContact: true);
         withdrawnO!.Withdraw(partyB.Sub);
-        var (supersededO, _) = Offer.Create(expiredN.Id, partyA.Sub, partyB.Sub, 30m, "USD", $"{prefix}-superseded-terms");
+        var (supersededO, _) = Offer.Create(expiredN.Id, partyA.Sub, partyB.Sub, 30m, "USD", $"{prefix}-superseded-terms", checkContact: true);
         supersededO!.Supersede();
-        var (cancelledO, _) = Offer.Create(expiredN.Id, partyB.Sub, partyA.Sub, 40m, "USD", $"{prefix}-cancelled-terms");
+        var (cancelledO, _) = Offer.Create(expiredN.Id, partyB.Sub, partyA.Sub, 40m, "USD", $"{prefix}-cancelled-terms", checkContact: true);
         cancelledO!.Cancel();
-        var (deletedO, _) = Offer.Create(deletedN!.Id, partyA.Sub, partyB.Sub, 9m, "USD", $"{prefix}-deleted-terms");
+        var (deletedO, _) = Offer.Create(deletedN!.Id, partyA.Sub, partyB.Sub, 9m, "USD", $"{prefix}-deleted-terms", checkContact: true);
         db.Offers.AddRange(openO!, acceptedO, declinedO, withdrawnO, supersededO, cancelledO, deletedO!);
 
         var (secretStrategy, strategyErrors) = Strategy.Create(partyA.Sub, $"{prefix}-strat", $"{prefix}-SECRET-STRATEGY-BODY");

@@ -331,7 +331,7 @@ public static partial class DatabaseRoles
                 if (!await db.Participants.AsNoTracking().AnyAsync(p => p.Id == participant.Id, ct).ConfigureAwait(false))
                     throw new DatabaseStepException("the added row cannot be read back");
 
-                participant.Deactivate();
+                participant.Suspend(VerifyProbe, DateTimeOffset.UtcNow);
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
                 db.Participants.Remove(participant);
                 await db.SaveChangesAsync(ct).ConfigureAwait(false);
