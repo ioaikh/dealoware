@@ -457,6 +457,7 @@ public static class AdminAuditSnapshots
         var builder = new StringBuilder(text.Length);
         var i = 0;
         var copyFrom = 0;
+        var longEnd = 0;
         while (i < text.Length)
         {
             if (!IsWordStart(text, i))
@@ -471,8 +472,24 @@ public static class AdminAuditSnapshots
             while (i < text.Length && IsWordContinue(text, i))
                 i += RuneLength(text, i);
             var nameEnd = i;
-            var word = span[nameStart..nameEnd];
             var name = span[nameStart..TrimmedNameEnd(text, nameStart, nameEnd)];
+
+            // A name can run on over a keycap or an information sign: the whole of it is looked at too, once.
+            if (nameStart >= longEnd)
+            {
+                longEnd = nameEnd;
+                while (longEnd < text.Length && (IsWordContinue(text, longEnd) || IsSignInWord(text, longEnd)))
+                    longEnd += RuneLength(text, longEnd);
+                if (longEnd > nameEnd
+                    && TryRedactAssignment(text, nameStart, longEnd, builder, ref copyFrom))
+                {
+                    // After a scheme's name the whole line goes.
+                    if (IsAuthScheme(name))
+                        copyFrom = ConsumeToEndOfLine(span, copyFrom);
+                    i = copyFrom;
+                    continue;
+                }
+            }
 
             if (IsAuthScheme(name))
             {
@@ -502,37 +519,46 @@ public static class AdminAuditSnapshots
                 }
             }
 
-            if (TryRedactJwtsInWord(text, word, nameStart, builder, ref copyFrom))
-            {
+            // The assignment first: it takes out the name, a token in it, and the value.
+            if (TryRedactAssignment(text, nameStart, nameEnd, builder, ref copyFrom))
+                i = copyFrom;
+            else if (TryRedactJwtsInWord(text, name, nameStart, builder, ref copyFrom))
                 i = nameEnd;
-                continue;
-            }
-
-            var look = nameEnd;
-            var closed = look < span.Length && span[look] is '"' or '\'';
-            if (closed)
-                look++;
-            look = SkipWhiteSpaceAndPictures(text, look, out var picture);
-            // The name's closing quote can come after the picture.
-            if (picture && !closed && look < span.Length && span[look] is '"' or '\'')
-                look = SkipWhiteSpaceAndPictures(text, look + 1, out _);
-
-            if (!TryReadSeparator(span, look, out var afterSep)
-                || !(IsForbiddenKey(word.ToString()) || IsForbiddenKey(name.ToString())))
-                continue;
-
-            var valueEnd = ConsumeAssignmentValue(text, afterSep, nameStart);
-            var redactFrom = nameStart;
-            if (redactFrom > 0 && span[redactFrom - 1] is '"' or '\'')
-                redactFrom--;
-            builder.Append(text, copyFrom, redactFrom - copyFrom);
-            builder.Append("[redacted]");
-            copyFrom = valueEnd;
-            i = valueEnd;
         }
 
         builder.Append(text, copyFrom, text.Length - copyFrom);
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// When a separator follows the name and the name is a forbidden one, takes out the name and its value
+    /// and puts <paramref name="copyFrom"/> after them.
+    /// </summary>
+    private static bool TryRedactAssignment(string text, int nameStart, int nameEnd, StringBuilder builder, ref int copyFrom)
+    {
+        var span = text.AsSpan();
+        var look = nameEnd;
+        var closed = look < span.Length && span[look] is '"' or '\'';
+        if (closed)
+            look++;
+        look = SkipWhiteSpaceAndPictures(text, look, out var picture);
+        // The name's closing quote can come after the picture.
+        if (picture && !closed && look < span.Length && span[look] is '"' or '\'')
+            look = SkipWhiteSpaceAndPictures(text, look + 1, out _);
+
+        if (!TryReadSeparator(span, look, out var afterSep)
+            || !(IsForbiddenKey(text[nameStart..nameEnd])
+                 || IsForbiddenKey(text[nameStart..TrimmedNameEnd(text, nameStart, nameEnd)])))
+            return false;
+
+        var valueEnd = ConsumeAssignmentValue(text, afterSep, nameStart);
+        var redactFrom = nameStart;
+        if (redactFrom > 0 && span[redactFrom - 1] is '"' or '\'')
+            redactFrom--;
+        builder.Append(text, copyFrom, redactFrom - copyFrom);
+        builder.Append("[redacted]");
+        copyFrom = valueEnd;
+        return true;
     }
 
     /// <summary>
@@ -576,8 +602,8 @@ public static class AdminAuditSnapshots
         }
 
         // Half of a character outside the first plane (an emoji): none of them is a separator, and
-        // half of one cannot be normalized.
-        if (char.IsSurrogate(span[index]))
+        // half of one, like U+FFFE, cannot be normalized.
+        if (char.IsSurrogate(span[index]) || span[index] == '\uFFFE')
             return false;
 
         var nfkc = span[index].ToString().Normalize(NormalizationForm.FormKC);
@@ -763,10 +789,17 @@ public static class AdminAuditSnapshots
         if (IsLookalikeColon(text[index]))
             return false;
         var rune = Rune.GetRuneAt(text, index);
+        // A keycap begins with a digit, and the information sign is a letter to Unicode.
+        if (!IsIgnorableRune(rune) && PictureLength(text, index) > 0)
+            return false;
         return Rune.IsLetterOrDigit(rune)
                || IsIgnorableRune(rune)
                || rune.Value is '_' or '-' or '.';
     }
+
+    /// <summary>What <see cref="IsWordContinue"/> stops at inside a word: a keycap's digit, an information sign.</summary>
+    private static bool IsSignInWord(string text, int index)
+        => char.IsAsciiDigit(text[index]) || text[index] == InformationSign;
 
     private static bool IsLookalikeColon(char ch)
         => ch is '\uA789' or '\u02D0' or '\u2236';
@@ -888,7 +921,7 @@ public static class AdminAuditSnapshots
         StringBuilder builder,
         ref int copyFrom)
     {
-        if (!TryMatchJwtPrefix(word, out var jwtStart, out var jwtLen) || jwtLen <= 0)
+        if (!TryMatchJwtPrefix(word, inWord: true, out var jwtStart, out var jwtLen) || jwtLen <= 0)
             return false;
 
         while (jwtLen > 0)
@@ -899,7 +932,7 @@ public static class AdminAuditSnapshots
             copyFrom = redactFrom + jwtLen;
             var next = SkipJwtDots(word, jwtStart + jwtLen);
             if (next >= word.Length
-                || !TryMatchJwtPrefix(word[next..], out var relStart, out jwtLen))
+                || !TryMatchJwtPrefix(word[next..], inWord: true, out var relStart, out jwtLen))
                 return true;
             jwtStart = next + relStart;
         }
@@ -928,6 +961,7 @@ public static class AdminAuditSnapshots
     /// </summary>
     private static bool TryMatchJwtPrefix(
         ReadOnlySpan<char> text,
+        bool inWord,
         out int matchStart,
         out int matchLength)
     {
@@ -974,6 +1008,7 @@ public static class AdminAuditSnapshots
 
             if (TryMatchJwtFromSegment(
                     text,
+                    inWord,
                     segmentStart,
                     segmentEnd,
                     ref decodes,
@@ -997,6 +1032,7 @@ public static class AdminAuditSnapshots
 
     private static bool TryMatchJwtFromSegment(
         ReadOnlySpan<char> text,
+        bool inWord,
         int segmentStart,
         int segmentEnd,
         ref int decodes,
@@ -1044,7 +1080,7 @@ public static class AdminAuditSnapshots
             if (!eyJ && !HeaderHasAlgOrEnc(header, ref decodes, ref decodeCapped))
                 continue;
 
-            if (!TryParseJwtFrom(text[headerAbs..], eyJ, out matchLength))
+            if (!TryParseJwtFrom(text[headerAbs..], inWord, eyJ, out matchLength))
                 continue;
 
             matchStart = headerAbs;
@@ -1083,7 +1119,7 @@ public static class AdminAuditSnapshots
         return false;
     }
 
-    private static bool TryParseJwtFrom(ReadOnlySpan<char> text, bool eyJ, out int matchLength)
+    private static bool TryParseJwtFrom(ReadOnlySpan<char> text, bool inWord, bool eyJ, out int matchLength)
     {
         matchLength = 0;
         Span<int> ends = stackalloc int[6];
@@ -1097,7 +1133,18 @@ public static class AdminAuditSnapshots
 
             var length = i - start;
             if (length > 0 && !IsBase64Url(text.Slice(start, length)))
+            {
+                // In a word the signature ends where its alphabet does: an invisible mark can stand before a full stop.
+                var run = 0;
+                while (IsBase64Url(text.Slice(start + run, 1)))
+                    run++;
+                if (!inWord || segments < 2 || run == 0)
+                    break;
+                ends[segments] = start + run;
+                lengths[segments] = run;
+                segments++;
                 break;
+            }
 
             ends[segments] = i;
             lengths[segments] = length;
@@ -1228,7 +1275,7 @@ public static class AdminAuditSnapshots
     private static bool LooksLikeJwt(ReadOnlySpan<char> text)
     {
         text = TrimTrailingJwtPunct(text);
-        return TryMatchJwtPrefix(text, out var start, out var len)
+        return TryMatchJwtPrefix(text, inWord: false, out var start, out var len)
                && start + len == text.Length;
     }
 

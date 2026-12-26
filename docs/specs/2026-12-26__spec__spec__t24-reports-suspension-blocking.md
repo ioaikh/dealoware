@@ -239,7 +239,7 @@ Logs: one Information line per suspension, reinstatement, report made, report de
 
 ## 6. Release and rollback
 
-- Ordinary release: the migrate step, then the new copies. No new setting, secret, alarm or hosting change.
+- Ordinary release: the migrate step, then the new copies. No new setting, secret, alarm or hosting change. It also carries T49, so T49's release rule holds: only while no outside user exists, or after the old copies have stopped.
 - During the switch old and new copies run together. The old release ignores the new columns and tables. A suspension made on a new copy stops the person on the old ones too, within the minute: they read the same flag.
 - **Do not suspend anyone until the old copies have stopped.** A suspension made during the switch may have no reason and no event. After the switch, check the suspended list, and reinstate and suspend again with a reason where one is missing. The operator note says so.
 - **Rollback:** the previous release runs on the new schema, without the migrate step (as T63's document says). Suspended people stay suspended. What is lost until the release returns: the reason in answers, search leaving those listings out, the contact rule, blocks at the start, and the queue; the rows stay. An unsent `participant-suspended` is dropped by the old release, never sent to anyone else.
