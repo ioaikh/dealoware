@@ -2,6 +2,7 @@ using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Settings;
+using Dealoware.FieldCheckTest;
 using Microsoft.Extensions.Logging;
 using static Dealoware.Api.Tests.FieldCheckTestSupport;
 
@@ -321,22 +322,37 @@ public class FieldCheckRunnerTests
         Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.OverLimit), result.Doubt);
     }
 
-    [Fact]
-    public async Task T61_22_OneCall_HoldsAtMost35Texts_TheShortFieldsFirst()
+    /// <summary>35 texts for Jev; 11 for the AI model, which has to write its answer within the time.</summary>
+    [Theory]
+    [InlineData(Jev, 35)]
+    [InlineData(Model, 11)]
+    public async Task T61_22_OneCall_HoldsAtMostSoManyTexts_TheShortFieldsFirst(string adapter, int most)
     {
         var bench = new Bench();
-        bench.Outside(Model);
-        bench.Chain(FieldKinds.Property, Hold, Step(Model));
-        bench.Chain(FieldKinds.Subject, Hold, Step(Model));
+        bench.Outside(adapter);
+        bench.Chain(FieldKinds.Property, Hold, Step(adapter));
+        bench.Chain(FieldKinds.Subject, Hold, Step(adapter));
 
         var texts = Enumerable.Range(0, 40).Select(i => Text(FieldKinds.Property, $"value {i}")).Append(Text(FieldKinds.Subject, "Bike")).ToArray();
         var result = await bench.CheckAsync(texts);
 
         var (_, call) = Assert.Single(bench.Calls);
-        Assert.Equal(35, FieldCheckRunner.MaxCallTexts);
-        Assert.Equal([40, .. Enumerable.Range(0, 34)], call.Texts.Select(t => t.Position));
+        Assert.Equal([40, .. Enumerable.Range(0, most - 1)], call.Texts.Select(t => t.Position));
         Assert.Equal(new FieldDoubt(FieldKinds.Property, FieldCheckReasons.OverLimit), result.Doubt);
+
+        // One text past the limit is enough for the end rule: here it refuses, and names that text.
+        bench.Chain(FieldKinds.Property, Refuse, Step(adapter));
+        bench.Calls.Clear();
+        var refused = await bench.CheckAsync(texts[..(most + 1)]);
+        Assert.Equal(most, Assert.Single(bench.Calls).Call.Texts.Count);
+        Assert.Equal((FieldCheckReasons.OverLimit, $"property {most}"), (Assert.Single(refused.Refusals).Reason, refused.Refusals[0].Field));
+        Assert.False((await bench.CheckAsync(texts[..most])).IsRefused);
     }
+
+    /// <summary>The live run of the accuracy test times a call to the AI model of the size the engine sends at most.</summary>
+    [Fact]
+    public void T61_22_TheLargestCallToTheModel_IsOneTheAccuracyTestTimes()
+        => Assert.Equal(FieldCheckRunner.MaxModelCallTexts, ExampleSet.Read(ExampleSet.DefaultFolder).Calls.Max(c => c.Texts.Count));
 
     /// <summary>1,500 ms for each adapter and 2,000 ms for both: the second gets what the first left, and nothing when none is left.</summary>
     [Theory]

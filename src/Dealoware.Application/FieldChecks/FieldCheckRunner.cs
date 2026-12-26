@@ -20,11 +20,17 @@ public sealed class FieldCheckRunner
     /// <summary>The most characters of text in one call to an outside adapter.</summary>
     public const int MaxCallCharacters = 16_000;
 
-    /// <summary>
-    /// The most texts in one call: the AI model answers each text in at most 1,000 output tokens
-    /// together, and an answer cut off there would make every text not sure.
-    /// </summary>
+    /// <summary>The most texts in one call to an outside adapter.</summary>
     public const int MaxCallTexts = 35;
+
+    /// <summary>
+    /// The most texts in one call to the AI model, which writes its answer out, about 15 tokens for
+    /// each text and 12 around them. Of <see cref="CallLimit"/> about 0.9 seconds are left once the
+    /// answer begins: some 180 tokens at the 200 a second published for the model, so 11 texts. With
+    /// more, the time would run out and no text of the call would have an answer. An estimate until
+    /// the accuracy test's live run, whose largest call has as many texts and is timed.
+    /// </summary>
+    public const int MaxModelCallTexts = 11;
 
     /// <summary>The longest one outside adapter may take in a write.</summary>
     public static readonly TimeSpan CallLimit = TimeSpan.FromMilliseconds(1_500);
@@ -181,9 +187,10 @@ public sealed class FieldCheckRunner
 
         var sent = new List<TextPath>();
         var room = MaxCallCharacters;
+        var most = adapter == FieldCheckAdapters.Model ? MaxModelCallTexts : MaxCallTexts;
         foreach (var path in toSend.OrderBy(p => IndexInCall(p.Text.Kind)).ThenBy(p => p.Position))
         {
-            if (sent.Count == MaxCallTexts || path.Text.Text.Length > room)
+            if (sent.Count == most || path.Text.Text.Length > room)
             {
                 path.Take(FieldFinding.NotSure(FieldCheckReasons.OverLimit));
                 continue;

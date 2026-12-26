@@ -20,7 +20,7 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T61-22 (E1.8, PRD decision 88, task document 2.4, "Limits"): what keeps an outside service from
 /// slowing or stopping the engine, and from costing more than the operator allows: the time, the
-/// pause after five failures in a row, the daily cap over all copies, one participant's share of it,
+/// pause after five failures in a row of several callers, the daily cap over all copies, one participant's share of it,
 /// and no call for a write that will be refused anyway. The counts are the engine's own, in the
 /// database. The size of a call is <c>FieldCheckRunnerTests</c>'. Runs on SQLite, and in the
 /// PostgreSQL CI job, which runs this class by its name.
@@ -30,6 +30,8 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
 {
     private const string Ana = "participant:0f8fad5b-d9cb-469f-a165-70867728950e";
     private const string Ben = "participant:7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    private const string Cleo = "participant:16fd2706-8baf-433b-82eb-8c7fada847da";
+    private const string Dan = "participant:6fa459ea-ee8a-4ca4-894e-db77e160355e";
 
     private static readonly OutsideFieldText[] Texts =
     [
@@ -196,8 +198,9 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
     {
         var provider = new FakeProvider(FieldCheckAdapters.Jev) { Answers = _ => throw FieldCheckProviderException.OfStatus(529) };
         var copy = Copy(provider);
-        for (var i = 1; i <= 4; i++)
-            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call()));
+        string[] callers = [Ana, Ben, Cleo, Ana, Ben];
+        foreach (var who in callers.Take(4))
+            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(who)));
 
         // One answer ends the row, so the next four failures are not the fifth.
         provider.Answers = _ => Task.FromResult(FakeProvider.Good());
@@ -205,7 +208,7 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
         provider.Answers = _ => throw new HttpRequestException("zyxwtext");
         for (var i = 1; i <= 5; i++)
         {
-            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call()));
+            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(callers[i - 1])));
             Assert.Equal(5 + i, provider.Calls);
         }
 
@@ -221,10 +224,10 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
         // Another copy has a row of failures of its own.
         Assert.Equal("answered", await ReasonAsync(Copy(provider), Call()));
 
-        // After it one call: a failure pauses the service again at once, an answer opens it.
+        // After it one call: a failure of a caller who had none pauses the service again at once, an answer opens it.
         _clock.Move(TimeSpan.FromSeconds(6));
         provider.Answers = _ => throw FieldCheckProviderException.OfStatus(500);
-        Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call()));
+        Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(Dan)));
         Assert.Equal(12, provider.Calls);
         Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call()));
         Assert.Equal(12, provider.Calls);
@@ -234,20 +237,82 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
         Assert.Equal("answered", await ReasonAsync(copy, Call()));
     }
 
+    /// <summary>
+    /// What fails can be the sender's own text, such as one too long for the time. However often one
+    /// participant's calls fail, the others are still asked for; two of them pause nothing either.
+    /// </summary>
+    [Fact]
+    public async Task T61_22_OneParticipantsFailures_TurnTheServiceOffForNobody()
+    {
+        var provider = new FakeProvider(FieldCheckAdapters.Model);
+        var copy = Copy(provider);
+        for (var i = 1; i <= 12; i++)
+        {
+            provider.Answers = _ => throw FieldCheckProviderException.OfStatus(500);
+            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call()));
+            Assert.Equal(i, provider.Calls);
+        }
+
+        Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(Ben)));
+        Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(Ben)));
+        provider.Answers = _ => Task.FromResult(FakeProvider.Good());
+        Assert.Equal("answered", await ReasonAsync(copy, Call(Ben)));
+        Assert.Equal(15, provider.Calls);
+    }
+
+    /// <summary>The third caller starts the pause, the operator being one; those who are in the row already do not renew it.</summary>
+    [Fact]
+    public async Task T61_22_AfterAPause_TheSameCallersFailures_DoNotRenewIt()
+    {
+        var provider = new FakeProvider(FieldCheckAdapters.Model) { Answers = _ => throw FieldCheckProviderException.OfStatus(500) };
+        var copy = Copy(provider);
+        async Task FailsAsync(string? who, bool asked)
+        {
+            var calls = provider.Calls;
+            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(who)));
+            Assert.Equal(calls + (asked ? 1 : 0), provider.Calls);
+        }
+
+        for (var i = 0; i < 5; i++)
+            await FailsAsync(Ana, asked: true);
+        await FailsAsync(Ben, asked: true);
+        await FailsAsync(who: null, asked: true);
+        await FailsAsync(Dan, asked: false);
+
+        _clock.Move(TimeSpan.FromSeconds(61));
+        foreach (var who in new[] { Ana, Ana, Ben, null, Ana, Ben })
+            await FailsAsync(who, asked: true);
+
+        // Someone new meets the failure too: the service is still down, and is left alone again.
+        await FailsAsync(Dan, asked: true);
+        await FailsAsync(Cleo, asked: false);
+        _clock.Move(TimeSpan.FromSeconds(61));
+        await FailsAsync(Dan, asked: true);
+
+        // An answer ends the row for all of them: it takes five failures of three callers again.
+        provider.Answers = _ => Task.FromResult(FakeProvider.Good());
+        Assert.Equal("answered", await ReasonAsync(copy, Call(Cleo)));
+        provider.Answers = _ => throw FieldCheckProviderException.OfStatus(500);
+        foreach (var who in new[] { Ana, Ben, Cleo, Dan, Ana })
+            await FailsAsync(who, asked: true);
+        await FailsAsync(Ben, asked: false);
+    }
+
     /// <summary>A model that stopped early, and a caller who left, say nothing about the service.</summary>
     [Fact]
     public async Task T61_22_AnEarlyStop_AndACallerWhoLeft_AreNoFailuresOfTheService()
     {
         var provider = new FakeProvider(FieldCheckAdapters.Model) { Answers = _ => Task.FromResult(FakeProvider.Good("stopped:refusal")) };
         var copy = Copy(provider);
+        string[] callers = [Ana, Ben, Cleo];
         for (var i = 0; i < 6; i++)
-            Assert.Equal("answered", await ReasonAsync(copy, Call()));
+            Assert.Equal("answered", await ReasonAsync(copy, Call(callers[i % 3])));
 
         provider.Answers = async limit => { await Task.Delay(Timeout.Infinite, limit); return FakeProvider.Good(); };
         for (var i = 0; i < 6; i++)
         {
             using var left = new CancellationTokenSource();
-            var asking = copy.AskAsync(Call(), left.Token);
+            var asking = copy.AskAsync(Call(callers[i % 3]), left.Token);
             while (provider.Calls < 7 + i)
                 await Task.Delay(5);
             await left.CancelAsync();
@@ -349,8 +414,9 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
     {
         var provider = new FakeProvider(FieldCheckAdapters.Jev);
         var copy = Copy(provider, new DownCounter(hangs));
+        string[] callers = [Ana, Ben, Cleo];
         for (var i = 0; i < 6; i++)
-            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(time: hangs ? TimeSpan.FromMilliseconds(50) : Plenty)));
+            Assert.Equal(FieldCheckReasons.Error, await ReasonAsync(copy, Call(callers[i % 3], time: hangs ? TimeSpan.FromMilliseconds(50) : Plenty)));
         Assert.Equal(0, provider.Calls);
         Assert.Contains(_logs.Lines, l => l.Contains("The adapter jev failed (counter)", StringComparison.Ordinal));
     }

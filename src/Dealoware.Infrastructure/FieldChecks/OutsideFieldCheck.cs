@@ -13,10 +13,12 @@ namespace Dealoware.Infrastructure.FieldChecks;
 /// <list type="bullet">
 /// <item><b>Time.</b> The runner gives what is left of the write's time; the counters are inside it.
 /// Past it every text is not sure, <c>timeout</c>. There is no second try.</item>
-/// <item><b>The pause.</b> After <see cref="FailuresToPause"/> failures in a row the service is not
-/// asked for <see cref="Pause"/> on this copy (not sure, <c>error</c>), so a dead service does not
-/// slow every write. Then one more failure pauses it again, and one answer ends the row. An answer
-/// the model stopped early is not a failure of the service, and neither is a caller who left.</item>
+/// <item><b>The pause.</b> After <see cref="FailuresToPause"/> failures in a row, met by at least
+/// <see cref="CallersToPause"/> callers, the service is not asked for <see cref="Pause"/> on this copy
+/// (not sure, <c>error</c>), so a dead service does not slow every write. Then a failure of a caller
+/// who had none in the row pauses it again, and one answer ends the row. Failures of one participant,
+/// however many, pause nothing: his own texts can be what fails, and the others keep the check. An
+/// answer the model stopped early is not a failure of the service, and neither is a caller who left.</item>
 /// <item><b>The daily cap</b>, counted before the call by T18's counter, for all copies and the UTC
 /// day; and before it one participant's share of it, so that nobody can use the day up for the
 /// others. Past either, <c>capped</c>. When the counter cannot be reached there is no call.</item>
@@ -27,6 +29,9 @@ namespace Dealoware.Infrastructure.FieldChecks;
 public sealed class OutsideFieldCheck : IOutsideFieldCheck
 {
     public const int FailuresToPause = 5;
+
+    /// <summary>So many different callers have failed before a pause: a dead service fails for everybody.</summary>
+    public const int CallersToPause = 3;
 
     public static readonly TimeSpan Pause = TimeSpan.FromSeconds(60);
 
@@ -41,8 +46,19 @@ public sealed class OutsideFieldCheck : IOutsideFieldCheck
     private readonly TimeProvider _clock;
     private readonly ILogger<OutsideFieldCheck> _logger;
 
+    /// <summary>The operator's own edit has no participant and is one caller.</summary>
+    private const string Operator = "operator";
+
     private readonly Lock _state = new();
     private int _failures;
+
+    /// <summary>
+    /// Whose calls failed in the present row. In memory only and never logged. It stays small: once
+    /// there was a pause, every new caller in it brings the next one.
+    /// </summary>
+    private readonly HashSet<string> _failedCallers = new(StringComparer.Ordinal);
+
+    /// <summary>The end of the row's last pause; the smallest time while the row had none.</summary>
     private DateTimeOffset _pausedUntil = DateTimeOffset.MinValue;
 
     public OutsideFieldCheck(
@@ -140,6 +156,7 @@ public sealed class OutsideFieldCheck : IOutsideFieldCheck
         lock (_state)
         {
             _failures = 0;
+            _failedCallers.Clear();
             _pausedUntil = DateTimeOffset.MinValue;
         }
     }
@@ -149,7 +166,9 @@ public sealed class OutsideFieldCheck : IOutsideFieldCheck
         lock (_state)
         {
             _failures++;
-            if (_failures >= FailuresToPause)
+            var isNewCaller = _failedCallers.Add(call.ParticipantId ?? Operator);
+            var hadAPause = _pausedUntil != DateTimeOffset.MinValue;
+            if (hadAPause ? isNewCaller : _failures >= FailuresToPause && _failedCallers.Count >= CallersToPause)
                 _pausedUntil = _clock.GetUtcNow() + Pause;
         }
 
