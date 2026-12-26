@@ -24,7 +24,7 @@ In the menu after "Default strategies" (`/admin/settings/field-checks`). Every c
 
 ## Listings on hold
 
-The listings page has a Status column and the filter "has an open hold". A listing's own page says which kind of field was in doubt, why and since when, and has the button "Release listing". The release makes the listing Active again, or, for a listing its owner had paused, takes the hold away and leaves it paused. A listing you do not want back stays on hold, or you remove it from its page as any other; when there is a report about it, remove it from the page "Reports" (T24), which also tells its owner why. Its owner can edit it meanwhile, but only you end the hold, by a release or a removal.
+The listings page has a Status column and the filter "has an open hold". A listing's own page says which kind of field was in doubt, why and since when, and has the button "Release listing". The release makes the listing Active again, or, for a listing its owner had paused, takes the hold away and leaves it paused. A listing you do not want back stays on hold, or you remove it from its page as any other; when there is a report about it, remove it from the page "Reports" (T24), which also tells its owner why. Its owner can edit or remove it meanwhile. An edit leaves the hold; only your release, or the listing's removal by its owner or by you, ends it.
 
 Suspending the owner, or dismissing a report about the listing, leaves the hold as it is. If you release the listing of a suspended owner, it is Active, but search shows it only once the owner is reinstated, and the owner gets no message of the release.
 
@@ -66,7 +66,7 @@ The previous release does not know holds, lists or switches. It takes any text i
 3. The rollback, once for all three, without the migrate step.
 4. T24's: what the previous release does with suspended people, blocks and reports, and what to look at after the return to a release with T24.
 
-Forward again needs nothing special: the chains, the lists and the holds are still in the database and count again. A listing the previous release took in the meantime is not read again until its owner edits it.
+Forward again: the lists, the chains, the switches and the holds are still in the database and count as the steps above left them. So set the end rules back from "Allow" and turn the outside services on again, where you had them so (the audit log has the earlier values). Then choose the filter "has an open hold" again: it shows the listings left on hold, also one that became Active meanwhile, whose offers cannot be accepted until you release it. With T24, look at the suspended people too, as its note says. A listing the previous release took in the meantime is not read again until its owner edits it.
 
 ## Before any text goes to another company: the owner's steps
 

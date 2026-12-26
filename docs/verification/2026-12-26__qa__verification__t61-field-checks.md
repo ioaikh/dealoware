@@ -77,7 +77,7 @@ p50 / p95 in milliseconds:
 Other programs ran on the same computer, so the rounds differ more than the two engines do.
 
 - **The usual listing meets NFR-2 after T61 in both rounds**, and its p95 is in neither higher than before.
-- **The largest listing**, near the limit of 1 MB that a body may have, took about 70 ms more at p50 in the first round, with slowest calls over 300 ms, and no more than before in the second. Such listings are a rare exception among the calls that NFR-2 counts.
+- **The largest listing**, near the limit of 1 MB that a body may have, took about 70 ms more at p50 in the first round, with slowest calls over 300 ms, and about the same as before in the second (4 ms more for the create, 21 ms less for the edit); before T61 one call was over 300 ms too. Such listings are a rare exception among the calls that NFR-2 counts.
 - A longer run the same day (three rounds, `eca45fd` against `f81263b`, before the checking form was made faster) gave the same picture: the usual listing under 300 ms at p95 after T61 in every round, the largest 10 to 200 ms slower at p50.
 - An outside service would add its own time to a listing's write, at most 1.5 s for one and 2 s for both, and nothing to other calls. The live accuracy test measures it before a service is turned on.
 
@@ -128,8 +128,9 @@ The tool run by hand, offline: `terms`, `jev` and `model` each end with exit cod
 
 ## What waits for the owner
 
+The deviations of the task document's section 8 were accepted on 26 December 2026. What is left:
+
 - **His OK to the release.** With it the contact check of listings starts, and nothing is sent anywhere.
-- **The deviations D1 to D8** of the task document's section 8, to accept with the document.
 - **Before any outside call**, the eight steps of section 5, Jev first: the account and its agreement, the spending limit and two keys, the spend, one live run of the accuracy test, its result, the OK to send that company the words of listings and intents, the key in the secret store with the release that refers to it, and the switch.
 
 ## Handed to later steps
