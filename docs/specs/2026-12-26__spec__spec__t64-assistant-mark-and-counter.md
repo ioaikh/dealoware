@@ -7,7 +7,7 @@
 | Depends on | T22 (closed 25 December 2026). Written at `main` `701bcf8`, after T63's close. T29 and T38 depend on T64 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
 | Source | The plan items above; GA, version 19, C3 and its events part; PRD, version 20, NTF-1, NTF-5, AST-18 and decision 25; T22's question 18, answered (a), and items 3 and 18 of its 5.5 (`docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md`); `main` as it is now |
-| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. The first pull request is built on `claude/t64-mark-counter`: sections 2 and 4 (T64-01 to T64-11) and the operator's note. The review of that branch corrected 2.1, 2.6, 2.7 and section 3 the same day. Section 3 waits for release N |
+| Status | Written 26 December 2026 and changed after its two independent reviews of the same day. The first pull request is built on `claude/t64-mark-counter`: sections 2 and 4 (T64-01 to T64-11) and the operator's note. The review of that branch corrected 2.1, 2.6, 2.7 and section 3 the same day. Section 3 is built on `claude/t64-drop-counter`, with release 19 as release N, and corrected to what was built (T64-12, T64-13). It can merge only when `release-19` is tagged |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 Short names: **the mark** is the assistant bot's engine ID on a move's event and on the mover's copy of its message. **The counter** is the usage counter of 28 September 2026, table `ParticipantBudgets`. **The mover** is the participant whose assistant moved. **Release N** is the first release that carries this document's first pull request; **N+1** is the first that carries the second. **By hand** has T22's meaning: every move not made at the doorway, a `full` bot's included.
@@ -101,21 +101,23 @@ It adds no table, so `DatabaseTableGrants` and `DatabaseCheck.CreatedColumns` do
 
 ## 3. The second pull request: the table is dropped
 
-It is written here in full, and it is not built on the first branch. It can merge only when the tag `release-<N>` exists and is in its branch's history: the check reads the tags merged into `HEAD` (`ReleaseMigrationRules.cs:392`) and refuses a `_Contract` migration that names an untagged release (`:171-188`). `<N>` is the release that really carried the first pull request.
+It is a branch of its own, `claude/t64-drop-counter`, which starts at the first pull request's head. It can merge only when the tag `release-<N>` exists and is in its branch's history: the check reads the tags merged into `HEAD` (`ReleaseMigrationRules.cs:392`) and refuses a `_Contract` migration that names an untagged release (`:171-188`). `<N>` is the release that really carried the first pull request. The branch is built with **N = 19**, the release planned to carry it. When that release is tagged, `main` with the tagged commit is merged into the branch; if another release carried it, the migration's comment, this document and the operator's note are changed to that number first.
 
-**The migration**, `<yyyyMMddHHmmss>_T64DropParticipantBudgets_Contract.cs` (the ID sorts last on `main` at that time):
+Until then two CI jobs fail on the branch, for that reason alone: "Database changes since the last release" (`release-19` is not tagged), and "Upgrade rehearsal from the last release", which starts from release 18, the last one tagged. Release 18 still writes the table at registration, so it cannot write on this schema. Both are the rule doing its work: the drop must not follow release 18 directly. A manual CI run with `previous_ref` set to the first pull request's head stands in for release 19 in the rehearsal.
+
+**The migration**, number 29, `20261226143202_T64DropParticipantBudgets_Contract.cs` (its summary is longer in the code):
 
 ```csharp
 /// <summary>
 /// T64 (E6.4): the usage counter of 28 September 2026 goes. Nothing has read it since T22, and
 /// nothing has written it since the release named below. Its rows go with it, by design.
 /// </summary>
-// Code stopped using this in release-<N>
+// Code stopped using this in release-19
 [DbContext(typeof(DealowareDbContext))]
 [Migration(MigrationId)]
 public partial class T64DropParticipantBudgets_Contract : Migration
 {
-    public const string MigrationId = "<yyyyMMddHHmmss>_T64DropParticipantBudgets_Contract";
+    public const string MigrationId = "20261226143202_T64DropParticipantBudgets_Contract";
 
     protected override void Up(MigrationBuilder migrationBuilder)
         => migrationBuilder.DropTable(name: "ParticipantBudgets");
@@ -144,21 +146,25 @@ public partial class T64DropParticipantBudgets_Contract : Migration
 }
 ```
 
+The ID must sort last on `main` when it merges. If another step's migration merges first, this one is given a new ID and the next number: the file's name and its constant, the pins and their comments (below; `CounterTableDropTests` reads the migrations' order and needs no change), the snapshot merged, and the ID and the number (29) in this document, the operator's note, the record and the pull request's text. Its operations do not change.
+
 **Removed with it** (lines at `701bcf8`):
 - `src/Dealoware.Domain/Budget/ParticipantBudget.cs`; `ParticipantBudgetEntityConfiguration.cs`; `DealowareDbContext.cs:47-50` and `:258-259`, with the using; the snapshot's block (`DealowareDbContextModelSnapshot.cs:776-805`).
 - The list entries: `DatabaseTableGrants.cs:70`, `DatabaseCheck.cs:82` and `:173`, `SqliteDateTimeOffsetRewrite.cs:122-123`.
 - The comments that name the table: `AssistantService.cs:21-23`, `BudgetEndpoints.cs:43-45`.
-- Tests: the six `ParticipantBudget_*` unit tests of `StageCBudgetMeterTests`, and the lines that read or write the table in T20-05, T20-08a, T22-16, T22-31, T64-10 and T64-11 (each test keeps its other checks).
+- Tests: the six `ParticipantBudget_*` unit tests of `StageCBudgetMeterTests`, and the lines that read or write the table in T20-05, T20-08a, T22-16, T22-31, T64-10 and T64-11 (each test keeps its other checks; those named after the row lose that part of their name).
 - The migration pins move to `T64DropParticipantBudgets_Contract`: the eleven classes of T64-09 and `MoveMarkMigrationTests` (the count, the last ID, and `DatabaseMigrationBaselineTests`' list of applied IDs).
-- `DatabaseMigrationBaselineTests.Compare_Postgres_FrozenSpec_MatchesNpgsqlGeneratedModel` (`:263-300`) reads each frozen table from the current model, which no longer has this one. For `ParticipantBudgets` alone it takes the columns, their nullability and the key from the `CreateTableOperation` of the Baseline migration (each CLR type mapped by Npgsql's type mapping source), and still compares them with `BaselineSchema`. The other 14 tables are read from the model as before, and no frozen entry is removed.
+- `DatabaseMigrationBaselineTests.Compare_Postgres_FrozenSpec_MatchesNpgsqlGeneratedModel` (`:263-300`) reads each frozen table from the current model, which no longer has this one. For `ParticipantBudgets` alone it takes the columns, their nullability and the key from the `CreateTableOperation` of the Baseline migration (each CLR type mapped by Npgsql's type mapping source), and still compares them with `BaselineSchema`; it also checks that the model has no such table. The other 14 tables are read from the model as before, and no frozen entry is removed.
 
 **Kept**: the Baseline migration, `BaselineSchema.cs:88-93` and `:155`, and `DatabaseMigrationBaseline.cs:105` and `:129`. They describe old databases, which still pass through that table before the drop.
 
-**The upgrade rehearsal** (`scripts/upgrade-rehearsal/run.sh:157-185`): release N's migrate step will refuse the new schema because a table it lists is missing. The step already passes that, since the message holds the words it looks for, but it reports "a table in neither list". Its comment and its text are changed to name both cases and print the message's two counts. What passes and what fails stays the same.
+**The upgrade rehearsal** (`scripts/upgrade-rehearsal/run.sh:157-185`): release N's migrate step refuses the new schema because a table it lists is missing. The rehearsal already passed that, since the message holds the words it looks for, but it reported "a table in neither list". Its comments and its text now name both cases and print the message's two counts. What passes and what fails stays the same.
+
+**The new database rehearsal** (`scripts/new-database-rehearsal.sh:209`): it checks `dbcheck`'s line with a pattern that took only letters and digits after a migration's time. This is the first `_Contract` migration, so `dbcheck` now prints an ID with an underscore in its name, and the pattern takes one. Nothing else in the script changes.
 
 **Rollback, for the operator's note:**
 - *From N+1 to N*: N never touches the table, so it runs. Skip its migrate step, as for every rollback since T13. N's `dbcheck` lists the table and fails without it, so no restore test can pass while N serves on this schema. Run the next restore test after N+1's migrate step, never across it.
-- *Past N, to release 18 or earlier*: registration and the Platform's create would answer 500. First make the empty table again by hand, as the master login, owned and granted as the migrate step would have it (run on PostgreSQL 16 on 26 December 2026: its table, key and index are the ones the migrations make):
+- *Past N, to release 18 or earlier* (T64-13 runs this SQL as it stands in the operator's note, and checks that the text here is the same): registration and the Platform's create would answer 500. First make the empty table again by hand, as the master login, owned and granted as the migrate step would have it (run on PostgreSQL 16 on 26 December 2026: its table, key and index are the ones the migrations make):
 
 ```sql
 BEGIN;
@@ -197,9 +203,11 @@ Classes marked "both" also run in CI's PostgreSQL job, whose list (`.github/work
 | T64-10 | E6.4 | Registration and the Platform's create (once, repeated, and two at once) answer as before and make no counter row | `CounterWritesStoppedTests`, `PlatformParticipantTests` (T20-05), `PlatformCreatePostgresTests` |
 | T64-11 | E6.4 | No statement names `ParticipantBudgets` while a participant registers, the Platform makes one, `GET /budget/status` is read and a doorway call runs; a new participant's status is 200 with the safety limit | `CounterWritesStoppedTests`, `StageCBudgetMeterTests` |
 | T64-12 | E6.4 | *Second pull request.* It is the last migration; the drop is its only operation; the release check takes it with `release-<N>` tagged and refuses it without; `Down` makes the Baseline's table and index; the frozen schema still holds the table, compared with the Baseline migration's own operation (section 3) | `CounterTableDropTests`, `DatabaseMigrationBaselineTests` (`Compare_Postgres_FrozenSpec_MatchesNpgsqlGeneratedModel`) |
-| T64-13 | E6.4 | *Second pull request.* From the schema before it, with counter rows beside participants, listings, negotiations, offers, history and events: the table is gone, every other table's rows are the same; the migrate step's grants and `dbcheck` pass; the SQL of section 3 gives release N's lists a table they accept | `CounterTableDropTests` |
+| T64-13 | E6.4 | *Second pull request.* From the schema before it, with counter rows beside participants, a listing, a negotiation, an offer, its history and an event: the whole migrate step passes, the table is gone, every other table's rows are the same, and so they stay down and up again. On PostgreSQL, with the two logins: the step's grants and `dbcheck` pass; the SQL of section 3, run as the master login, makes the very table release N left (columns, key, index, owner and rights), so release N's lists fit the database, and the API's login writes to it; after the drop by hand the step passes again | `CounterTableDropTests` |
 
 **Tests changed because the thing they test goes.** From `StageCBudgetMeterTests`, the tests of the removed types go with them: three of `BudgetCheckResult`, six of `BudgetService`, `BudgetStatus_FromBudget_MapsCorrectly` and the in-memory repository. `BudgetStatus_NoFieldClassLeakage` moves to `BudgetStatus.Of`. `Register_ProvisionsBudget` becomes the check that a new participant has its safety limit and no row. T20-05's "a budget" and T20-08a's one row become no row. `PlatformTestSupport.cs:214` stops writing one. T22-16 now writes the row itself, so that "the doorway leaves it alone" still tests something; T22-31 has no row to delete any more, and checks that there is none. No other check is loosened.
+
+In the second pull request the table is gone, so no test can write or count its rows. `T64-10` keeps the answers, once and repeated, and `T64-11`'s check that no statement names the table stands for "no counter row"; its control is now a statement that only names the table. T22-16 keeps its check of the doorway's statements, without the row. T20-05, T20-08a and T22-31 lose their line on the row. The six `ParticipantBudget_*` tests go with the class.
 
 **The closing rules** (General Plan, version 19): each HLS item has a test (rule 2); migration 28 only adds, and the drop comes after the release that stopped using the table (rule 4, with the exception of section 3); the contract tests pass on the engine's side, and the Platform's copy of the folder moves in T25 (rule 5); the operator's note (rule 6).
 
@@ -210,7 +218,7 @@ Classes marked "both" also run in CI's PostgreSQL job, whose list (`.github/work
 1. **The mark**: migration 28, the event, the message, `DealMoves`, the contract folder, both READMEs, T64-01 to T64-09.
 2. **The counter's writes and code**: 2.4, T64-10 and T64-11, the changed tests, and the operator's note `docs/ops/2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md` (2.8, and section 3's rollback part marked as holding from release N+1).
 
-**Second pull request**, after release N is live and tagged: section 3, T64-12 and T64-13, and the end of the record `docs/verification/2026-12-26__qa__verification__t64-assistant-mark-and-counter.md`, which the first pull request starts and which closes T64.
+**Second pull request**, branch `claude/t64-drop-counter`, built before release N and opened when release N is live and tagged: section 3, T64-12 and T64-13, and the end of the record `docs/verification/2026-12-26__qa__verification__t64-assistant-mark-and-counter.md`, which the first pull request starts and which closes T64.
 
 **Hand-offs.** T29 reads `botId` on the six types: there, no `botId` means by hand or not known; the events that follow never have it, so T29 reads the move's own event for them; and Dealoware's own assistant's moves are marked like any other's, so T29 tells them apart by the ID. T30 may use it for a bot's actions; a `full` bot's moves have no mark. T32's assistant is marked too, so its person must not be told twice. T38 adds each assistant bot's ID to the values its exit run looks for in the other side's messages. T25 moves the Platform's copy of the contract folder.
 

@@ -2,7 +2,7 @@
 
 For the operator of the engine. It follows the T64 task document (`docs/specs/2026-12-26__spec__spec__t64-assistant-mark-and-counter.md`), sections 2.8 and 3. T64 goes out in **two releases**:
 
-- **Release N**: the first release that carries T64's first pull request. It marks a move an assistant made, and stops writing the usage counter of 28 September 2026 (table `ParticipantBudgets`). Nothing is removed from the database.
+- **Release N**: the first release that carries T64's first pull request, planned as **release 19**. It marks a move an assistant made, and stops writing the usage counter of 28 September 2026 (table `ParticipantBudgets`). Nothing is removed from the database.
 - **Release N+1**: the first release that carries T64's second pull request. It drops that table. Releases of other steps may come between the two.
 
 Each needs the owner's recorded OK, as every release does. The last part of this note holds **only from release N+1**.
@@ -62,13 +62,14 @@ The three values must be the same both times, and `newest` and `last_change` mus
 
 **The release of N+1.**
 
-- Deploy it only while the **live** release has T64's first pull request. The tag `release-<N>` lets the second pull request merge; it does not show what is live.
-- Its migration, `<ID>_T64DropParticipantBudgets_Contract`, drops `ParticipantBudgets` with its rows. This is meant (HLS E6.4). The rows stay only in the backups, for as long as those are kept. No other table's rows change.
+- Deploy it only while the **live** release has T64's first pull request. The tag `release-19` lets the second pull request merge; it does not show what is live. If the first pull request went out in another release, the number here and in the migration's comment is that one.
+- Its migration, number 29, `20261226143202_T64DropParticipantBudgets_Contract`, drops `ParticipantBudgets` with its rows. This is meant (HLS E6.4). The rows stay only in the backups, for as long as those are kept. No other table's rows change.
+- While N+1 is rolling out, the copy of the previous release runs on the new schema: it does not use the table. CI's upgrade rehearsal proves it for the last tagged release.
 - Run the next restore test after N+1's migrate step, never across it.
 
-**A rollback from N+1 to N.** N never touches the table, so it runs. Skip its migrate step: it would refuse, because a table it lists is missing. N's `dbcheck` lists the table too, so **no restore test can pass while N serves on this schema**.
+**A rollback from N+1 to N.** N never touches the table, so it runs. Skip its migrate step: it would refuse ("0 table(s) in the database are in neither list; 1 listed table(s) are missing") and change no grant. N's `dbcheck` lists the table too, so **no restore test can pass while N serves on this schema**.
 
-**A rollback past N, to release 18 or earlier.** There, registration and the Platform's participant create write the table, and would answer 500 without it. **Before** the rollback, make the empty table again, by hand, as the master login:
+**A rollback past N, to release 18 or earlier.** There, registration and the Platform's participant create write the table, and would answer 500 without it. **Before** the rollback, make the empty table again, by hand, as the master login (test T64-13 runs this very text on PostgreSQL 16):
 
 ```sql
 BEGIN;
