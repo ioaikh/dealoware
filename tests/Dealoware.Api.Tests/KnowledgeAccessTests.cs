@@ -256,16 +256,17 @@ public sealed class KnowledgeAccessTests : IClassFixture<KnowledgeHost>
         await SetStateAsync(_host, deal.Buyer.Sub, active: true);
         Assert.Equal(whole, await TextAsync(deal.Owner.Client, path));
 
-        // The listing's owner, the same; whether the listing's own file is shown is search's rule.
+        // The listing's owner, the same; and the listing's own file, since search shows no listing of
+        // a suspended or a removed owner (T24).
         foreach (var deletedAt in new DateTimeOffset?[] { null, DateTimeOffset.UtcNow })
         {
             await SetStateAsync(_host, deal.Owner.Sub, active: deletedAt is not null, deletedAt);
-            var read = await ReadJsonAsync(deal.Buyer.Client, path);
-            Assert.Equal(JsonValueKind.Null, read.GetProperty("otherParty").ValueKind);
-            Assert.Equal(0, read.GetProperty("otherBots").GetArrayLength());
+            Assert.Equal("""{"listing":null,"otherParty":null,"otherBots":[]}""", await TextAsync(deal.Buyer.Client, path));
+            await Assert404Async(deal.Buyer.Client, HttpMethod.Get, BesideListing(deal.Listing));
         }
 
         await SetStateAsync(_host, deal.Owner.Sub, active: true);
+        Assert.Equal("""{"body":"Owner listing public"}""", await TextAsync(deal.Buyer.Client, BesideListing(deal.Listing)));
 
         await CancelBotAsync(_host, deal.Owner.BotId);
         Assert.Equal(

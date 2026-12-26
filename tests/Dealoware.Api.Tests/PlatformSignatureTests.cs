@@ -38,11 +38,24 @@ public class PlatformSignatureTests
         "malformed", "part-twice", "header-twice", "two-authorization", "two-idempotency", "other-deployment"
     };
 
+    /// <summary>
+    /// The host started and its first request served, before a test reads the time it signs for: so
+    /// the call is checked within a moment of that time, not after the host's start-up, which on a
+    /// slow machine takes longer than the second a time outside or inside the window leaves.
+    /// </summary>
+    private static async Task WarmAsync(PlatformTestHost host)
+    {
+        using var client = host.ClientFrom();
+        using var warm = await client.GetAsync("/health");
+        Assert.True(warm.IsSuccessStatusCode, $"/health: {(int)warm.StatusCode}");
+    }
+
     [Theory]
     [MemberData(nameof(Failures))]
     public async Task T20_01_EachFailure_Is401_WithNothingDone(string failure)
     {
         await using var host = new PlatformTestHost();
+        await WarmAsync(host);
         var rows = await UsesSinceAsync(host);
         var platformRef = NewRef();
         var body = Json(new { platformRef, contactEmail = NewEmail() });
@@ -102,11 +115,7 @@ public class PlatformSignatureTests
     public async Task T20_01_ACallWithin59Seconds_EitherWay_Passes(int seconds)
     {
         await using var host = new PlatformTestHost();
-        // The host started (and its first request served) before the time is read, so the call is
-        // checked within a second of it, not after the host's start-up.
-        using (var client = host.ClientFrom())
-        using (var warm = await client.GetAsync("/health"))
-            Assert.True(warm.IsSuccessStatusCode, $"/health: {(int)warm.StatusCode}");
+        await WarmAsync(host);
         var now = host.Clock.GetUtcNow();
         // Whole seconds toward the engine's clock, so the call stays inside the window when checked.
         var at = seconds > 0
