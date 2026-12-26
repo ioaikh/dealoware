@@ -154,6 +154,22 @@ public sealed class FieldClass
     /// the guidance only in the copy made from it.
     /// </summary>
     public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
+
+    /// <summary>
+    /// T47 (E9.2, task document 2.3, 3.6): the text of a public knowledge file. User R/W/List;
+    /// OwnAgent, Counterparty and Stranger Read; CoreOwner Read, as whoever can see a listing; every
+    /// other caller type denied. Which subject's file a caller may read is not the class's to say
+    /// (a participant's and a bot's go only to the other party of a negotiation, E9.5): the code
+    /// that picks the files decides that.
+    /// </summary>
+    public static readonly FieldClass KnowledgePublic = new("KnowledgePublic");
+
+    /// <summary>
+    /// T47 (E9.2, KNO-3, task document 2.3, 3.6): the text of a private knowledge file. User
+    /// R/W/List; OwnAgent Read and never Write (an assistant cannot rewrite its owner's notes);
+    /// every other caller type, CoreOwner and Platform included, denied.
+    /// </summary>
+    public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
     
     /// <summary>
     /// Creates a custom FieldClass for extension.
