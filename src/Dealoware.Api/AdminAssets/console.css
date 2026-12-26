@@ -170,11 +170,14 @@ p, .lede {
 }
 
 /*
- * A list says its count here a moment after load: the banner's height (one
- * line, its padding and its border) and its margin are kept from the start,
- * so nothing below moves when the count arrives. Empty, it is blank space,
- * with no border to draw (not even a forced-colours one). Only with scripts
- * on: with JavaScript off no count ever comes, so no space is kept.
+ * A list says its count here a moment after load, and S-E2 (Default
+ * strategies) its note a moment after a change has loaded the page anew:
+ * the banner's height (one line, its padding and its border) and its margin
+ * are kept from the start, so nothing below moves when the count or the
+ * note arrives (S-E2 keeps two lines on a narrow screen: its rule is at the
+ * end of this file). Empty, it is blank space, with no border to draw (not
+ * even a forced-colours one). Only with scripts on: with JavaScript off no
+ * count or note ever comes, so no space is kept.
  */
 @media (scripting: enabled) {
   .live.live-reserved {
@@ -1130,14 +1133,22 @@ button.danger {
 }
 
 /*
- * The note said a moment after a change loads the page anew keeps its space
- * (live-reserved, one line). The longest, "Default strategy added. It is not
- * in use until you choose it.", takes two lines below about 460 px with the
- * console's fonts: on a narrow screen two lines are kept, with room for a
- * wider fallback font, so the list does not move there either.
+ * S-E2: the note said a moment after a change loads the page anew keeps its
+ * space (live-reserved, one line). The longest, "Default strategy added. It
+ * is not in use until you choose it.", takes two lines below about 460 px
+ * with the console's fonts: on a narrow screen two lines are kept, with room
+ * for a wider fallback font, so the list does not move there either, down to
+ * about 265 px wide (below that the longest note takes three lines). A
+ * one-line note, such as "Changes saved.", sits in the middle of the
+ * two-line banner, not on its top line.
  */
 @media (scripting: enabled) and (max-width: 36rem) {
   .console-main:has(> #pd-root) > .live.live-reserved {
     min-height: calc(3rem + 1.5rem + 2px);
+  }
+
+  .console-main:has(> #pd-root) > .live.live-reserved:not(:empty) {
+    display: flex;
+    align-items: center;
   }
 }

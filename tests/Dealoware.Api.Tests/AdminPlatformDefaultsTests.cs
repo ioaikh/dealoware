@@ -562,7 +562,7 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         await using var readOnly = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IFieldPolicy>();
-            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(FieldAction.Write, FieldClass.PlatformDefaultStrategy));
+            services.AddSingleton<IFieldPolicy>(new DenyingPolicy(new FieldPolicy(), FieldAction.Write, FieldClass.PlatformDefaultStrategy));
         }));
         readOnly.Services.GetRequiredService<FakeAdminClock>().UtcNow = Clock().UtcNow;
 
@@ -902,17 +902,5 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         var body = JsonDocument.Parse(text).RootElement;
         Assert.Equal("BadRequest", body.GetProperty("error").GetString());
         return body.GetProperty("fields").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!, StringComparer.Ordinal);
-    }
-
-    /// <summary>The real policy, except that it refuses one action on the classes given.</summary>
-    private sealed class DenyingPolicy(FieldAction denied, params FieldClass[] classes) : IFieldPolicy
-    {
-        private readonly FieldPolicy _inner = new();
-
-        public bool IsRegistered(FieldClass fieldClass) => _inner.IsRegistered(fieldClass);
-
-        public bool Evaluate(FieldPrincipal principal, FieldClass fieldClass, FieldAction action, FieldResourceContext resourceContext)
-            => !(action == denied && classes.Contains(fieldClass))
-               && _inner.Evaluate(principal, fieldClass, action, resourceContext);
     }
 }

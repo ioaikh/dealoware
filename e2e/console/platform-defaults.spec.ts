@@ -14,7 +14,7 @@ import { answerCloudflare } from '../signed-out/cloudflare';
  * the server's sentence under the field, then its one PATCH with If-Match and "Changes saved.";
  * "Use for its type" and its one PATCH; the delete dialog and its one DELETE; axe on the view,
  * the create form, the error state, the saved state and the dialog; and 320 px; the note said
- * after a change moving nothing below it. Each test leaves the built-ins in use and deletes what it added, so the suites
+ * after a change moving nothing below it, a one-line note in the middle of its banner. Each test leaves the built-ins in use and deletes what it added, so the suites
  * after this one find the seeded rows.
  */
 
@@ -295,7 +295,7 @@ test('S-E2: Add a service default; its end time refused under the field, then a 
   }
 });
 
-test('S-E2: the note said after a change moves nothing: the list stays put, at full width and at 320 px', async ({ page }) => {
+test('S-E2: the note said after a change moves nothing: the list stays put, at full width and at 320 px; a one-line note sits in the middle of its banner', async ({ page }) => {
   const prefix = `e2e ${engine()} ${Date.now().toString(36)} still`;
   await signIn(page);
   // The page's clock holds still, so the note (said 50 ms after the page has loaded anew) waits
@@ -338,6 +338,34 @@ test('S-E2: the note said after a change moves nothing: the list stays put, at f
       // The space kept is the banner's own: the same height empty and full.
       expect(Math.abs(after.live - before.live)).toBeLessThanOrEqual(1);
       expect(before.live).toBeGreaterThan(0);
+
+      // A Save loads the page anew too and says "Changes saved.", one line at every width:
+      // nothing moves, and the line sits in the middle of the banner (of the two lines kept at
+      // 320 px), not on its top line.
+      const row = recordNamed(page, name);
+      await row.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+      await row.getByLabel('Ends after', { exact: true }).fill('1440');
+      const saved = page.waitForEvent('load');
+      await row.getByRole('button', { name: 'Save', exact: true }).click();
+      await saved;
+      await expectStyled(page);
+      await expect(live(page)).toHaveText('');
+      const beforeSave = await where();
+      await page.clock.runFor(100);
+      await expect(live(page)).toHaveText(SAVED);
+      const afterSave = await where();
+      expect(Math.abs(afterSave.list - beforeSave.list)).toBeLessThanOrEqual(1);
+      expect(Math.abs(afterSave.row - beforeSave.row)).toBeLessThanOrEqual(1);
+      expect(Math.abs(afterSave.live - beforeSave.live)).toBeLessThanOrEqual(1);
+      expect(Math.abs(afterSave.live - after.live)).toBeLessThanOrEqual(1);
+      const gaps = await live(page).evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        return { above: text.top - box.top, below: box.bottom - text.bottom };
+      });
+      expect(Math.abs(gaps.above - gaps.below)).toBeLessThanOrEqual(2);
     }
   } finally {
     await page.clock.resume();
