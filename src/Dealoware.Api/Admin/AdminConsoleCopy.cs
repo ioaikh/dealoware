@@ -505,6 +505,16 @@ public static class AdminConsoleCopy
     };
 
     /// <summary>
+    /// T61 (task document 2.4): what goes to an outside service with the words, and which of them stay
+    /// here. Only what <c>ListingContactRules</c> finds stays; a hidden contact detail is what the
+    /// service is there to find, so it goes.
+    /// </summary>
+    private const string WhatIsNotSent =
+        "Nothing of the account, no price and no date is sent with them. "
+        + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
+        + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.";
+
+    /// <summary>
     /// T61 (task document 2.2, 2.4, 3.3): what each field check setting does, beside it on S-E1: for an
     /// outside service, what is sent and to whom; for the listings' check, that off also turns off
     /// the search for hidden contact details.
@@ -518,10 +528,10 @@ public static class AdminConsoleCopy
             + "Off also turns off the search for hidden contact details by the outside services. A change acts on the next listing or start.",
         Dealoware.Domain.Settings.FieldCheckSetting.JevKey =>
             "When on, a chain on the Field checks page can ask Jev. The words of a listing, its locations included, and the intent of a start are sent to TypeSafe AI, another company. "
-            + "Nothing of the account, no price and no date is sent with them, and a text with a contact detail is never sent.",
+            + WhatIsNotSent,
         Dealoware.Domain.Settings.FieldCheckSetting.ModelKey =>
             "When on, a chain on the Field checks page can ask the AI model. The words of a listing, its locations included, and the intent of a start are sent to Anthropic, another company. "
-            + "Nothing of the account, no price and no date is sent with them, and a text with a contact detail is never sent.",
+            + WhatIsNotSent,
         Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey =>
             "The most calls the engine makes to each outside service in a UTC day. Past it a text is not sure. A whole number from 0 to 100,000. A change acts on the next call.",
         _ => string.Empty,

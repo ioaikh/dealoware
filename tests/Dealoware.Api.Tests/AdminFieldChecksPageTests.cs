@@ -204,6 +204,13 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
         {
             var about = AdminConsoleCopy.FieldCheckSettingAbout(key);
             Assert.Contains("The words of a listing, its locations included, and the intent of a start are sent to " + company, about, StringComparison.Ordinal);
+            // What stays here is what the engine's own rules find, and no more: he decides on these words.
+            Assert.EndsWith(
+                "Nothing of the account, no price and no date is sent with them. "
+                + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
+                + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.",
+                about,
+                StringComparison.Ordinal);
         }
 
         Assert.Contains("Off also turns off the search for hidden contact details", AdminConsoleCopy.FieldCheckSettingAbout(FieldCheckSetting.ListingContactCheckKey), StringComparison.Ordinal);
