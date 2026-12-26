@@ -117,6 +117,17 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         Assert.Empty(await HoldsAsync(_host, listing));
     }
 
+    /// <summary>A text with U+FFFE, which Unicode's normal forms do not take, is checked and stored like any other.</summary>
+    [Fact]
+    public async Task T61_14_ATextWithANoncharacter_IsCheckedLikeAnyOther()
+    {
+        var (session, listing) = await ListingAsync();
+        await AssertRefusedAsync(session, listing, new { name = "call 202-55\uFFFE5-0143" }, ("name", AdminEditCopy.TextHasContactDetails));
+        using (var response = await PatchAsync(session, listing, new { name = "TEST lamp\uFFFE two" }))
+            Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        Assert.Equal("TEST lamp\uFFFE two", (await StoredAsync(listing)).Name);
+    }
+
     /// <summary>A stored text that a later rule would refuse is not read again when another field is edited.</summary>
     [Fact]
     public async Task T61_14_OnlyAChangedText_IsChecked()

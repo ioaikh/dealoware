@@ -67,6 +67,17 @@ public class NegotiationStartFieldCheckTests : IClassFixture<FieldCheckHost>, IA
         Assert.Equal("me@example.com", await ReadAsync(_host, db => db.Negotiations.Where(n => n.Id == negotiation).Select(n => n.PartyAIntent).SingleAsync()));
     }
 
+    /// <summary>An intent with U+FFFE, which Unicode's normal forms do not take, is checked like any other and stored as sent.</summary>
+    [Fact]
+    public async Task T61_13_AnIntentWithANoncharacter_IsCheckedLikeAnyOther()
+    {
+        var (_, buyer, listing) = await SetUpAsync("juggle");
+        await AssertRefusedAsync(await NegotiationStartHelper.StartAsync(buyer.Client, listing, "buy 202-55\uFFFE5-0143"), listing,
+            "callerIntent cannot contain contact details (an email address, a link or a phone number).");
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing, "adopt\uFFFE");
+        Assert.Equal("adopt\uFFFE", await ReadAsync(_host, db => db.Negotiations.Where(n => n.Id == negotiation).Select(n => n.PartyAIntent).SingleAsync()));
+    }
+
     [Fact]
     public async Task T61_13_ARefusedWord_IsRefused_AndTheListAlsoReadsTheTablesWords()
     {

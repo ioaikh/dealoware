@@ -68,10 +68,12 @@ public sealed class FieldCheckRunner
             return FieldCheckResult.Allowed;
 
         var switches = await _settings.ForListingsAsync(_settingRows, cancellationToken);
+        // One checking form for each text, read by the contact rules and by the term lists.
+        var forms = request.Texts.Select(t => CheckingForm.Of(t.Text)).ToList();
         if (switches.ListingContactCheck)
         {
             var refused = request.Texts
-                .Where(t => ListingContactRules.Finds(t.Text))
+                .Where((_, position) => ListingContactRules.FindsInForm(forms[position]))
                 .Take(FieldCheckCopy.MaxRefusals)
                 .Select(t => new FieldRefusal(t.Field, FieldCheckReasons.ContactDetails, FieldCheckCopy.PlainContactDetails(t.Field)))
                 .ToList();
@@ -83,7 +85,7 @@ public sealed class FieldCheckRunner
         var matcher = new FieldTextMatcher(await _setup.GetTermsAsync(cancellationToken));
 
         var paths = request.Texts
-            .Select((text, position) => new TextPath(position, text, chains[text.Kind].Steps, chains[text.Kind].EndRule))
+            .Select((text, position) => new TextPath(position, text, forms[position], chains[text.Kind].Steps, chains[text.Kind].EndRule))
             .ToList();
         var outside = new OutsideCalls(request, switches);
         foreach (var adapter in FieldCheckAdapters.Outside)
@@ -130,17 +132,17 @@ public sealed class FieldCheckRunner
                 {
                     FieldCheckAdapters.AlwaysAllow => FieldFinding.Allow(FieldCheckReasons.Always),
                     FieldCheckAdapters.AlwaysDeny => FieldFinding.Deny(FieldCheckReasons.Always),
-                    _ => FindInLists(path.Text, matcher)
+                    _ => FindInLists(path, matcher)
                 });
             }
         }
     }
 
     /// <summary>The term list's answer. The 44 words of the intents table are accepted intents, unless an entry refuses one.</summary>
-    private static FieldFinding FindInLists(CheckedText text, FieldTextMatcher matcher)
+    private static FieldFinding FindInLists(TextPath path, FieldTextMatcher matcher)
     {
-        var finding = matcher.Find(text.Kind, text.Text);
-        return finding.Answer == FieldAnswer.NotSure && IsTableIntent(text)
+        var finding = matcher.FindInForm(path.Text.Kind, path.Form);
+        return finding.Answer == FieldAnswer.NotSure && IsTableIntent(path.Text)
             ? FieldFinding.Allow(FieldCheckReasons.AcceptedWord)
             : finding;
     }
@@ -162,7 +164,7 @@ public sealed class FieldCheckRunner
         {
             if (IsTableIntent(path.Text))
                 path.Take(FieldFinding.Allow(FieldCheckReasons.AcceptedWord));
-            else if (!switches.ListingContactCheck && ListingContactRules.Finds(path.Text.Text))
+            else if (!switches.ListingContactCheck && ListingContactRules.FindsInForm(path.Form))
                 path.Take(FieldFinding.NotSure(FieldCheckReasons.ContactDetails));
             else
                 toSend.Add(path);
@@ -319,7 +321,7 @@ public sealed class FieldCheckRunner
     }
 
     /// <summary>One text on its way through its chain.</summary>
-    private sealed class TextPath(int position, CheckedText text, IReadOnlyList<FieldCheckStep> steps, string endRule)
+    private sealed class TextPath(int position, CheckedText text, string form, IReadOnlyList<FieldCheckStep> steps, string endRule)
     {
         private int _step;
         private FieldFinding? _stopped;
@@ -329,6 +331,9 @@ public sealed class FieldCheckRunner
         public int Position => position;
 
         public CheckedText Text => text;
+
+        /// <summary>The text in its checking form (<see cref="CheckingForm"/>). Never sent and never stored.</summary>
+        public string Form => form;
 
         public string EndRule => endRule;
 

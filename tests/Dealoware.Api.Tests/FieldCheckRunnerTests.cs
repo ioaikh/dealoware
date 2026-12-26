@@ -1,3 +1,8 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Dealoware.Api.Speed;
+using Dealoware.Application.Artifacts.Dtos;
+using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
@@ -513,6 +518,42 @@ public class FieldCheckRunnerTests
         bench.Chain(FieldKinds.Intent, Allow, TermsStep);
         bench.Entries.Add((FieldKinds.Intent, FieldTermLists.Refuse, "sell"));
         Assert.Equal(FieldCheckReasons.RefusedWord, Assert.Single((await bench.CheckAsync(Text(FieldKinds.Intent, "Sell"))).Refusals).Reason);
+    }
+
+    // ---- The cost of one write ----------------------------------------------------------------------
+
+    /// <summary>
+    /// The largest listing a request can hold, of the characters that cost the checking form the most:
+    /// combining marks in the wrong order, and a character that form KC writes as 18. With a refused
+    /// word stored, so that the contact rules and the term list both read every text, it is allowed in
+    /// about the time that the same characters take in short texts.
+    /// </summary>
+    [Theory]
+    [InlineData('\u0300', '\u0316', 127)]
+    [InlineData('\uFDFA', '\uFDFA', 85)]
+    public async Task T61_09_TheLargestListing_OfTheCostliestCharacters_TakesNoLongerThanItsLength(char first, char second, int count)
+    {
+        var text = new string(first, 2048) + new string(second, 2048);
+        var request = new CreateArtifactRequest
+        {
+            Intent = "sell",
+            Entities = Enumerable.Repeat(text, count).Chunk(ArtifactValidator.MaxFactsPerEntity)
+                .Select(facts => new CreateSubjectEntityDto { Name = "Lamp", Facts = [.. facts] })
+                .ToList()
+        };
+        Assert.True(ArtifactValidator.Validate(request).IsValid);
+        var size = JsonSerializer.SerializeToUtf8Bytes(request, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Length;
+        Assert.InRange(size, BodySizeMiddleware.MaxBytes - 10_000, BodySizeMiddleware.MaxBytes);
+
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
+        await ListingContactRulesTests.AssertTimeGrowsWithTheLengthAsync(
+            ListingFieldTexts.Of(request).Select(t => t.Text).ToList(),
+            async texts =>
+            {
+                var result = await bench.CheckAsync(texts.Select(t => Text(FieldKinds.Description, t)).ToArray());
+                Assert.False(result.IsRefused);
+            });
     }
 
     // ---- The chain's own rules ----------------------------------------------------------------------

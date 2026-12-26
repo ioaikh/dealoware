@@ -56,14 +56,17 @@ public sealed class FieldTextMatcher
     /// the text as whole words; the first one found is given. Allowed when the whole text is an
     /// accepted entry. Otherwise not sure. A refused entry wins over an accepted one.
     /// </summary>
-    public FieldFinding Find(string kind, string text)
+    public FieldFinding Find(string kind, string text) => FindInForm(kind, CheckingForm.Of(text));
+
+    /// <summary>The same for a text already in its checking form.</summary>
+    public FieldFinding FindInForm(string kind, string form)
     {
         ArgumentNullException.ThrowIfNull(kind);
-        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(form);
         if (_root.Next is null)
             return FieldFinding.NotSure(FieldCheckReasons.NotListed);
 
-        var form = CheckingForm.Of(text).ToLowerInvariant();
+        form = form.ToLowerInvariant();
         var words = WordsOf(form);
         var accepted = false;
         for (var start = 0; start < words.Count; start++)
