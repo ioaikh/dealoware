@@ -9,8 +9,9 @@ namespace Dealoware.Api.Tests;
 /// T61-05 (E1.8, task document 2.2): what the contact rules of listings find, and what they leave
 /// alone. They find an email address, a link, a US number and a <c>+</c> number, in the checking form
 /// of the text, so full-width characters, other scripts' digits and zero-width characters hide
-/// nothing; they leave the numbers honest listings have. That each checked field of a listing goes
-/// through them is <see cref="ListingFieldCheckTests"/>.
+/// nothing; they leave the numbers honest listings have. The forms given up for that, and the number
+/// lists that still read as a phone number, are pinned as the task document names them. That each
+/// checked field of a listing goes through them is <see cref="ListingFieldCheckTests"/>.
 /// </summary>
 public class ListingContactRulesTests
 {
@@ -39,12 +40,32 @@ public class ListingContactRulesTests
     [InlineData("12025550143")]
     [InlineData("tel:2025550143.")]
     [InlineData("202\u2013555\u20130143")]
+    [InlineData("202 555-0143")]
+    [InlineData("202  555  0143")]
+    [InlineData("(202) 555 0143")]
+    [InlineData("+1 (202) 555-0143")]
+    [InlineData("+1.202.555.0143")]
+    [InlineData("1-2025550143")]
+    [InlineData("1-800-555-0143")]
+    // Beside other numbers, and with an end that looks like a year.
+    [InlineData("open 9-5, 202-555-0143")]
+    [InlineData("call 24/7 202 555 0143")]
+    [InlineData("$450 202-555-0143")]
+    [InlineData("$450.202-555-0143")]
+    [InlineData("202-555-0143,202-555-0144")]
+    [InlineData("202 555 0143 or 202 555 0144")]
+    [InlineData("202-555-2010")]
+    [InlineData("(202) 555-2010")]
+    [InlineData("item for sale, call 2025550143")]
     // + numbers.
     [InlineData("+44 20 7946 0958")]
     [InlineData("+44 (0)20 7946 0958")]
     [InlineData("+442079460958")]
     [InlineData("+(44) 20-7946-0958")]
     [InlineData("+61 2 5550 0123")]
+    [InlineData("+33.1.55.50.01.23")]
+    [InlineData("+44.20 7946 0958")]
+    [InlineData("+49 (30) 5550-0123")]
     // Hidden by the way they are written.
     [InlineData("\uFF12\uFF10\uFF12-\uFF15\uFF15\uFF15-\uFF10\uFF11\uFF14\uFF13")]
     [InlineData("seller\uFF20example.com")]
@@ -91,7 +112,94 @@ public class ListingContactRulesTests
     // An area code from 2 to 9 only.
     [InlineData("102 555 0143")]
     [InlineData("1025550143")]
+    // A range, and the number after it.
+    [InlineData("Heater 220-240 1500 W")]
+    [InlineData("220-240 2000 W heater")]
+    [InlineData("Voltage 220-240. 2000 W")]
+    [InlineData("Asking $300-400. 2019 model, like new")]
+    [InlineData("$250-300 2020 iPhone")]
+    [InlineData("Price $700-800. 1999 Honda.")]
+    [InlineData("Weighs 200-250. 2018 model.")]
+    [InlineData("Rent $900-950. 1200 sq ft")]
+    [InlineData("Seats 200-250 2500 sq ft hall")]
+    [InlineData("Bulb 450-800 2700 K")]
+    // Lists of sizes, of models and of years; amounts.
+    [InlineData("ISO 200 400 1600")]
+    [InlineData("ISO 200-400-1600")]
+    [InlineData("600 - 400 - 1200 mm")]
+    [InlineData("Fits Ford F-150 250 350 2010")]
+    [InlineData("Fits BMW 325 328 330 2006-2011")]
+    [InlineData("Honda CB 250 350 1975")]
+    [InlineData("Fits 320 330-2015")]
+    [InlineData("Bottles 250 500 1000 ml")]
+    [InlineData("Paper 210 297 2500 sheets")]
+    [InlineData("Drill 450 300-2000 rpm")]
+    [InlineData("Mileage 245 000 2015 Toyota")]
+    [InlineData("Rent $950 800-1250 sq ft")]
+    [InlineData("\u20A9 2350000000")]
+    // Tolerances, coordinates and other decimals.
+    [InlineData("Tolerance +0.001 -0.001")]
+    [InlineData("Tolerance +0.0005 -0.0005 in")]
+    [InlineData("Tolerance +12.50 -12.50 mm")]
+    [InlineData("Lens OD +2.25 -0.75 175, OS +2.00 -0.50 005")]
+    [InlineData("+37.7749295, -122.4194155")]
+    [InlineData("+40.7128 -74.0060")]
+    [InlineData("+52.5200 13.4050")]
+    [InlineData("40.4167754321, -3.7037902123")]
+    [InlineData("Interest 2.7182818284")]
+    [InlineData("Rate 1.2345678901")]
+    [InlineData("Amount 2345678901.50")]
+    // Ten digits named as an item's number, and longer grouped ones.
+    [InlineData("ISBN 3442267747")]
+    [InlineData("ISBN-10: 3442267747")]
+    [InlineData("Bosch part #3397118979")]
+    [InlineData("BMW part no. 12317501599")]
+    [InlineData("S/N: 2345678901")]
+    [InlineData("Serial number 2345678901")]
+    [InlineData("SKU-5551234567")]
+    [InlineData("Item ID 4455667788")]
+    [InlineData("model 3344556677")]
+    [InlineData("IBAN DE89 3704 0044 0532 0130 00")]
+    [InlineData("IBAN FR76 3000 6000 0112 3456 7890 189")]
+    [InlineData("IMEI 490154203237518")]
+    [InlineData("Tracking 9400 1118 9922 3344 5566 77")]
     public void T61_05_WhatHonestListingsSay_IsNotFound(string text) => Assert.False(ListingContactRules.Finds(text), text);
+
+    /// <summary>
+    /// What the phone rule does not find (task document 2.2): the forms given up so that the listings
+    /// above pass, and those it never had. They are the outside check's to find, once it is on.
+    /// </summary>
+    [Theory]
+    // Two separators that are not the same.
+    [InlineData("202-555 0143")]
+    [InlineData("202.555-0143")]
+    [InlineData("202.555 0143")]
+    // With spaces, an end that is a year or round hundreds.
+    [InlineData("202 555 1987")]
+    [InlineData("202 555-2010")]
+    [InlineData("202 555 1200")]
+    // One dot only after the country code; a space and then a hyphen inside a + number.
+    [InlineData("+1.2025550143")]
+    [InlineData("+44.2079460958")]
+    [InlineData("+44 20 -7946 0958")]
+    // Right after a currency sign, a decimal's dot, or the name of an item's number.
+    [InlineData("$202-555-0143")]
+    [InlineData("5.2025550143")]
+    [InlineData("part 2025550143")]
+    // Never found by it.
+    [InlineData("555-0143")]
+    [InlineData("202-5550143")]
+    [InlineData("202/555-0143")]
+    [InlineData("0044 20 7946 0958")]
+    public void T61_05_ThePhoneFormsGivenUp_AreNotFound(string text) => Assert.False(ListingContactRules.Finds(text), text);
+
+    /// <summary>Three numbers with exactly the shape of a US number are found, also when they are none (task document 2.2).</summary>
+    [Theory]
+    [InlineData("Cards GTX 970 980 1080")]
+    [InlineData("Sizes 225 235 245 1650")]
+    [InlineData("Cabinet 450-650-2100 mm")]
+    [InlineData("Firmware 202.255.1024")]
+    public void T61_05_ANumberListOfAPhoneNumbersShape_IsFound(string text) => Assert.True(ListingContactRules.Finds(text), text);
 
     [Fact]
     public void T61_05_AHundredThousandIds_WithAndWithoutHyphens_AreNotFound()

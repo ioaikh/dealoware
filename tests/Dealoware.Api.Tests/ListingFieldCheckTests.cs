@@ -134,6 +134,8 @@ public class ListingFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLifet
     [InlineData("bar code 4006381333931, 1200 x 800 x 760 mm")]
     [InlineData("free from 2026-12-26 10:30 to 2026-12-31 18:00, ZIP 78701-1234")]
     [InlineData("serial A2345678901B, id 3f2504e04f8911d39a0c0305e82c3301")]
+    [InlineData("heater 220-240 1500 W, asking $300-400. 2019 model")]
+    [InlineData("tolerance +0.0005 -0.0005 in, seen at +37.7749295, -122.4194155")]
     public async Task T61_06_OrdinaryNumbers_Pass(string text)
         => Assert.Equal("Active", (await CreateAsync((await RegisterAsync(_host, "owner")).Client, Listing("description", text))).GetProperty("status").GetString());
 
