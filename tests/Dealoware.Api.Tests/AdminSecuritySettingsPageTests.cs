@@ -584,6 +584,8 @@ public partial class AdminSecuritySettingsPageTests
     private async Task<(string Password, byte[] Key, IReadOnlyList<string> Codes)> SeedOwnerAsync()
     {
         var password = $"Pw-{Guid.NewGuid():N}-xY9!";
+        // The shared test clock stands still: a sign-in started by it would be over after five minutes of real time.
+        _factory.Services.GetRequiredService<TestAdminClock>().UtcNow = DateTimeOffset.UtcNow;
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var protector = scope.ServiceProvider.GetRequiredService<TotpSecretProtector>();

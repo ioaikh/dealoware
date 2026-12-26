@@ -52,6 +52,8 @@ Independent reviews of the pull request, on 26 December 2026. Every finding is f
 | Security | `f81263b` | 3 | `475c992`: one participant's failed calls turn a service off for nobody else, and the model's call holds 11 texts. `03b400f`: no word is proposed while the listing contact check is off. `d699b41`: the console says which texts can be sent |
 | Fidelity to the plan and the documents | `6cd8d94` | 11, one of them about the review's own work | The commit "T61 review: the documents and one sentence of the console say what the code does.": ten corrections of the README, the operator's note, the task document and this record, and one sentence of the console ("the text did not fit in the call to the outside service") |
 
+After T24 was merged in, two last checks approved: one of the merge (`e068d09`), one of the fixes above (`ea31fac`). Three corrections of the documents came from the second. The first found an older weakness in `AdminSecuritySettingsPageTests`, not in the product: three tests needed the shared test clock to be less than five minutes old. They set it now.
+
 **A risk that remains.** Three accounts acting together can still start a pause of a service. To renew it they need a new account each time, or an answer in between and then five new failures. During a pause texts are "not sure" and take the end rule; the engine's own rules and the lists go on.
 
 ## Handed to T61 by earlier steps
