@@ -17,7 +17,8 @@ import { answerCloudflare } from '../signed-out/cloudflare';
  * request, Retry), the unsaved-changes guard, the session and token paths,
  * axe on view, edit, error and dialog states, and 320 px. Case ids:
  * TD-ADM-UI-na-B10 (narrowed: on an offer the console can only cancel),
- * na-expire, na-B11, na-B12, -axe and -kbd.
+ * na-expire, na-B11, na-B12, -axe and -kbd; and T24-35: a suspension and a
+ * reinstatement, each asked about in the confirm dialog before its one PATCH.
  */
 
 const ORIGIN = 'https://admin.core.dealoware.com';
@@ -200,6 +201,8 @@ test('participant: Edit shows Display name and Active or Suspended; Save waits f
   await reason.fill('Looked into, in order.');
   await expectNoSeriousAxeFindings(page, 'edit_participant_reason');
   await expect(saveButton(page)).toBeEnabled();
+  // Back to the page's own choice: the reason is not part of the save, and the save asks nothing.
+  await page.getByRole('radio', { name: 'Suspended', exact: true }).check();
 
   const patches = patchesOf(page);
   const release = await holdPatches(page);
@@ -215,13 +218,150 @@ test('participant: Edit shows Display name and Active or Suspended; Save waits f
 
   await expect(live(page)).toHaveText('Changes saved.');
   expect(patches).toHaveLength(1);
-  expect(patches[0].postDataJSON()).toEqual({ displayName: 'Casey N. Novak', isActive: true, reason: 'Looked into, in order.' });
+  expect(patches[0].postDataJSON()).toEqual({ displayName: 'Casey N. Novak' });
   expect(patches[0].headers()['if-match']).toMatch(/^"\d+-[0-9a-f]{16}"$/);
   expect(patches[0].url()).toBe(`${ORIGIN}/admin/api/participants/${casey.id}`);
   await expect(page.locator('.details')).toContainText('Casey N. Novak');
-  await expect(page.locator('.details .badge')).toHaveText(['Active']);
+  await expect(page.locator('.details .badge')).toHaveText(['Suspended']);
   await expect(editButton(page)).toBeFocused();
   expect(here(page)).toBe(`/admin/participants/${casey.id}`);
+});
+
+/** The value beside a term of the record, or no element. */
+const detail = (page: Page, term: string) =>
+  page.locator('.details .detail', { has: page.locator('dt', { hasText: new RegExp(`^${term}$`) }) }).locator('dd');
+
+test('T24-35 suspend: an empty reason is refused under its box; the dialog says what will happen, Cancel has the focus, Escape keeps what was typed; "Suspending…" and one PATCH; the page shows the reason and the time; then a reinstatement the same way; axe; a screenshot', async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  const alex = seeded.participants['Alex Rivera'];
+  const address = `/admin/participants/${alex.id}`;
+  await open(page, address);
+  await expect(detail(page, 'Suspension reason')).toHaveCount(0);
+  const patches = patchesOf(page);
+  const dialog = page.getByRole('dialog');
+
+  await editButton(page).click();
+  await page.getByRole('radio', { name: 'Suspended', exact: true }).check();
+  const reason = page.getByLabel('Reason for the suspension (required)', { exact: true });
+  await expect(page.locator('#edit-reason-hint')).toHaveText(
+    'The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.');
+  await expect(reason).toHaveAccessibleDescription(/The person will read this/);
+
+  // Nothing typed, or only spaces: said under the box, with no dialog and nothing sent.
+  await reason.fill('   ');
+  await saveButton(page).click();
+  await expect(page.locator('#edit-reason-error')).toHaveText('Write a reason.');
+  await expect(reason).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog).toHaveCount(0);
+  expect(patches).toHaveLength(0);
+
+  const why = 'Three listings copied from another site.\nThe pictures are not of the items.';
+  await reason.fill(why);
+  await saveButton(page).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(dialog).toHaveAccessibleName('Suspend participant Alex Rivera?');
+  await expect(dialog.locator('#action-dialog-body')).toHaveText(
+    'They are signed out everywhere within a minute. Their listings leave search. Their negotiations stay open. Every open report about them is settled.');
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expect(page.locator('#edit-reason-error')).toHaveText('');
+  await expectStyled(page);
+  await expectNoSeriousAxeFindings(page, 'edit_suspend_dialog');
+  await shot(page, 'edit_suspend_dialog_desktop');
+
+  // Escape, and the backdrop: back to the form as it was, nothing sent.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(saveButton(page)).toBeFocused();
+  await expect(reason).toHaveValue(why);
+  await saveButton(page).click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(4, 4);
+  await expect(dialog).toBeHidden();
+  // The browser's Back is about the page: the dialog goes, and the page asks about what was typed.
+  await saveButton(page).click();
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => history.back());
+  const discard = page.getByRole('dialog', { name: 'Discard your changes?' });
+  await expect(discard).toBeVisible();
+  await expect(page.locator('#action-dialog')).toBeHidden();
+  await discard.getByRole('button', { name: 'Keep editing', exact: true }).click();
+  await expect(reason).toHaveValue(why);
+  expect(patches).toHaveLength(0);
+
+  // One request, however often it is pressed; the dialog does not close while it is out.
+  await saveButton(page).click();
+  const release = await holdPatches(page);
+  await dialog.getByRole('button', { name: 'Suspend participant', exact: true }).dblclick();
+  await expect(page.locator('#action-dialog-confirm')).toHaveText('Suspending…');
+  await expect(page.locator('#action-dialog-confirm')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  release();
+  await expect(live(page)).toHaveText('Changes saved.');
+  expect(patches).toHaveLength(1);
+  expect(patches[0].postDataJSON()).toEqual({ isActive: false, reason: why });
+  expect(patches[0].headers()['if-match']).toMatch(/^"\d+-[0-9a-f]{16}"$/);
+  expect(here(page)).toBe(address);
+
+  // The record: why, with its line break, and since when.
+  await expect(page.locator('.details .badge')).toHaveText(['Suspended']);
+  await expect(detail(page, 'Suspension reason')).toHaveText(why, { useInnerText: true });
+  await expect(detail(page, 'Suspended at')).toHaveText(/ ET$/);
+  await expectNoSeriousAxeFindings(page, 'edit_participant_suspended');
+  await shot(page, 'edit_participant_suspended');
+  await page.unrouteAll({ behavior: 'wait' });
+
+  // And back: the reinstatement's own words.
+  await editButton(page).click();
+  await page.getByRole('radio', { name: 'Active', exact: true }).check();
+  await page.getByLabel('Reason for the reinstatement (required)', { exact: true }).fill('Looked into, in order.');
+  await saveButton(page).click();
+  await expect(dialog).toHaveAccessibleName('Reinstate participant Alex Rivera?');
+  await expect(dialog.locator('#action-dialog-body')).toHaveText(
+    'They can sign in again at once. Their listings are in search again. Their negotiations stay as they are.');
+  await dialog.getByRole('button', { name: 'Reinstate participant', exact: true }).click();
+  await expect(page.locator('.details .badge')).toHaveText(['Active']);
+  await expect(live(page)).toHaveText('Changes saved.');
+  expect(patches).toHaveLength(2);
+  expect(patches[1].postDataJSON()).toEqual({ isActive: true, reason: 'Looked into, in order.' });
+  await expect(detail(page, 'Suspension reason')).toHaveCount(0);
+  await expect(detail(page, 'Suspended at')).toHaveCount(0);
+});
+
+test('T24-35 suspend refused: a field\'s sentence closes the dialog and stands under the field; a refusal without one stays in the dialog with Retry; Retry goes through', async ({ page }) => {
+  await signIn(page);
+  const eli = seeded.participants['Eli Moreau'];
+  await open(page, `/admin/participants/${eli.id}`);
+  const dialog = page.getByRole('dialog');
+  const reason = page.getByLabel('Reason for the suspension (required)', { exact: true });
+  await editButton(page).click();
+  await page.getByRole('radio', { name: 'Suspended', exact: true }).check();
+  await reason.fill('Copied listings.');
+
+  await answerPatches(page, 400, { error: 'BadRequest', fields: { reason: 'Enter a reason of at most 500 characters.' } });
+  await saveButton(page).click();
+  await dialog.getByRole('button', { name: 'Suspend participant', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#edit-reason-error')).toHaveText('Enter a reason of at most 500 characters.');
+  await expect(reason).toHaveAttribute('aria-invalid', 'true');
+  await expect(reason).toHaveValue('Copied listings.');
+  await page.unrouteAll({ behavior: 'wait' });
+
+  await answerPatches(page, 400, { error: 'BadRequest' });
+  await saveButton(page).click();
+  await dialog.getByRole('button', { name: 'Suspend participant', exact: true }).click();
+  await expect(page.locator('#action-dialog-alert')).toContainText('Nothing was changed.');
+  const retry = dialog.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'edit_suspend_refused');
+  await page.unrouteAll({ behavior: 'wait' });
+
+  await retry.click();
+  await expect(live(page)).toHaveText('Changes saved.');
+  await expect(page.locator('.details .badge')).toHaveText(['Suspended']);
 });
 
 test('artifact: pick the subject entity when there are several; its description and the owner by typeahead; the page shows the new values', async ({ page }) => {
@@ -354,6 +494,7 @@ test('409 then Reload: the page starts again from the record as stored, never fr
   await open(page, `/admin/participants/${dana.id}`);
   await editButton(page).click();
   await page.getByRole('radio', { name: 'Suspended', exact: true }).check();
+  await page.getByLabel('Reason for the suspension (required)', { exact: true }).fill('Copied listings.');
 
   const other = await page.context().newPage();
   await open(other, `/admin/participants/${dana.id}`);
@@ -362,9 +503,13 @@ test('409 then Reload: the page starts again from the record as stored, never fr
   await saveButton(other).click();
   await expect(live(other)).toHaveText('Changes saved.');
 
+  // A suspension asks first (T24), so its conflict is said in the dialog, with Reload in place of the action.
   await saveButton(page).click();
-  await expect(page.locator('#edit-conflict')).toContainText(CONFLICT);
-  await page.getByRole('button', { name: 'Reload', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Suspend participant Dana Okafor?' });
+  await dialog.getByRole('button', { name: 'Suspend participant', exact: true }).click();
+  await expect(page.locator('#action-dialog-alert')).toHaveText(CONFLICT);
+  await expect(dialog.getByRole('button', { name: 'Suspend participant', exact: true })).toBeHidden();
+  await dialog.getByRole('button', { name: 'Reload', exact: true }).click();
   await expect(page.locator('.details')).toContainText('Dana O.');
   await expect(page.locator('.details .badge')).toHaveText(['Active']);
   await editButton(page).click();

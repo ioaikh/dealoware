@@ -271,13 +271,18 @@ public static class AdminEditPage
     private static string ActionButton(
         string id, string label, string status, string title, string body, string confirm, string cancel, string busy, string note)
         => $"<button type=\"button\" id=\"{id}\" class=\"secondary record-action\" data-status=\"{status}\""
-           + $" data-title=\"{E(title)}\" data-body=\"{E(body)}\" data-confirm=\"{E(confirm)}\" data-cancel=\"{E(cancel)}\""
-           + $" data-busy=\"{E(busy)}\" data-note=\"{note}\">{E(label)}</button>";
+           + DialogWords(title, body, confirm, cancel, busy) + $" data-note=\"{note}\">{E(label)}</button>";
+
+    /// <summary>What the confirm dialog says, carried for the script by the control that opens it.</summary>
+    private static string DialogWords(string title, string body, string confirm, string cancel, string busy)
+        => $" data-title=\"{E(title)}\" data-body=\"{E(body)}\" data-confirm=\"{E(confirm)}\" data-cancel=\"{E(cancel)}\""
+           + $" data-busy=\"{E(busy)}\"";
 
     /// <summary>
     /// After the details list: the conflict notice, Save and Cancel, the end
-    /// of the form, and the two dialogs (the action's confirm and "Discard
-    /// your changes?").
+    /// of the form, and the two dialogs (the action's confirm, which a
+    /// participant's save asks in too when it suspends or reinstates, and
+    /// "Discard your changes?").
     /// </summary>
     internal static string End(Plan plan)
     {
@@ -299,7 +304,8 @@ public static class AdminEditPage
 
         html.Append("</div>");
 
-        if (plan.Close || plan.Expire || plan.CancelOffer)
+        // T24: a save that suspends or reinstates asks in this dialog too.
+        if (plan.Close || plan.Expire || plan.CancelOffer || plan.Active)
         {
             html.Append($"<dialog id=\"action-dialog{x}\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"action-dialog-title{x}\" aria-describedby=\"action-dialog-body{x}\">");
             html.Append("<div class=\"edit-dialog-inner\">");
@@ -349,18 +355,25 @@ public static class AdminEditPage
     /// Participant: Active or Suspended, as two radio buttons, and the reason of the change (T24,
     /// task document 4.1). The script shows the reason's box while the choice differs from the
     /// page's (<c>data-with</c>), so its words are known here: an active participant can only be
-    /// suspended, and a suspended one reinstated.
+    /// suspended, and a suspended one reinstated. The same words open the confirm dialog when such a
+    /// choice is saved: they ride on the choice, as an action's ride on its button.
     /// </summary>
     internal static string? Active(Plan plan, Dictionary<string, object?> record)
     {
         if (!plan.Active)
             return null;
         var active = record.TryGetValue("isActive", out var a) && a is true;
+        var name = AdminDeletePage.NameOf(AdminListKind.Participants, record);
+        var asks = active
+            ? DialogWords(AdminConsoleCopy.SuspendTitle(name), AdminConsoleCopy.SuspendEffects,
+                AdminConsoleCopy.SuspendParticipant, AdminConsoleCopy.DialogCancel, AdminConsoleCopy.Suspending)
+            : DialogWords(AdminConsoleCopy.ReinstateTitle(name), AdminConsoleCopy.ReinstateEffects,
+                AdminConsoleCopy.ReinstateParticipant, AdminConsoleCopy.DialogCancel, AdminConsoleCopy.Reinstating);
         string Radio(string id, string value, string label, bool on)
             => $"<span class=\"check\"><input type=\"radio\" id=\"{id}\" name=\"isActive\" value=\"{value}\"{(on ? " checked" : string.Empty)}"
                + $" aria-describedby=\"edit-isActive-error\"><label for=\"{id}\">{E(label)}</label></span>";
         return Edit(
-            "<fieldset id=\"edit-isActive\" class=\"edit-choice\" data-key=\"isActive\">"
+            $"<fieldset id=\"edit-isActive\" class=\"edit-choice\" data-key=\"isActive\" data-asks{asks}>"
             + $"<legend>{E(AdminConsoleCopy.ColumnStatus)}</legend>"
             + Radio("edit-isActive-active", "true", AdminConsoleCopy.StatusActive, active)
             + Radio("edit-isActive-suspended", "false", AdminConsoleCopy.StatusSuspended, !active)
@@ -370,7 +383,7 @@ public static class AdminEditPage
             + $"<label for=\"edit-reason\">{E((active ? AdminConsoleCopy.SuspensionReasonLabel : AdminConsoleCopy.ReinstatementReasonLabel) + AdminConsoleCopy.RequiredSuffix)}</label>"
             + $"<p id=\"edit-reason-hint\" class=\"hint\">{E(active ? AdminConsoleCopy.SuspensionReasonHint : AdminConsoleCopy.ReinstatementReasonHint)}</p>"
             + $"<textarea id=\"edit-reason\" data-key=\"reason\" data-with=\"isActive\" rows=\"3\" maxlength=\"{Domain.Participants.Participant.SuspensionReasonMax}\""
-            + " autocomplete=\"off\" aria-required=\"true\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>"
+            + $" autocomplete=\"off\" aria-required=\"true\" data-required=\"{E(AdminEditCopy.ReasonRequired)}\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>"
             + Error("reason")
             + "</div>");
     }

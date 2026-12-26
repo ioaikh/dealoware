@@ -193,7 +193,18 @@ public class AdminEditPageTests
         Assert.Contains("<form id=\"edit-form\" class=\"edit-form\" autocomplete=\"off\" novalidate>", html, StringComparison.Ordinal);
         Assert.Contains("<dialog id=\"discard-dialog\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"discard-dialog-title\">", html, StringComparison.Ordinal);
         Assert.Contains("<h2 id=\"discard-dialog-title\">Discard your changes?</h2>", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("id=\"action-dialog\"", html, StringComparison.Ordinal);
+        // T24 (task document 4.1): a save that suspends asks in the page's confirm dialog, with the words
+        // the choice carries: whom, what will happen, and what its button does.
+        Assert.Contains("<dialog id=\"action-dialog\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"action-dialog-title\" aria-describedby=\"action-dialog-body\">", html, StringComparison.Ordinal);
+        Assert.Contains("<fieldset id=\"edit-isActive\" class=\"edit-choice\" data-key=\"isActive\" data-asks data-title=", html, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(html, " data-asks"));
+        Assert.Equal($"Suspend participant {prefix}-Alpha?", Attribute(html, "edit-isActive", "data-title"));
+        Assert.Equal(
+            "They are signed out everywhere within a minute. Their listings leave search. Their negotiations stay open. Every open report about them is settled.",
+            Attribute(html, "edit-isActive", "data-body"));
+        Assert.Equal("Suspend participant", Attribute(html, "edit-isActive", "data-confirm"));
+        Assert.Equal("Cancel", Attribute(html, "edit-isActive", "data-cancel"));
+        Assert.Equal("Suspending…", Attribute(html, "edit-isActive", "data-busy"));
         Assert.Equal(
             ["/admin/auth/admin-request.js", "/admin/assets/console.js", "/admin/assets/session-timer.js", "/admin/auth/admin-dom.js", "/admin/assets/console-edit.js", "/admin/assets/console-delete.js"],
             Scripts(html));
@@ -220,7 +231,7 @@ public class AdminEditPageTests
         Assert.Contains("<div id=\"edit-reason-box\" class=\"edit-field edit-with\" hidden>", html, StringComparison.Ordinal);
         Assert.Contains("<label for=\"edit-reason\">Reason for the suspension (required)</label>", html, StringComparison.Ordinal);
         Assert.Contains("<p id=\"edit-reason-hint\" class=\"hint\">The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.</p>", html, StringComparison.Ordinal);
-        Assert.Contains("<textarea id=\"edit-reason\" data-key=\"reason\" data-with=\"isActive\" rows=\"3\" maxlength=\"500\" autocomplete=\"off\" aria-required=\"true\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>", html, StringComparison.Ordinal);
+        Assert.Contains("<textarea id=\"edit-reason\" data-key=\"reason\" data-with=\"isActive\" rows=\"3\" maxlength=\"500\" autocomplete=\"off\" aria-required=\"true\" data-required=\"Write a reason.\" aria-describedby=\"edit-reason-hint edit-reason-error\"></textarea>", html, StringComparison.Ordinal);
 
         // A suspended participant: Suspended is the one checked, and the reason is the reinstatement's.
         (_, html) = await PageAsync($"/admin/participants/{g.Beta.Id:D}", session);
@@ -228,6 +239,62 @@ public class AdminEditPageTests
         Assert.Contains("<p id=\"edit-reason-hint\" class=\"hint\">Kept in the audit log for good. Do not write names, emails or phone numbers.</p>", html, StringComparison.Ordinal);
         Assert.Contains("value=\"false\" checked", html, StringComparison.Ordinal);
         Assert.DoesNotContain("value=\"true\" checked", html, StringComparison.Ordinal);
+        Assert.Equal($"Reinstate participant {prefix}-Beta?", Attribute(html, "edit-isActive", "data-title"));
+        Assert.Equal(
+            "They can sign in again at once. Their listings are in search again. Their negotiations stay as they are.",
+            Attribute(html, "edit-isActive", "data-body"));
+        Assert.Equal("Reinstate participant", Attribute(html, "edit-isActive", "data-confirm"));
+        Assert.Equal("Reinstating…", Attribute(html, "edit-isActive", "data-busy"));
+    }
+
+    /// <summary>
+    /// T24-34 (task document 4.2): the record page of a suspended participant shows why, as text with
+    /// its line breaks, and since when, in ET; one suspended before the reason was kept shows a dash
+    /// for each; and nobody else has the two rows.
+    /// </summary>
+    [Fact]
+    public async Task T24_34_ASuspendedParticipantsPage_ShowsTheReasonAsText_AndSinceWhen_NobodyElsesDoes()
+    {
+        var prefix = $"ep7-{TestIds.Letters()}";
+        var g = await SeedAsync(prefix);
+        const string reason = "TEST first line\n<script>alert(1)</script> & \"more\"";
+        // 16:30 UTC on 1 July is 12:30 in New York (daylight time).
+        var since = new DateTimeOffset(2026, 7, 1, 16, 30, 0, TimeSpan.Zero);
+        var before = Participant.Create($"{prefix}-Earlier");
+        before.Suspend("not kept", since);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
+            db.Participants.Add(before);
+            await db.SaveChangesAsync();
+            await db.Participants.Where(p => p.Id == g.Beta.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.SuspensionReason, reason).SetProperty(p => p.SuspendedAt, since));
+            await db.Participants.Where(p => p.Id == before.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.SuspensionReason, (string?)null).SetProperty(p => p.SuspendedAt, (DateTimeOffset?)null));
+        }
+
+        var session = await SessionAsync();
+        static string Row(string html, string term)
+            => Regex.Match(html, $"<div class=\"detail\"><dt>{Regex.Escape(term)}</dt><dd>(.*?)</dd></div>", RegexOptions.Singleline).Groups[1].Value;
+
+        var (_, html) = await PageAsync($"/admin/participants/{g.Beta.Id:D}", session);
+        Assert.Equal($"<span id=\"suspension-reason\" class=\"free-text\">{AdminSignedOutPage.Encode(reason)}</span>", Row(html, "Suspension reason"));
+        Assert.Contains("Jul 1, 2026, 12:30 PM ET</time>", Row(html, "Suspended at"), StringComparison.Ordinal);
+        Assert.DoesNotContain("<script>alert", html, StringComparison.Ordinal);
+        // Beside the status, before the record's times.
+        Assert.True(html.IndexOf("<dt>Status</dt>", StringComparison.Ordinal) < html.IndexOf("<dt>Suspension reason</dt>", StringComparison.Ordinal));
+        Assert.True(html.IndexOf("<dt>Suspended at</dt>", StringComparison.Ordinal) < html.IndexOf("<dt>Created</dt>", StringComparison.Ordinal));
+
+        (_, html) = await PageAsync($"/admin/participants/{before.Id:D}", session);
+        Assert.Equal(("—", "—"), (Row(html, "Suspension reason"), Row(html, "Suspended at")));
+
+        (_, html) = await PageAsync($"/admin/participants/{g.Alpha.Id:D}", session);
+        Assert.DoesNotContain("<dt>Suspension reason</dt>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<dt>Suspended at</dt>", html, StringComparison.Ordinal);
+        // The list's row says Suspended, not why.
+        (_, html) = await PageAsync($"/admin/participants?q={prefix}-Beta", session);
+        Assert.Contains("badge-suspended", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("TEST first line", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -453,6 +520,9 @@ public class AdminEditPageTests
         // T13: a further record on a page with more than one (S-E1) names itself in its entries; the first keeps the state above.
         Assert.Contains("history.replaceState({ dwNote: note, dwRecord: suffix }", script, StringComparison.Ordinal);
         Assert.Contains("history.pushState({ dwEdit: true }", script, StringComparison.Ordinal);
+        // T24: a changed control with data-asks asks first, in the one confirm dialog; a required box is held to here.
+        Assert.Contains("hasAttribute(\"data-asks\")", script, StringComparison.Ordinal);
+        Assert.Contains("getAttribute(\"data-required\")", script, StringComparison.Ordinal);
         Assert.Contains("history.pushState({ dwEdit: true, dwRecord: suffix }", script, StringComparison.Ordinal);
         Assert.Contains("}, true);", script, StringComparison.Ordinal);
     }
