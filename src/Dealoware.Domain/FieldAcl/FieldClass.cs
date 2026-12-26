@@ -156,22 +156,6 @@ public sealed class FieldClass
     public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
 
     /// <summary>
-    /// T47 (E9.2, task document 2.3, 3.6): the text of a public knowledge file. User R/W/List;
-    /// OwnAgent, Counterparty and Stranger Read; CoreOwner Read, as whoever can see a listing; every
-    /// other caller type denied. Which subject's file a caller may read is not the class's to say
-    /// (a participant's and a bot's go only to the other party of a negotiation, E9.5): the code
-    /// that picks the files decides that.
-    /// </summary>
-    public static readonly FieldClass KnowledgePublic = new("KnowledgePublic");
-
-    /// <summary>
-    /// T47 (E9.2, KNO-3, task document 2.3, 3.6): the text of a private knowledge file. User
-    /// R/W/List; OwnAgent Read and never Write (an assistant cannot rewrite its owner's notes);
-    /// every other caller type, CoreOwner and Platform included, denied.
-    /// </summary>
-    public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
-
-    /// <summary>
     /// T49 (RAT-6, RAT-9, task document 2.7): the score of a rating. Platform writes; every other
     /// caller type, the person it is about and CoreOwner included, denied. Nobody reads it.
     /// </summary>
@@ -249,6 +233,22 @@ public sealed class FieldClass
     /// type denied, the owner's own assistant included.
     /// </summary>
     public static readonly FieldClass ListingHold = new("ListingHold");
+
+    /// <summary>
+    /// T47 (E9.2, task document 2.3, 3.6): the text of a public knowledge file. User R/W/List;
+    /// OwnAgent, Counterparty and Stranger Read; CoreOwner Read, as whoever can see a listing; every
+    /// other caller type denied. Which subject's file a caller may read is not the class's to say
+    /// (a participant's and a bot's go only to the other party of a negotiation, E9.5): the code
+    /// that picks the files decides that.
+    /// </summary>
+    public static readonly FieldClass KnowledgePublic = new("KnowledgePublic");
+
+    /// <summary>
+    /// T47 (E9.2, KNO-3, task document 2.3, 3.6): the text of a private knowledge file. User
+    /// R/W/List; OwnAgent Read and never Write (an assistant cannot rewrite its owner's notes);
+    /// every other caller type, CoreOwner and Platform included, denied.
+    /// </summary>
+    public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
 
     /// <summary>
     /// Creates a custom FieldClass for extension.
