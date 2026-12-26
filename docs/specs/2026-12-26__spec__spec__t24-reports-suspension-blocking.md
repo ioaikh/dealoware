@@ -60,9 +60,9 @@ The build of 13 December 2026 (`2e21a4f`) was read as a reference only. This des
 ### 3.1 The suspension and its reason
 
 - `IsActive` stays the flag. Two new columns on `Participants`, both null: `SuspensionReason` (up to 500 characters) and `SuspendedAt`. They are set by the suspension and cleared by the reinstatement. The reason for a reinstatement is kept in the audit log only.
-- The domain method `Deactivate()` becomes `Suspend(reason, now)`, and `Activate()` becomes `Reinstate()`. There is one service, `ParticipantSuspension`, used by the edit route (4.1) and by the queue (3.8). It runs inside its caller's transaction, after the caller has claimed the participant row. It sets the columns, takes the listing holds of 3.5, stages the event of 3.6 and returns the audit values. The edit route and the queue route each own the transaction, the claim, the audit rows, the commit and the call to `CallerCheck.DropParticipant` after it.
+- The domain method `Deactivate()` becomes `Suspend(reason, now)`, and `Activate()` becomes `Reinstate()`. There is one service, `ParticipantSuspension`, used by the edit route (4.1) and by the queue (3.8). It runs inside its caller's transaction, after the caller has claimed the participant row. It sets the columns and moves the version, takes the listing holds of 3.5, stages the event of 3.6 and returns the audit values. The edit route and the queue route each own the transaction, the claim, the audit rows, the commit and the call to `CallerCheck.DropParticipant` after it.
 - A reason is trimmed text of 1 to 500 characters without U+0000. Line breaks are kept.
-- **Audit.** A suspension or a reinstatement writes an audit row of its own that holds the state, the reason and the version, and nothing else. When the same save changes other fields, they go in a second row with the same correlation ID. The reason is written whole, not cut to a length as long texts are: 500 characters take at most 3,000 of the 4,096 an audit value may have.
+- **Audit.** A suspension or a reinstatement writes an audit row of its own that holds the state, the reason and the version, and nothing else. When the same save changes other fields, they go in a second row with the same correlation ID. The reason is written whole, not cut to a length as long texts are: 500 characters take at most 3,000 of the 4,096 an audit value may have. The audit log's own redaction still runs over it, as over every audit text: a part that looks like a secret is taken out. The texts of the second row keep the built rule, which cuts a long one to its beginning, its length and its hash.
 - **Open reports.** Every suspension, from the edit page or from the queue, settles as `suspended` all open reports about that participant (3.8). Part 2 adds this to the service, with the reports.
 - A participant deactivated before T24 is suspended with no reason: the answers of 3.2 then leave `reason` out.
 
@@ -75,7 +75,7 @@ Today's status codes stay. What is new is a body on a 401 whose only cause is th
 ```
 
 - `CallerCheck` checks the whole credential first (the key's hash and state; the token's signature, life, revocation and its key; the pass's signature, life and `jti`) and only then `IsActive`. When `IsActive` is the only failing point, it returns no caller, as now, and puts the participant's reason in the request's items. A wrong, revoked or expired credential, or a deleted participant, gets today's empty 401, so nobody without a working credential learns of a suspension.
-- A new small middleware, `SuspendedAnswerMiddleware`, right after the speed limit, writes the body when the answer is 401, nothing has been written, and the item is present. No endpoint changes. `POST /auth/token` sets the same item.
+- A new small middleware, `SuspendedAnswerMiddleware`, right after the speed limit, writes the body when the answer is 401, nothing has been written, and the item is present. No endpoint changes. `POST /auth/token` sets the same item, for the key in its body, whatever the header carries. A 401 that names another cause in `WWW-Authenticate` (a Platform route on a call that is not signed) stays as it is.
 - An assistant key, or a token from one, gets `error` only: the reason is for the person, not for their assistant (S6).
 - A write that finds the participant suspended inside its own transaction (the claims of a start, a new listing, a strategy, a callback) answers today's empty 401; the next call gives the reason.
 
@@ -105,7 +105,7 @@ AND NOT EXISTS
 ```
 
 - It covers suspended and removed owners, which ends the residue T12 recorded.
-- The owner is looked up, not the whole list of owners who are not shown: `NOT IN` was rejected, because PostgreSQL reads its list again for every listing once the list no longer fits in its working memory. The lookup is served by a new partial index, `IX_Participants_NotShown`, on `Sub` with the same condition. The listing indexes keep their form and use; the plan tests prove both, with many removed and suspended participants.
+- The owners who are not shown have a new partial index of their own, `IX_Participants_NotShown`, on `Sub` with the same condition. PostgreSQL looks each listing's owner up in it, or reads that list once and joins it, whichever costs less for the search. `NOT IN` was rejected: once its list no longer fits in PostgreSQL's working memory, it is read again for every listing. A form that forces one lookup for every listing was measured and rejected too: on a test database, a best-match search that ranks 300,000 matches took about 0.7 seconds without the condition, 0.8 with the join and more than 4 with the forced lookups (1.8 and more than 15 when 200,000 participants are not shown). Newest first still stops at its page: only the owners of the listings it walks are looked up. The listing indexes keep their form and use; the plan tests prove both, with 200,000 removed and suspended participants.
 - `WhoIsShown`, the expression form, takes the database context, since it now looks at a second table.
 - The same rule reaches the pages, `get_listing` and `list_artifacts` at the doorway, and the default-strategy read (`GetShownIntentAsync`), because all go through these two members.
 - Listings keep their status. After a reinstatement they are found again at once. A flag written on each listing was rejected: it would go stale after a rollback or a change of owner.
@@ -246,7 +246,7 @@ Each engine test carries its number. "PG" also runs on PostgreSQL in CI; the cla
 | Test | HLS | What it proves |
 |------|-----|----------------|
 | T24-01 | A4 | Suspending and reinstating need a reason; each limit of the reason; `reason` without a change is refused; the reason and time are set and cleared; one save that changes the name and the state saves both or, on a version conflict, neither |
-| T24-02 | A4 | One audit row per change with the state and the reason; the version check gives 409 and 428; two saves at once give one change (PG). A 500-character reason that is not ASCII and has line breaks, saved together with a 256-character name, reads back whole from the audit page, for a suspension and for a reinstatement |
+| T24-02 | A4 | One audit row per change with the state and the reason; the version check gives 409 and 428; two saves at once give one change (PG). A 500-character reason that is not ASCII and has line breaks, saved together with a 256-character name, reads back whole from the audit page, for a suspension and for a reinstatement; the name is in the second row, by the built rule for long texts |
 | T24-03 | E6.7 | Key, token, `POST /auth/token` and a pass each get 401 with the exact body; a participant with no stored reason gets `error` alone |
 | T24-04 | E6.7 | A wrong, revoked or expired credential of a suspended person, and a deleted participant, get the empty 401 |
 | T24-05 | E6.7, S6 | The assistant key and its token get `error` with no reason at both doorway routes; no tool runs and no counter moves |
@@ -283,6 +283,8 @@ Each engine test carries its number. "PG" also runs on PostgreSQL in CI; the cla
 | T24-36 | E8.1, E6.8 | The Postman folder in CI |
 
 Tests on `main` that set the flag through the console, or name the method, get a reason and keep every check they have: `AdminEditApiTests`, `AdminEditDomainTests`, `AdminEditPageTests`, `AdminOfferHistoryTests`, `CallerCheckTests`, `CallerCheckPostgresTests`, `AdminRouteDenialTests`, `NegotiationStartRefusalTests`, `edit.spec.ts`. Run locally: the classes touched and the pinned-list classes. CI is the full run.
+
+Part 1's own classes: `SuspensionEditTests` (01, 02), `SuspensionCallerTests` (03 to 08), `SuspensionWaitingAcceptTests` (09), `SuspensionSearchTests` (10), `SuspensionSearchPlanTests` (11), `SuspensionDealTests` (12 to 15), `SuspensionRacePostgresTests` (16), `SuspensionEventTests` (17 to 19), `SuspensionFieldPolicyTests` and `SuspensionLogTests` (32), `SuspensionMigrationTests` (33). The contract example of 19 is held by `PlatformContractTests`, and the exit tool's answer to it by `ExitRunCheckTests`.
 
 ## 8. Order of building and settled points
 
