@@ -27,6 +27,8 @@ public class FieldTextMatcherTests
     [InlineData("whatsapp", "whats\u200Bapp")]
     [InlineData("whatsapp", "\uFF37hats\uFF21pp")]
     [InlineData("whatsapp", "WHATS\u00ADAPP")]
+    [InlineData("whatsapp", "whats\uFFFEapp")]
+    [InlineData("whats\uFFFEapp", "on whatsapp")]
     [InlineData("caf\u00E9", "the CAFE\u0301 on 5th")]
     [InlineData("\u00FCber", "\u00DCBER")]
     [InlineData("line 6", "a Line \u0666 amplifier")]

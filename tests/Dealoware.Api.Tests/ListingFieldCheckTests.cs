@@ -154,6 +154,31 @@ public class ListingFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLifet
             Assert.Equal(Contact, (await CreateAsync(owner.Client, Listing("name"))).GetProperty("entities")[0].GetProperty("name").GetString());
     }
 
+    /// <summary>
+    /// Texts the checking form reads in a shorter copy: with U+FFFE, which Unicode's normal forms do
+    /// not take, and with 4,096 combining marks. A create and an edit store and answer them as sent;
+    /// a contact detail beside them is still found.
+    /// </summary>
+    [Theory]
+    [InlineData("A lamp\uFFFE, 40 cm")]
+    [InlineData(null)]
+    public async Task T61_06_ATextTheCheckReadsInAShorterCopy_IsStoredAsSent(string? given)
+    {
+        var text = given ?? new string('\u0300', 2048) + new string('\u0316', 2048);
+        await AddTermAsync(_host, FieldKinds.Every, FieldTermLists.Refuse, "blue whale");
+        var owner = await RegisterAsync(_host, "owner");
+        static string? Description(JsonElement answer) => answer.GetProperty("entities")[0].GetProperty("description").GetString();
+
+        var created = await CreateAsync(owner.Client, Listing("description", text));
+        var listing = created.GetProperty("id").GetGuid();
+        Assert.Equal(text, Description(created));
+        Assert.Equal(text, Description(await EditOkAsync(owner.Client, listing, Listing("description", text).Replace("Road bike", "Gravel bike", StringComparison.Ordinal), 0)));
+        Assert.Equal(text, await ReadAsync(_host, db => db.Artifacts.Where(a => a.Id == listing).Select(a => a.Entities.Single().Description).SingleAsync()));
+
+        using var refused = await EditAsync(owner.Client, listing, Listing("description", text[..10] + " 202-555-0143"), Tag(1));
+        await AssertInvalidAsync(refused, "errors", ContactInDescription);
+    }
+
     /// <summary>The offers' switch is another one: off, listings are still checked.</summary>
     [Fact]
     public async Task T61_06_TheOffersSwitch_DoesNotTouchListings()

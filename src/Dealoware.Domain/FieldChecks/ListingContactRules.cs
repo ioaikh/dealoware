@@ -13,9 +13,12 @@ namespace Dealoware.Domain.FieldChecks;
 /// </summary>
 public static partial class ListingContactRules
 {
-    public static bool Finds(string text)
+    public static bool Finds(string text) => FindsInForm(CheckingForm.Of(text));
+
+    /// <summary>The same for a text already in its checking form.</summary>
+    public static bool FindsInForm(string form)
     {
-        var form = CheckingForm.Of(text);
+        ArgumentNullException.ThrowIfNull(form);
         return (form.Contains('@') && Email().IsMatch(form))
                || Link().IsMatch(form)
                || (form.Contains('+') && InternationalPhone().IsMatch(form))
