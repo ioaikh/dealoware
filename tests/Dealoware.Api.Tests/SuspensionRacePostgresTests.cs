@@ -108,7 +108,7 @@ public sealed class SuspensionRacePostgresTests
         var buyers = new List<ListingParty>();
         for (var i = 0; i < 3; i++)
             buyers.Add(await RegisterAsync(_factory, "buyer"));
-        var before = await DeadlocksAsync();
+        var before = await SuspensionTestSupport.DeadlocksAsync(_factory);
         var (kept, refused) = (0, 0);
         for (var round = 0; round < 12; round++)
         {
@@ -160,20 +160,10 @@ public sealed class SuspensionRacePostgresTests
         }
 
         Assert.True(kept > 0 && refused > 0, $"{kept} starts kept, {refused} refused");
-        Assert.Equal(before, await DeadlocksAsync());
+        Assert.Equal(before, await SuspensionTestSupport.DeadlocksAsync(_factory));
         Assert.DoesNotContain(_factory.LogCollector.Lines, l => l.Contains("40P01", StringComparison.Ordinal));
     }
 
     private static Task<HttpResponseMessage> DeclineOrCounterAsync(ListingParty buyer, Side side)
         => CounterAsync(buyer.Client, side.Offer, 450m);
-
-    /// <summary>The deadlocks PostgreSQL has counted in this database, its sessions' own counts sent first.</summary>
-    private async Task<long> DeadlocksAsync()
-    {
-        // A session sends its counts when it goes idle, at most once a second.
-        await Task.Delay(TimeSpan.FromSeconds(1.5));
-        return await ReadAsync(_factory, db => db.Database
-            .SqlQueryRaw<long>("SELECT deadlocks AS \"Value\" FROM pg_stat_database WHERE datname = current_database()")
-            .SingleAsync());
-    }
 }

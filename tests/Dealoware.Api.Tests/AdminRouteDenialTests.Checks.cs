@@ -336,9 +336,10 @@ public partial class AdminRouteDenialTests
             var ask = new Ask
             {
                 Session = session,
-                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? "{}" : null,
-                IfMatch = method == "PATCH" ? etag : null,
-                ConfirmToken = method == "DELETE" ? new string('0', 64) : null
+                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? GoodActionOf(row.Pattern) : null,
+                // T24: every action on a report names the state it was read in, as an edit does.
+                IfMatch = method == "PATCH" || TypeOf(row) == "reports" ? etag : null,
+                ConfirmToken = method == "DELETE" || row.Pattern.EndsWith("/remove", StringComparison.Ordinal) ? new string('0', 64) : null
             };
             var missing = await SendAsync(method, row.PathFor(AdminRouteTable.NoSuchId), ask);
             var deleted = await SendAsync(method, row.PathFor(seed.DeletedId(row)), ask);
@@ -369,6 +370,12 @@ public partial class AdminRouteDenialTests
         _ => """{"status":"Cancelled"}"""
     };
 
+    /// <summary>T24: a body the action takes, so that a refusal can only be about the record; the others read none.</summary>
+    private static string GoodActionOf(string pattern)
+        => pattern.EndsWith("/suspend", StringComparison.Ordinal) ? """{"reason":"Why","participantId":"participant:nobody"}"""
+            : pattern.EndsWith("/remove", StringComparison.Ordinal) ? """{"reason":"Why"}"""
+            : "{}";
+
     // ---- A write never repeats what was sent, nor a field the policy hides (TD-ADM-005, TD-ADM-141) ----
 
     public static TheoryData<string> WriteRows
@@ -389,7 +396,12 @@ public partial class AdminRouteDenialTests
             ? await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session)
             : row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
                 ? await ETagAsync(row.Pattern, session)
-                : "\"0\"";
+                : TypeOf(row) == "reports"
+                    // T24: a dismissal reads no body, so it gets a token of another state: nothing may change.
+                    ? row.Pattern.EndsWith("/dismiss", StringComparison.Ordinal)
+                        ? "\"0-0000000000000000\""
+                        : await ETagAsync($"/admin/api/reports/{seed.LiveId(row)}", session)
+                    : "\"0\"";
 
         // Editable fields with values that break their rules, and every field the owner may not write.
         var body = JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -452,6 +464,10 @@ public partial class AdminRouteDenialTests
                 : 200; // reads no body: asks for a confirm token, changes no record
         return pattern switch
         {
+            AdminReportEndpoints.BasePath + "/{id:guid}/dismiss" => 409,        // reads no body; its If-Match names another state
+            AdminReportEndpoints.BasePath + "/{id:guid}/suspend" => 400,        // a member the action does not take
+            AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent" => 200, // reads no body: asks for a confirm token, changes no record
+            AdminReportEndpoints.BasePath + "/{id:guid}/remove" => 428,         // no confirm token: refused before anything is read
             AdminSecuritySettingsEndpoints.PasswordPath => 400,
             AdminSecuritySettingsEndpoints.StepUpPath => 400,
             AdminSecuritySettingsEndpoints.RecoveryCodesPath => 400,

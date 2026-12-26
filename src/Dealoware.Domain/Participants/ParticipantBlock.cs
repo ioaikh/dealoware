@@ -15,6 +15,12 @@ public sealed class ParticipantBlock
     /// <summary>The longest sub stored, as <c>Participants.Sub</c>.</summary>
     public const int SubMax = 256;
 
+    /// <summary>
+    /// T24 (task document 3.9, settled point 11): the most live blocks one person may have; a
+    /// constant, not a setting.
+    /// </summary>
+    public const int MostPerParticipant = 1000;
+
     public Guid Id { get; private set; }
 
     /// <summary>The sub of the person who blocked.</summary>

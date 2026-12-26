@@ -262,18 +262,4 @@ public sealed class SuspensionEditTests
         Assert.True(page.StatusCode == HttpStatusCode.OK, $"{(int)page.StatusCode}: {html}");
         return WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", string.Empty)).ReplaceLineEndings("\n");
     }
-
-    private static string[] FieldsOf(string? snapshot)
-        => JsonDocument.Parse(snapshot!).RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
-
-    private static string? ValueOf(string? snapshot, string field)
-    {
-        var value = JsonDocument.Parse(snapshot!).RootElement.GetProperty(field);
-        return value.ValueKind switch
-        {
-            JsonValueKind.String => value.GetString(),
-            JsonValueKind.Null => null,
-            _ => value.GetRawText()
-        };
-    }
 }

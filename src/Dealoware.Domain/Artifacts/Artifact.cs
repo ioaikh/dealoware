@@ -362,6 +362,22 @@ public sealed class Artifact
     public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
 
     /// <summary>
+    /// T24 (ADM-2, task document 3.8): the operator removes the listing from a report, with the
+    /// reason its owner reads (<see cref="RemovalReason"/>): as <see cref="MarkRemoved"/>, and the
+    /// reason with it. False, with nothing changed, when it is removed already.
+    /// </summary>
+    public bool MarkRemovedByOperator(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (reason.Length > RemovalReasonMax || StoredText.HasNul(reason) || reason.Trim().Length != reason.Length)
+            throw new ArgumentException($"A removal's reason is trimmed text of at most {RemovalReasonMax} characters without U+0000.", nameof(reason));
+        if (!MarkRemoved(now))
+            return false;
+        RemovalReason = reason;
+        return true;
+    }
+
+    /// <summary>
     /// T13 (spec §4.3, step 5.2): a single-item accept reserves the listing, from Active or
     /// from Paused (decision 92). False, with nothing changed, from any other status.
     /// </summary>

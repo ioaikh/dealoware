@@ -54,6 +54,12 @@ public sealed class Report
     /// <summary>The longest sub, and the longest <see cref="SubjectId"/>, as <c>Participants.Sub</c>.</summary>
     public const int SubMax = 256;
 
+    /// <summary>
+    /// T24 (task document 3.7, settled point 11): the most open reports one person may have. It
+    /// protects the queue; a constant, not a setting.
+    /// </summary>
+    public const int MostOpenPerReporter = 100;
+
     public Guid Id { get; private set; }
 
     /// <summary>The sub of the person who reported.</summary>

@@ -200,6 +200,13 @@ public static class AdminRouteTable
         Api(Patch, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}"),
         Api(Delete, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}"),
         Api(Post, AdminPlatformDefaultsEndpoints.BasePath + "/{id:guid}/delete-intent"),
+        // T24 (task document 3.8): the reports queue.
+        Api(Get, AdminReportEndpoints.BasePath),
+        Api(Get, AdminReportEndpoints.BasePath + "/{id:guid}"),
+        Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/dismiss"),
+        Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/suspend"),
+        Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent"),
+        Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/remove"),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),

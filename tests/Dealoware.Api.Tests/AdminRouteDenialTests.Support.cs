@@ -9,6 +9,7 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Reports;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Persistence;
@@ -321,7 +322,8 @@ public partial class AdminRouteDenialTests
         Offer DeletedOffer,
         Guid AuditEntry,
         Guid PlatformDefault,
-        Guid DeletedPlatformDefault)
+        Guid DeletedPlatformDefault,
+        Guid Report)
     {
         /// <summary>Strings that are record data: names, both e-mail addresses, the terms, and every id.</summary>
         public IEnumerable<string> RecordData =>
@@ -332,6 +334,7 @@ public partial class AdminRouteDenialTests
             Open.Id.ToString("D"), DeletedNegotiation.Id.ToString("D"),
             OpenOffer.Id.ToString("D"), DeletedOffer.Id.ToString("D"),
             PlatformDefault.ToString("D"), DeletedPlatformDefault.ToString("D"),
+            Report.ToString("D"),
             Party.Sub
         ];
 
@@ -345,6 +348,8 @@ public partial class AdminRouteDenialTests
             "audit" => AuditEntry,
             // T63c: a platform default not in use, so its delete-intent may answer.
             "platform-defaults" => PlatformDefault,
+            // T24: an open report of the listing.
+            "reports" => Report,
             _ => AdminRouteTable.NoSuchId
         };
 
@@ -356,6 +361,8 @@ public partial class AdminRouteDenialTests
             "negotiations" => DeletedNegotiation.Id,
             "offers" => DeletedOffer.Id,
             "platform-defaults" => DeletedPlatformDefault,
+            // T24: a report is never deleted, so there is none to tell from a missing one: another missing one.
+            "reports" => Guid.NewGuid(),
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
 
@@ -364,7 +371,7 @@ public partial class AdminRouteDenialTests
 
     private static string TypeOf(AdminRoute row)
     {
-        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults" })
+        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports" })
         {
             if (row.Pattern.Contains($"/{type}/{{id:guid}}", StringComparison.Ordinal))
                 return type;
@@ -426,6 +433,11 @@ public partial class AdminRouteDenialTests
         await db.SaveChangesAsync();
         await db.PlatformDefaultStrategies.Where(p => p.Id == deletedPlatformDefault.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, at));
 
+        // T24: an open report of the live listing, by the other participant.
+        var report = Report.OfListing(other.Sub, artifact.Id, party.Sub, $"{tag}-reported", at);
+        db.Reports.Add(report);
+        await db.SaveChangesAsync();
+
         // One audit entry about the live participant, written by a real edit.
         var session = await NewSessionAsync();
         var etag = await ETagAsync($"/admin/api/participants/{party.Id}", session);
@@ -443,7 +455,7 @@ public partial class AdminRouteDenialTests
 
         return new Seed(
             tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit,
-            platformDefault.Id, deletedPlatformDefault.Id);
+            platformDefault.Id, deletedPlatformDefault.Id, report.Id);
     }
 
     private async Task<string> ETagAsync(string apiPath, Guid session)
@@ -460,8 +472,8 @@ public partial class AdminRouteDenialTests
     // ---- readings ----
 
     /// <summary>
-    /// Every row of the four entity tables, of the engine settings and of the
-    /// platform default strategies (T63c), every
+    /// Every row of the four entity tables, of the engine settings, of the
+    /// platform default strategies (T63c) and of the reports (T24), every
     /// column the admin can see or change, as one string. Equal strings:
     /// nothing in them changed.
     /// </summary>
@@ -470,12 +482,12 @@ public partial class AdminRouteDenialTests
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var participants = (await db.Participants.AsNoTracking().ToListAsync())
-            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
+            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.SuspensionReason, p.SuspendedAt, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
             .OrderBy(p => p.Id);
         var artifacts = (await db.Artifacts.AsNoTracking().Include(a => a.Entities).ToListAsync())
             .Select(a => new
             {
-                a.Id, a.OwnerParticipantId, a.Intent, a.CreatedAt, a.UpdatedAt, a.DeletedAt, a.Version,
+                a.Id, a.OwnerParticipantId, a.Intent, a.CreatedAt, a.UpdatedAt, a.DeletedAt, a.RemovalReason, a.Version,
                 Entities = a.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, e.Name, e.Description })
             })
             .OrderBy(a => a.Id);
@@ -495,7 +507,10 @@ public partial class AdminRouteDenialTests
                 p.EndsAfterMinutes, p.InUse, p.IsBuiltIn, p.Version, p.UpdatedAt, p.DeletedAt
             })
             .OrderBy(p => p.Id);
-        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings, platformDefaults });
+        var reports = (await db.Reports.AsNoTracking().ToListAsync())
+            .Select(r => new { r.Id, r.ReporterSub, r.SubjectKind, r.SubjectId, r.SubjectOwnerSub, r.Reason, r.Status, r.CreatedAt, r.DecidedAt, r.Version })
+            .OrderBy(r => r.Id);
+        return JsonSerializer.Serialize(new { participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports });
     }
 
     private async Task<int> AuditCountAsync()

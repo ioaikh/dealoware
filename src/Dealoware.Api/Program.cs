@@ -124,6 +124,8 @@ builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealowar
 // T22b (task document 2.2): the six deal moves, which the public routes call and, from T22e1, the
 // assistant doorway too.
 builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
+// T24 (A3, task document 3.8): a listing's removal, by its owner or by the operator's reports queue.
+builder.Services.AddScoped<Dealoware.Api.Moves.ListingRemoval>();
 // T22e1 (task document 2.2, 2.4): the doorway's moves through DealMoves, and the guard.
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
@@ -557,6 +559,9 @@ app.MapStrategyTemplateEndpoints();
 app.MapStrategyDefaultsEndpoints();
 // T63b: a person's usual negotiation goal
 app.MapNegotiationGoalEndpoints();
+// T24 (E8.1, E6.8): reports, and the caller's blocks.
+app.MapReportEndpoints();
+app.MapBlockEndpoints();
 // T63d: which default a person's side would get, and a person's reads of the platform defaults
 app.MapDefaultStrategyReadEndpoints();
 app.MapAssistantEndpoints();
@@ -575,6 +580,7 @@ app.MapAdminEventEndpoints();
 app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminDeleteEndpoints();
+app.MapAdminReportEndpoints();
 app.MapAdminAuthEndpoints();
 app.MapAdminTestExceptionEndpoint();
 app.MapAdminAuditEndpoints();

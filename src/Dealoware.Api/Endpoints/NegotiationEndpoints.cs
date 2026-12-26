@@ -200,6 +200,7 @@ public static class NegotiationEndpoints
         INegotiationRepository negotiationRepository,
         IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
+        IParticipantBlockRepository blocks,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
@@ -226,8 +227,8 @@ public static class NegotiationEndpoints
             return badKey;
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, unitOfWork, eventLog, strategyCopies, strategyDefaults,
-            defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
+            request, sub, key, negotiationRepository, artifactRepository, participantRepository, blocks, unitOfWork, eventLog, strategyCopies,
+            strategyDefaults, defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -237,6 +238,7 @@ public static class NegotiationEndpoints
         INegotiationRepository negotiationRepository,
         IArtifactRepository artifactRepository,
         IParticipantRepository participantRepository,
+        IParticipantBlockRepository blocks,
         IEngineUnitOfWork unitOfWork,
         IEngineEventLog eventLog,
         IStrategyCopyRepository strategyCopies,
@@ -374,7 +376,7 @@ public static class NegotiationEndpoints
                 }
 
                 (negotiation, refusal) = await CheckStartAsync(
-                    request, sub, listing, participantRepository, negotiationRepository, verifiedEmailRule, ct);
+                    request, sub, listing, participantRepository, blocks, negotiationRepository, verifiedEmailRule, ct);
                 if (refusal is not null)
                     return false;
 
@@ -497,13 +499,14 @@ public static class NegotiationEndpoints
     /// factory applies the own-listing rule (row 9) and the intent rule (row 11), and the live
     /// check comes last (row 12). A caller who owns the listing is active, so row 10 never
     /// hides row 9. T20's verified-email refusal and T24's suspension are in row 10's one
-    /// condition. Returns the negotiation to store, or the refusal.
+    /// condition; T24's block is asked beside it. Returns the negotiation to store, or the refusal.
     /// </summary>
     private static async Task<(Negotiation? Negotiation, IResult? Refusal)> CheckStartAsync(
         CreateNegotiationRequest request,
         string callerSub,
         ListingOwnerAndIntent listing,
         IParticipantRepository participantRepository,
+        IParticipantBlockRepository blocks,
         INegotiationRepository negotiationRepository,
         bool verifiedEmailRule,
         CancellationToken cancellationToken)
@@ -516,6 +519,11 @@ public static class NegotiationEndpoints
         // mark too, in the same answer, so the caller learns nothing about the owner.
         var owner = await participantRepository.GetBySubAsync(listing.OwnerParticipantId, cancellationToken);
         if (owner is null || !owner.IsActive || (verifiedEmailRule && owner.ContactEmailVerifiedAt is null))
+            return (null, Results.Conflict(new { error = ListingNotTakingNegotiations }));
+
+        // T24 (E6.8, task document 3.9): beside row 10, the owner has blocked the caller: the same
+        // answer again, so no answer says that there is a block. Only in this direction.
+        if (await blocks.IsBlockedAsync(listing.OwnerParticipantId, callerSub, cancellationToken))
             return (null, Results.Conflict(new { error = ListingNotTakingNegotiations }));
 
         // Rows 9 and 11, and row 6 again (the factory never builds a bad negotiation).

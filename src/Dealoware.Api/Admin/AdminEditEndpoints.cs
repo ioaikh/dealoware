@@ -94,6 +94,9 @@ public static partial class AdminEditEndpoints
     /// </summary>
     public const string EntityIdKey = "entityId";
 
+    /// <summary>T24 (task document 3.8): a report's entity type in the audit log.</summary>
+    public const string ReportEntityType = "Report";
+
     /// <summary>
     /// A body key: the field class the policy is asked about, and whether this
     /// API has a path that writes it. A key outside the table, a key with no
@@ -283,9 +286,10 @@ public static partial class AdminEditEndpoints
 
         // T24 (task document 3.1): the suspension or the reinstatement runs inside the transaction,
         // after the claim, and writes the first row; the other fields changed by the same save go in
-        // a second one, tied to it.
+        // a second one. A suspension settles the open reports about the participant (3.8), each with
+        // a row of its own. More than one row: all tied by one correlation ID.
         var audits = new List<AdminAuditEntry>(2);
-        var correlationId = stateChanges && othersChange ? Guid.NewGuid() : (Guid?)null;
+        ParticipantSuspension.Change? change = null;
         var written = false;
         var saved = await SaveAsync(
             context,
@@ -306,10 +310,15 @@ public static partial class AdminEditEndpoints
 
                 if (stateChanges)
                 {
-                    var change = (isActive == true
-                                     ? suspension.Reinstate(participant, reason!, now)
-                                     : await suspension.SuspendAsync(participant, reason!, now, ct))
-                                 ?? throw new StaleEditException();
+                    change = (isActive == true
+                                 ? suspension.Reinstate(participant, reason!, now)
+                                 : await suspension.SuspendAsync(participant, reason!, now, ct))
+                             ?? throw new StaleEditException();
+                }
+
+                var correlationId = change is not null && (othersChange || change.Reports.Count > 0) ? Guid.NewGuid() : (Guid?)null;
+                if (change is not null)
+                {
                     audits.Add(Audit(
                         context, request, recorder, fieldPolicy, "Participant", participant.Id,
                         change.Before, change.VersionBefore, change.After, change.VersionAfter, correlationId, now));
@@ -321,6 +330,9 @@ public static partial class AdminEditEndpoints
                         context, request, recorder, fieldPolicy, "Participant", participant.Id,
                         before, version, after, participant.Version, correlationId, now));
                 }
+
+                foreach (var report in change?.Reports ?? [])
+                    audits.Add(ReportAudit(context, request.Principal, request.ActorEmail, recorder, fieldPolicy, report, correlationId, now));
             },
             () =>
             {
@@ -335,8 +347,8 @@ public static partial class AdminEditEndpoints
         // write that failed only costs a full check.
         if (isActive == false && wasActive)
             context.RequestServices.GetRequiredService<Dealoware.Api.Auth.CallerCheck>().DropParticipant(participant.Id);
-        if (stateChanges && written)
-            suspension.Committed(participant);
+        if (change is not null && written)
+            suspension.Committed(participant, change);
 
         return saved;
     }
@@ -1201,18 +1213,57 @@ public static partial class AdminEditEndpoints
         uint versionAfter,
         Guid? correlationId,
         DateTimeOffset now)
+        => Audit(
+            context, request.Principal, request.ActorEmail, recorder, fieldPolicy, entityType, entityId,
+            before, versionBefore, after, versionAfter, correlationId, now);
+
+    /// <summary>T24: the same row, for a write whose request is not an <see cref="EditRequest"/> (the reports queue).</summary>
+    internal static AdminAuditEntry Audit(
+        HttpContext context,
+        FieldPrincipal principal,
+        string actorEmail,
+        IAdminAuditRecorder recorder,
+        IFieldPolicy fieldPolicy,
+        string entityType,
+        Guid entityId,
+        Dictionary<FieldClass, object?> before,
+        uint versionBefore,
+        Dictionary<FieldClass, object?> after,
+        uint versionAfter,
+        Guid? correlationId,
+        DateTimeOffset now,
+        string action = AdminAuditActions.EntityEdit)
     {
         return recorder.Entity(
-            AdminAuditActions.EntityEdit,
-            request.ActorEmail,
+            action,
+            actorEmail,
             AdminAuthService.NormalizeIp(context.Connection.RemoteIpAddress?.ToString()),
             entityType,
             entityId,
-            Snapshot(fieldPolicy, request.Principal, before, versionBefore),
-            Snapshot(fieldPolicy, request.Principal, after, versionAfter),
+            Snapshot(fieldPolicy, principal, before, versionBefore),
+            Snapshot(fieldPolicy, principal, after, versionAfter),
             correlationId,
             now);
     }
+
+    /// <summary>
+    /// T24 (task document 3.8): the row of one report settled: its status and version before and
+    /// after. Never its text, nor who reported.
+    /// </summary>
+    internal static AdminAuditEntry ReportAudit(
+        HttpContext context,
+        FieldPrincipal principal,
+        string actorEmail,
+        IAdminAuditRecorder recorder,
+        IFieldPolicy fieldPolicy,
+        ReportSettlement.Settled report,
+        Guid? correlationId,
+        DateTimeOffset now)
+        => Audit(
+            context, principal, actorEmail, recorder, fieldPolicy, ReportEntityType, report.ReportId,
+            new Dictionary<FieldClass, object?> { [FieldClass.ReportStatus] = report.StatusBefore }, report.VersionBefore,
+            new Dictionary<FieldClass, object?> { [FieldClass.ReportStatus] = report.StatusAfter }, report.VersionAfter,
+            correlationId, now);
 
     private static string Snapshot(
         IFieldPolicy fieldPolicy,

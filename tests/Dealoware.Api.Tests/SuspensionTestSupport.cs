@@ -59,11 +59,12 @@ internal static class SuspensionTestSupport
         // The caller's claim: the participant's row first, as the console's edit takes it.
         await db.Participants.Where(p => p.Sub == sub).ExecuteUpdateAsync(s => s.SetProperty(p => p.Version, p => p.Version));
         var participant = await db.Participants.SingleAsync(p => p.Sub == sub);
-        Assert.NotNull(await change(service, participant));
+        var made = await change(service, participant);
+        Assert.NotNull(made);
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         host.Services.GetRequiredService<CallerCheck>().DropParticipant(participant.Id);
-        service.Committed(participant);
+        service.Committed(participant, made);
     }
 
     // ---- Through the console ----
@@ -104,6 +105,32 @@ internal static class SuspensionTestSupport
     public static Task<List<EngineEvent>> EventsAsync(WebApplicationFactory<Program> host, string sub)
         => ListingTestHarness.ReadAsync(host, db => db.EngineEvents.AsNoTracking()
             .Where(e => e.Type == EngineEvent.ParticipantSuspended && e.ParticipantSub == sub).OrderBy(e => e.Sequence).ToListAsync());
+
+    /// <summary>The names in a snapshot of an audit row, in order.</summary>
+    public static string[] FieldsOf(string? snapshot)
+        => JsonDocument.Parse(snapshot!).RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray();
+
+    /// <summary>One value of a snapshot, as text; null for a stored null.</summary>
+    public static string? ValueOf(string? snapshot, string field)
+    {
+        var value = JsonDocument.Parse(snapshot!).RootElement.GetProperty(field);
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Null => null,
+            _ => value.GetRawText()
+        };
+    }
+
+    /// <summary>The deadlocks PostgreSQL has counted in this database, its sessions' own counts sent first.</summary>
+    public static async Task<long> DeadlocksAsync(WebApplicationFactory<Program> host)
+    {
+        // A session sends its counts when it goes idle, at most once a second.
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        return await ListingTestHarness.ReadAsync(host, db => db.Database
+            .SqlQueryRaw<long>("SELECT deadlocks AS \"Value\" FROM pg_stat_database WHERE datname = current_database()")
+            .SingleAsync());
+    }
 
     // ---- Answers ----
 
