@@ -157,11 +157,11 @@ public class DefaultStrategyFinderTests
     }
 
     [Theory]
-    [InlineData(StrategyParameters.EndTimeBit)]
-    [InlineData(StrategyParameters.LowestValueBit)]
-    [InlineData(StrategyParameters.HighestValueBit)]
-    [InlineData(StrategyParameters.AllBits)]
-    public void Own_NoneFound_IsNotSet_EachBit(int missing)
+    [InlineData(StrategyParameters.EndTimeBit, new[] { "endTime" })]
+    [InlineData(StrategyParameters.LowestValueBit, new[] { "lowestValue" })]
+    [InlineData(StrategyParameters.HighestValueBit, new[] { "highestValue" })]
+    [InlineData(StrategyParameters.AllBits, new[] { "endTime", "lowestValue", "highestValue" })]
+    public void Own_NoneFound_IsNotSet_EachBit(int missing, string[] names)
     {
         int? end = (missing & StrategyParameters.EndTimeBit) != 0 ? null : 60;
         decimal? lowest = (missing & StrategyParameters.LowestValueBit) != 0 ? null : 5;
@@ -169,7 +169,7 @@ public class DefaultStrategyFinderTests
         var currency = lowest is null && highest is null ? null : "USD";
         var found = DefaultCopyParameters.ForOwn(Original().Defaults, Profile(end, lowest, highest, currency), At);
         Assert.Equal(missing, found.NotSet);
-        Assert.Equal(StrategyParameters.NotSetNamesOf(missing), found.NotSetNames);
+        Assert.Equal(names, found.NotSetNames);
         Assert.Equal(end is null ? null : At.AddMinutes(60), found.LatestEndAt);
         Assert.Equal((lowest, highest, currency), (found.LowestValue, found.HighestValue, found.Currency));
     }

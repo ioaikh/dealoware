@@ -240,9 +240,14 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
         // seller's changes the name only, so both its prices stay not set (nothing to clear).
         var buyers = await PreviousReleasesEditAsync(buyer.Sub, negotiation, highest: 80m);
         var sellers = await PreviousReleasesEditAsync(seller.Sub, negotiation);
-        var at = StrategyRules.ToStoredInstant(new DateTimeOffset(2030, 7, 1, 9, 30, 0, TimeSpan.Zero).AddTicks(7654321));
+        // The clock reads finer than the store keeps (a seventh digit of 9, which PostgreSQL would
+        // round up), so a pass that stored its clock without cutting it to the microsecond would
+        // not give the expected UpdatedAt on either database.
+        var clockReads = new DateTimeOffset(2030, 7, 1, 9, 30, 0, TimeSpan.Zero).AddTicks(7654329);
+        var at = StrategyRules.ToStoredInstant(clockReads);
+        Assert.NotEqual(clockReads, at);
 
-        var result = await FillAsync(full: true, clock: new FixedClock(at));
+        var result = await FillAsync(full: true, clock: new FixedClock(clockReads));
         Assert.Equal((0, 1), (result.Copies, result.Cleared));
 
         // The cleared copy: its bit gone, its Version kept, its UpdatedAt the pass's clock.
@@ -256,7 +261,7 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
         Assert.Equal((Prices, RowOf(sellers)), (kept.NotSet, RowOf(kept)));
 
         // A pass again clears nothing and writes neither copy.
-        var again = await FillAsync(full: true, clock: new FixedClock(at.AddHours(1)));
+        var again = await FillAsync(full: true, clock: new FixedClock(clockReads.AddHours(1)));
         Assert.Equal((0, 0), (again.Copies, again.Cleared));
         var buyersAfter = Assert.Single(await SideRowsAsync(_host, buyer.Sub, negotiation));
         Assert.Equal((cleared.NotSet, RowOf(cleared)), (buyersAfter.NotSet, RowOf(buyersAfter)));

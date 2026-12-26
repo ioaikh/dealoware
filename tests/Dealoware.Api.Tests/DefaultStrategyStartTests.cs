@@ -356,6 +356,12 @@ public class DefaultStrategyStartTests : IClassFixture<DefaultStrategyStartHost>
         var (twoCurrencies, _) = await BuyersCopyAsync("""{"name":"TEST USD","guardrails":{"lowestValue":40,"currency":"USD","noLimit":["endTime"]}}""", """{"highestValue":90,"currency":"EUR"}""");
         Assert.Equal((Prices, (decimal?)null, (decimal?)null, (string?)null), (twoCurrencies.NotSet, twoCurrencies.LowestValue, twoCurrencies.HighestValue, twoCurrencies.Currency));
 
+        // A "no limit" lowest from an original in USD and a highest from the profile in EUR: the
+        // sources' currencies differ, a "no limit" price's source counted too (T63b's decision 2,
+        // end to end), so both prices and the currency are not set.
+        var (noLimitTwoCurrencies, _) = await BuyersCopyAsync("""{"name":"TEST no limit in USD","guardrails":{"currency":"USD","noLimit":["endTime","lowestValue"]}}""", """{"highestValue":70,"currency":"EUR"}""");
+        Assert.Equal((Prices, (decimal?)null, (decimal?)null, (string?)null), (noLimitTwoCurrencies.NotSet, noLimitTwoCurrencies.LowestValue, noLimitTwoCurrencies.HighestValue, noLimitTwoCurrencies.Currency));
+
         // No own default: the platform's, its prices not set even with the profile's prices, its end time from its duration.
         var (platform, at) = await BuyersCopyAsync(null, """{"lowestValue":10,"highestValue":20,"currency":"EUR","endsAfterMinutes":5}""");
         Assert.Equal((StrategyDefaultKind.Platform, Prices, (decimal?)null, (decimal?)null, (string?)null), (platform.DefaultKind, platform.NotSet, platform.LowestValue, platform.HighestValue, platform.Currency));
