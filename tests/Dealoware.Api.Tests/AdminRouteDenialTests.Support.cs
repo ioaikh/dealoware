@@ -10,6 +10,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Reports;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Persistence;
@@ -323,6 +324,7 @@ public partial class AdminRouteDenialTests
         Guid AuditEntry,
         Guid PlatformDefault,
         Guid DeletedPlatformDefault,
+        Guid Report,
         Guid Term,
         Guid DeletedTerm,
         Guid Proposal,
@@ -337,6 +339,7 @@ public partial class AdminRouteDenialTests
             Open.Id.ToString("D"), DeletedNegotiation.Id.ToString("D"),
             OpenOffer.Id.ToString("D"), DeletedOffer.Id.ToString("D"),
             PlatformDefault.ToString("D"), DeletedPlatformDefault.ToString("D"),
+            Report.ToString("D"),
             Term.ToString("D"), DeletedTerm.ToString("D"), Proposal.ToString("D"), GoneProposal.ToString("D"),
             Party.Sub
         ];
@@ -351,6 +354,8 @@ public partial class AdminRouteDenialTests
             "audit" => AuditEntry,
             // T63c: a platform default not in use, so its delete-intent may answer.
             "platform-defaults" => PlatformDefault,
+            // T24: an open report of the listing.
+            "reports" => Report,
             // T61: an entry of a word list, and a proposed word that waits.
             "terms" => Term,
             "proposals" => Proposal,
@@ -368,6 +373,8 @@ public partial class AdminRouteDenialTests
             "negotiations" => DeletedNegotiation.Id,
             "offers" => DeletedOffer.Id,
             "platform-defaults" => DeletedPlatformDefault,
+            // T24: a report is never deleted, so there is none to tell from a missing one: another missing one.
+            "reports" => Guid.NewGuid(),
             "terms" => DeletedTerm,
             "proposals" => GoneProposal,
             _ => throw new ArgumentOutOfRangeException(nameof(row))
@@ -378,7 +385,7 @@ public partial class AdminRouteDenialTests
 
     private static string TypeOf(AdminRoute row)
     {
-        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "terms", "proposals" })
+        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports", "terms", "proposals" })
         {
             if (row.Pattern.Contains($"/{type}/{{id:guid}}", StringComparison.Ordinal))
                 return type;
@@ -440,6 +447,11 @@ public partial class AdminRouteDenialTests
         await db.SaveChangesAsync();
         await db.PlatformDefaultStrategies.Where(p => p.Id == deletedPlatformDefault.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.DeletedAt, at));
 
+        // T24: an open report of the live listing, by the other participant.
+        var report = Report.OfListing(other.Sub, artifact.Id, party.Sub, $"{tag}-reported", at);
+        db.Reports.Add(report);
+        await db.SaveChangesAsync();
+
         // T61: an entry of a word list and a proposed word that waits, and of each one whose row is gone.
         var term = FieldCheckTerm.Create(FieldKinds.Subject, FieldTermLists.Refuse, $"{tag} entry", at);
         var deletedTerm = FieldCheckTerm.Create(FieldKinds.Subject, FieldTermLists.Refuse, $"{tag} old entry", at);
@@ -468,16 +480,16 @@ public partial class AdminRouteDenialTests
 
         return new Seed(
             tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit,
-            platformDefault.Id, deletedPlatformDefault.Id, term.Id, deletedTerm.Id, proposal.Id, goneProposal.Id);
+            platformDefault.Id, deletedPlatformDefault.Id, report.Id, term.Id, deletedTerm.Id, proposal.Id, goneProposal.Id);
     }
 
     /// <summary>
-    /// The edit token a write of the row takes, as its own read gives it: a record's, a setting's, a
-    /// chain's (T61). A row that takes none gets a value that is no token.
+    /// The edit token a write of the row takes, as its own read gives it: a record's, a report's
+    /// (T24), a setting's, a chain's (T61). A row that takes none gets a value that is no token.
     /// </summary>
     private async Task<string> EditTokenAsync(AdminRoute row, Seed seed, Guid session)
     {
-        if (TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults")
+        if (TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults" or "reports")
             return await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session);
         if (row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
             || AdminEngineSettingsEndpoints.FieldCheckPaths.Values.Contains(row.Pattern))
@@ -485,16 +497,26 @@ public partial class AdminRouteDenialTests
         if (row.Pattern == AdminFieldChecksEndpoints.ChainsPath + "/{kind}")
             return await TokenInAsync(AdminFieldChecksEndpoints.BasePath, "chains", c => c.GetProperty("kind").GetString() == AdminRouteTable.SomeFieldKind, session);
         if (TypeOf(row) == "proposals")
-            return await TokenInAsync(AdminFieldChecksEndpoints.ProposalsPath + "?limit=200", "items", p => p.GetProperty("id").GetGuid() == seed.Proposal, session);
+            return await TokenInAsync(AdminFieldChecksEndpoints.ProposalsPath, "items", p => p.GetProperty("id").GetGuid() == seed.Proposal, session, paged: true);
         return "\"0\"";
     }
 
-    /// <summary>The <c>etag</c> of one row of a list read.</summary>
-    private async Task<string> TokenInAsync(string path, string list, Func<JsonElement, bool> isRow, Guid session)
+    /// <summary>
+    /// The <c>etag</c> of one row of a list read. A paged list is read page by page: every test here seeds
+    /// a proposed word of its own, so more wait than the largest page holds.
+    /// </summary>
+    private async Task<string> TokenInAsync(string path, string list, Func<JsonElement, bool> isRow, Guid session, bool paged = false)
     {
-        var reply = await SendAsync("GET", path, new Ask { Session = session });
-        Assert.True(reply.Status == 200, $"GET {path}: {reply}");
-        return JsonDocument.Parse(reply.Body).RootElement.GetProperty(list).EnumerateArray().Single(isRow).GetProperty("etag").GetString()!;
+        for (var offset = 0; ; offset += AdminListQuery.MaxLimit)
+        {
+            var page = paged ? $"{path}?offset={offset}&limit={AdminListQuery.MaxLimit}" : path;
+            var reply = await SendAsync("GET", page, new Ask { Session = session });
+            Assert.True(reply.Status == 200, $"GET {page}: {reply}");
+            var rows = JsonDocument.Parse(reply.Body).RootElement.GetProperty(list).EnumerateArray().ToList();
+            var row = rows.Where(isRow).ToList();
+            if (row.Count > 0 || !paged || rows.Count == 0)
+                return Assert.Single(row).GetProperty("etag").GetString()!;
+        }
     }
 
     private async Task<string> ETagAsync(string apiPath, Guid session)
@@ -512,8 +534,8 @@ public partial class AdminRouteDenialTests
 
     /// <summary>
     /// Every row of the four entity tables, of the engine settings, of the
-    /// platform default strategies (T63c) and of the field checks and the
-    /// listings' holds (T61), every
+    /// platform default strategies (T63c), of the reports (T24) and of the field
+    /// checks and the listings' holds (T61), every
     /// column the admin can see or change, as one string. Equal strings:
     /// nothing in them changed.
     /// </summary>
@@ -523,12 +545,12 @@ public partial class AdminRouteDenialTests
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
         var participants = (await db.Participants.AsNoTracking().ToListAsync())
-            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
+            .Select(p => new { p.Id, p.Sub, p.DisplayName, p.LoginEmail, p.ContactEmail, p.IsActive, p.SuspensionReason, p.SuspendedAt, p.ListingLimitOverride, p.CreatedAt, p.UpdatedAt, p.DeletedAt, p.Version })
             .OrderBy(p => p.Id);
         var artifacts = (await db.Artifacts.AsNoTracking().Include(a => a.Entities).ToListAsync())
             .Select(a => new
             {
-                a.Id, a.OwnerParticipantId, a.Intent, a.CreatedAt, a.UpdatedAt, a.DeletedAt, a.Version,
+                a.Id, a.OwnerParticipantId, a.Intent, a.CreatedAt, a.UpdatedAt, a.DeletedAt, a.RemovalReason, a.Version,
                 Entities = a.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, e.Name, e.Description })
             })
             .OrderBy(a => a.Id);
@@ -548,13 +570,16 @@ public partial class AdminRouteDenialTests
                 p.EndsAfterMinutes, p.InUse, p.IsBuiltIn, p.Version, p.UpdatedAt, p.DeletedAt
             })
             .OrderBy(p => p.Id);
+        var reports = (await db.Reports.AsNoTracking().ToListAsync())
+            .Select(r => new { r.Id, r.ReporterSub, r.SubjectKind, r.SubjectId, r.SubjectOwnerSub, r.Reason, r.Status, r.CreatedAt, r.DecidedAt, r.Version })
+            .OrderBy(r => r.Id);
         var chains = (await db.FieldCheckChains.AsNoTracking().ToListAsync()).OrderBy(c => c.Id);
         var terms = (await db.FieldCheckTerms.AsNoTracking().ToListAsync()).Where(t => t.Id != withoutTerm).OrderBy(t => t.Id);
         var proposals = (await db.FieldTermProposals.AsNoTracking().ToListAsync()).OrderBy(p => p.Id);
         var holds = (await db.ListingHolds.AsNoTracking().ToListAsync()).OrderBy(h => h.Id);
         return JsonSerializer.Serialize(new
         {
-            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, chains, terms, proposals, holds
+            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds
         });
     }
 

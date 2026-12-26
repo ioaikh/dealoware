@@ -260,7 +260,7 @@ public sealed record AdminListQuery
         => TryParseOptionalBool(query, "includeDeleted", out includeDeleted, out error);
 
     /// <summary>
-    /// The page a list outside the four records asks for: <c>offset</c> from 0 and <c>limit</c>, by
+    /// T61: the page a list outside the four records asks for: <c>offset</c> from 0 and <c>limit</c>, by
     /// the same rules as theirs (<see cref="DefaultLimit"/>, at most <see cref="MaxLimit"/>).
     /// </summary>
     public static bool TryParsePage(IQueryCollection query, out int offset, out int limit, out IResult? error)
@@ -270,7 +270,7 @@ public sealed record AdminListQuery
                && TryParseLimit(query, out limit, out error);
     }
 
-    private static bool TryParseLimit(IQueryCollection query, out int limit, out IResult? error)
+    internal static bool TryParseLimit(IQueryCollection query, out int limit, out IResult? error)
     {
         limit = DefaultLimit;
         error = null;
@@ -291,7 +291,7 @@ public sealed record AdminListQuery
         return true;
     }
 
-    private static bool TryParseNonNegativeInt(
+    internal static bool TryParseNonNegativeInt(
         IQueryCollection query,
         string key,
         int optionalDefault,

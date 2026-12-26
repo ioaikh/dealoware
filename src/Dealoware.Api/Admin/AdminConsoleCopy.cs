@@ -29,6 +29,9 @@ public static class AdminConsoleCopy
     public const string NavOffers = "Offers";
     public const string NavSecuritySettings = "Security settings";
 
+    /// <summary>T24 (A3, task document 4.3): the reports queue's nav entry, title and heading.</summary>
+    public const string NavReports = "Reports";
+
     /// <summary>Screen S-E1's nav entry, title and heading (T10 spec §8.3).</summary>
     public const string NavEngineSettings = "Engine settings";
 
@@ -138,6 +141,38 @@ public static class AdminConsoleCopy
     /// <summary>Participant statuses, and Superseded as its badge reads (status-list note; TD-ADM-063).</summary>
     public const string StatusActive = "Active";
     public const string StatusSuspended = "Suspended";
+
+    /// <summary>
+    /// T24 (task document 4): the reason boxes and their notes. The suspension's note stands beside
+    /// every box whose text the person reads.
+    /// </summary>
+    public const string SuspensionReasonLabel = "Reason for the suspension";
+    public const string SuspensionReasonHint = "The person will read this. Do not say who reported it, and do not write names, emails or phone numbers.";
+    public const string ReinstatementReasonLabel = "Reason for the reinstatement";
+    public const string ReinstatementReasonHint = "Kept in the audit log for good. Do not write names, emails or phone numbers.";
+
+    /// <summary>
+    /// T24 (task document 4.1): the confirm dialog a save of the edit page opens over a suspension or
+    /// a reinstatement. It says what will happen; <paramref name="name"/> is the participant's.
+    /// </summary>
+    public static string SuspendTitle(string name) => "Suspend participant " + name + "?";
+    public static string ReinstateTitle(string name) => "Reinstate participant " + name + "?";
+
+    public const string SuspendEffects =
+        "They are signed out everywhere within a minute. Their listings leave search. Their negotiations stay open."
+        + " Every open report about them is settled.";
+
+    public const string ReinstateEffects =
+        "They can sign in again at once. Their listings are in search again. Their negotiations stay as they are.";
+
+    public const string SuspendParticipant = "Suspend participant";
+    public const string Suspending = "Suspending…";
+    public const string ReinstateParticipant = "Reinstate participant";
+    public const string Reinstating = "Reinstating…";
+
+    /// <summary>T24 (task document 4.2): a suspended participant's record, beside its status.</summary>
+    public const string SuspendedAt = "Suspended at";
+    public const string SuspensionReason = "Suspension reason";
     public const string SupersededLabel = "Superseded (countered)";
 
     /// <summary>The badge beside the status of a soft-deleted row (TD-ADM-UI-na-B08).</summary>

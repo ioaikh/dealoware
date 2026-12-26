@@ -50,6 +50,7 @@ const SIGNED_IN_PAGES = [
   '/admin/settings/security',
   '/admin/settings/engine',
   '/admin/settings/default-strategies',
+  '/admin/reports',
   '/admin/settings/field-checks',
 ];
 

@@ -47,13 +47,13 @@ public partial class AdminConsoleShellTests
 
     private static readonly string[] NavOrder =
     [
-        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/audit",
+        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit",
         "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/settings/security"
     ];
 
     private static readonly string[] NavLabels =
     [
-        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Audit log", "Engine settings", "Default strategies", "Field checks", "Security settings"
+        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Security settings"
     ];
 
     // ---- the shell ----

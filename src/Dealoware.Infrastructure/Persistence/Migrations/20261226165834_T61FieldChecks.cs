@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Dealoware.Infrastructure.Persistence.Migrations;
 
 /// <summary>
-/// T61 (E1.6, E1.8, A6, task document 3.1): migration 30, the field checks. Four new tables and
+/// T61 (E1.6, E1.8, A6, task document 3.1): migration 31, the field checks. Four new tables and
 /// nothing else: no change to an existing table, no row written, no raw SQL and no trigger.
 /// <list type="bullet">
 /// <item><c>FieldCheckChains</c>: the chain of each kind of field, written at the operator's first
@@ -28,7 +28,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 [Migration(MigrationId)]
 public partial class T61FieldChecks : Migration
 {
-    public const string MigrationId = "20261226113749_T61FieldChecks";
+    public const string MigrationId = "20261226165834_T61FieldChecks";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {

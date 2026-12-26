@@ -42,6 +42,9 @@ public class FieldPolicyPlatformTests
         FieldClass.RatingScore, FieldClass.RatingLevel, FieldClass.RatingReasons,
         // T49: the feedback after a deal, which it neither reads nor writes (it is told by the event).
         FieldClass.DealFeedback,
+        // T24: nor any of its six.
+        FieldClass.ParticipantSuspensionReason, FieldClass.ListingRemovalReason, FieldClass.ReportReason,
+        FieldClass.ReportReporter, FieldClass.ReportStatus, FieldClass.BlockedParticipant,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

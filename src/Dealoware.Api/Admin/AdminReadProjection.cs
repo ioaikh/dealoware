@@ -109,6 +109,14 @@ public static class AdminReadProjection
             dto["contactEmail"] = participant.ContactEmail;
         if (Can(policy, principal, FieldClass.ParticipantActive, action, ctx))
             dto["isActive"] = participant.IsActive;
+        // T24 (task document 3.10, 4.2): why the participant is suspended, and since when, on the detail
+        // only, never in a list row. Both null while not suspended, and on one suspended before T24.
+        if (detail && Can(policy, principal, FieldClass.ParticipantSuspensionReason, action, ctx))
+        {
+            dto["suspensionReason"] = participant.SuspensionReason;
+            dto["suspendedAt"] = participant.SuspendedAt;
+        }
+
         // T10 (spec §8.4): the participant's own listing limit, on the detail only, never in a list row.
         if (detail && Can(policy, principal, FieldClass.ParticipantListingLimit, action, ctx))
             dto["listingLimitOverride"] = participant.ListingLimitOverride;

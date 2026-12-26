@@ -1163,8 +1163,21 @@ public static class AdminListPages
 
         // The status badge, with "Deleted" and the deleted time beside it for a soft-deleted record.
         Item(AdminConsoleCopy.ColumnStatus, StatusCell(list, record), edit is null ? null : AdminEditPage.Active(edit, record));
+        // T61: the open hold of a listing: the check, the fields and the time.
         if (record.GetValueOrDefault("hold") is Dictionary<string, object?> hold)
             Item(AdminConsoleCopy.Hold, HoldText(hold));
+        // T24 (task document 4.2): why a suspended participant is suspended, as text with its line
+        // breaks, and since when; a dash each for one suspended before the reason was kept.
+        if (list.Kind == AdminListKind.Participants
+            && record.TryGetValue("isActive", out var active) && active is false
+            && record.TryGetValue("suspensionReason", out var reason))
+        {
+            Item(AdminConsoleCopy.SuspensionReason, reason is string why && why.Length > 0
+                ? $"<span id=\"suspension-reason\" class=\"free-text\">{E(why)}</span>"
+                : E(AdminConsoleCopy.NoValue));
+            Item(AdminConsoleCopy.SuspendedAt, Time(record, "suspendedAt"));
+        }
+
         Item(AdminConsoleCopy.ColumnCreated, Time(record, "createdAt"));
         Item(AdminConsoleCopy.ColumnUpdated, UpdatedTime(record));
         html.Append("</dl>");

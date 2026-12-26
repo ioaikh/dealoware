@@ -87,6 +87,8 @@ public static class DatabaseCheck
             ["OfferHistory"] = "CreatedAt",
             ["OfferOpenSlots"] = "CreatedAt",
             ["Offers"] = "CreatedAt",
+            // T24: a block is made once; an unblock marks it.
+            ["ParticipantBlocks"] = "CreatedAt",
             ["ParticipantBudgets"] = "CreatedAt",
             // T63: a person's default choices, stamped at the row's first save.
             ["ParticipantDefaultChoices"] = "CreatedAt",
@@ -100,6 +102,8 @@ public static class DatabaseCheck
             ["PlatformUses"] = "At",
             // T49: a rating's first set stamps CreatedAt; UpdatedAt moves with every change.
             ["Ratings"] = "CreatedAt",
+            // T24: a report is made once, by the reporter.
+            ["Reports"] = "CreatedAt",
             ["RequestReceipts"] = "CreatedAt",
             ["RevokedTokens"] = "RevokedAt",
             // T18: a counter has no creation time of its own, as AdminResetIpCounters.
@@ -185,6 +189,8 @@ public static class DatabaseCheck
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
             ["Offers"] = ["UpdatedAt", "DeletedAt"],
+            // T24: an unblock sets RemovedAt.
+            ["ParticipantBlocks"] = ["RemovedAt"],
             ["ParticipantBudgets"] = ["UpdatedAt"],
             // T63: every choice (the mark, the goal) sets UpdatedAt.
             ["ParticipantDefaultChoices"] = ["UpdatedAt"],
@@ -196,6 +202,8 @@ public static class DatabaseCheck
             ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
             // T49: every change of a rating, a bot's lowering with its participant's included.
             ["Ratings"] = ["UpdatedAt"],
+            // T24: the operator's decision sets DecidedAt with the status.
+            ["Reports"] = ["DecidedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is
             // left out of the live side's known records.
             ["SpeedWindows"] = ["ChangedAt"],

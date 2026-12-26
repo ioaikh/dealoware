@@ -30,6 +30,8 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         builder.Property(e => e.Currency).HasMaxLength(3);
         builder.Property(e => e.ActorKind).IsRequired().HasMaxLength(EngineEvent.MaxActorKindLength);
         builder.Property(e => e.ActorSub).HasMaxLength(EngineEvent.MaxActorSubLength);
+        // T24 (task document 3.6): participant-suspended's one recipient; null on every other event.
+        builder.Property(e => e.ParticipantSub).HasMaxLength(EngineEvent.MaxActorSubLength);
         builder.Property(e => e.DedupeKey).HasMaxLength(EngineEvent.MaxDedupeKeyLength);
 
         // T64: the assistant bot of a doorway move; no foreign key and no index, as the history's.
@@ -39,6 +41,7 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         builder.Ignore(e => e.IsListingEvent);
         builder.Ignore(e => e.NamesOnlyItsParticipant);
         builder.Ignore(e => e.IsToItsActorOnly);
+        builder.Ignore(e => e.IsToldWhileSuspended);
 
         builder.HasIndex(e => e.Id).IsUnique().HasDatabaseName("IX_EngineEvents_Id");
         builder.HasIndex(e => e.DedupeKey).IsUnique().HasDatabaseName(EngineEvent.DedupeIndexName);

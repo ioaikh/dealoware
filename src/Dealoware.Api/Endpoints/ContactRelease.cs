@@ -14,6 +14,12 @@ namespace Dealoware.Api.Endpoints;
 /// identity is set) an email is given only when its owner has the mark; otherwise the release is
 /// still allowed but holds no email.
 /// </para>
+/// <para>
+/// T24 (E6.7, the owner's answer of 21 December 2026, T24 task document 3.4): while the owner of the
+/// email is suspended the release holds no email and says "not verified", in every contact read, the
+/// accept's answer and its replay, and a deal signed meanwhile. The next read after a reinstatement
+/// has it again; a signed deal is never rewritten.
+/// </para>
 /// </summary>
 internal static class ContactRelease
 {
@@ -77,6 +83,10 @@ internal static class ContactRelease
         var principal = FieldPrincipal.User(callerSub);
         if (!fieldPolicy.Evaluate(principal, FieldClass.ContactEmail, FieldAction.ShareOutbound, context))
             return default;
+
+        // T24: a suspended grantor's email is not given, in the form T20 uses for one not verified.
+        if (!grantor.IsActive)
+            return new Released(true, null, false);
 
         var verified = grantor.ContactEmailVerifiedAt is not null
                        && fieldPolicy.Evaluate(principal, FieldClass.ContactEmailVerified, FieldAction.ShareOutbound, context);

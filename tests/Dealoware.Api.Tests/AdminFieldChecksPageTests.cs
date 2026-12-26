@@ -412,7 +412,7 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
     public void T61_18_TheEditScript_SendsTheReleaseThroughItsOnePlace()
     {
         var script = Script("console-edit.js");
-        Assert.Contains("(post ? send(\"POST\", api + post) : patch({ status: status }))", script, StringComparison.Ordinal);
+        Assert.Contains("(asked.post ? send(\"POST\", api + asked.post) : patch(asked.body))", script, StringComparison.Ordinal);
         Assert.Contains("var headers = { \"X-CSRF-TOKEN\": csrfToken(), \"If-Match\": etag };", script, StringComparison.Ordinal);
         Assert.Contains("\"released\"", script, StringComparison.Ordinal);
     }

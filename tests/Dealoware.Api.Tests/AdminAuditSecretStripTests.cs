@@ -681,4 +681,132 @@ public class AdminAuditSecretStripTests
         Assert.DoesNotContain(ZeroWidthKeySecret, text, StringComparison.Ordinal);
         Assert.DoesNotContain(ClientIp, text, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// T24: a text with an emoji, or any other character of two chars, is kept as written: it made the
+    /// whole snapshot the "invalid" placeholder before, so a suspension's reason, its state and its
+    /// version were lost. What looks like a secret beside one is still taken out.
+    /// </summary>
+    [Theory]
+    [InlineData("\U0001F6B2")]
+    [InlineData("Bike \U0001F6B2")]
+    [InlineData("\U0001F6B2 bike\n\U0001F468\u200D\U0001F469\u200D\U0001F467 and \u2764\uFE0F \U0001D538 \U00020BB7")]
+    [InlineData("one \U0001F6B2: two \U0001F6B2= three")]
+    [InlineData("Sold \u2705: two bikes \U0001F44D\U0001F3FD, \u2139\uFE0F: yes")]
+    [InlineData("1\uFE0F\u20E3: the frame 2\uFE0F\u20E3: the wheels \U0001F1F7\U0001F1F4= Bucharest")]
+    [InlineData("\"Great\U0001F600\": he said, \"thanks \u2764\uFE0F\"= the end")]
+    [InlineData("His password \U0001F511 was changed \u2705 and the session\U0001F389 is over: all good")]
+    [InlineData("\u200F\U0001F6B2 bike\u200F: \u20675\u2069 \u203C\uFE0F")]
+    public void ATextWithAnEmoji_IsKeptAsWritten(string text)
+    {
+        var stored = JsonDocument.Parse(AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = text, ["state"] = false })).RootElement;
+        Assert.Equal((text, JsonValueKind.False), (stored.GetProperty("reason").GetString(), stored.GetProperty("state").ValueKind));
+    }
+
+    [Theory]
+    [InlineData("\U0001F6B2 password={0}")]
+    [InlineData("password={0} \U0001F6B2")]
+    [InlineData("password\U0001F511={0}")]
+    [InlineData("password \U0001F511\uFE0F : {0}")]
+    [InlineData("\U0001F511 Bearer {0}")]
+    [InlineData("Bearer \U0001F511{0}")]
+    [InlineData("\U0001F6B2 {{\"password\":\"{0}\"}} \U0001F6B2")]
+    [InlineData("password \U0001F937\u200D\u2642\uFE0F: {0}")]
+    [InlineData("password \u2764\uFE0F\u200D\U0001F525: {0}")]
+    [InlineData("password \U0001F3F3\uFE0F\u200D\u26A7\uFE0F= {0}")]
+    [InlineData("password \U0001F511\u2705: {0}")]
+    [InlineData("\"password\U0001F511\": \"{0}\"")]
+    [InlineData("Bearer\U0001F511 {0}")]
+    [InlineData("Basic\U0001F511 {0}")]
+    public void ASecretBesideAnEmoji_IsStillTakenOut(string text)
+    {
+        const string secret = "LEAK-emoji-v1";
+        var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, text, secret), ["state"] = false });
+        Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
+        Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
+    }
+
+    /// <summary>The kinds of emoji, by how Unicode builds them, and the invisible marks that come with one.</summary>
+    private static readonly string[] Pictures =
+    [
+        "\U0001F511", // one character
+        "\u2705", "\u25FE", "\u2122\uFE0F", "\u24C2\uFE0F", // in the first plane: a symbol, a mathematical one, letters in a sign
+        "\U0001F44D\U0001F3FD", "\u270D\U0001F3FF", // a skin tone
+        "\U0001F468\u200D\U0001F469\u200D\U0001F467", "\U0001F937\U0001F3FD\u200D\u2642\uFE0F", "\u2764\uFE0F\u200D\U0001F525", // joined
+        "\U0001F1F7\U0001F1F4", "\U0001F3F3\uFE0F\u200D\u26A7\uFE0F", // a flag of two letters, a joined one
+        "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F", // a flag of tags
+        "1\uFE0F\u20E3", "5\u20E3", "#\uFE0F\u20E3", // a keycap
+        "\u2139\uFE0F", "\u203C\uFE0F", "\u3030\uFE0F", // a letter and two punctuation marks shown as pictures
+        "\u2714\uFE0E", // the other variation selector
+        "\u200F\U0001F511\u200F", "\u2067\u2705\u2069", "\u061C\U0001F511\u200E", // marks of direction
+        "\U0001F511 \u2705\U0001F511", // more than one
+    ];
+
+    /// <summary>
+    /// T24: every kind of emoji beside a name, its separator, its quotes and its value. {0} is the secret,
+    /// {1} the emoji.
+    /// </summary>
+    [Theory]
+    [InlineData("password{1}: {0}")]
+    [InlineData("password {1} : {0}")]
+    [InlineData("password{1}= {0}")]
+    [InlineData("password{1}\uA789 {0}")]
+    [InlineData("password{1}\uFF1D{0}")]
+    [InlineData("pin{1}: {0}")]
+    [InlineData("code {1} -> {0}")]
+    [InlineData("{1}password{1}:{1}{0}{1}")]
+    [InlineData("password: {1}\n{0}")]
+    [InlineData("password: {1} \"one\" {0}")]
+    [InlineData("\"password{1}\": \"{0}\"")]
+    [InlineData("'password {1}' = '{0}'")]
+    [InlineData("\"password\"{1}: \"{0}\"")]
+    [InlineData("Bearer{1} {0}")]
+    [InlineData("Bearer\u200F {1} {0}")]
+    [InlineData("Basic {1} {0}")]
+    [InlineData("Basic {1}: {0}")]
+    [InlineData("Digest {1}{0}")]
+    [InlineData("Token {1}\n{0}")]
+    [InlineData("https://example.com/?a={1}&token{1}={0}&b=1")]
+    public void ASecretBesideAnyKindOfEmoji_IsStillTakenOut(string text)
+    {
+        const string secret = "LEAK-emoji-v1";
+        Assert.All(Pictures, picture =>
+        {
+            var written = string.Format(System.Globalization.CultureInfo.InvariantCulture, text, secret, picture);
+            var stored = AdminAuditSnapshots.FromAllowedDictionary(new Dictionary<string, object?> { ["reason"] = written, ["state"] = false });
+            Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
+            Assert.False(JsonDocument.Parse(stored).RootElement.GetProperty("state").GetBoolean());
+            Assert.Equal(stored, AdminAuditSnapshots.Truncate(stored));
+        });
+    }
+
+    /// <summary>
+    /// T24: the time a text of emoji takes grows with its length and not with its square: such a text
+    /// takes a few milliseconds. The best of five runs is held to a wide bound, so a busy machine is none.
+    /// </summary>
+    [Theory]
+    [InlineData("\U0001F511")]
+    [InlineData("\u2705")]
+    [InlineData("\u2139\uFE0F ")]
+    [InlineData("1\uFE0F\u20E3 ")]
+    [InlineData("password\u2705\" ")]
+    [InlineData("a\uFE0F")]
+    public void ALongTextOfEmoji_IsReadInTimeInLineWithItsLength(string part)
+    {
+        var text = new System.Text.StringBuilder("password ");
+        while (text.Length < 16_000)
+            text.Append(part);
+        // Not escaped, as a serializer would: the text would be too long for the redaction then.
+        var snapshot = "{\"reason\":\"" + text.Replace("\"", "\\\"") + "\"}";
+
+        var best = TimeSpan.MaxValue;
+        for (var run = 0; run < 5; run++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.NotEqual(AdminAuditSnapshots.FailClosedPlaceholder, AdminAuditSnapshots.StripForbiddenKeys(snapshot));
+            best = watch.Elapsed < best ? watch.Elapsed : best;
+        }
+
+        Assert.True(best < TimeSpan.FromMilliseconds(250), $"{best}");
+    }
 }

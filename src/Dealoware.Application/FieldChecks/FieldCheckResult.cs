@@ -13,7 +13,7 @@ public sealed record FieldCheckRequest(IReadOnlyList<CheckedText> Texts)
 
     /// <summary>
     /// Asked at most once, just before a first outside call: whether the write would be refused
-    /// anyway (the listing limit, the start limit, the listing's status). True: no call is made, and
+    /// anyway (the listing limit; the start limit, or a listing that takes no start of the caller). True: no call is made, and
     /// the result may be <see cref="FieldCheckResult.NotAsked"/>.
     /// </summary>
     public Func<CancellationToken, Task<bool>>? RefusedAnyway { get; init; }

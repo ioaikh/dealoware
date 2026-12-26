@@ -336,9 +336,11 @@ public partial class AdminRouteDenialTests
             var ask = new Ask
             {
                 Session = session,
-                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? "{}" : null,
-                IfMatch = method == "PATCH" || IsRelease(row.Pattern) || TypeOf(row) == "proposals" ? etag : null,
-                ConfirmToken = method == "DELETE" ? new string('0', 64) : null
+                Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? GoodActionOf(row.Pattern) : null,
+                // T24: every action on a report names the state it was read in, as an edit does; T61: a
+                // listing's release and a decision on a proposed word too.
+                IfMatch = method == "PATCH" || IsRelease(row.Pattern) || TypeOf(row) is "reports" or "proposals" ? etag : null,
+                ConfirmToken = method == "DELETE" || row.Pattern.EndsWith("/remove", StringComparison.Ordinal) ? new string('0', 64) : null
             };
             var missing = await SendAsync(method, row.PathFor(AdminRouteTable.NoSuchId), ask);
             var deleted = await SendAsync(method, row.PathFor(seed.DeletedId(row)), ask);
@@ -379,6 +381,12 @@ public partial class AdminRouteDenialTests
         _ => """{"status":"Cancelled"}"""
     };
 
+    /// <summary>T24: a body the action takes, so that a refusal can only be about the record; the others read none.</summary>
+    private static string GoodActionOf(string pattern)
+        => pattern.EndsWith("/suspend", StringComparison.Ordinal) ? """{"reason":"Why","participantId":"participant:nobody"}"""
+            : pattern.EndsWith("/remove", StringComparison.Ordinal) ? """{"reason":"Why"}"""
+            : "{}";
+
     // ---- A write never repeats what was sent, nor a field the policy hides (TD-ADM-005, TD-ADM-141) ----
 
     public static TheoryData<string> WriteRows
@@ -396,9 +404,12 @@ public partial class AdminRouteDenialTests
         var tables = await EntityTablesAsync(taken);
         var probe = "probe" + Guid.NewGuid().ToString("N");
         // A write that takes an edit token gets the record's real one, so that the refusal can
-        // only come from the body (the listing-limit setting is such a write, with no id). A decision
-        // on a proposed word reads no body (T61): it gets the token of another state, so the word still waits.
-        var etag = TypeOf(row) == "proposals" ? "\"7-0123456789abcdef\"" : await EditTokenAsync(row, seed, session);
+        // only come from the body (the listing-limit setting is such a write, with no id). T24: a
+        // dismissal of a report, and T61: a decision on a proposed word, read no body: each gets the
+        // token of another state, so nothing may change.
+        var etag = TypeOf(row) == "proposals" || row.Pattern.EndsWith("/dismiss", StringComparison.Ordinal)
+            ? "\"7-0123456789abcdef\""
+            : await EditTokenAsync(row, seed, session);
 
         // Editable fields with values that break their rules, and every field the owner may not write.
         var body = JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -407,6 +418,7 @@ public partial class AdminRouteDenialTests
             ["name"] = probe + new string('n', 4100),
             ["description"] = probe + new string('d', 4100),
             ["isActive"] = probe,
+            ["reason"] = probe + new string('r', 600),
             ["status"] = probe,
             ["endsAt"] = probe,
             ["ownerParticipantId"] = probe,
@@ -475,6 +487,10 @@ public partial class AdminRouteDenialTests
             return 409; // reads no body; the seeded artifact is not on hold
         return pattern switch
         {
+            AdminReportEndpoints.BasePath + "/{id:guid}/dismiss" => 409,        // reads no body; its If-Match names another state
+            AdminReportEndpoints.BasePath + "/{id:guid}/suspend" => 400,        // a member the action does not take
+            AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent" => 200, // reads no body: asks for a confirm token, changes no record
+            AdminReportEndpoints.BasePath + "/{id:guid}/remove" => 428,         // no confirm token: refused before anything is read
             AdminSecuritySettingsEndpoints.PasswordPath => 400,
             AdminSecuritySettingsEndpoints.StepUpPath => 400,
             AdminSecuritySettingsEndpoints.RecoveryCodesPath => 400,

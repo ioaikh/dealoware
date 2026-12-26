@@ -117,6 +117,11 @@ public static class DatabaseTableGrants
         // T49: a rating is changed in place by the Platform's power 4 (its history is the Platform's).
         "Ratings",
 
+        // T24: a report's status moves at the operator's decision, and an unblock marks its row;
+        // the engine deletes neither.
+        "ParticipantBlocks",
+        "Reports",
+
         // T61: the field checks' chains, term lists and proposed words (the console writes them; a
         // list's entry is deleted for good), and the holds of listings, which a release ends.
         "FieldCheckChains",

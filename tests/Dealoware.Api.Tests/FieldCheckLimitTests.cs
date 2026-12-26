@@ -459,6 +459,47 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
     }
 
     /// <summary>
+    /// T24: a start on a listing whose owner is suspended, or has blocked the caller, is refused in the
+    /// words of a paused listing. Its intent is not sent either, and neither the end rule nor a slower
+    /// answer tells the three apart. After the unblock the same start is asked about and made.
+    /// </summary>
+    [Fact]
+    public async Task T61_22_AStartOnASuspendedOwnersListing_AndABlockedPersonsStart_MakeNoCall()
+    {
+        var services = new FakeServices();
+        await using var copy = WithKeys(_host, services);
+        await SetChainAsync(_host, FieldKinds.Intent, FieldCheckEndRules.Refuse, TermsStep, Step(FieldCheckAdapters.Jev));
+        await SetAsync(_host, FieldCheckSetting.JevKey, FieldCheckSetting.On);
+        var party = await RegisterAsync(_host, "owner");
+        var owner = ClientOf(copy, party);
+        var listing = await CreateIdAsync(owner, Body(intent: "hand down"));
+        var buyerParty = await RegisterAsync(_host, "buyer");
+        var buyer = ClientOf(copy, buyerParty);
+        var sent = services.Sent.Count;
+
+        async Task AssertRefusedUnsentAsync()
+        {
+            using var refused = await NegotiationStartHelper.StartAsync(buyer, listing, "share for a while");
+            await NegotiationStartHelper.AssertErrorAsync(refused, HttpStatusCode.Conflict, Dealoware.Api.Endpoints.NegotiationEndpoints.ListingNotTakingNegotiations);
+            Assert.Equal(sent, services.Sent.Count);
+        }
+
+        await SuspensionTestSupport.SuspendAsync(_host, party.Sub);
+        await AssertRefusedUnsentAsync();
+        await SuspensionTestSupport.ReinstateAsync(_host, party.Sub);
+
+        using (var blocked = await PostJsonAsync(party.Client, "/blocks", $$"""{"participantId":"{{buyerParty.Sub}}"}"""))
+            Assert.Equal(HttpStatusCode.Created, blocked.StatusCode);
+        await AssertRefusedUnsentAsync();
+        using (var lifted = await party.Client.DeleteAsync($"/blocks/{buyerParty.Sub}"))
+            Assert.Equal(HttpStatusCode.NoContent, lifted.StatusCode);
+
+        using (var started = await NegotiationStartHelper.StartAsync(buyer, listing, "share for a while"))
+            Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+        Assert.Equal(sent + 1, services.Sent.Count);
+    }
+
+    /// <summary>
     /// The write would have been refused when that was asked, so its texts were not checked in full; by
     /// the transaction it would not be. It is not stored unchecked: 409, and the same request again is
     /// checked and goes.
@@ -485,7 +526,7 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
         Assert.Single(services.Sent);
 
         var buyer = ClientOf(copy, await RegisterAsync(_host, "buyer"));
-        stale.Next = nameof(IArtifactRepository.IsActiveAsync);
+        stale.Next = nameof(IArtifactRepository.TakesStartOfAsync);
         using (var response = await NegotiationStartHelper.StartAsync(buyer, listing, "share for a while"))
             await AssertEngineWriteConflictAsync(response);
         Assert.Null(stale.Next);

@@ -1,0 +1,10 @@
+{
+  "description": "The platform's operator suspended the other buyer; to that person only. The message names no reason: the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
+  "type": "participant-suspended",
+  "headers": {
+    "Dealoware-Message-Id": "a62fd504-dffa-4297-a7c3-1cfedb7562e8",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "iamMWT6y8JZXFINtZIkLhhwLK8DD1oHbnlrWob8u5DJhVgHYOAL6tQvVAO_iEmFuetoCV_lP5NOOld9OBeBNRQ"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"a62fd504-dffa-4297-a7c3-1cfedb7562e8\",\"eventId\":\"c7adec98-59cd-43c1-8c68-cda84a9233bc\",\"type\":\"participant-suspended\",\"formatVersion\":1,\"time\":\"2026-12-25T16:00:00.000Z\",\"recipient\":\"participant:62ec9a36-1960-4750-b043-aedf2605f583\",\"by\":\"operator\"}"
+}

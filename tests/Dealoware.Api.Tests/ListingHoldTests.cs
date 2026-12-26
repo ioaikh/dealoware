@@ -324,6 +324,105 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         Assert.True(deleted.IsSuccessStatusCode, $"{(int)deleted.StatusCode}");
     }
 
+    // ---- T61-11 beside T24: the owner suspended, the listing reported ----------------------------------
+
+    /// <summary>
+    /// The operator suspends the owner of a listing on hold: the hold stays, and still refuses the
+    /// other side's accept. The release works meanwhile: the accept goes through, and the listing is
+    /// Active but not shown, and takes no start, as any listing of a suspended owner. After the
+    /// reinstatement a search finds it, and its owner reads no hold.
+    /// </summary>
+    [Fact]
+    public async Task T61_11_AHeldListingOfASuspendedOwner_StaysHeld_AndIsShownOnlyOnceReleasedAndReinstated()
+    {
+        var word = "TESTheldsuspended" + Guid.NewGuid().ToString("N")[..12];
+        var owner = await RegisterAsync(_host, "owner");
+        var buyer = await RegisterAsync(_host, "buyer");
+        var listing = await CreateIdAsync(owner.Client, Body(word, extra: "\"kind\": \"repeatable\""));
+        var side = await NegotiationDealHelper.SideAsync(owner, buyer, listing);
+        await HoldByEditAsync(_host, owner.Client, listing, repeatable: true, name: word);
+
+        await SuspensionTestSupport.SuspendAsync(_host, owner.Sub);
+        await SuspensionTestSupport.AssertSuspendedAsync(owner.Client.GetAsync($"/artifacts/{listing}"));
+        Assert.Equal(ListingStatus.Held, (await ListingAsync(_host, listing)).Status);
+        var hold = await OpenHoldAsync(listing, FieldKinds.Location);
+        using (var refused = await AcceptAsync(buyer.Client, side.Offer))
+            await NegotiationStartHelper.AssertErrorAsync(refused, HttpStatusCode.Conflict, OfferEndpoints.ListingOnHold);
+
+        // Lifted and set again: neither touches the hold, which the owner reads in between.
+        await SuspensionTestSupport.ReinstateAsync(_host, owner.Sub);
+        AssertAnswer(await ReadListingAsync(owner.Client, listing), "Held", hold);
+        Assert.Empty(await ListingSearchFilterCalls.FindAsync(buyer.Client, word, string.Empty));
+        await SuspensionTestSupport.SuspendAsync(_host, owner.Sub);
+
+        await ReleaseOkAsync(_host, listing);
+        Assert.Equal(ListingStatus.Active, (await ListingAsync(_host, listing)).Status);
+        Assert.Empty(await ListingSearchFilterCalls.FindAsync(buyer.Client, word, string.Empty));
+        var other = await RegisterAsync(_host, "other");
+        using (var start = await StartAsync(other.Client, listing))
+            await NegotiationStartHelper.AssertErrorAsync(start, HttpStatusCode.Conflict, NegotiationEndpoints.ListingNotTakingNegotiations);
+        await OkAsync(AcceptAsync(buyer.Client, side.Offer));
+
+        await SuspensionTestSupport.ReinstateAsync(_host, owner.Sub);
+        Assert.Equal([listing], await ListingSearchFilterCalls.FindAsync(buyer.Client, word, string.Empty));
+        AssertAnswer(await ReadListingAsync(owner.Client, listing), "Active", null);
+    }
+
+    /// <summary>
+    /// A listing on hold can be reported, and the queue shows its status. A dismissal and a suspension
+    /// from its report leave the hold as it is; a release makes a removal prepared before it stale; the
+    /// removal from the queue ends the hold, as its owner's own does.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "Held")]
+    [InlineData(true, "Paused")]
+    public async Task T61_11_AReportedListingOnHold_KeepsItsHold_UntilARemovalFromTheQueueEndsIt(bool paused, string status)
+    {
+        var owner = await RegisterAsync(_host, "owner");
+        var reporter = await RegisterAsync(_host, "reporter");
+        var listing = await CreateIdAsync(owner.Client);
+        if (paused)
+            await OkAsync(MoveAsync(owner.Client, listing, "pause"));
+        await HoldByEditAsync(_host, owner.Client, listing);
+        var session = await AdminSessionAsync(_host);
+
+        var dismissed = await ReportTestSupport.MadeAsync(ReportTestSupport.ReportListingAsync(reporter.Client, listing));
+        var (shown, _) = await ReportTestSupport.OpenAsync(_host, session, dismissed);
+        Assert.Equal(status, shown.GetProperty("target").GetProperty("state").GetString());
+        await ReportTestSupport.OkBodyAsync(ReportTestSupport.DismissAsync(_host, session, dismissed));
+        await OpenHoldAsync(listing, FieldKinds.Location);
+
+        var suspended = await ReportTestSupport.MadeAsync(ReportTestSupport.ReportListingAsync(reporter.Client, listing));
+        await ReportTestSupport.OkBodyAsync(ReportTestSupport.SuspendFromAsync(_host, session, suspended, owner.Sub));
+        await OpenHoldAsync(listing, FieldKinds.Location);
+        await SuspensionTestSupport.ReinstateAsync(_host, owner.Sub);
+
+        // A release between the removal's two steps: what the operator was shown no longer holds.
+        var removed = await ReportTestSupport.MadeAsync(ReportTestSupport.ReportListingAsync(reporter.Client, listing));
+        var intent = await ReportTestSupport.IntentAsync(_host, session, removed);
+        await ReleaseOkAsync(_host, listing);
+        await ReportTestSupport.AssertStatusAsync(ReportTestSupport.RemoveFromAsync(_host, session, removed, intent), HttpStatusCode.Conflict);
+        Assert.Null((await ListingAsync(_host, listing)).DeletedAt);
+
+        await HoldByEditAsync(_host, owner.Client, listing);
+        Assert.Equal([ListingHold.EndedByOperator, null], (await HoldsAsync(_host, listing)).Select(h => h.EndedBy));
+        await ReportTestSupport.RemovedFromAsync(_host, session, removed);
+
+        var holds = await HoldsAsync(_host, listing);
+        Assert.Equal([ListingHold.EndedByOperator, ListingHold.EndedByRemoval], holds.Select(h => h.EndedBy));
+        Assert.All(holds, h => Assert.NotNull(h.EndedAt));
+        // The owner reads why it was removed, and nothing of a hold; there is nothing left to release.
+        using (var gone = await owner.Client.GetAsync($"/artifacts/{listing}"))
+        {
+            var text = await gone.Content.ReadAsStringAsync();
+            Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
+            Assert.Equal(SuspensionTestSupport.Body("This listing was removed by the operator.", ReportTestSupport.WhyRemoved), text);
+        }
+
+        using var release = await ReleaseAsync(_host, session, listing, "\"7-0123456789abcdef\"");
+        Assert.Equal(HttpStatusCode.NotFound, release.StatusCode);
+    }
+
     // ---- T61-11: no accept while a hold is open -------------------------------------------------------
 
     /// <summary>

@@ -594,6 +594,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RemovalReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<uint?>("SearchTextVersion")
                         .HasColumnType("INTEGER");
 
@@ -1194,6 +1198,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("OrderGroup")
                         .IsRequired()
                         .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ParticipantSub")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Reason")
@@ -2017,6 +2025,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("SuspendedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SuspensionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("TEXT");
 
@@ -2035,7 +2050,42 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("Sub")
                         .IsUnique();
 
+                    b.HasIndex(new[] { "Sub" }, "IX_Participants_NotShown")
+                        .HasFilter("NOT \"IsActive\" OR \"DeletedAt\" IS NOT NULL");
+
                     b.ToTable("Participants", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Participants.ParticipantBlock", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BlockedSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerSub", "BlockedSub")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ParticipantBlocks_LivePair")
+                        .HasFilter("\"RemovedAt\" IS NULL");
+
+                    b.ToTable("ParticipantBlocks", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Participants.RevokedToken", b =>
@@ -2224,6 +2274,73 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_Ratings_Kind", "\"Kind\" IN ('participant', 'bot', 'listing')");
 
                             t.HasCheckConstraint("CK_Ratings_Score", "\"Score\" >= 0 AND \"Score\" <= 1000");
+                        });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Reports.Report", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReporterSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectOwnerSub")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterSub", "SubjectKind", "SubjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reports_Open_Reporter_Subject")
+                        .HasFilter("\"Status\" = 'open'");
+
+                    b.HasIndex("Status", "CreatedAt", "Id")
+                        .HasDatabaseName("IX_Reports_Status_CreatedAt_Id");
+
+                    b.HasIndex("SubjectKind", "SubjectId", "Status")
+                        .HasDatabaseName("IX_Reports_Subject_Status");
+
+                    b.ToTable("Reports", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Reports_Status", "\"Status\" IN ('open', 'dismissed', 'removed', 'suspended')");
+
+                            t.HasCheckConstraint("CK_Reports_SubjectKind", "\"SubjectKind\" IN ('listing', 'participant')");
                         });
                 });
 

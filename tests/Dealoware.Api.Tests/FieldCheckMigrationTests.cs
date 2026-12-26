@@ -12,7 +12,7 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T61-24 (task document 3.1): migration 30, <c>T61FieldChecks</c>, is the last. It makes the four
+/// T61-24 (task document 3.1): migration 31, <c>T61FieldChecks</c>, is the last. It makes the four
 /// tables <c>FieldCheckChains</c>, <c>FieldCheckTerms</c>, <c>FieldTermProposals</c> and
 /// <c>ListingHolds</c> with their keys and indexes and does nothing else: no change to an existing
 /// table, no raw SQL, no data; it passes the release check. The grants, the database check's lists and
@@ -35,9 +35,10 @@ public class FieldCheckMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(30, ordered.Count);
+        Assert.Equal(31, ordered.Count);
         Assert.Equal(T61FieldChecks.MigrationId, ordered[^1]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^2]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^2]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^3]);
         Assert.EndsWith("_T61FieldChecks", T61FieldChecks.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
@@ -177,7 +178,7 @@ public class FieldCheckMigrationTests
     {
         // Up to the schema before it, with a listing stored there; then this migration.
         await using (var db = new DealowareDbContext(options))
-            await db.GetService<IMigrator>().MigrateAsync(T49Ratings.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T24ReportsSuspensionBlocking.MigrationId);
         var tablesBefore = await TablesAsync(options, tablesSql);
         Assert.DoesNotContain(tablesBefore, NewTables.Contains);
         var before = await ListingOfThePreviousReleaseAsync(options);
@@ -235,7 +236,7 @@ public class FieldCheckMigrationTests
 
         // Down takes the four away and leaves the listings; up makes them again, empty.
         await using (var db = new DealowareDbContext(options))
-            await db.GetService<IMigrator>().MigrateAsync(T49Ratings.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T24ReportsSuspensionBlocking.MigrationId);
         Assert.Equal(tablesBefore, await TablesAsync(options, tablesSql));
         await using (var db = new DealowareDbContext(options))
         {
