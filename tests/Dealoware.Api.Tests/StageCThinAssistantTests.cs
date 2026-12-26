@@ -165,9 +165,9 @@ public class StageCThinAssistantTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.NotNull(result);
-        // T22e1: the five moves but the accept join the five reads.
+        // T22e1: the five moves but the accept join the five reads; T47: the two knowledge tools.
         Assert.Equal(
-            ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "withdraw_offer"],
+            ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile", "get_strategy", "list_artifacts", "read_knowledge", "suggest_knowledge", "withdraw_offer"],
             result.AvailableTools.Order(StringComparer.Ordinal));
     }
 
