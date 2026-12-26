@@ -17,12 +17,12 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T24-33 (task document 3.10, 6): migration 29, <c>T24ReportsSuspensionBlocking</c>, is the 29th and
-/// last and sorts after T64's; it only adds, with no raw SQL and no data, the four nullable columns
+/// T24-33 (task document 3.10, 6): migration 30, <c>T24ReportsSuspensionBlocking</c>, is the 30th and
+/// last and sorts after T49's; it only adds, with no raw SQL and no data, the four nullable columns
 /// (<c>Participants.SuspensionReason</c> and <c>SuspendedAt</c>, <c>Artifacts.RemovalReason</c>,
 /// <c>EngineEvents.ParticipantSub</c>), the index <c>IX_Participants_NotShown</c> and the tables
 /// <c>Reports</c> and <c>ParticipantBlocks</c>, and passes the release check; the grants, the database
-/// check's lists and the SQLite time columns hold them. On both databases: up from T64's migration
+/// check's lists and the SQLite time columns hold them. On both databases: up from T49's migration
 /// with every row and value kept; the previous release's reads and writes, which name no new column,
 /// work on the new schema, and a participant it deactivates is suspended with no reason; one open
 /// report per reporter and target, one live block per pair, the two checks; down and up again.
@@ -41,15 +41,15 @@ public class SuspensionMigrationTests
     ];
 
     [Fact]
-    public void T24_33_TheMigration_Is29thAndLast_SortsAfterT64s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T24_33_TheMigration_Is30thAndLast_SortsAfterT49s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(29, ordered.Count);
+        Assert.Equal(30, ordered.Count);
         Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^1]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^2]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^2]);
         Assert.EndsWith("_T24ReportsSuspensionBlocking", T24ReportsSuspensionBlocking.MigrationId, StringComparison.Ordinal);
-        Assert.True(string.CompareOrdinal(T24ReportsSuspensionBlocking.MigrationId, T64DoorwayMoveMark.MigrationId) > 0);
+        Assert.True(string.CompareOrdinal(T24ReportsSuspensionBlocking.MigrationId, T49Ratings.MigrationId) > 0);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
@@ -188,7 +188,7 @@ public class SuspensionMigrationTests
     }
 
     [Fact]
-    public async Task T24_33_Sqlite_UpFromT64_KeepsEveryRow_ThePreviousReleasesWrites_TheIndexes_AndDownAndUp()
+    public async Task T24_33_Sqlite_UpFromT49_KeepsEveryRow_ThePreviousReleasesWrites_TheIndexes_AndDownAndUp()
     {
         await using var connection = new SqliteConnection($"Data Source=T24Suspension_{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
         await connection.OpenAsync();
@@ -211,7 +211,7 @@ public class SuspensionMigrationTests
     }
 
     [PostgresOnlyFact]
-    public async Task T24_33_Postgres_UpFromT64_KeepsEveryRow_ThePreviousReleasesWrites_TheIndexes_AndDownAndUp()
+    public async Task T24_33_Postgres_UpFromT49_KeepsEveryRow_ThePreviousReleasesWrites_TheIndexes_AndDownAndUp()
     {
         Assert.True(IsolatedWebApplicationFactory.TryBuildTestPostgresConnectionString(out var baseCs));
         await using (var conn = new NpgsqlConnection(baseCs))
@@ -274,10 +274,10 @@ public class SuspensionMigrationTests
     {
         Guid active = Guid.NewGuid(), deactivated = Guid.NewGuid(), removed = Guid.NewGuid(), listing = Guid.NewGuid(), engineEvent = Guid.NewGuid();
 
-        // The database as T64's release leaves it, with rows of its own.
+        // The database as T49's migration leaves it, with rows of its own.
         await using (var db = new DealowareDbContext(options))
         {
-            await db.GetService<IMigrator>().MigrateAsync(T64DoorwayMoveMark.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T49Ratings.MigrationId);
             await InsertParticipantAsync(db, active, "true", null);
             await InsertParticipantAsync(db, deactivated, "false", null);
             await InsertParticipantAsync(db, removed, "true", At);
@@ -285,7 +285,7 @@ public class SuspensionMigrationTests
             await InsertEventAsync(db, engineEvent, listing);
         }
 
-        // Every table of T64's schema with its columns, and what each one holds.
+        // Every table of T49's schema with its columns, and what each one holds.
         Dictionary<string, List<string>> columnsBefore;
         Dictionary<string, List<string>> rowsBefore;
         await using (var db = new DealowareDbContext(options))
@@ -345,10 +345,10 @@ public class SuspensionMigrationTests
         await AssertReportsAsync(options);
         await AssertBlocksAsync(options);
 
-        // Down to T64's migration: what was added goes, the rows stay; and up again.
+        // Down to T49's migration: what was added goes, the rows stay; and up again.
         await using (var db = new DealowareDbContext(options))
         {
-            await db.GetService<IMigrator>().MigrateAsync(T64DoorwayMoveMark.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T49Ratings.MigrationId);
             var down = await ColumnsAsync(db, catalog);
             Assert.Equal(columnsBefore.Keys.Order(StringComparer.Ordinal), down.Keys.Order(StringComparer.Ordinal));
             foreach (var (table, columns) in columnsBefore)

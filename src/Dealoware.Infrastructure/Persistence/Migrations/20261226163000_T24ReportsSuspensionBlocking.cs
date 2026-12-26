@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Dealoware.Infrastructure.Persistence.Migrations;
 
 /// <summary>
-/// T24 (E8.1, E6.7, E6.8, A3, A4, task document 3.10): migration 29, reports, suspension with a
+/// T24 (E8.1, E6.7, E6.8, A3, A4, task document 3.10): migration 30, reports, suspension with a
 /// reason, and blocking. Additions only; no row is written or changed; no raw SQL and no trigger.
 /// <list type="bullet">
 /// <item><c>Participants</c>: <c>SuspensionReason</c> and <c>SuspendedAt</c>, both nullable with no
@@ -35,7 +35,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 [Migration(MigrationId)]
 public partial class T24ReportsSuspensionBlocking : Migration
 {
-    public const string MigrationId = "20261226112555_T24ReportsSuspensionBlocking";
+    public const string MigrationId = "20261226163000_T24ReportsSuspensionBlocking";
 
     protected override void Up(MigrationBuilder migrationBuilder)
     {

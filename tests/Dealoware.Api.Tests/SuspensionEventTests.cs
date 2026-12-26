@@ -245,7 +245,7 @@ public sealed class SuspensionEventTests
         Assert.Single(EngineEvent.Types, EngineEvent.ParticipantSuspended);
         Assert.Equal(EngineEvent.Types.Count, EngineEvent.Types.Distinct().Count());
         var example = Assert.Single(PlatformContractExamples.Messages, m => m.Type == EngineEvent.ParticipantSuspended);
-        Assert.Equal("22-participant-suspended", example.Name);
+        Assert.Equal("23-participant-suspended", example.Name);
         Assert.Equal(EngineEvent.Types.Order(), PlatformContractExamples.Messages.Select(m => m.Type).Distinct().Order());
     }
 

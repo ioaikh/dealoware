@@ -192,7 +192,7 @@ All under `/admin/api/reports`, behind the admin session, the origin check and a
 
 ### 3.10 Data, privacy and logs
 
-One migration, additive only: `20261226112555_T24ReportsSuspensionBlocking`, the 29th. Written after T63's, it now follows T64's (`20261226110454_T64DoorwayMoveMark`), which merged first and sorts before it, so its number stayed.
+One migration, additive only: `20261226163000_T24ReportsSuspensionBlocking`, the 30th. It was first written after T63's. T64's (`20261226110454_T64DoorwayMoveMark`) and T49's (`20261226112752_T49Ratings`) merged first, so it was given a later number than theirs; nothing in it changed.
 
 | Table | Change |
 |-------|--------|
@@ -202,7 +202,7 @@ One migration, additive only: `20261226112555_T24ReportsSuspensionBlocking`, the
 | `Reports` (new) | `Id`, `ReporterSub`, `SubjectKind` (`listing`, `participant`), `SubjectId`, `SubjectOwnerSub` null (a listing's owner at the report), `Reason` varchar(1000) null (always filled by a report; null only after an erasure), `Status` (`open`, `dismissed`, `removed`, `suspended`), `CreatedAt`, `DecidedAt` null, `Version`; unique index on reporter and target where open; indexes on (`Status`, `CreatedAt`, `Id`) and on the target |
 | `ParticipantBlocks` (new) | `Id`, `OwnerSub`, `BlockedSub`, `CreatedAt`, `RemovedAt` null; unique index on the pair where not removed. A removed block is marked, never deleted |
 
-If another step's migration merges first, this one is made again with a later number; nothing else depends on the number. Lists to update with it: the migration pins, `DatabaseTableGrants.MayChange` (both new tables), `DatabaseCheck` (`CreatedAt` of both as created columns; `DecidedAt` and `RemovedAt` as changed ones; `HardDeleteTables` stays as it is), and `SqliteDateTimeOffsetRewrite.Columns` (the five new time columns). Nothing goes into `BaselineSchema`.
+If another step's migration merges first again, this one takes a later number again; nothing else depends on the number. Lists to update with it: the migration pins, `DatabaseTableGrants.MayChange` (both new tables), `DatabaseCheck` (`CreatedAt` of both as created columns; `DecidedAt` and `RemovedAt` as changed ones; `HardDeleteTables` stays as it is), and `SqliteDateTimeOffsetRewrite.Columns` (the five new time columns). Nothing goes into `BaselineSchema`.
 
 New field classes, denied to everyone not named:
 
@@ -233,8 +233,8 @@ Logs: one Information line per suspension, reinstatement, report made, report de
 ## 5. README, Postman and the contract
 
 - **README:** "Authentication" and "Speed Limits" (the 401 body, `:165`, `:689`, `:944`), "The Platform, Bots and Passes" (the 409's `reason`), "Artifact API" (search, the owner's 404 body), "Negotiation API" (row 10, blocks, contact while suspended), "Events" (the type, who gets it), and a new section "Reports, Suspension and Blocking (T24)".
-- **Postman:** a new folder `20-Reports-and-Blocks` in the negotiations collection: report, repeat, own listing, block, the list, a start refused, unblock, a start made. CI runs the whole collection, this folder with the others, with Newman against the commit's own engine: the job `Postman collection` in `ci.yml`, added here, since CI had only read the collection's text before. Suspension needs the console and is covered by the tests of section 7.
-- **Contract:** `contracts/platform/v1`: one message example for `participant-suspended` and two request examples, a pass reporting (`19-pass-report`) and a pass blocking (`20-pass-block`), each with the next free number at merge; the README's notes on the pass 409 and on the 401 body. The note on the reason says that it is for the signed-in person only, shown as text, and never logged or stored. All changes only add; the contract stays v1. The exit tool needs no change: its event table lists what its own run causes, and the run suspends nobody. A `participant-suspended` message that reached it would fail the run, since it names neither the run's negotiations nor its listing; a test proves that.
+- **Postman:** a new folder `21-Reports-and-Blocks` in the negotiations collection: report, repeat, own listing, block, the list, a start refused, unblock, a start made. CI runs the whole collection, this folder with the others, with Newman against the commit's own engine: the job `Postman collection` in `ci.yml`, added here, since CI had only read the collection's text before. Suspension needs the console and is covered by the tests of section 7.
+- **Contract:** `contracts/platform/v1`: one message example for `participant-suspended` and two request examples, a pass reporting (`24-pass-report`) and a pass blocking (`25-pass-block`), each with the next free number at merge; the README's notes on the pass 409 and on the 401 body. The note on the reason says that it is for the signed-in person only, shown as text, and never logged or stored. All changes only add; the contract stays v1. The exit tool needs no change: its event table lists what its own run causes, and the run suspends nobody. A `participant-suspended` message that reached it would fail the run, since it names neither the run's negotiations nor its listing; a test proves that.
 - **Operator note:** `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md`: how to suspend, reinstate and work through the queue, what the person sees, the notes of section 4 on what not to write in a reason, the release and the rollback.
 
 ## 6. Release and rollback
@@ -283,7 +283,7 @@ Each engine test carries its number. "PG" also runs on PostgreSQL in CI; the cla
 | T24-30 | E6.8 | Block, list, unblock; yourself, unknown, repeated, the limit; another person's blocks are not reachable |
 | T24-31 | E6.8 | The blocked person's start is 409, byte for byte as a paused listing; the other direction, existing negotiations and search are unchanged; after the unblock, 201 |
 | T24-32 | all | The field policy for the six classes and every caller type, the Platform refused each one; no reason, report text, reporter or email in any log line |
-| T24-33 | all | The migration on both databases, up from T64's schema with data kept, and the previous release's queries on the new schema; grants, the database check and the SQLite rewrite tied to the model (PG) |
+| T24-33 | all | The migration on both databases, up from T49's schema with data kept, and the previous release's queries on the new schema; grants, the database check and the SQLite rewrite tied to the model (PG) |
 | T24-34 | A3, A4 | The page tests: the edit page's reason and dialog, the notes of section 4 at all four reason boxes, the record page, the Reports page in each state, text encoded, the audit pages; every new route refused without a session, without anti-forgery and from another origin |
 | T24-35 | A3, A4 | In the browser (`e2e/console/reports.spec.ts`, `edit.spec.ts`): suspend and reinstate, dismiss, remove, a conflict shown, keyboard only, axe clean |
 | T24-36 | E8.1, E6.8 | The Postman folder in CI: every request of the collection sent to the running engine (the job `Postman collection`), and the folder's requests and statuses held by a test |

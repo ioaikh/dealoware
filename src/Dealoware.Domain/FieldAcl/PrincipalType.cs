@@ -43,7 +43,7 @@ public enum PrincipalType
     /// <summary>
     /// T20 (E6.1, GA C2): the Platform, acting by its powers on a signed call. Not remapped by
     /// resource ownership. Reads no field; writes only what its powers set (the contact email with
-    /// its verified mark, a bot's name and scope).
+    /// its verified mark, a bot's name and scope, and, T49, a rating's score, level and reasons).
     /// </summary>
     Platform
 }

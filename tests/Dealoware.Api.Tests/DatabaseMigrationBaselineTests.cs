@@ -53,6 +53,7 @@ public class DatabaseMigrationBaselineTests
         T22AssistantDoorway.MigrationId,
         T63DefaultStrategies.MigrationId,
         T64DoorwayMoveMark.MigrationId,
+        T49Ratings.MigrationId,
         T24ReportsSuspensionBlocking.MigrationId
     ];
 
@@ -766,8 +767,9 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(T22AssistantDoorway.MigrationId, migrations[25]);
         Assert.Equal(T63DefaultStrategies.MigrationId, migrations[26]);
         Assert.Equal(T64DoorwayMoveMark.MigrationId, migrations[27]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, migrations[28]);
-        Assert.Equal(29, migrations.Count);
+        Assert.Equal(T49Ratings.MigrationId, migrations[28]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, migrations[29]);
+        Assert.Equal(30, migrations.Count);
     }
 
     [Fact]

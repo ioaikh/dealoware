@@ -5,7 +5,7 @@
 | Scope | General Plan step T24: HLS E8.1 (reports), E6.7 (suspension), E6.8 (blocking), A3 (the reports queue), A4 (suspend and reinstate with a reason) and T24's event of E7.1. Nothing of T52 (the data file and account deletion) or T55 (asking for a second look) |
 | Task document | `docs/specs/2026-12-26__spec__spec__t24-reports-suspension-blocking.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in one pull request from the branch `claude/t24-reports-suspension`. **T24 closes when that pull request is merged** |
-| Built from | `main` at `701bcf8` (T63's close, release 18); `main` at `eca45fd` (T64's first pull request) merged in with `1652e00` |
+| Built from | `main` at `701bcf8` (T63's close, release 18); `main` at `eca45fd` (T64's first pull request) merged in with `1652e00`, and at `c0d2fa0` (T49) with the merge after `7cd07b7` |
 | Reviews | The task document: two independent reviews on 26 December 2026, their eighteen findings applied in `3962c7c`. The code: the pull request's own review is not in this record |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md` |
 
@@ -22,7 +22,7 @@ No question waits for the owner.
 
 **The suspension** (part 1: `c9dd3e5`, `34acd55`, `25188f3`; task document 3.1 to 3.6, 3.10).
 
-- Migration 29, `20261226112555_T24ReportsSuspensionBlocking`, for the whole step and additive only: `Participants.SuspensionReason` and `SuspendedAt`, `Artifacts.RemovalReason`, `EngineEvents.ParticipantSub`, the tables `Reports` and `ParticipantBlocks`, and their indexes.
+- Migration 30, `20261226163000_T24ReportsSuspensionBlocking`, for the whole step and additive only: `Participants.SuspensionReason` and `SuspendedAt`, `Artifacts.RemovalReason`, `EngineEvents.ParticipantSub`, the tables `Reports` and `ParticipantBlocks`, and their indexes.
 - `ParticipantSuspension`, the one service that suspends and reinstates, for the edit page and the queue. A reason is required both ways and is in the audit row whole.
 - The 401 of a suspended person has a body with the reason (`SuspendedAnswerMiddleware`); an assistant's has none. The refusal of a pass has the reason too.
 - Search, its count and pages, and the doorway's reads leave out the listings of suspended and removed owners. No contact read and no later signed deal has a suspended party's email.
@@ -35,7 +35,7 @@ No question waits for the owner.
 - `ListingRemoval`: the owner's removal and the queue's are one code. The owner of a listing removed from the queue reads why in the 404.
 - A blocked person's start is refused with the paused listing's answer, byte for byte.
 - The audit log keeps a text with an emoji. Before, its redaction gave up on such a text and the whole row was lost (3.1).
-- Two contract examples, the Postman folder `20-Reports-and-Blocks`, and a CI job that runs the whole Postman collection against the commit's own engine.
+- Two contract examples, the Postman folder `21-Reports-and-Blocks`, and a CI job that runs the whole Postman collection against the commit's own engine.
 
 **The console** (part 3: `9bf142e`, `5e63547`; section 4).
 
@@ -53,7 +53,7 @@ No question waits for the owner.
 3. An action that could only be refused has no button on the page. The route refuses it all the same.
 4. A removal whose numbers no longer hold shows the new ones and keeps the reason; nothing is removed until the operator confirms them.
 5. A suspension from a listing's report settles every open report about that listing, so its removal is no longer offered there. The operator's note says to remove first when both are wanted.
-6. T24's migration was written before T64's merged and sorts after it, so it kept its number.
+6. T64 and T49 merged first. T24's migration took a later number than theirs and is the 30th; its Postman folder is the 21st, its contract examples are the requests 24 and 25 and the message 23. Nothing else changed for it.
 
 ## Faults found by CI, and their causes
 
@@ -93,3 +93,16 @@ The full requirement of each row is in the task document's section 7. "Both" mea
 - The lists that name every migration, event type, page, route or record type have T24's.
 - `ListingSearchPlanTests` looks at the plans' reads of the participants' table too, which it did not before. One read is let through: the index of the participants not shown, which holds only those. That a long such list is never read again for each listing is T24-11's own check.
 
+## CI
+
+Counts are from each run's results files (`.trx`), over every `UnitTestResult`. "Not executed" are skipped tests: on SQLite the PostgreSQL-only tests, on PostgreSQL the few that skip there.
+
+| Head | CI run | Build & Test (SQLite) | PostgreSQL Sec Tests |
+|------|--------|-----------------------|----------------------|
+| `25188f3` (part 1) | 51960995187 | 5,911 passed, 0 failed (356 not executed) | 3,359 passed, 0 failed (3) |
+| `ed6d8f6` (part 2) | 51967955545 | 6,021 passed, 0 failed (364) | 3,448 passed, **2 failed** (3): above |
+| `5e63547` (part 3, with T64) | 51972283424 | 6,065 passed, 0 failed (365) | 3,474 passed, 0 failed (3) |
+
+In each run the other jobs passed: the database changes since the last release, the upgrade rehearsal from release 18, the new database rehearsal, the image build and, from part 2 on, the Postman collection. In the rehearsal release 18 runs on the new schema, and its migrate step refuses it with exit 1 and changes no grant, so a rollback skips that step.
+
+The Admin UI's run 51972286502 at `5e63547` had the two failures above in each browser, and passed everything else.

@@ -60,6 +60,8 @@ public static class DatabaseCheck
             ["Bots"] = "CreatedAt",
             ["CallbackAddresses"] = "CreatedAt",
             ["CallbackChallengeWindows"] = null,
+            // T49: a side's feedback after a deal, written once.
+            ["DealFeedbacks"] = "CreatedAt",
             ["DealRecords"] = "CreatedAt",
             ["DeliveryAttempts"] = "At",
             ["DeliveryDestinations"] = null,
@@ -92,6 +94,8 @@ public static class DatabaseCheck
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
+            // T49: a rating's first set stamps CreatedAt; UpdatedAt moves with every change.
+            ["Ratings"] = "CreatedAt",
             // T24: a report is made once, by the reporter.
             ["Reports"] = "CreatedAt",
             ["RequestReceipts"] = "CreatedAt",
@@ -185,6 +189,8 @@ public static class DatabaseCheck
             // T63: the console's change and in-use choice set UpdatedAt, its soft delete DeletedAt,
             // as on Artifacts.
             ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
+            // T49: every change of a rating, a bot's lowering with its participant's included.
+            ["Ratings"] = ["UpdatedAt"],
             // T24: the operator's decision sets DecidedAt with the status.
             ["Reports"] = ["DecidedAt"],
             // T18: every write of a counter sets ChangedAt, so a counter moved after the cutoff is

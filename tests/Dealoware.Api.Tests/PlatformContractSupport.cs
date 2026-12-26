@@ -387,11 +387,32 @@ internal static class PlatformContractExamples
         new("18-pass-reject",
             "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
-        new("19-pass-report",
+        new("19-set-participant-rating",
+            "T49, power 4: set a participant's rating: the score (a whole number from 0 to 1000, never shown to anyone), the level (low, new, known or trusted) and 1 to 5 reasons, which the participant reads. "
+            + "The answer gives back the score and the level, with repeat true when the stored rating already was this one. A participant's lower level lowers its bots that stand above it.",
+            "PUT", $"/platform/participants/{SellerSub}/rating",
+            """{"score":720,"level":"known","reasons":["Most of your deals went through.","A second reason, as an example."]}""", null, null, 200),
+        new("20-set-bot-rating",
+            "T49, power 4: set a bot's rating. Its level is never above its participant's (409); a participant with no rating stands at new.",
+            "PUT", $"/platform/bots/{Bot}/rating",
+            """{"score":410,"level":"new","reasons":["An example reason for this bot."]}""", null, null, 200),
+        new("21-set-listing-rating",
+            "T49, power 4: set a listing's rating, in any status of the listing but removed.",
+            "PUT", $"/platform/listings/{Listing}/rating",
+            """{"score":655,"level":"known","reasons":["An example reason for this listing."]}""", null, null, 200),
+        new("22-pass-standing",
+            "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
+            "GET", "/profile/standing", "", Pass, null, 200),
+        new("23-pass-feedback",
+            "T49: the user's feedback after a deal, with a pass: did the deal go through (true or false), and a thumb about the other party (up or down). Once for each side of an agreed negotiation: "
+            + "the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
+            "POST", $"/negotiations/{Negotiation}/feedback",
+            """{"wentThrough":true,"thumb":"up"}""", Pass, null, 201),
+        new("24-pass-report",
             "T24: the user reports a listing (or, with participantId in place of listingId, a person) with a pass. The report waits for the operator; nobody else is told of it, and no answer repeats its text. The same report again while the first is open is 200 with the same answer.",
             "POST", "/reports",
             $$"""{"listingId":"{{Listing}}","reason":"The pictures are of another bicycle."}""", Pass, null, 201),
-        new("20-pass-block",
+        new("25-pass-block",
             "T24: the user blocks a person with a pass: that person can start no negotiation about the user's listings. Nobody is told; GET /blocks lists the user's own, and DELETE /blocks/{participantId} lifts one.",
             "POST", "/blocks",
             $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
@@ -399,7 +420,8 @@ internal static class PlatformContractExamples
 
     /// <summary>
     /// An event message to write as an example: its event, recipient and other party; T64: and, for
-    /// a move made at the assistant doorway, the mover's assistant bot.
+    /// a move made at the assistant doorway, the mover's assistant bot; T49: and, for feedback, the
+    /// giver's own answers.
     /// </summary>
     public sealed record MessageSpec(
         string Name,
@@ -418,7 +440,8 @@ internal static class PlatformContractExamples
         string? Currency = null,
         DateTimeOffset? EndsAt = null,
         Guid? ParticipantId = null,
-        Guid? DoorwayBot = null)
+        Guid? DoorwayBot = null,
+        EventMessages.FeedbackAnswers? Feedback = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -436,7 +459,7 @@ internal static class PlatformContractExamples
         }
 
         /// <summary>The body, as the engine writes it for the recipient.</summary>
-        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal);
+        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal, Feedback);
     }
 
     public static IReadOnlyList<MessageSpec> Messages { get; } =
@@ -491,11 +514,16 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
-        new("22-participant-suspended",
+        new("22-deal-feedback",
+            "The buyer gave its feedback on the deal: it went through, and a thumb up about the seller; to the buyer only, never to the other party. "
+            + "Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
+            EngineEvent.DealFeedback, At.AddHours(48), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Listing: Listing,
+            Feedback: new EventMessages.FeedbackAnswers(WentThrough: true, Thumb: "up")),
+        new("23-participant-suspended",
             "The platform's operator suspended the other buyer; to that person only. The message names no reason: "
             + "the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). "
             + "It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
-            EngineEvent.ParticipantSuspended, At.AddHours(27), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
+            EngineEvent.ParticipantSuspended, At.AddHours(49), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

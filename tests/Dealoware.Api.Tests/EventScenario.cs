@@ -50,7 +50,8 @@ public sealed class EventScenario
 
     /// <summary>
     /// The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired,
-    /// [3] warned, [4] on the second listing, [5] stopped by the doorway's repeat stop (T22e1),
+    /// [3] warned, [4] on the second listing, accepted, with the feedback of both its sides, whose
+    /// answers are opposite (T49), [5] stopped by the doorway's repeat stop (T22e1),
     /// then, its assistant's final move, an accept that waits, which its owner rejects (T22f),
     /// then closed, on the second listing.
     /// </summary>
@@ -168,6 +169,11 @@ public sealed class EventScenario
         var second = await CreatedIdAsync(PlaceAsync(o, n5, 200m));
         await OkAsync(AcceptAsync(Buyers[3].Client, second));
         await OkAsync(CompleteAsync(o, Second));
+
+        // T49: both sides give their feedback on that deal, with opposite answers: deal-feedback,
+        // to each giver only.
+        await DealFeedbackSupport.GivenAsync(o, n5, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(Buyers[3].Client, n5, wentThrough: false, "down");
 
         // Removed: the main listing, closing the warned negotiation.
         await RemoveOkAsync(o, Main);

@@ -40,6 +40,7 @@ public class DoorwayEventTests
     [InlineData(EngineEvent.OfferPlaced, EngineEvent.ReasonSafetyLimit)]
     [InlineData(EngineEvent.NegotiationStarted, null)]
     [InlineData(EngineEvent.ParametersNeeded, EngineEvent.ReasonPlatformDefault)]
+    [InlineData(EngineEvent.DealFeedback, null)]
     [InlineData(EngineEvent.ParticipantSuspended, null)]
     public void T22_24_Record_RefusesEveryOtherEventNamingNeitherANegotiationNorAListing(string type, string? reason)
     {

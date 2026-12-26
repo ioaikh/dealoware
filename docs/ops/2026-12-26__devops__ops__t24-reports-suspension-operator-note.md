@@ -66,7 +66,7 @@ One Information line each, with IDs only: `Participant <id> suspended by the ope
 
 An ordinary release: the migrate step, then the new copies. It needs the owner's recorded OK, as every release does. There is no new setting, secret or alarm.
 
-- **Migration 29** (`20261226112555_T24ReportsSuspensionBlocking`) only adds: columns that may be empty, two tables (`Reports`, `ParticipantBlocks`) and their indexes. Release 18 runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
+- **Migration 30** (`20261226163000_T24ReportsSuspensionBlocking`) only adds: columns that may be empty, two tables (`Reports`, `ParticipantBlocks`) and their indexes. Release 18 runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
 - **Suspend and reinstate nobody until the old copies have stopped.** An old copy's console page asks for no reason, and an old copy may take up the message to the person and drop it.
 - **After the switch, look at the suspended people**: `/admin/participants?status=Suspended`. Anyone suspended before T24 has no reason; their record page shows a dash. They are told only that the account is suspended. To give one, reinstate the person and suspend them again with a reason.
 - From this release on, the listings of people suspended or removed earlier leave search too.
@@ -82,7 +82,7 @@ WHERE NOT "IsActive" AND "DeletedAt" IS NULL AND "SuspensionReason" IS NULL;
 
 ## A rollback past T24
 
-1. The rollback rules of T64 and T63 hold too, if the rollback goes past them (their own notes in this folder).
+1. The rollback rules of T49, T64 and T63 hold too, if the rollback goes past them (their own notes in this folder).
 2. Roll back **without the migrate step**: the previous release's migrate step refuses a database with tables it does not know (exit 1, and it changes nothing). Leave T24's tables and columns in place.
 
 What the previous release then does:

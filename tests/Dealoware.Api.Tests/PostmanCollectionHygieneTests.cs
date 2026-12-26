@@ -226,7 +226,7 @@ public class PostmanCollectionHygieneTests
         var file = Path.Combine(RepoRoot(), "postman", "Dealoware-PoC-Negotiations.postman_collection.json");
         using var doc = JsonDocument.Parse(File.ReadAllText(file));
         var folder = doc.RootElement.GetProperty("item").EnumerateArray()
-            .Single(f => f.GetProperty("name").GetString() == "20-Reports-and-Blocks");
+            .Single(f => f.GetProperty("name").GetString() == "21-Reports-and-Blocks");
         Assert.Equal(
             [
                 "POST {{baseUrl}}/reports 201", "POST {{baseUrl}}/reports 200", "POST {{baseUrl}}/reports 400",

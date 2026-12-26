@@ -44,6 +44,9 @@ public static class DatabaseTableGrants
     /// <summary>T63: each side's goal in a negotiation: the API may only read them and add to them.</summary>
     public const string NegotiationSideGoalsTable = "NegotiationSideGoals";
 
+    /// <summary>T49 (E10.2): the feedback after a deal: the API may only read it and add to it.</summary>
+    public const string DealFeedbacksTable = "DealFeedbacks";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -111,6 +114,9 @@ public static class DatabaseTableGrants
         "PlatformDefaultStrategies",
         "ParticipantDefaultChoices",
 
+        // T49: a rating is changed in place by the Platform's power 4 (its history is the Platform's).
+        "Ratings",
+
         // T24: a report's status moves at the operator's decision, and an unblock marks its row;
         // the engine deletes neither.
         "ParticipantBlocks",
@@ -131,5 +137,8 @@ public static class DatabaseTableGrants
         // T63: a side's goal is written once by the start and never changed (T52 changes the
         // grant if it deletes them).
         NegotiationSideGoalsTable,
+        // T49: a side gives its feedback once; it is never changed or removed (T52 changes the
+        // grant if it deletes them).
+        DealFeedbacksTable,
     ];
 }
