@@ -3,6 +3,7 @@ using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Assistant;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -136,6 +137,10 @@ public static class DependencyInjection
         services.AddScoped<Dealoware.Domain.Ratings.IRatingRepository, RatingRepository>();
         services.AddScoped<Dealoware.Domain.Ratings.IDealFeedbackRepository, DealFeedbackRepository>();
         services.AddScoped<IEngineSettingRepository, EngineSettingRepository>();
+        // T61 (E1.6, E1.8): the field checks' chains and term lists, and the holds of listings.
+        // The runner and its settings are registered by the API project.
+        services.AddScoped<IFieldCheckRepository, FieldCheckRepository>();
+        services.AddScoped<IListingHoldRepository, ListingHoldRepository>();
 
         // T10: one transaction for an engine write that claims its listing first.
         services.AddScoped<IEngineUnitOfWork, EngineUnitOfWork>();

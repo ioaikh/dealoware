@@ -65,7 +65,9 @@ public static class AdminReturnQuery
             ("sort", SortKey(AdminListPages.Artifacts.SortKeys)),
             .. Common,
             ("participant", Text(AdminListQuery.MaxFilterLength)),
-            .. Dates
+            .. Dates,
+            ("status", Statuses(AdminReadEndpoints.ListingStatuses)),
+            (AdminListQuery.OnHoldKey, OneOf("true"))
         ],
         ["/admin/negotiations"] =
         [

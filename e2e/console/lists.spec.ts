@@ -41,9 +41,9 @@ const LISTS = [
   },
   {
     path: '/admin/artifacts', name: 'artifacts', heading: 'Artifacts',
-    columns: ['Name', 'Owner participant', 'Created', 'Updated'],
+    columns: ['Name', 'Owner participant', 'Status', 'Created', 'Updated'],
     sorts: ['name', 'created', 'updated'],
-    statuses: [],
+    statuses: ['Active', 'Paused', 'Held', 'Reserved', 'Completed'],
     search: 'Search by artifact name',
   },
   {
@@ -222,6 +222,8 @@ test('each list: the locked columns in order, Updated newest first, its own stat
     const statusLabels = await page.locator('fieldset.statuses label').allTextContents();
     expect(statusLabels.sort()).toEqual([...list.statuses].sort());
     await expect(page.getByLabel('Deleted', { exact: true })).toHaveCount(0);
+    // T61: "Has an open hold" only on Artifacts.
+    await expect(page.getByLabel('Has an open hold', { exact: true })).toHaveCount(list.name === 'artifacts' ? 1 : 0);
     // B04: amount only on Offers.
     await expect(page.locator('#amountMin')).toHaveCount(list.name === 'offers' ? 1 : 0);
     // B07: the search names what it matches.

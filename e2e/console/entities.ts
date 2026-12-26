@@ -19,6 +19,8 @@ import path from 'node:path';
  *   - 1,236 offers in five statuses (none Withdrawn), one soft-deleted;
  *   - no report, unless asked for: then seven open ones and 60 dismissed
  *     (seed_entities.py, REPORT ROWS).
+ * With `holds` (T61): Garden tools is Held and Vintage camera is Paused, each
+ * with an open hold.
  */
 
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
@@ -39,10 +41,19 @@ export type ReportsSeeded = Seeded & {
 
 type Table = 'Participants' | 'Artifacts' | 'Negotiations' | 'Offers';
 
-/** `edit`: also the rows edit.spec.ts changes (seed_entities.py, EDIT ROWS); `reports`: also the REPORT ROWS. */
-export function seedEntities(options: { empty?: Table[]; edit?: boolean; reports?: boolean } = {}): Seeded {
+/**
+ * `edit`: also the rows edit.spec.ts changes (seed_entities.py, EDIT ROWS); `reports`: also the
+ * REPORT ROWS; `holds`: two listings on hold, for field-checks.spec.ts (HOLD ROWS).
+ */
+export function seedEntities(options: { empty?: Table[]; edit?: boolean; reports?: boolean; holds?: boolean } = {}): Seeded {
   if (!DB || !PYTHON) throw new Error('SIGN_IN_E2E_DB and SIGN_IN_E2E_PYTHON are not set: start the suite with e2e/console/run.sh');
-  const run = runEntitySeedScript({ db: DB, empty: options.empty ?? [], ...(options.edit ? { edit: true } : {}), ...(options.reports ? { reports: true } : {}) });
+  const run = runEntitySeedScript({
+    db: DB,
+    empty: options.empty ?? [],
+    ...(options.edit ? { edit: true } : {}),
+    ...(options.reports ? { reports: true } : {}),
+    ...(options.holds ? { holds: true } : {}),
+  });
   if (run.status !== 0) throw new Error(`seeding the entities failed: ${run.stderr}`);
   return JSON.parse(run.stdout) as Seeded;
 }

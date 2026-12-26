@@ -1,4 +1,5 @@
 using Dealoware.Api.Auth;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Strategies.Dtos;
 using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.FieldAcl;
@@ -83,8 +84,8 @@ public static class StrategyCopyEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status409Conflict);
 
-        group.MapPatch("/{id:guid}/strategy", (HttpContext context, Guid id, UpdateStrategyRequest request, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, TimeProvider clock, CancellationToken ct)
-                => EditAsync(context, kind, id, request, copies, resolver, fieldPolicy, unitOfWork, clock, ct))
+        group.MapPatch("/{id:guid}/strategy", (HttpContext context, Guid id, UpdateStrategyRequest request, IStrategyCopyRepository copies, IStrategyResolver resolver, IFieldPolicy fieldPolicy, IEngineUnitOfWork unitOfWork, IEngineSettingRepository settings, FieldCheckSettings fieldChecks, TimeProvider clock, CancellationToken ct)
+                => EditAsync(context, kind, id, request, copies, resolver, fieldPolicy, unitOfWork, settings, fieldChecks, clock, ct))
             .WithName($"Edit{name}Strategy")
             .Produces(StatusCodes.Status200OK, answer)
             .Produces<ValidationProblemDetails>(StatusCodes.Status400BadRequest)
@@ -347,6 +348,8 @@ public static class StrategyCopyEndpoints
         IStrategyResolver resolver,
         IFieldPolicy fieldPolicy,
         IEngineUnitOfWork unitOfWork,
+        IEngineSettingRepository settings,
+        FieldCheckSettings fieldChecks,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -383,7 +386,8 @@ public static class StrategyCopyEndpoints
         {
             // T62 (task document 2.14): the end time as a date or a duration, not both.
             var (checkedGuardrails, checkedMinutes, guardrailErrors) = StrategyRules.ValidateCopyEdit(
-                guardrailsSent, now, copy.LatestEndAt);
+                guardrailsSent, now, copy.LatestEndAt,
+                await fieldChecks.OfferTermsContactCheckAsync(settings, cancellationToken));
             errors.AddRange(guardrailErrors);
             guardrails = checkedGuardrails ?? guardrails;
             endsAfterMinutes = checkedMinutes;

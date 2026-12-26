@@ -11,10 +11,12 @@ Called by e2e/console/entities.ts with one JSON object on standard input:
             (e2e/console/edit.spec.ts), listed under EDIT ROWS below
     reports optional, true: also the reports of the Reports page's tests
             (e2e/console/reports.spec.ts), listed under REPORT ROWS below
+    holds   optional, true: also two listings on hold
+            (e2e/console/field-checks.spec.ts), listed under HOLD ROWS below
 
 Every run starts from the same rows: the four tables (and the subject
-entities of artifacts, the listings' reservations, and the reports) are
-emptied, then filled. It prints one JSON object
+entities of artifacts, the listings' reservations and holds, and the reports)
+are emptied, then filled. It prints one JSON object
 with the ids the tests look for. Nothing here is real: names are invented,
 addresses are on example.test.
 
@@ -35,13 +37,15 @@ RUN_DATABASE = "e2e.db"
 RUN_MARKER = ".dealoware-e2e-run"
 RUN_MARKER_TEXT = "dealoware e2e run"
 
-# Children first: the reservations hold keys of the listings, negotiations and offers (T13). A report
-# names what it is about by its identifier, with no key (T24).
-TABLES = ("Reports", "ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
+# Children first: the reservations hold keys of the listings, negotiations and offers (T13), a hold
+# the key of its listing (T61). A report names what it is about by its identifier, with no key (T24).
+TABLES = ("Reports", "ListingHolds", "ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
 MAY_BE_EMPTIED = {"Participants", "Artifacts", "Negotiations", "Offers"}
 
 # Status numbers as the app stores them.
 NEGOTIATION = {"Open": 0, "Closed": 1, "Expired": 2, "Paused": 3, "Agreed": 4}
+LISTING_PAUSED = 1
+LISTING_HELD = 2
 LISTING_RESERVED = 3
 OFFER = {"Open": 0, "Accepted": 1, "Declined": 2, "Superseded": 3, "Cancelled": 4}
 
@@ -90,6 +94,13 @@ OPEN_REPORTS = [
 ]
 DECIDED_REPORTS = 60
 
+# HOLD ROWS, only with "holds" (T61): a listing's status, and its open hold's kind of field and
+# reason. The second is Paused by its owner, so its hold is not in its status.
+HOLDS = [
+    ("Garden tools", LISTING_HELD, "description", "not-listed"),
+    ("Vintage camera", LISTING_PAUSED, "subject", "not-listed"),
+]
+
 BULK = 200
 OFFERS = 1234
 BASE = datetime(2026, 11, 20, 15, 0, 0, tzinfo=timezone.utc)
@@ -135,6 +146,7 @@ def main() -> None:
     empty = set(request.get("empty") or [])
     edit = request.get("edit") is True
     reports = request.get("reports") is True
+    holds = request.get("holds") is True
     if not empty <= MAY_BE_EMPTIED:
         sys.exit("empty may name Participants, Artifacts, Negotiations and Offers only")
 
@@ -343,8 +355,19 @@ def main() -> None:
                     report("listing", f"Seed artifact {i:03d}", sub[f"Seed participant {i + 100:03d}"], f"Seed report {i:03d}",
                            created, "dismissed", created + timedelta(days=1))
 
+            if holds:
+                for name, status, field, reason in HOLDS:
+                    con.execute("UPDATE Artifacts SET Status = ?, Version = 1 WHERE Id = ?", (status, things[name]))
+                    con.execute(
+                        """INSERT INTO ListingHolds (Id, ArtifactId, Source, Field, Reason, HeldAt, UpdatedAt, EndedAt, EndedBy)
+                           VALUES (?, ?, 'field-check', ?, ?, ?, ?, NULL, NULL)""",
+                        (new_id(), things[name], field, reason, stamp(BASE - timedelta(hours=4)), stamp(BASE - timedelta(hours=4))),
+                    )
+
             if empty & {"Offers", "Negotiations", "Artifacts"}:
                 con.execute("DELETE FROM ListingReservations")
+            if "Artifacts" in empty:
+                con.execute("DELETE FROM ListingHolds")
             for table in ("Offers", "Negotiations", "Artifacts", "Participants"):
                 if table in empty:
                     if table == "Artifacts":

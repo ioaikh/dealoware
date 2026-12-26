@@ -134,6 +134,24 @@ public static partial class AdminEditToken
                 person is { } q ? (q.IsActive ? "1" : "0") : null
             ]);
 
+    /// <summary>
+    /// T61 (task document 3.3): the chain of one kind of field: its row, version, time of last
+    /// change, steps and end rule. A chain never stored has the token of its starting setup at
+    /// version 0, so the first change of two at once is the one that is stored.
+    /// </summary>
+    public static string For(Dealoware.Domain.FieldChecks.FieldCheckChain chain)
+        => Build("field-check-chain", chain.Id, chain.Version, chain.UpdatedAt, deletedAt: null, [chain.Kind, chain.Steps, chain.EndRule]);
+
+    /// <summary>T61 (task document 2.7, 3.3): a proposed word: its row, version, state and what is proposed.</summary>
+    public static string For(Dealoware.Domain.FieldChecks.FieldTermProposal proposal)
+        => Build(
+            "field-term-proposal",
+            proposal.Id,
+            proposal.Version,
+            proposal.CreatedAt,
+            deletedAt: null,
+            [proposal.Kind, proposal.List, proposal.TermHash, proposal.State]);
+
     /// <summary>The token as an <c>ETag</c> header value: a strong validator, in quotes.</summary>
     public static string ToHeader(string token) => $"\"{token}\"";
 

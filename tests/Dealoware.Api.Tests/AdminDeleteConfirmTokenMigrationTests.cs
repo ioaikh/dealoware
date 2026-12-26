@@ -47,7 +47,7 @@ public class AdminDeleteConfirmTokenMigrationTests
         var partyB = Participant.Create("Beta");
         var artifact = Artifact.Create(partyA.Sub, [SubjectEntity.Create("Widget", "desc")], "sell");
         var (negotiation, _) = Negotiation.Create(artifact.Id, partyA.Sub, partyB.Sub, "sell", "buy");
-        var (offer, _) = Offer.Create(negotiation!.Id, partyA.Sub, partyB.Sub, 10m, "usd", "terms");
+        var (offer, _) = Offer.Create(negotiation!.Id, partyA.Sub, partyB.Sub, 10m, "usd", "terms", checkContact: true);
         await using (var db = new DealowareDbContext(options))
         {
             db.AdminSessions.Add(session);

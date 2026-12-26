@@ -3,6 +3,7 @@ using Dealoware.Api.Moves;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
@@ -10,6 +11,7 @@ using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
@@ -41,6 +43,10 @@ namespace Dealoware.Api.Endpoints;
 /// 
 /// T10 (spec §7): the create is refused with 409 when the owner already holds
 /// as many listings as their limit allows. The limit is checked on create only.
+///
+/// T61 (task document 2.5, 2.6): a create and an edit pass the field check before their
+/// transaction: a text refused is a 400, and a text the check is in doubt about stores the listing
+/// and puts it on hold for the operator. Every answer to the owner names an open hold in <c>hold</c>.
 /// </summary>
 public static class ArtifactEndpoints
 {
@@ -151,7 +157,12 @@ public static class ArtifactEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IEngineSettingRepository settings,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         JwtService jwtService,
         CancellationToken cancellationToken)
     {
@@ -165,12 +176,26 @@ public static class ArtifactEndpoints
 
         var validation = ArtifactValidator.Validate(request);
         if (!validation.IsValid)
+            return Invalid(validation.Errors);
+
+        // The limit in force: the owner's override, else the setting (T10 spec §7).
+        async Task<int> LimitAsync(CancellationToken ct) => EngineSetting.ListingLimitFor(
+            await participantRepository.GetListingLimitOverrideAsync(sub, ct),
+            await settings.GetValueAsync(EngineSetting.ListingLimitKey, ct));
+
+        // T61 (task document 2.5): the field check, before the transaction.
+        var check = await fieldCheck.CheckAsync(
+            new FieldCheckRequest(ListingFieldTexts.Of(request))
+            {
+                ParticipantId = sub,
+                RefusedAnyway = async ct =>
+                    await artifactRepository.CountTowardListingLimitAsync(sub, ct) >= await LimitAsync(ct)
+            },
+            cancellationToken);
+        if (check.IsRefused)
         {
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    { "errors", validation.Errors.ToArray() }
-                });
+            await proposals.KeepAsync(check);
+            return Invalid(check.Messages);
         }
 
         var artifact = ArtifactMapper.ToDomain(request, sub);
@@ -180,6 +205,7 @@ public static class ArtifactEndpoints
         // second create by the same owner waits here and then counts this one. Then the count,
         // the limit in force (the owner's override, else the setting), and the listing.
         var signedOut = false;
+        var changedMeanwhile = false;
         var limit = 0;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
@@ -191,28 +217,74 @@ public static class ArtifactEndpoints
                     return false;
                 }
 
-                limit = EngineSetting.ListingLimitFor(
-                    await participantRepository.GetListingLimitOverrideAsync(sub, ct),
-                    await settings.GetValueAsync(EngineSetting.ListingLimitKey, ct));
+                limit = await LimitAsync(ct);
                 if (await artifactRepository.CountTowardListingLimitAsync(sub, ct) >= limit)
                     return false;
 
+                // T61 (2.4): not checked in full, since the owner was at the limit a moment ago.
+                if (check.NotAsked)
+                {
+                    changedMeanwhile = true;
+                    return false;
+                }
+
                 await artifactRepository.AddAsync(artifact, ct);
+                // T61 (2.6): a doubt stores the listing Held, in the same transaction.
+                if (check.Doubt is { } doubt)
+                    await holds.DoubtAsync(artifact, FieldCheckDoubt(doubt), eventLog, DateTimeOffset.UtcNow, ct);
                 return true;
             },
             cancellationToken);
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the write.
+        await proposals.KeepAsync(check);
 
         if (!stored)
         {
             // Rolled back, nothing stored.
             return signedOut
                 ? Results.Unauthorized()
-                : Results.Conflict(new { error = ListingLimitReached(limit) });
+                : Results.Conflict(new { error = changedMeanwhile ? EngineWriteConflictMiddleware.Message : ListingLimitReached(limit) });
         }
 
-        var response = ArtifactMapper.ToResponse(artifact);
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Created($"/artifacts/{artifact.Id}", response);
+        return Results.Created(
+            $"/artifacts/{artifact.Id}",
+            await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+    }
+
+    /// <summary>The create's and the edit's 400: the validator's lines, or the field check's (T61, task document 3.2).</summary>
+    private static IResult Invalid(IEnumerable<string> errors)
+        => Results.ValidationProblem(new Dictionary<string, string[]> { { "errors", errors.ToArray() } });
+
+    private static ListingDoubt FieldCheckDoubt(FieldDoubt doubt)
+        => new(ListingHold.SourceFieldCheck, doubt.Kind, doubt.Reason);
+
+    /// <summary>
+    /// T61 (task document 2.6, 2.8): the listing's answer to its owner, with its open hold as the
+    /// field policy allows. The hold is read in every status, as the accept reads it: the release
+    /// before T61 knows no holds and can leave an open one on an Active or a Completed listing.
+    /// </summary>
+    private static async Task<ArtifactResponse> OwnerAnswerAsync(
+        Artifact artifact,
+        string sub,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
+        CancellationToken cancellationToken)
+        => (await OwnerAnswersAsync([artifact], sub, holds, fieldPolicy, cancellationToken))[0];
+
+    private static async Task<List<ArtifactResponse>> OwnerAnswersAsync(
+        IReadOnlyList<Artifact> artifacts,
+        string sub,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
+        CancellationToken cancellationToken)
+    {
+        var mayRead = fieldPolicy.Evaluate(
+            FieldPrincipal.User(sub), FieldClass.ListingHold, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub));
+        var openHolds = await holds.GetOpenOfAsync(
+            mayRead ? artifacts.Select(a => a.Id).ToList() : [],
+            cancellationToken);
+        return ArtifactMapper.ToResponseList(artifacts, openHolds);
     }
 
     /// <summary>
@@ -223,7 +295,10 @@ public static class ArtifactEndpoints
     /// (404, before any 409, so that no reason tells anyone else the listing's
     /// state); the version the <c>If-Match</c> names (409); a status that
     /// allows an edit (409). The same content writes nothing: 200, the version
-    /// as it was.
+    /// as it was. T61 (task document 2.5): other content passes the field check,
+    /// every text of it, before the transaction: refused is a 400, and a doubt puts
+    /// the listing on hold with the edit (an Active one becomes Held, a Paused one
+    /// stays Paused until its owner's resume).
     /// <para>
     /// Otherwise one transaction (spec §11): its first statement claims the
     /// listing at that version, owner and status; a material change then
@@ -240,10 +315,15 @@ public static class ArtifactEndpoints
         CreateArtifactRequest request,
         IArtifactRepository artifactRepository,
         IOfferRepository offerRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -264,13 +344,7 @@ public static class ArtifactEndpoints
 
         var validation = ArtifactValidator.Validate(request);
         if (!validation.IsValid)
-        {
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    { "errors", validation.Errors.ToArray() }
-                });
-        }
+            return Invalid(validation.Errors);
 
         var artifact = await artifactRepository.GetByIdForOwnerAsync(id, sub, cancellationToken);
         if (artifact is null)
@@ -293,6 +367,15 @@ public static class ArtifactEndpoints
         var change = artifact.CompareContent(content);
         if (change != ListingChange.None)
         {
+            var check = await fieldCheck.CheckAsync(
+                new FieldCheckRequest(ListingFieldTexts.Of(request)) { ParticipantId = sub },
+                cancellationToken);
+            if (check.IsRefused)
+            {
+                await proposals.KeepAsync(check);
+                return Invalid(check.Messages);
+            }
+
             var stored = await unitOfWork.ExecuteAsync(
                 async ct =>
                 {
@@ -310,9 +393,12 @@ public static class ArtifactEndpoints
                         await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, EngineEvent.ReasonListingChanged, ct);
 
                     await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
+                    if (check.Doubt is { } doubt)
+                        await holds.DoubtAsync(artifact, FieldCheckDoubt(doubt), eventLog, now, ct);
                     return true;
                 },
                 cancellationToken);
+            await proposals.KeepAsync(check);
 
             if (!stored)
             {
@@ -329,7 +415,7 @@ public static class ArtifactEndpoints
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
     }
 
     /// <summary>An edit prepared against another version: the engine's own 409 for a lost race.</summary>
@@ -340,35 +426,50 @@ public static class ArtifactEndpoints
         HttpContext context,
         Guid id,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
         CancellationToken cancellationToken)
         => MoveStatusAsync(
-            context, id, (listing, now) => listing.Pause(now), NotPausable,
-            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            context, id, (listing, now) => listing.Pause(now), NotPausable, (_, _, _, _) => Task.CompletedTask,
+            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
-    /// <summary>T10 (spec §6.2): the owner's resume, only from Paused, back to Active (<see cref="MoveStatusAsync"/>).</summary>
+    /// <summary>
+    /// T10 (spec §6.2): the owner's resume, only from Paused, back to Active (<see cref="MoveStatusAsync"/>).
+    /// T61 (task document 2.6): its transaction claims the listing first and then reads its open
+    /// hold; with one, the listing becomes Held at once, with the event, and the answer says so.
+    /// </summary>
     private static Task<IResult> ResumeArtifact(
         HttpContext context,
         Guid id,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
+        IEngineEventLog eventLog,
         CancellationToken cancellationToken)
         => MoveStatusAsync(
             context, id, (listing, now) => listing.Resume(now), NotResumable,
-            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            async (listing, versionRead, now, ct) =>
+            {
+                await ListingClaims.ForOwnerResumeAsync(artifactRepository, id, listing.OwnerParticipantId, versionRead, ct);
+                await holds.HoldIfOpenAsync(listing, eventLog, now, ct);
+            },
+            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T10 (spec §6.1, §6.2, §11.3): the pause and the resume. The checks, in
     /// this order: sign-in; the listing the caller's and not removed (404,
     /// before any 409, so that no reason tells anyone else the listing's
     /// status); a status the move is made from (409 with the reason, nothing
-    /// written). Then one transaction whose one statement is the listing's
+    /// written). Then one transaction: <paramref name="beforeSave"/> (nothing for
+    /// a pause; the claim and the open hold for a resume, T61) and the listing's
     /// save: the concurrency check of the listing row changes it only while
     /// its version is the one read here, and holds it until the commit, so a
     /// start that comes after waits and then sees the pause. A save that finds
@@ -383,7 +484,10 @@ public static class ArtifactEndpoints
         Guid id,
         Func<Artifact, DateTimeOffset, bool> move,
         Func<ListingStatus, string> refusal,
+        Func<Artifact, uint, DateTimeOffset, CancellationToken, Task> beforeSave,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -404,9 +508,12 @@ public static class ArtifactEndpoints
             return Results.NotFound();
         }
 
+        var versionRead = artifact.Version;
+        var now = DateTimeOffset.UtcNow;
+
         // Only from the status the spec gives, through the move table (spec §4.2); a move
         // refused changes nothing, and its reason names the status, to the owner only.
-        if (!move(artifact, DateTimeOffset.UtcNow))
+        if (!move(artifact, now))
         {
             return Results.Conflict(new { error = refusal(artifact.Status) });
         }
@@ -414,13 +521,14 @@ public static class ArtifactEndpoints
         await unitOfWork.ExecuteAsync(
             async ct =>
             {
+                await beforeSave(artifact, versionRead, now, ct);
                 await artifactRepository.SaveChangesAsync(ct);
                 return true;
             },
             cancellationToken);
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
     }
 
     /// <summary>
@@ -435,6 +543,8 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         INegotiationRepository negotiationRepository,
         IOfferRepository offerRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -457,7 +567,7 @@ public static class ArtifactEndpoints
                 eventLog.StageListing(EngineEvent.ListingCompleted, artifact.Id, now, owner);
                 return true;
             },
-            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T13 (spec §7.3): the owner's reopen of a Reserved listing (<see cref="ReservedMoveAsync"/>).
@@ -465,6 +575,8 @@ public static class ArtifactEndpoints
     /// negotiation on the listing lapsed → Expired, paused past the limit or with no time →
     /// Closed, their open offers cancelled, otherwise → Open with its frozen offers as they are;
     /// then the listing Active (decision 92). The Agreed negotiation is not touched (decision 93).
+    /// T61 (task document 2.6): with an open hold the listing becomes Held at once. None is expected,
+    /// since a listing on hold takes no accept.
     /// </summary>
     private static Task<IResult> ReopenArtifact(
         HttpContext context,
@@ -474,6 +586,8 @@ public static class ArtifactEndpoints
         IOfferRepository offerRepository,
         IListingReservationRepository reservationRepository,
         IEngineSettingRepository settings,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -497,9 +611,10 @@ public static class ArtifactEndpoints
                 if (!artifact.Reopen(now))
                     return false;
                 eventLog.StageListing(EngineEvent.ListingReopened, artifact.Id, now, owner);
+                await holds.HoldIfOpenAsync(artifact, eventLog, now, ct);
                 return true;
             },
-            artifactRepository, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T13 (spec §7.1): the complete and the reopen. The checks, in this order: sign-in (401);
@@ -517,6 +632,8 @@ public static class ArtifactEndpoints
         Func<ListingStatus, string> refusal,
         Func<Artifact, DateTimeOffset, CancellationToken, Task<bool>> move,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -558,7 +675,7 @@ public static class ArtifactEndpoints
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(ArtifactMapper.ToResponse(artifact));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
     }
 
     /// <summary>
@@ -572,7 +689,7 @@ public static class ArtifactEndpoints
     /// the open offers in the listing's negotiations, the frozen ones of a
     /// Paused negotiation included, are cancelled,
     /// with the same conditional update as a material edit's; the listing is
-    /// soft-deleted (<see cref="Artifact.MarkRemoved"/>).
+    /// soft-deleted (<see cref="Artifact.MarkRemoved"/>) and its open hold ended (T61).
     /// Each negotiation and offer it changes takes the next version (R3, R4),
     /// so a party action that read one before fails its save with 409, and
     /// an accept that committed first is skipped and stands. A claim that
@@ -618,10 +735,11 @@ public static class ArtifactEndpoints
         HttpContext context,
         Guid id,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
-        IFieldPolicy fieldPolicy,
         CancellationToken cancellationToken)
     {
         var (sub, _) = await AuthHelper.GetAuthenticatedSub(
@@ -648,14 +766,15 @@ public static class ArtifactEndpoints
             return Results.NotFound();
         }
 
-        var response = ArtifactMapper.ToResponse(artifact);
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(response);
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
     }
 
     private static async Task<IResult> ListOwnArtifacts(
         HttpContext context,
         IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -670,7 +789,6 @@ public static class ArtifactEndpoints
         }
 
         var artifacts = await artifactRepository.GetByOwnerAsync(sub, cancellationToken);
-        var response = ArtifactMapper.ToResponseList(artifacts);
-        return Results.Ok(response);
+        return Results.Ok(await OwnerAnswersAsync(artifacts, sub, holds, fieldPolicy, cancellationToken));
     }
 }

@@ -18,6 +18,7 @@ namespace Dealoware.Api.Admin;
 /// <item>S-A12 Security settings (<see cref="AdminSecuritySettingsPage"/>);</item>
 /// <item>S-E1 Engine settings (<see cref="AdminEngineSettingsPage"/>, T10);</item>
 /// <item>S-E2 Default strategies (<see cref="AdminPlatformDefaultsPage"/>, T63c);</item>
+/// <item>S-E3 Field checks (<see cref="AdminFieldChecksPage"/>, T61);</item>
 /// <item>S-D3 for any other page path under /admin/ that no route answers:
 /// "We can't find that page." with a 404 (<see cref="UseAdminPageNotFound"/>).</item>
 /// </list>
@@ -37,6 +38,7 @@ public static class AdminConsolePages
         Page(app.MapGet(AdminSignedInPage.EngineSettings, AdminEngineSettingsPage.RenderAsync));
         Page(app.MapGet(AdminSignedInPage.DefaultStrategies, AdminPlatformDefaultsPage.RenderAsync));
         Page(app.MapGet(AdminSignedInPage.Reports, AdminReportsPage.RenderAsync));
+        Page(app.MapGet(AdminSignedInPage.FieldChecks, AdminFieldChecksPage.RenderAsync));
         app.MapAdminListPages();
     }
 

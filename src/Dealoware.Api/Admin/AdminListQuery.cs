@@ -30,6 +30,16 @@ public sealed record AdminListQuery
     /// <see cref="TrySplitStatuses"/>. Empty: every status.
     /// </summary>
     public IReadOnlyList<string> Statuses { get; init; } = [];
+
+    /// <summary>T61: the artifact list's key for "has an open hold".</summary>
+    public const string OnHoldKey = "onHold";
+
+    /// <summary>
+    /// T61 (task document 3.3): only the listings with an open hold, whatever their status: the
+    /// ones to release before a rollback (4). Read by the artifact list alone.
+    /// </summary>
+    public bool OnHold { get; init; }
+
     public string? Participant { get; init; }
     public Guid? ArtifactId { get; init; }
     public Guid? NegotiationId { get; init; }
@@ -241,9 +251,24 @@ public sealed record AdminListQuery
         return true;
     }
 
+    /// <summary>The artifact list's optional <c>onHold</c>: true, false, 1, 0 or absent. Only true filters.</summary>
+    public static bool TryParseOnHold(IQueryCollection query, out bool onHold, out IResult? error)
+        => TryParseOptionalBool(query, OnHoldKey, out onHold, out error);
+
     /// <summary>The optional <c>includeDeleted</c> of a detail read: true, false, 1, 0 or absent.</summary>
     public static bool TryParseIncludeDeleted(IQueryCollection query, out bool includeDeleted, out IResult? error)
         => TryParseOptionalBool(query, "includeDeleted", out includeDeleted, out error);
+
+    /// <summary>
+    /// T61: the page a list outside the four records asks for: <c>offset</c> from 0 and <c>limit</c>, by
+    /// the same rules as theirs (<see cref="DefaultLimit"/>, at most <see cref="MaxLimit"/>).
+    /// </summary>
+    public static bool TryParsePage(IQueryCollection query, out int offset, out int limit, out IResult? error)
+    {
+        limit = DefaultLimit;
+        return TryParseNonNegativeInt(query, "offset", optionalDefault: 0, out offset, out error)
+               && TryParseLimit(query, out limit, out error);
+    }
 
     internal static bool TryParseLimit(IQueryCollection query, out int limit, out IResult? error)
     {

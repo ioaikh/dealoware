@@ -40,11 +40,16 @@ public sealed record AdminRoute(
     /// <summary>A page: anything under /admin but the JSON routes.</summary>
     public bool IsPage => !Pattern.StartsWith("/admin/api/", StringComparison.Ordinal);
 
-    /// <summary>The route's one parameter, if it has one: a record id.</summary>
+    /// <summary>The route's one parameter, if it has one: a record id, or the kind of field of a chain (T61).</summary>
     public bool HasId => Pattern.Contains("{id:guid}", StringComparison.Ordinal);
 
-    /// <summary>A path this route answers, with <paramref name="id"/> for its record id.</summary>
-    public string PathFor(Guid id) => Pattern.Replace("{id:guid}", id.ToString("D"), StringComparison.Ordinal);
+    /// <summary>
+    /// A path this route answers, with <paramref name="id"/> for its record id. A chain's route takes a
+    /// kind of field, not an id: it gets one of the six.
+    /// </summary>
+    public string PathFor(Guid id) => Pattern
+        .Replace("{id:guid}", id.ToString("D"), StringComparison.Ordinal)
+        .Replace("{kind}", AdminRouteTable.SomeFieldKind, StringComparison.Ordinal);
 
     /// <summary>A path this route answers, with an id no record has.</summary>
     public string SamplePath => PathFor(AdminRouteTable.NoSuchId);
@@ -79,8 +84,12 @@ public static class AdminRouteTable
     /// <summary>An id no record has.</summary>
     public static readonly Guid NoSuchId = new("0b6c1f0e-3a54-4c58-9f0e-6f1d2c3b4a59");
 
+    /// <summary>T61: a kind of field, for the route of a chain.</summary>
+    public const string SomeFieldKind = "description";
+
     private const string Get = "GET";
     private const string Post = "POST";
+    private const string Put = "PUT";
     private const string Patch = "PATCH";
     private const string Delete = "DELETE";
     private static readonly string[] ChangeMethods = ["POST", "PUT", "PATCH", "DELETE"];
@@ -140,6 +149,7 @@ public static class AdminRouteTable
         Page(AdminSignedInPage.EngineSettings, "S-E1"),
         Page(AdminSignedInPage.DefaultStrategies, "S-E2"),
         Page(AdminSignedInPage.Reports, "S-F1"),
+        Page(AdminSignedInPage.FieldChecks, "S-E3"),
 
         // ---- Signed in: the JSON routes ----
         Api(Get, "/admin/api/me"),
@@ -151,6 +161,8 @@ public static class AdminRouteTable
         .. EntityTypes.Select(t => Api(Patch, $"/admin/api/{t}/{{id:guid}}")),
         .. EntityTypes.Select(t => Api(Delete, $"/admin/api/{t}/{{id:guid}}")),
         .. EntityTypes.Select(t => Api(Post, $"/admin/api/{t}/{{id:guid}}/delete-intent")),
+        // T61 (task document 2.6): the release of a listing on hold.
+        Api(Post, "/admin/api/artifacts/{id:guid}/release"),
         Api(Get, "/admin/api/negotiations/{id:guid}/history"),
         Api(Get, "/admin/api/events/undelivered"),
         Api(Get, "/admin/api/audit"),
@@ -208,6 +220,26 @@ public static class AdminRouteTable
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/suspend"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/remove"),
+        // T61 (task document 2.4, 2.7, 3.3): the field checks' five settings, and the chains, the
+        // entries of the word lists and the queue of proposed words.
+        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
+        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
+        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
+        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
+        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
+        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
+        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-model"]),
+        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-model"]),
+        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-daily-calls"]),
+        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-daily-calls"]),
+        Api(Get, AdminFieldChecksEndpoints.BasePath),
+        Api(Put, AdminFieldChecksEndpoints.ChainsPath + "/{kind}"),
+        Api(Get, AdminFieldChecksEndpoints.TermsPath),
+        Api(Post, AdminFieldChecksEndpoints.TermsPath),
+        Api(Delete, AdminFieldChecksEndpoints.TermsPath + "/{id:guid}"),
+        Api(Get, AdminFieldChecksEndpoints.ProposalsPath),
+        Api(Post, AdminFieldChecksEndpoints.ProposalsPath + "/{id:guid}/approve"),
+        Api(Post, AdminFieldChecksEndpoints.ProposalsPath + "/{id:guid}/reject"),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),
@@ -226,8 +258,9 @@ public static class AdminRouteTable
     /// S-A1 to S-A12, S-B1 to S-B6, S-C1, Toggle, S-D1 to S-D4), and S-E1
     /// Engine settings (T10 spec §8.3). Each screen is a page row of the
     /// table, or says here why it has no route of its own. T63 adds S-E2,
-    /// the platform default strategies (task document 2.5), and T24 S-F1,
-    /// the reports queue (task document 4.3).
+    /// the platform default strategies (task document 2.5), T24 S-F1, the
+    /// reports queue (task document 4.3), and T61 S-E3, the field checks
+    /// (task document 3.3).
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string?> SpecScreens = new Dictionary<string, string?>
     {
@@ -241,6 +274,6 @@ public static class AdminRouteTable
         ["S-D1"] = null, ["S-D2"] = null,
         ["S-D3"] = "We can't find that page: the answer to a signed-in GET of a page path no route answers (UseAdminPageNotFound).",
         ["S-D4"] = "You can't do that: not built; no signed-in page is refused (T08 architecture step, question 2).",
-        ["S-E1"] = null, ["S-E2"] = null, ["S-F1"] = null
+        ["S-E1"] = null, ["S-E2"] = null, ["S-E3"] = null, ["S-F1"] = null
     };
 }

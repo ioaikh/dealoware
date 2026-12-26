@@ -318,7 +318,7 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         {
             for (var i = 0; i < 49; i++)
             {
-                var (offer, errors) = Offer.Create(negotiation, owner.Sub, buyer.Sub, 100m + i, "USD", null);
+                var (offer, errors) = Offer.Create(negotiation, owner.Sub, buyer.Sub, 100m + i, "USD", null, checkContact: true);
                 Assert.Empty(errors);
                 db.Offers.Add(offer!);
                 db.Entry(offer!).Property(o => o.CreatedAt).CurrentValue = hourAgo.AddSeconds(i);

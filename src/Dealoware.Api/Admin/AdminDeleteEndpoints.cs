@@ -222,6 +222,18 @@ public static partial class AdminDeleteEndpoints
                     await CheckNothingJoinedAsync(db, plan, ct);
                     plan.SoftDeleteAll(at);
 
+                    // T61 (task document 2.6): a removed listing's open hold ends with it.
+                    if (plan.Artifact is { } removedListing)
+                    {
+                        await db.ListingHolds
+                            .Where(h => h.ArtifactId == removedListing.Id && h.EndedAt == null)
+                            .ExecuteUpdateAsync(
+                                s => s.SetProperty(h => h.EndedAt, at)
+                                    .SetProperty(h => h.UpdatedAt, at)
+                                    .SetProperty(h => h.EndedBy, ListingHold.EndedByRemoval),
+                                ct);
+                    }
+
                     // T16 (E3.7): each offer removed, alone or with what it belongs to (Spec §11.2),
                     // gets a removed entry, saved with the audit rows in the same transaction.
                     foreach (var offer in plan.Offers)

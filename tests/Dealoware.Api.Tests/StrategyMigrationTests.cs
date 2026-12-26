@@ -13,7 +13,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T21-30 (task document 3.6, 3.7): migration 24, <c>20261213204731_T21StrategyGuardrails</c>, is
-/// the 24th, followed only by T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's first (migration 28), T49's (migration 29), T24's (migration 30) and T64's drop (migration 31); it only adds, with no raw SQL, and passes the release check; the grants, the
+/// the 24th, followed only by T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's first (migration 28), T49's (migration 29), T24's (migration 30), T61's (migration 31) and T64's drop (migration 32); it only adds, with no raw SQL, and passes the release check; the grants, the
 /// database check's lists and the SQLite time columns hold the new table and columns. On both
 /// databases: the previous release's insert into <c>Strategies</c> (without the new columns)
 /// succeeds and reads back the defaults; a flag stored against its default is kept; the live
@@ -31,22 +31,23 @@ public class StrategyMigrationTests
     ];
 
     [Fact]
-    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sT22sT63sT64sT49sAndT24s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T21_30_TheMigration_Is24th_FollowedOnlyByT62sT22sT63sT64sT49sT24sAndT61s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T62's migration (25), T22's (26), T63's (27), T64's first (28), T49's (29), T24's (30) and T64's drop (31) come after it.
-        Assert.Equal(31, ordered.Count);
+        // T62's migration (25), T22's (26), T63's (27), T64's first (28), T49's (29), T24's (30), T61's (31) and T64's drop (32) come after it.
+        Assert.Equal(32, ordered.Count);
         Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^2]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^3]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^4]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^5]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^6]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^7]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^8]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^2]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^3]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^4]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^5]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^6]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^7]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^8]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^9]);
         Assert.Equal("20261213204731_T21StrategyGuardrails", T21StrategyGuardrails.MigrationId);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^9]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^10]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
@@ -188,7 +189,8 @@ public class StrategyMigrationTests
         var guardrails = StrategyRules.Validate(
             new StrategyGuardrailsInput(LowestValue: 80, HighestValue: 120.5m, Currency: "usd", AcceptNeedsOwner: false, AcceptedTerms: ["Pick-up only"], StricterAfterDeal: true),
             DateTimeOffset.UtcNow,
-            stored: null).Guardrails!;
+            stored: null,
+            checkContact: true).Guardrails!;
         var made = Strategy.Create(owner, "Made by T21", null, guardrails).Strategy!;
         await using (var db = new DealowareDbContext(options))
         {

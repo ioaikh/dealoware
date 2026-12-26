@@ -1,6 +1,7 @@
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Ratings;
@@ -192,6 +193,18 @@ public class DealowareDbContext : DbContext
     /// <summary>T24 (E6.8): who has blocked whom, one live row per pair.</summary>
     public DbSet<ParticipantBlock> ParticipantBlocks => Set<ParticipantBlock>();
 
+    /// <summary>T61 (E1.8): the stored chains of the field checks, one per kind of field.</summary>
+    public DbSet<FieldCheckChain> FieldCheckChains => Set<FieldCheckChain>();
+
+    /// <summary>T61 (E1.8): the entries of the term lists.</summary>
+    public DbSet<FieldCheckTerm> FieldCheckTerms => Set<FieldCheckTerm>();
+
+    /// <summary>T61 (E1.8, A6): the words the AI model proposed for the lists.</summary>
+    public DbSet<FieldTermProposal> FieldTermProposals => Set<FieldTermProposal>();
+
+    /// <summary>T61 (E1.6): the holds of listings; one open hold per listing at most.</summary>
+    public DbSet<ListingHold> ListingHolds => Set<ListingHold>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -318,6 +331,11 @@ public class DealowareDbContext : DbContext
         // T24: the reports and the blocks
         modelBuilder.ApplyConfiguration(new ReportEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ParticipantBlockEntityConfiguration());
+        // T61: the field checks' chains, term lists and proposed words, and the holds of listings
+        modelBuilder.ApplyConfiguration(new FieldCheckChainEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldCheckTermEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldTermProposalEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ListingHoldEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

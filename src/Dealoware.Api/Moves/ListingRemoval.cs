@@ -9,25 +9,29 @@ namespace Dealoware.Api.Moves;
 /// T10 (spec §5.10, §11.3), T17 (E7.1), T24 (A3, task document 3.8): the removal of a listing, the
 /// same steps for its owner (<c>DELETE /artifacts/{id}</c>) and for the operator's reports queue. In
 /// its caller's transaction: the claim on the listing row; its Open and Paused negotiations ended;
-/// their open offers cancelled; the listing removed; and the events of each move, in that order,
-/// made by whoever removes it. An Agreed negotiation and its deal are left alone.
+/// their open offers cancelled; the listing removed; its open hold ended (T61, task document 2.6);
+/// and the events of each move, in that order, made by whoever removes it. An Agreed negotiation and
+/// its deal are left alone.
 /// </summary>
 public sealed class ListingRemoval
 {
     private readonly IArtifactRepository _listings;
     private readonly INegotiationRepository _negotiations;
     private readonly IOfferRepository _offers;
+    private readonly IListingHoldRepository _holds;
     private readonly IEngineEventLog _events;
 
     public ListingRemoval(
         IArtifactRepository listings,
         INegotiationRepository negotiations,
         IOfferRepository offers,
+        IListingHoldRepository holds,
         IEngineEventLog events)
     {
         _listings = listings;
         _negotiations = negotiations;
         _offers = offers;
+        _holds = holds;
         _events = events;
     }
 
@@ -77,6 +81,8 @@ public sealed class ListingRemoval
             listing.Id, now, actor, EngineEvent.ReasonListingRemoved, cancellationToken);
         if (!remove(now))
             return null;
+        // T61 (task document 2.6): a removal, by the owner or from the queue, ends the listing's open hold.
+        await _holds.EndAtRemovalAsync(listing.Id, now, cancellationToken);
         _events.StageListing(EngineEvent.ListingRemoved, listing.Id, now, actor);
         return new Outcome(ended, cancelled);
     }

@@ -52,6 +52,10 @@ const NAV = [
     title: 'Default strategies · Dealoware admin', heading: 'Default strategies',
   },
   {
+    path: '/admin/settings/field-checks', label: 'Field checks',
+    title: 'Field checks · Dealoware admin', heading: 'Field checks',
+  },
+  {
     path: '/admin/settings/security', label: 'Security settings',
     title: 'Security settings · Dealoware admin', heading: 'Security settings',
   },

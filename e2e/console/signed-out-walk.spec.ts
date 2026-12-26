@@ -51,6 +51,7 @@ const SIGNED_IN_PAGES = [
   '/admin/settings/engine',
   '/admin/settings/default-strategies',
   '/admin/reports',
+  '/admin/settings/field-checks',
 ];
 
 const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';

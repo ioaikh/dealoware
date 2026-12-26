@@ -71,10 +71,10 @@ public class AdminDeletePageTests
         closed!.Close();
         db.Negotiations.AddRange(open!, closed);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 10m, "USD", null);
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "USD", null);
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 10m, "USD", null, checkContact: true);
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "USD", null, checkContact: true);
         accepted!.Accept(alpha.Sub);
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "USD", null);
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "USD", null, checkContact: true);
         db.Offers.AddRange(openOffer!, accepted, deletedOffer!);
         await db.SaveChangesAsync();
 

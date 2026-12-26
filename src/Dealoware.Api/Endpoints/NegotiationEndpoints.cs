@@ -1,16 +1,19 @@
 using System.Text.Json;
 using Dealoware.Api.Auth;
 using Dealoware.Api.Moves;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 
@@ -212,6 +215,8 @@ public static class NegotiationEndpoints
         IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         Dealoware.Api.Platform.PlatformSettings platform,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -228,7 +233,8 @@ public static class NegotiationEndpoints
 
         return await DealIdempotency.RunAsync(key, () => StartAsync(
             request, sub, key, negotiationRepository, artifactRepository, participantRepository, blocks, unitOfWork, eventLog, strategyCopies,
-            strategyDefaults, defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, cancellationToken), cancellationToken);
+            strategyDefaults, defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, fieldCheck, proposals,
+            cancellationToken), cancellationToken);
     }
 
     private static async Task<IResult> StartAsync(
@@ -247,6 +253,8 @@ public static class NegotiationEndpoints
         IFieldPolicy fieldPolicy,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
         bool verifiedEmailRule,
+        FieldCheckRunner fieldCheck,
+        FieldTermIntake proposals,
         CancellationToken cancellationToken)
     {
         if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
@@ -286,6 +294,29 @@ public static class NegotiationEndpoints
         if (!await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken))
             return Results.NotFound(new { error = ArtifactNotFound });
 
+        var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
+
+        // T61 (E3.1, E3.12, task document 2.5): the caller's intent passes the contact rules and the
+        // chain of intents, before the transaction. A refusal and a doubt are both 400, nothing
+        // stored: a negotiation is never held.
+        var check = await fieldCheck.CheckAsync(
+            new FieldCheckRequest([new CheckedText(FieldKinds.Intent, CallerIntentField, request.CallerIntent!)])
+            {
+                ParticipantId = sub,
+                RefusedAnyway = async ct =>
+                    !await artifactRepository.TakesStartOfAsync(request.ArtifactId, sub, ct)
+                    || await StartLimitWaitAsync(negotiationRepository, sub, startsPerDay, DateTimeOffset.UtcNow, ct) is not null
+            },
+            cancellationToken);
+        if (check.IsRefused || check.Doubt is not null)
+        {
+            await proposals.KeepAsync(check);
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                { CallerIntentField, check.IsRefused ? check.Messages : [FieldCheckCopy.NotAccepted(CallerIntentField)] }
+            });
+        }
+
         // Rows 8 to 12 (spec §8.1): one transaction whose first statement claims the listing
         // while it is Active and not removed. The claim holds the row to the commit, and every
         // writer of the owner or the intent claims it first, so what is read after it cannot
@@ -293,7 +324,6 @@ public static class NegotiationEndpoints
         Negotiation? negotiation = null;
         StartNegotiationResponse? response = null;
         IResult? refusal = null;
-        var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
         var stored = await unitOfWork.ExecuteAsync(
             async ct =>
             {
@@ -396,6 +426,14 @@ public static class NegotiationEndpoints
                     return false;
                 }
 
+                // T61 (task document 2.4): the intent was not checked in full, since the start would
+                // have been refused a moment ago; it would not be now, so the caller asks again.
+                if (check.NotAsked)
+                {
+                    refusal = Results.Conflict(new { error = EngineWriteConflictMiddleware.Message });
+                    return false;
+                }
+
                 await negotiationRepository.AddAsync(negotiation!, ct);
 
                 // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
@@ -456,6 +494,9 @@ public static class NegotiationEndpoints
                 return true;
             },
             cancellationToken);
+
+        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the start.
+        await proposals.KeepAsync(check);
 
         if (refusal is not null)
             return refusal;
@@ -583,8 +624,8 @@ public static class NegotiationEndpoints
 
     /// <summary>
     /// Rows 3 to 6 (spec §3.5, §4.1): the caller's own intent and the times. Every check that
-    /// fails is reported together. The intent is checked for nothing else in T12 (spec §4.3):
-    /// the field-check step beside T23 adds its check here. T62 (task document 3.3): with them,
+    /// fails is reported together. What the intent says is checked after these, by the field check
+    /// (T61, in <see cref="StartAsync"/>). T62 (task document 3.3): with them,
     /// <c>strategyId</c> a string that is not a GUID, and <c>strategyParameters</c> or
     /// <c>saveAsMyDefaults</c> sent without it (under <c>strategyId</c>); the parameters' faults
     /// of form (under <c>strategyParameters</c>), a date checked against

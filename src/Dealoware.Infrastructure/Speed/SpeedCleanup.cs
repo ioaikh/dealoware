@@ -11,7 +11,7 @@ public sealed record SpeedCleanupResult(int Counters, int IssuedTokens, int Pass
 /// T18 (task document §2.4): the clean-up of the speed counters and the issued-token records, and
 /// (T20) the pass records.
 /// Counters whose window started more than their kind's age ago (<see cref="CounterAgeFor"/>: two
-/// hours, and T22's two doorway kinds two days), and token records that
+/// hours, and the kinds counted by the day two days), and token records that
 /// expired more than <see cref="TokenAge"/> ago, are deleted <see cref="Batch"/> at a time with
 /// EF Core's <c>ExecuteDeleteAsync</c>, repeated until none is left. The delete's own condition
 /// names the old window, so a counter a request has just moved into the current window is not
@@ -27,35 +27,34 @@ public static class SpeedCleanup
     public const int Batch = 5000;
 
     /// <summary>
-    /// T22 (task document 2.7): the two doorway kinds' age, two days, so a day's counter
+    /// T22 (task document 2.7), T61 (task document 2.4): the age of the kinds counted by the day
+    /// (<see cref="SpeedWindow.DayKinds"/>), two days, so a day's counter
     /// (<see cref="SpeedWindow.DaySeconds"/>) is never deleted while its day still runs.
     /// </summary>
-    public static readonly TimeSpan DoorwayCounterAge = TimeSpan.FromDays(2);
+    public static readonly TimeSpan DayCounterAge = TimeSpan.FromDays(2);
 
     /// <summary>
-    /// The age past which a counter of <paramref name="kind"/> is deleted. Every kind but the
-    /// doorway's: <see cref="CounterAge"/>, or twice the longest window configured if that is
-    /// longer (review fix N4), so a counter is never deleted while its window still runs. T22: the
-    /// two doorway kinds (<see cref="SpeedWindow.DoorwayKinds"/>) are kept
-    /// <see cref="DoorwayCounterAge"/> (or that age, if longer), so T18's counters of an idle
-    /// subject are not kept longer than they were.
+    /// The age past which a counter of <paramref name="kind"/> is deleted. Every kind but those
+    /// counted by the day: <see cref="CounterAge"/>, or twice the longest window configured if that
+    /// is longer (review fix N4), so a counter is never deleted while its window still runs. T22:
+    /// the kinds of <see cref="SpeedWindow.DayKinds"/> are kept <see cref="DayCounterAge"/> (or that
+    /// age, if longer), so T18's counters of an idle subject are not kept longer than they were.
     /// </summary>
     public static TimeSpan CounterAgeFor(string kind, int longestWindowSeconds)
     {
         var built = TimeSpan.FromSeconds(Math.Max(CounterAge.TotalSeconds, 2.0 * Math.Max(0, longestWindowSeconds)));
-        return SpeedWindow.IsDoorwayKind(kind) && DoorwayCounterAge > built ? DoorwayCounterAge : built;
+        return SpeedWindow.IsDayKind(kind) && DayCounterAge > built ? DayCounterAge : built;
     }
 
     public static async Task<SpeedCleanupResult> RunOnceAsync(DealowareDbContext db, DateTimeOffset now, CancellationToken cancellationToken, int longestWindowSeconds = 0)
     {
-        // T22 (task document 2.7): one age for the doorway kinds, one for every other kind.
-        var dayKind = SpeedWindow.DoorwayDayKind;
-        var safetyKind = SpeedWindow.DoorwaySafetyKind;
+        // T22 (task document 2.7), T61: one age for the kinds counted by the day, one for the others.
+        var dayKinds = SpeedWindow.DayKinds.ToArray();
         var counterCutoff = now - CounterAgeFor(string.Empty, longestWindowSeconds);
-        var doorwayCutoff = now - CounterAgeFor(dayKind, longestWindowSeconds);
+        var dayCutoff = now - CounterAgeFor(dayKinds[0], longestWindowSeconds);
         System.Linq.Expressions.Expression<Func<SpeedWindow, bool>> old = w =>
-            ((w.Kind == dayKind || w.Kind == safetyKind) && w.WindowStartedAt < doorwayCutoff)
-            || (w.Kind != dayKind && w.Kind != safetyKind && w.WindowStartedAt < counterCutoff);
+            (dayKinds.Contains(w.Kind) && w.WindowStartedAt < dayCutoff)
+            || (!dayKinds.Contains(w.Kind) && w.WindowStartedAt < counterCutoff);
         var counters = 0;
         while (true)
         {

@@ -19,4 +19,10 @@ public class EngineSettingRepository : IEngineSettingRepository
             .Where(s => s.Key == key)
             .Select(s => (string?)s.Value)
             .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<IReadOnlyDictionary<string, string>> GetValuesAsync(IReadOnlyList<string> keys, CancellationToken cancellationToken = default)
+        => await _context.EngineSettings
+            .AsNoTracking()
+            .Where(s => keys.Contains(s.Key))
+            .ToDictionaryAsync(s => s.Key, s => s.Value, StringComparer.Ordinal, cancellationToken);
 }

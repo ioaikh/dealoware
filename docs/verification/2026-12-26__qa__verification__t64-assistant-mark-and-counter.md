@@ -109,7 +109,7 @@ Built on `claude/t64-drop-counter` on 26 December 2026, before release 19, from 
 
 **What was built** (`b4448ae`; task document, section 3).
 
-- Migration 31 (T49's, 29, and T24's, 30, came first), `20261226170903_T64DropParticipantBudgets_Contract`: it drops `ParticipantBudgets` and does nothing else; `Down` makes the Baseline's table and index again, empty. Its comment names `release-19`.
+- Migration 32 (T49's, 29, T24's, 30, and T61's, 31, came first), `20261226170903_T64DropParticipantBudgets_Contract`: it drops `ParticipantBudgets` and does nothing else; `Down` makes the Baseline's table and index again, empty. Its comment names `release-19`.
 - Removed with the table: the `ParticipantBudget` class, its configuration, the `DbSet`, the snapshot's block, and its entries in the grants, the database check and the SQLite time columns.
 - Kept: the Baseline migration and the frozen baseline (`BaselineSchema`, `DatabaseMigrationBaseline`), which describe databases from before the drop.
 - The upgrade rehearsal's comments and text name both cases of the previous release's refusal and print its two counts. What passes and what fails is the same.
@@ -139,10 +139,10 @@ At `f888d61`. The migration, the engine's code and the scripts did not change fo
 |-----|--------|-------|
 | T64-12 | The migration is the last and the drop is its only operation; the release check takes it with `release-19` tagged, and refuses it with no tag and with `release-18` alone; `Down` equals the Baseline's table and index; the model and the lists do not have the table, the frozen baseline does | Both |
 | T64-13 | From the schema before it, with three counter rows beside two participants, a listing, its negotiation, an offer, its history and an event: the whole migrate step passes, the table is gone, every row of every other table is the same, and again after down and up | Both |
-| T64-13 | With the two logins of `dbroles`: the step's rights and `dbcheck` pass; the operator's note's SQL, read from the note and run as the master login, makes the very table release N left (columns, key, index, owner, rights), and no table release N lists is missing (T49's two and T24's two, which it does not list, are there too); the API's login writes to it; after the drop by hand the step and `dbcheck` pass again | PostgreSQL |
+| T64-13 | With the two logins of `dbroles`: the step's rights and `dbcheck` pass; the operator's note's SQL, read from the note and run as the master login, makes the very table release N left (columns, key, index, owner, rights), and no table release N lists is missing (T49's, T24's and T61's, which it does not list, are there too); the API's login writes to it; after the drop by hand the step and `dbcheck` pass again | PostgreSQL |
 | T64-13 | The note's SQL and the task document's are the same text | Both |
 
-Gone with what they tested: the six `ParticipantBudget_*` tests of `StageCBudgetMeterTests`. Changed because no test can write or read the table any more, each with its other checks kept: `T20_05_Create_Is201_WithTheMark_AndNoKey`, T20-08a's two creates at once, `T22_16_TheDoorway_NamesNoUsageCounterTable`, T22-31, `T64_10_Register_AnswersAsBefore`, `T64_10_ThePlatformsCreate_AndItsRepeat_AnswerAsBefore`, `T64_11_Register_GivesTheSafetyLimit`. The migration pins of the eleven classes and of `MoveMarkMigrationTests` moved to the drop; with T49 and T24 merged first, their `RatingMigrationTests` and `SuspensionMigrationTests` too, and the drop is migration 31. T24-33 now goes up to its own migration and no further: the next one takes away a table it had compared.
+Gone with what they tested: the six `ParticipantBudget_*` tests of `StageCBudgetMeterTests`. Changed because no test can write or read the table any more, each with its other checks kept: `T20_05_Create_Is201_WithTheMark_AndNoKey`, T20-08a's two creates at once, `T22_16_TheDoorway_NamesNoUsageCounterTable`, T22-31, `T64_10_Register_AnswersAsBefore`, `T64_10_ThePlatformsCreate_AndItsRepeat_AnswerAsBefore`, `T64_11_Register_GivesTheSafetyLimit`. The migration pins of the eleven classes and of `MoveMarkMigrationTests` moved to the drop; with T49, T24 and T61 merged first, their `RatingMigrationTests`, `SuspensionMigrationTests` and `FieldCheckMigrationTests` too, and the drop is migration 32. T24-33 and T61-24 now go up to their own migration and no further: the drop takes away a table they had compared.
 
 ### Its CI
 
@@ -154,7 +154,7 @@ Runs started by hand on the branch; "not executed" as above. In each of them the
 | `f888d61` | 51965427185 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From release 18: **failed** |
 | `f888d61` | 51965447007 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From `b832144`: passed |
 | `ef5a5b8` | 51970654985 | 5,872 passed, 0 failed (351 not executed) | 3,324 passed, 0 failed (3) | Failed: no `release-19` | From `eca45fd`: passed |
-| The pull request's last head, with T49 (`a6eade1`) and T24 merged in | The pull request's own checks | In the pull request's text | In the pull request's text | Green only once `release-19` is tagged | From release 19, once it is tagged |
+| The pull request's last head, with T49 (`a6eade1`), T24 and T61 merged in | The pull request's own checks | In the pull request's text | In the pull request's text | Green only once `release-19` is tagged | From release 19, once it is tagged |
 
 The one test that failed at `7b8dc43` was T64-13 on PostgreSQL, on the test's own number: it expected one event, and release N's own passes had added two (T63's, one for each side whose default copy needs its prices). It now compares every table's count with the rows read before the drop (`032a252`). On SQLite six tests went and six came; on PostgreSQL six went and seven came.
 
@@ -183,7 +183,7 @@ Local runs, 26 December 2026, on SQLite, at `0042ae9`: `CounterTableDropTests` w
 ### Before its merge
 
 1. Release 19, with the first pull request (`eca45fd`), is live and tagged. The check "Database changes since the last release" reads the tag, so it is green only when this holds; the two jobs above are then run again on the same commit. If another release carried it, the number changes first in the migration's comment, the task document, the operator's note and here.
-2. `main` with the tagged commit is merged into the branch, and migration 31 still sorts last; if another step's migration came first, this one is renumbered (task document, section 3).
+2. `main` with the tagged commit is merged into the branch, and migration 32 still sorts last; if another step's migration came first, this one is renumbered (task document, section 3).
 3. Every job passes on the pull request without `previous_ref`, the two above included. The counts of the last head are in the pull request's text, so that no figure needs another commit.
 
 ## Handed to later steps

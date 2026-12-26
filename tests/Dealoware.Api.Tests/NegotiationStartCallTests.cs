@@ -226,7 +226,8 @@ public class NegotiationStartCallTests
         { "\"b\\u0085uy\"", "b\u0085uy" },
         { $"\"  {new string('a', 50)} \"", new string('a', 50) },
         { "\"call 555 0100\"", "call 555 0100" },
-        { "\"me@example.test\"", "me@example.test" },
+        // An email address, a link or a phone number is refused since T61 (NegotiationStartFieldCheckTests).
+        { "\"swap @ the market\"", "swap @ the market" },
         { "\"trade-in\"", "trade-in" },
         { "\"Trade In \"", "trade in" },
     };

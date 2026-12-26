@@ -15,7 +15,7 @@ namespace Dealoware.Api.Admin;
 /// Suspended with the reason of the change (T24), and own listing limit (T10); an artifact's subject entity name and description and its
 /// owner; an open negotiation's end time while it has not lapsed; Close
 /// (open, not lapsed) and Expire (open) on a negotiation; Cancel on an open
-/// offer. An offer's amount, currency and terms are never an input: on an
+/// offer; Release on an artifact that is Held or has an open hold (T61). An offer's amount, currency and terms are never an input: on an
 /// offer the console can only cancel (owner's decision, 26 Nov 2026).
 /// </para>
 /// <para>
@@ -59,12 +59,17 @@ public static class AdminEditPage
         bool PauseLimit = false,
         string Suffix = "",
         string? SpeedLimitKey = null,
-        string? AssistantSettingKey = null)
+        string? AssistantSettingKey = null,
+        string? FieldCheckSettingKey = null,
+        bool Release = false)
     {
         public bool Fields => DisplayName || Active || EntityName || EntityDescription || Owner || EndsAt || ListingLimit || PauseLimit
-                              || SpeedLimitKey is not null || AssistantSettingKey is not null;
+                              || SpeedLimitKey is not null || AssistantSettingKey is not null || FieldCheckSettingKey is not null;
 
-        public bool Any => Fields || Close || Expire || CancelOffer;
+        /// <summary>The page has an action that asks in the confirm dialog first.</summary>
+        public bool Actions => Close || Expire || CancelOffer || Release;
+
+        public bool Any => Fields || Actions;
     }
 
     private static string E(string? value) => AdminSignedOutPage.Encode(value);
@@ -109,7 +114,9 @@ public static class AdminEditPage
                     EntityName: entities.Count > 0 && entities.All(e => e.Name is not null) && W(FieldClass.ArtifactName),
                     EntityDescription: entities.Count > 0 && entities.All(e => e.HasDescription) && W(FieldClass.ArtifactDescription),
                     Owner: record.ContainsKey("ownerParticipantId") && W(FieldClass.ArtifactOwnerParticipantId),
-                    false, false, false, false);
+                    false, false, false, false,
+                    Release: (status == nameof(Domain.Artifacts.ListingStatus.Held) || record.GetValueOrDefault("hold") is not null)
+                             && W(FieldClass.ListingHold));
                 break;
             case AdminListKind.Negotiations:
                 // T13 (spec §11.2): Close on Open or Paused, not lapsed; Expire and the end time
@@ -179,6 +186,8 @@ public static class AdminEditPage
 
         if (kind == AdminListKind.Offers)
             html.Append($" data-note-cancelled=\"{E(AdminConsoleCopy.OfferCancelled(shortId))}\"");
+        if (kind == AdminListKind.Artifacts)
+            html.Append($" data-note-released=\"{E(AdminConsoleCopy.ListingReleased)}\"");
         html.Append('>');
 
         if (!plan.Any && deleteButton is null)
@@ -206,6 +215,19 @@ public static class AdminEditPage
             html.Append(ActionButton("cancel-offer-button", AdminConsoleCopy.CancelOffer, "Cancelled",
                 AdminConsoleCopy.CancelOfferTitle(shortId), AdminConsoleCopy.CancelOfferBody,
                 AdminConsoleCopy.CancelOffer, AdminConsoleCopy.KeepOffer, AdminConsoleCopy.Cancelling, "cancelled"));
+        }
+
+        if (plan.Release)
+        {
+            // T61 (task document 2.6): a Held listing becomes Active; one in another status keeps it and loses the hold.
+            var listingStatus = record.GetValueOrDefault("status") as string ?? string.Empty;
+            var held = listingStatus == nameof(Domain.Artifacts.ListingStatus.Held);
+            html.Append(ActionButton("release-button", AdminConsoleCopy.ReleaseListing,
+                held ? nameof(Domain.Artifacts.ListingStatus.Active) : listingStatus,
+                AdminConsoleCopy.ReleaseListingTitle,
+                held ? AdminConsoleCopy.ReleaseHeldBody : AdminConsoleCopy.ReleaseKeepsStatusBody(listingStatus),
+                AdminConsoleCopy.ReleaseListing, AdminConsoleCopy.KeepOnHold, AdminConsoleCopy.Releasing, "released",
+                post: AdminListingHoldEndpoints.ReleaseSuffix));
         }
 
         html.Append(deleteButton);
@@ -267,10 +289,17 @@ public static class AdminEditPage
         return html.ToString();
     }
 
-    /// <summary>A button that opens the confirm dialog, its words carried for the script.</summary>
+    /// <summary>
+    /// A button that opens the confirm dialog, its words carried for the script. Confirmed, the
+    /// script sends the PATCH of the status; with <paramref name="post"/> it sends instead one POST
+    /// with no body to that address under the record's (T61's release).
+    /// </summary>
+    /// <param name="status">The status the record then has: what the script checks in the answer.</param>
     private static string ActionButton(
-        string id, string label, string status, string title, string body, string confirm, string cancel, string busy, string note)
+        string id, string label, string status, string title, string body, string confirm, string cancel, string busy, string note,
+        string? post = null)
         => $"<button type=\"button\" id=\"{id}\" class=\"secondary record-action\" data-status=\"{status}\""
+           + (post is null ? string.Empty : $" data-post=\"{post}\"")
            + DialogWords(title, body, confirm, cancel, busy) + $" data-note=\"{note}\">{E(label)}</button>";
 
     /// <summary>What the confirm dialog says, carried for the script by the control that opens it.</summary>
@@ -305,7 +334,7 @@ public static class AdminEditPage
         html.Append("</div>");
 
         // T24: a save that suspends or reinstates asks in this dialog too.
-        if (plan.Close || plan.Expire || plan.CancelOffer || plan.Active)
+        if (plan.Actions || plan.Active)
         {
             html.Append($"<dialog id=\"action-dialog{x}\" class=\"edit-dialog\" aria-modal=\"true\" aria-labelledby=\"action-dialog-title{x}\" aria-describedby=\"action-dialog-body{x}\">");
             html.Append("<div class=\"edit-dialog-inner\">");
@@ -522,22 +551,51 @@ public static class AdminEditPage
     /// script sends the checked one's value, <c>on</c> or <c>off</c>.
     /// </summary>
     internal static string? EveryAcceptWaitsSetting(Plan plan, bool on)
+        => plan.AssistantSettingKey == Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey
+            ? Edit(OnOffInput(
+                AdminConsoleCopy.AssistantSettingName(plan.AssistantSettingKey),
+                $"<p id=\"edit-value-hint{plan.Suffix}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(plan.AssistantSettingKey))}</p>",
+                "edit-value-hint" + plan.Suffix, on, plan.Suffix))
+            : null;
+
+    /// <summary>
+    /// A setting that is on or off, as two radio buttons whose values are the texts the API takes.
+    /// <paramref name="hintHtml"/> is written inside, or empty when the words <paramref name="hintId"/>
+    /// names stand elsewhere on the page.
+    /// </summary>
+    private static string OnOffInput(string label, string hintHtml, string hintId, bool on, string x)
     {
-        if (plan.AssistantSettingKey != Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey)
-            return null;
-        var x = plan.Suffix;
-        string Radio(string value, string label, bool chosen)
+        string Radio(string value, string choice, bool chosen)
             => $"<span class=\"check\"><input type=\"radio\" id=\"edit-value-{value}{x}\" name=\"value{x}\" value=\"{value}\"{(chosen ? " checked" : string.Empty)}"
-               + $" aria-describedby=\"edit-value-hint{x} edit-value-error{x}\"><label for=\"edit-value-{value}{x}\">{E(label)}</label></span>";
-        return Edit(
-            $"<fieldset id=\"edit-value{x}\" class=\"edit-choice\" data-key=\"value\">"
-            + $"<legend>{E(AdminConsoleCopy.AssistantSettingName(plan.AssistantSettingKey))}</legend>"
-            + $"<p id=\"edit-value-hint{x}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(plan.AssistantSettingKey))}</p>"
-            + Radio(Dealoware.Domain.Settings.AssistantSetting.On, AdminConsoleCopy.EveryAcceptWaitsOn, on)
-            + Radio(Dealoware.Domain.Settings.AssistantSetting.Off, AdminConsoleCopy.EveryAcceptWaitsOff, !on)
-            + "</fieldset>"
-            + Error("value", x));
+               + $" aria-describedby=\"{hintId} edit-value-error{x}\"><label for=\"edit-value-{value}{x}\">{E(choice)}</label></span>";
+        return $"<fieldset id=\"edit-value{x}\" class=\"edit-choice\" data-key=\"value\">"
+               + $"<legend>{E(label)}</legend>"
+               + hintHtml
+               + Radio("on", AdminConsoleCopy.SettingOn, on)
+               + Radio("off", AdminConsoleCopy.SettingOff, !on)
+               + "</fieldset>"
+               + Error("value", x);
     }
+
+    /// <summary>
+    /// T61 (task document 3.3): one of the four field check switches on S-E1, on or off. Its words
+    /// (<see cref="AdminConsoleCopy.FieldCheckSettingAbout"/>) stand on the page above it, in view
+    /// before anyone edits, and the two buttons name them.
+    /// </summary>
+    internal static string? FieldCheckSwitch(Plan plan, bool on)
+        => plan.FieldCheckSettingKey is { } key && key != Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey
+            ? Edit(OnOffInput(AdminConsoleCopy.FieldCheckSettingName(key), string.Empty, "field-check-about" + plan.Suffix, on, plan.Suffix))
+            : null;
+
+    /// <summary>T61 (task document 2.4): the daily cap of outside calls on S-E1, up to six digits.</summary>
+    internal static string? FieldCheckDailyCalls(Plan plan, int calls)
+        => plan.FieldCheckSettingKey == Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey
+            ? Edit(
+                $"<label for=\"edit-value{plan.Suffix}\">{E(AdminConsoleCopy.FieldCheckSettingName(plan.FieldCheckSettingKey))}</label>"
+                + $"<input type=\"text\" id=\"edit-value{plan.Suffix}\" data-key=\"value\" data-number inputmode=\"numeric\" maxlength=\"6\""
+                + $" autocomplete=\"off\" spellcheck=\"false\" aria-describedby=\"field-check-about{plan.Suffix} edit-value-error{plan.Suffix}\" value=\"{calls.ToString(CultureInfo.InvariantCulture)}\">"
+                + Error("value", plan.Suffix))
+            : null;
 
     /// <summary>Negotiation: the end time, typed as an ET date and time; empty for none.</summary>
     internal static string? EndsAt(Plan plan, Dictionary<string, object?> record)

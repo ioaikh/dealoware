@@ -73,7 +73,13 @@ public static class DatabaseCheck
             ["EntityProperties"] = null,
             ["EventDeliveries"] = "CreatedAt",
             ["EventDeliveryLease"] = null,
+            // T61: a chain's first save stamps CreatedAt; an entry and a proposal are made once.
+            ["FieldCheckChains"] = "CreatedAt",
+            ["FieldCheckTerms"] = "CreatedAt",
+            ["FieldTermProposals"] = "CreatedAt",
             ["IssuedTokens"] = "CreatedAt",
+            // T61: a hold is opened once, by the check in doubt.
+            ["ListingHolds"] = "HeldAt",
             ["ListingReservations"] = "ReservedAt",
             // T63: a side's goal is written once by the start.
             ["NegotiationSideGoals"] = "CreatedAt",
@@ -173,6 +179,11 @@ public static class DatabaseCheck
             ["EngineEvents"] = ["ExpandedAt"],
             ["EngineSettings"] = ["UpdatedAt"],
             ["EventDeliveries"] = ["LastTriedAt", "DeliveredAt", "GaveUpAt", "DroppedAt"],
+            // T61: every save of a chain sets UpdatedAt; the operator's decision on a proposed word
+            // DecidedAt; a new doubt and the end of a hold UpdatedAt (the end with EndedAt).
+            ["FieldCheckChains"] = ["UpdatedAt"],
+            ["FieldTermProposals"] = ["DecidedAt"],
+            ["ListingHolds"] = ["UpdatedAt", "EndedAt"],
             ["ListingReservations"] = ["ReleasedAt"],
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
@@ -230,6 +241,8 @@ public static class DatabaseCheck
         // A listing's content rows: the owner's edit deletes them and writes new ones (T10 spec §10.1).
         "ArtifactValues",
         "EntityProperties", // by cascade, with its subject entity
+        // T61: the operator deletes an entry of a term list for good; its audit row stays.
+        "FieldCheckTerms",
         // T18: the clean-up deletes expired token records and counters of old windows.
         "IssuedTokens",
         // T20: the clean-up deletes pass records an hour after they expired.

@@ -194,6 +194,7 @@ public static class AdminAuditPages
     /// An engine setting (T10) has no page of its own: its entries link to S-E1, which holds it.
     /// T63c: nor has a platform default strategy: its entries link to S-E2, which lists them all.
     /// T24: nor has a report: its entries link to the reports queue, which shows that one report.
+    /// T61: nor have a field check chain, an entry of the word lists and a proposed word: S-E3 holds them.
     /// </summary>
     public static readonly IReadOnlyList<(string Type, string RecordPath)> EntityTypes =
     [
@@ -203,7 +204,10 @@ public static class AdminAuditPages
         ("Offer", AdminSignedInPage.Offers),
         (AdminEngineSettingsEndpoints.AuditEntityType, AdminSignedInPage.EngineSettings),
         (AdminPlatformDefaultsEndpoints.AuditEntityType, AdminSignedInPage.DefaultStrategies),
-        (AdminEditEndpoints.ReportEntityType, AdminSignedInPage.Reports)
+        (AdminEditEndpoints.ReportEntityType, AdminSignedInPage.Reports),
+        (AdminFieldChecksEndpoints.ChainEntityType, AdminSignedInPage.FieldChecks),
+        (AdminFieldChecksEndpoints.TermEntityType, AdminSignedInPage.FieldChecks),
+        (AdminFieldChecksEndpoints.ProposalEntityType, AdminSignedInPage.FieldChecks)
     ];
 
     public static readonly IReadOnlyList<string> EntityTypeNames = EntityTypes.Select(t => t.Type).ToArray();
@@ -328,6 +332,15 @@ public static class AdminAuditPages
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct),
                 // T24: a report is decided, never deleted.
                 AdminEditEndpoints.ReportEntityType => await db.Reports.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                // T61: a chain is never deleted; an entry is deleted for good, so it is not found; a
+                // proposed word is on S-E3 only while it waits.
+                AdminFieldChecksEndpoints.ChainEntityType => await db.FieldCheckChains.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                AdminFieldChecksEndpoints.TermEntityType => await db.FieldCheckTerms.AsNoTracking().Where(x => ids.Contains(x.Id))
+                    .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
+                AdminFieldChecksEndpoints.ProposalEntityType => await db.FieldTermProposals.AsNoTracking()
+                    .Where(x => ids.Contains(x.Id) && x.State == Dealoware.Domain.FieldChecks.FieldTermProposal.Pending)
                     .Select(x => new { x.Id, IsDeleted = false }).ToListAsync(ct),
                 _ => await db.Offers.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct)
@@ -475,13 +488,15 @@ public static class AdminAuditPages
         var path = EntityTypes.FirstOrDefault(t => t.Type == type).RecordPath;
         // A setting's entries open the settings page, which holds every setting; T63c: a platform
         // default's open the default strategies page at its row; T24: a report's open the reports
-        // queue showing that report, whatever its status.
+        // queue showing that report, whatever its status; T61: a field check's the field checks page at its row.
         if (path is not null && records.Live.Contains((type, id)))
             return type switch
             {
                 AdminEngineSettingsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}\">{id:D}</a>",
                 AdminPlatformDefaultsEndpoints.AuditEntityType => $"<a class=\"id\" href=\"{path}#{AdminPlatformDefaultsPage.RowId(id)}\">{id:D}</a>",
                 AdminEditEndpoints.ReportEntityType => $"<a class=\"id\" href=\"{E(AdminReportsPage.OneUrl(id))}\">{id:D}</a>",
+                AdminFieldChecksEndpoints.ChainEntityType or AdminFieldChecksEndpoints.TermEntityType or AdminFieldChecksEndpoints.ProposalEntityType
+                    => $"<a class=\"id\" href=\"{path}#{AdminFieldChecksPage.RowId(id)}\">{id:D}</a>",
                 _ => $"<a class=\"id\" href=\"{path}/{id:D}\">{id:D}</a>"
             };
         var text = $"<span class=\"id\">{id:D}</span>";

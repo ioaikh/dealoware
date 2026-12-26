@@ -503,7 +503,7 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", Terms);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", Terms, checkContact: true);
         Assert.Empty(errors);
         return offer!;
     }
