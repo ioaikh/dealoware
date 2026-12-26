@@ -16,7 +16,7 @@ namespace Dealoware.Api.Tests;
 /// limit at the doorway. T22-16 (every call of a participant that names a tool counted, over all
 /// its assistant keys and negotiations, a wrong body, a hidden target and a repeat included; past
 /// it 429 <c>safetyLimit</c>, checked before the daily limit; the participant told once a day;
-/// <c>ParticipantBudgets</c> neither read nor written by the doorway; the counter unreachable 503),
+/// the September usage counter named by no statement of the doorway; the counter unreachable 503),
 /// T22-30 (the doorway's calls counted by T18 as built; the two kinds' subjects within the table),
 /// and the safety-limit counts of T22-03 (a 404 read, counted by the safety limit only) and T22-10
 /// (a repeat answered from its receipt, counted by the safety limit only). Every limit is set
@@ -237,13 +237,11 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
     // ---- T22-16: the usage counter is gone from the doorway --------------------------------------
 
     [Fact]
-    public async Task T22_16_TheDoorway_NeitherReadsNorWritesParticipantBudgets()
+    public async Task T22_16_TheDoorway_NamesNoUsageCounterTable()
     {
         await AwayFromMidnightAsync(_host);
         await SetLimitsAsync(_host, daily: 100, safety: 1_000);
         var deal = await DealAsync(_host);
-        var before = await ListingTestHarness.ReadAsync(_host, db => db.ParticipantBudgets.AsNoTracking()
-            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits }).SingleOrDefaultAsync());
 
         _host.Commands.Start();
         IReadOnlyList<string> statements;
@@ -264,9 +262,6 @@ public class DoorwaySafetyLimitTests : IClassFixture<DoorwaySafetyHost>, IDispos
 
         Assert.NotEmpty(statements);
         Assert.DoesNotContain(statements, s => s.Contains("ParticipantBudgets", StringComparison.OrdinalIgnoreCase));
-        var after = await ListingTestHarness.ReadAsync(_host, db => db.ParticipantBudgets.AsNoTracking()
-            .Where(b => b.ParticipantSub == deal.Buyer.Sub).Select(b => new { b.UsedUnits, b.LimitUnits }).SingleOrDefaultAsync());
-        Assert.Equal(before, after);
         Assert.Equal(5, await CountAsync(deal.Buyer));
     }
 

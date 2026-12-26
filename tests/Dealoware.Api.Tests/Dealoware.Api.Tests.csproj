@@ -28,6 +28,8 @@
     <ProjectReference Include="..\..\tools\Dealoware.SearchProof\Dealoware.SearchProof.csproj" />
     <!-- T19: the Stage 1 exit-run tool, whose run and checks ExitRunOfflineTests and the other ExitRun classes test. -->
     <ProjectReference Include="..\..\tools\Dealoware.ExitRun\Dealoware.ExitRun.csproj" />
+    <!-- T61: the accuracy test of the field checks' outside services, whose set, scoring and offline run FieldCheckSetTests checks. -->
+    <ProjectReference Include="..\..\tools\Dealoware.FieldCheckTest\Dealoware.FieldCheckTest.csproj" />
   </ItemGroup>
 
 </Project>

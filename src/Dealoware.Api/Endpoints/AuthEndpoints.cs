@@ -3,7 +3,7 @@ using Dealoware.Api.Auth;
 using Dealoware.Api.RateLimiting;
 using Dealoware.Application.Auth.Dtos;
 using Dealoware.Domain;
-using Dealoware.Domain.Budget;
+using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.AspNetCore.Mvc;
@@ -63,7 +63,6 @@ public static class AuthEndpoints
     /// <summary>
     /// Register a new participant and issue initial API key.
     /// This is a bootstrap endpoint - creates principal + credential in one call.
-    /// Stage C #68: Also provisions initial budget for metered invocations.
     /// 
     /// Limited per client address (RateLimiting:AuthRegister, counted in the database: T18).
     /// CAPTCHA / proof-of-work remain out of scope for this PoC.
@@ -73,7 +72,6 @@ public static class AuthEndpoints
         RegisterRequest? request,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
-        IBudgetService budgetService,
         ILoggerFactory loggerFactory,
         Dealoware.Api.Platform.PlatformSettings platform,
         CancellationToken cancellationToken)
@@ -111,10 +109,6 @@ public static class AuthEndpoints
         await apiKeyRepository.AddAsync(credential, cancellationToken);
         await participantRepository.SaveChangesAsync(cancellationToken);
 
-        // Stage C #68: Provision initial budget for the new participant
-        // A8-minimum default limit; mature analytics → V3
-        await budgetService.EnsureBudgetExistsAsync(participant.Sub, 1000, cancellationToken);
-
         var response = new RegisterResponse
         {
             Sub = participant.Sub,
@@ -141,6 +135,7 @@ public static class AuthEndpoints
         ILoggerFactory loggerFactory,
         Dealoware.Infrastructure.Speed.ISpeedCounter speedCounter,
         Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
+        IFieldPolicy fieldPolicy,
         CancellationToken cancellationToken)
     {
         var logger = loggerFactory.CreateLogger("Dealoware.Api.Auth.Token");
@@ -152,16 +147,24 @@ public static class AuthEndpoints
             xff is not null,
             AuthRateLimiting.MaskIp(httpContext.Connection.RemoteIpAddress?.ToString()));
         
+        // T24 (task document 3.2): this route's answer is about the key in the body, not about a
+        // credential the header may carry.
+        httpContext.Items.Remove(SuspensionNotice.ItemKey);
         if (string.IsNullOrWhiteSpace(request.ApiKey))
         {
             return Results.Unauthorized();
         }
 
-        var (participant, key) = await ValidateApiKeyAndGetParticipant(
+        var (participant, key, suspension) = await ValidateApiKeyAndGetParticipant(
             request.ApiKey, 
             participantRepository, 
             apiKeyRepository, 
+            fieldPolicy,
             cancellationToken);
+        if (suspension is not null)
+        {
+            httpContext.Items[SuspensionNotice.ItemKey] = suspension;
+        }
 
         if (participant is null || key is null)
         {
@@ -387,22 +390,32 @@ public static class AuthEndpoints
         });
     }
 
-    private static async Task<(Participant? Participant, ApiKeyCredential? Key)> ValidateApiKeyAndGetParticipant(
+    /// <summary>
+    /// The key's participant and the key; neither when it does not work. T24: a working key of a
+    /// suspended participant gives neither, and the notice for the answer.
+    /// </summary>
+    private static async Task<(Participant? Participant, ApiKeyCredential? Key, SuspensionNotice? Suspension)> ValidateApiKeyAndGetParticipant(
         string apiKey,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
+        IFieldPolicy fieldPolicy,
         CancellationToken cancellationToken)
     {
         var keyPrefix = ExtractKeyPrefix(apiKey);
-        if (keyPrefix is null) return (null, null);
+        if (keyPrefix is null) return (null, null, null);
 
         var credential = await apiKeyRepository.GetByKeyPrefixAsync(keyPrefix, cancellationToken);
-        if (credential is null || !credential.VerifyKey(apiKey)) return (null, null);
+        if (credential is null || !credential.VerifyKey(apiKey)) return (null, null, null);
 
         var participant = await participantRepository.GetByIdAsync(credential.ParticipantId, cancellationToken);
-        if (participant is null || !participant.IsActive || participant.DeletedAt is not null) return (null, null);
+        if (participant is null || participant.DeletedAt is not null) return (null, null, null);
+        if (!participant.IsActive)
+        {
+            var isAssistant = string.Equals(credential.EffectiveScope, Bot.ScopeAssistant, StringComparison.Ordinal);
+            return (null, null, SuspensionNotice.Of(participant, isAssistant, fieldPolicy));
+        }
 
-        return (participant, credential);
+        return (participant, credential, null);
     }
 
     /// <summary>

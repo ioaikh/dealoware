@@ -79,12 +79,12 @@ public partial class AdminListPageTests
         var (deletedNegotiation, _) = Negotiation.Create(artifact.Id, alpha.Sub, beta.Sub, "sell", "buy");
         db.Negotiations.AddRange(open!, closed, deletedNegotiation!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", terms ?? $"{prefix}-terms");
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", $"{prefix}-accepted");
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", terms ?? $"{prefix}-terms", checkContact: true);
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", $"{prefix}-accepted", checkContact: true);
         accepted!.Accept(alpha.Sub);
-        var (superseded, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-superseded");
+        var (superseded, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-superseded", checkContact: true);
         superseded!.Supersede();
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted");
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted", checkContact: true);
         db.Offers.AddRange(openOffer!, accepted, superseded, deletedOffer!);
 
         var (strategy, _) = Strategy.Create(alpha.Sub, $"{prefix}-strat", $"{prefix}-STRATEGY-TEXT");
@@ -168,9 +168,9 @@ public partial class AdminListPageTests
         },
         {
             "/admin/artifacts",
-            ["Name", "Owner participant", "Created", "Updated"],
+            ["Name", "Owner participant", "Status", "Created", "Updated"],
             ["name", "created", "updated"],
-            [],
+            ["Active", "Held", "Paused", "Reserved", "Completed"],
             "Search by artifact name"
         },
         {
@@ -231,6 +231,8 @@ public partial class AdminListPageTests
         Assert.Equal(path != "/admin/participants", html.Contains("id=\"participant-picker\" role=\"combobox\"", StringComparison.Ordinal));
         Assert.Equal(path is "/admin/negotiations" or "/admin/offers", html.Contains("id=\"artifact-picker\" role=\"combobox\"", StringComparison.Ordinal));
         Assert.Equal(path is "/admin/negotiations" or "/admin/offers", html.Contains("id=\"negotiationId\" name=\"negotiationId\"", StringComparison.Ordinal));
+        // T61: "Has an open hold" on the listings alone.
+        Assert.Equal(path == "/admin/artifacts", html.Contains("id=\"onHold\"", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -281,6 +283,7 @@ public partial class AdminListPageTests
         var artifact = Assert.Single(Rows(html), r => r.Contains($"/admin/artifacts/{g.Artifact.Id:D}", StringComparison.Ordinal));
         Assert.Contains($">{prefix}-Widget</a>", artifact, StringComparison.Ordinal);
         Assert.Contains($"<td>{prefix}-Alpha</td>", artifact, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"badge badge-active\">Active</span>", artifact, StringComparison.Ordinal);
         Assert.DoesNotContain($"{prefix} first line", html, StringComparison.Ordinal);
 
         foreach (var path in new[] { "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers" })
@@ -625,7 +628,7 @@ public partial class AdminListPageTests
         var goneThing = Artifact.Create(gone.Sub, [SubjectEntity.Create($"{prefix}-GoneThing", "d")], "sell");
         var (live, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
         var (goneNegotiation, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
-        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t");
+        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t", checkContact: true);
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();

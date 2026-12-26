@@ -19,23 +19,28 @@ public sealed record ScenarioParty(ListingParty Party, Guid Callback, string Cal
 /// T17 (T17-08, T17-24): one run through the engine that writes every event type of the task
 /// document's 2.2, among an owner and four buyers, each with a proved callback address, a
 /// contact email and a login email. The owner's listings carry a name the owner wrote, and
-/// every offer carries the harness's terms text.
+/// every offer carries the harness's terms text. T24: a sixth participant, with the same, who does
+/// nothing and is suspended at the end.
 /// </summary>
 public sealed class EventScenario
 {
     public const string ListingName = "Road bike, only the owner wrote this";
 
-    private EventScenario(ScenarioParty owner, ScenarioParty[] buyers)
+    private EventScenario(ScenarioParty owner, ScenarioParty[] buyers, ScenarioParty suspended)
     {
         Owner = owner;
         Buyers = buyers;
+        Suspended = suspended;
     }
 
     public ScenarioParty Owner { get; }
 
     public ScenarioParty[] Buyers { get; }
 
-    public IEnumerable<ScenarioParty> Everyone => Buyers.Prepend(Owner);
+    /// <summary>T24: in no negotiation; the operator suspends them at the end.</summary>
+    public ScenarioParty Suspended { get; }
+
+    public IEnumerable<ScenarioParty> Everyone => Buyers.Prepend(Owner).Append(Suspended);
 
     /// <summary>The first listing: reserved, reopened, then removed.</summary>
     public Guid Main { get; private set; }
@@ -45,7 +50,8 @@ public sealed class EventScenario
 
     /// <summary>
     /// The negotiations: [0] the accepted one, [1] paused and resumed, then closed, [2] expired,
-    /// [3] warned, [4] on the second listing, [5] stopped by the doorway's repeat stop (T22e1),
+    /// [3] warned, [4] on the second listing, accepted, with the feedback of both its sides, whose
+    /// answers are opposite (T49), [5] stopped by the doorway's repeat stop (T22e1),
     /// then, its assistant's final move, an accept that waits, which its owner rejects (T22f),
     /// then closed, on the second listing.
     /// </summary>
@@ -73,7 +79,7 @@ public sealed class EventScenario
         var buyers = new ScenarioParty[4];
         for (var i = 0; i < buyers.Length; i++)
             buyers[i] = await PartyAsync($"buyer{i + 1}");
-        var s = new EventScenario(owner, buyers);
+        var s = new EventScenario(owner, buyers, await PartyAsync("suspended"));
         await QuietAsync(env.Host);
         await s.PlayAsync(env);
         return s;
@@ -164,14 +170,28 @@ public sealed class EventScenario
         await OkAsync(AcceptAsync(Buyers[3].Client, second));
         await OkAsync(CompleteAsync(o, Second));
 
+        // T49: both sides give their feedback on that deal, with opposite answers: deal-feedback,
+        // to each giver only.
+        await DealFeedbackSupport.GivenAsync(o, n5, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(Buyers[3].Client, n5, wentThrough: false, "down");
+
+        // T61: an edit a check is not sure about holds the main listing, its negotiation and its
+        // offers left as they are; then the operator releases it.
+        await FieldCheckTestSupport.HoldByEditAsync(host, o, Main, name: ListingName);
+        await FieldCheckTestSupport.ReleaseOkAsync(host, Main);
+
         // Removed: the main listing, closing the warned negotiation.
         await RemoveOkAsync(o, Main);
+
+        // T24: the suspension.
+        await SuspensionTestSupport.SuspendAsync(host, Suspended.Sub);
     }
 
-    /// <summary>Every event of the scenario's listings and their negotiations, in number order.</summary>
+    /// <summary>Every event of the scenario's listings and their negotiations, and the suspension's, in number order.</summary>
     public async Task<List<EngineEvent>> EventsAsync(CallbackEnvironment env)
         => (await EventTestSupport.EventsOfListingAsync(env.Host, Main))
             .Concat(await EventTestSupport.EventsOfListingAsync(env.Host, Second))
+            .Concat(await SuspensionTestSupport.EventsAsync(env.Host, Suspended.Sub))
             .OrderBy(e => e.Sequence)
             .ToList();
 }

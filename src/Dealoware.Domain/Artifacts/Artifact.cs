@@ -59,6 +59,16 @@ public sealed class Artifact
     public DateTimeOffset? DeletedAt { get; private set; }
 
     /// <summary>
+    /// T24 (ADM-2, task document 3.8): why the operator removed this listing from a report, shown to
+    /// its owner. Null on every listing that was not removed that way.
+    /// FieldClass: ListingRemovalReason - CoreOwner R/W; the owner reads; every other caller Deny.
+    /// </summary>
+    public string? RemovalReason { get; private set; }
+
+    /// <summary>T24: the longest <see cref="RemovalReason"/> (the column's length).</summary>
+    public const int RemovalReasonMax = 500;
+
+    /// <summary>
     /// Concurrency token for optimistic concurrency control. T10 (spec
     /// §11.2, R1): every write that changes the listing row moves it.
     /// </summary>
@@ -335,7 +345,7 @@ public sealed class Artifact
     /// <summary>
     /// T10 (spec §6.2): the owner's resume, only from Paused, and always back
     /// to Active. The move table also lets Held and Reserved go back to
-    /// Active, but those are the operator's release (T23) and the owner's
+    /// Active, but those are the operator's release (T61) and the owner's
     /// reopen (T13), not a resume. False, with nothing changed, from any
     /// status but Paused.
     /// </summary>
@@ -352,6 +362,22 @@ public sealed class Artifact
     public bool MarkRemoved(DateTimeOffset now) => MoveTo(ListingStatus.Removed, now);
 
     /// <summary>
+    /// T24 (ADM-2, task document 3.8): the operator removes the listing from a report, with the
+    /// reason its owner reads (<see cref="RemovalReason"/>): as <see cref="MarkRemoved"/>, and the
+    /// reason with it. False, with nothing changed, when it is removed already.
+    /// </summary>
+    public bool MarkRemovedByOperator(string reason, DateTimeOffset now)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        if (reason.Length > RemovalReasonMax || StoredText.HasNul(reason) || reason.Trim().Length != reason.Length)
+            throw new ArgumentException($"A removal's reason is trimmed text of at most {RemovalReasonMax} characters without U+0000.", nameof(reason));
+        if (!MarkRemoved(now))
+            return false;
+        RemovalReason = reason;
+        return true;
+    }
+
+    /// <summary>
     /// T13 (spec §4.3, step 5.2): a single-item accept reserves the listing, from Active or
     /// from Paused (decision 92). False, with nothing changed, from any other status.
     /// </summary>
@@ -364,11 +390,37 @@ public sealed class Artifact
 
     /// <summary>
     /// T13 (spec §7.3): the owner reopens a Reserved listing, back to Active
-    /// (<c>POST /artifacts/{id}/reopen</c>). Not the operator's release of a Held listing (T23), which is the same move
+    /// (<c>POST /artifacts/{id}/reopen</c>). Not the operator's release of a Held listing (T61), which is the same move
     /// from another status.
     /// </summary>
     public bool Reopen(DateTimeOffset now)
         => Status == ListingStatus.Reserved && MoveTo(ListingStatus.Active, now);
+
+    /// <summary>
+    /// T61 (E1.6, task document 2.6): a check is in doubt about an Active listing: it becomes Held.
+    /// False, with nothing changed, from any other status: a Paused listing keeps its owner's
+    /// pause, with an open <see cref="ListingHold"/> beside it.
+    /// </summary>
+    public bool Hold(DateTimeOffset now)
+        => Status == ListingStatus.Active && MoveTo(ListingStatus.Held, now);
+
+    /// <summary>
+    /// T61 (E1.6, task document 2.6): the operator's release. A Held listing becomes Active, and the
+    /// answer is true. A listing in another status, whose open hold the caller ends, keeps its
+    /// status, and the answer is false. Both take the next <see cref="Version"/> and the time, so
+    /// that a write prepared before the release does not go through after it.
+    /// </summary>
+    public bool Release(DateTimeOffset now)
+    {
+        if (Status == ListingStatus.Removed)
+            throw new InvalidOperationException("A removed listing has no hold to release.");
+        if (Status == ListingStatus.Held)
+            return MoveTo(ListingStatus.Active, now);
+
+        NextVersion();
+        UpdatedAt = now.ToUniversalTime();
+        return false;
+    }
 
     /// <summary>
     /// T10 (spec §4.2): the one way a listing's status changes; the owner's

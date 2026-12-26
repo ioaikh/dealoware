@@ -293,7 +293,7 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
         switch (action)
         {
             case "edit-participant":
-                return await PatchAsync("participants", seed.PartyA.Id, new { displayName = "Renamed party", isActive = false },
+                return await PatchAsync("participants", seed.PartyA.Id, new { displayName = "Renamed party", isActive = false, reason = "TEST reason." },
                     session, await ETagAsync("participants", seed.PartyA.Id, session));
             case "edit-artifact":
                 return await PatchAsync("artifacts", seed.Artifact.Id, new { name = "Renamed widget", description = "New description" },
@@ -503,7 +503,7 @@ public partial class AdminOfferHistoryTests : IClassFixture<OfferHistoryWebAppli
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", Terms);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", Terms, checkContact: true);
         Assert.Empty(errors);
         return offer!;
     }

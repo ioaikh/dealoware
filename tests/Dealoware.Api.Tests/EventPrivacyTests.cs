@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dealoware.Api.Events;
 using Dealoware.Domain.Events;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DeliveryTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -11,6 +12,9 @@ namespace Dealoware.Api.Tests;
 /// no message before the deal holds another party's sub, display name, email or callback
 /// address, nor any text a user wrote; no message holds an email but the deal's; each type holds
 /// only its fields; <c>by</c> is right per recipient, <c>engine</c> for a sub that is not a party.
+/// T64-05 (S7; T64 task document 2.3, 2.5): <c>botId</c> is on the six moves alone, right after a
+/// <c>by</c> of <c>you</c>, the recipient's own assistant bot; no message holds another
+/// participant's bot.
 /// </summary>
 [Collection("WebAppTests")]
 public class EventPrivacyTests
@@ -20,13 +24,14 @@ public class EventPrivacyTests
     private static readonly Dictionary<string, string[]> Fields = new()
     {
         [EngineEvent.NegotiationStarted] = ["negotiationId"],
-        [EngineEvent.OfferPlaced] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferCountered] = ["negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
-        [EngineEvent.OfferAccepted] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferDeclined] = ["negotiationId", "offerId", "amount", "currency"],
-        [EngineEvent.OfferWithdrawn] = ["negotiationId", "offerId", "amount", "currency"],
+        // T64 (T64 2.3): the six moves, made at the assistant doorway, name the mover's bot to the mover.
+        [EngineEvent.OfferPlaced] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferCountered] = ["botId", "negotiationId", "offerId", "replacesOfferId", "amount", "currency"],
+        [EngineEvent.OfferAccepted] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferDeclined] = ["botId", "negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.OfferWithdrawn] = ["botId", "negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.OfferCancelled] = ["negotiationId", "offerId", "reason", "amount", "currency"],
-        [EngineEvent.NegotiationClosed] = ["negotiationId", "reason"],
+        [EngineEvent.NegotiationClosed] = ["botId", "negotiationId", "reason"],
         [EngineEvent.NegotiationExpired] = ["negotiationId"],
         [EngineEvent.NegotiationExpiring] = ["negotiationId", "endsAt"],
         [EngineEvent.NegotiationPaused] = ["negotiationId"],
@@ -42,7 +47,14 @@ public class EventPrivacyTests
         [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
         // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
-        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"]
+        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"],
+        // T49 (T49 2.6): a side's feedback after a deal, with the giver's own two answers.
+        [EngineEvent.DealFeedback] = ["negotiationId", "listingId", "wentThrough", "thumb"],
+        // T24 (T24 3.6): a suspension: who it is about is the recipient, and nothing else is said.
+        [EngineEvent.ParticipantSuspended] = [],
+        // T61 (task document 3.2): a listing on hold and its release: the check's name, no text and no field.
+        [EngineEvent.ListingHeld] = ["listingId", "reason"],
+        [EngineEvent.ListingReleased] = ["listingId"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -125,6 +137,46 @@ public class EventPrivacyTests
 
         AssertBy(scenario, events, messages);
         AssertTheDeal(scenario, messages);
+        await AssertTheMarkAsync(env, scenario, events, messages);
+    }
+
+    /// <summary>
+    /// T64-05: <c>botId</c> only beside <c>by</c> <c>you</c>, right after it, and only the
+    /// recipient's own bot, on the events the mover's assistant made; at least one message has it;
+    /// and no message, the deal's included, holds the ID of a bot that is not its recipient's.
+    /// </summary>
+    private static async Task AssertTheMarkAsync(CallbackEnvironment env, EventScenario s, List<EngineEvent> events, List<ReceivedMessage> messages)
+    {
+        var subs = s.Everyone.Select(p => p.Sub).ToList();
+        var bots = await ListingTestHarness.ReadAsync(env.Host, db => db.Bots.AsNoTracking()
+            .Join(db.Participants.Where(p => subs.Contains(p.Sub)), b => b.ParticipantId, p => p.Id, (b, p) => new { b.Id, p.Sub })
+            .ToListAsync());
+        var assistant = Assert.Single(bots);
+        Assert.Equal(s.Buyers[2].Sub, assistant.Sub);
+
+        // The scenario's assistant made two counters; its third was refused, and its accept waited.
+        var made = events.Where(e => e.DoorwayBotId is not null).ToList();
+        Assert.Equal([EngineEvent.OfferCountered, EngineEvent.OfferCountered], made.Select(e => e.Type).ToArray());
+        Assert.All(made, e => Assert.Equal((assistant.Id, assistant.Sub), (e.DoorwayBotId!.Value, e.ActorSub)));
+
+        var marked = messages.Where(m => m.Body.TryGetProperty("botId", out _)).ToList();
+        Assert.Equal(made.Select(e => e.Id).Order(), marked.Select(m => m.EventId).Distinct().Order());
+        Assert.All(marked, m =>
+        {
+            Assert.Equal((EventMessages.ByYou, assistant.Sub), (m.By, m.Recipient));
+            Assert.Equal("botId", m.Body.EnumerateObject().Select(p => p.Name).ElementAt(Base.Length));
+            Assert.Equal(assistant.Id, m.Body.GetProperty("botId").GetGuid());
+        });
+        Assert.All(messages.Where(m => m.Recipient != assistant.Sub),
+            m => Assert.DoesNotContain(assistant.Id.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase));
+
+        // The other side was told of the same two counters, with no sign of an assistant.
+        foreach (var e in made)
+        {
+            var told = messages.Where(m => m.EventId == e.Id && m.Recipient == s.Owner.Sub).ToList();
+            Assert.NotEmpty(told);
+            Assert.All(told, m => Assert.Equal(EventMessages.ByOtherParty, m.By));
+        }
     }
 
     private static void AssertBy(EventScenario s, List<EngineEvent> events, List<ReceivedMessage> messages)
@@ -167,14 +219,23 @@ public class EventPrivacyTests
         Assert.Equal(EventMessages.ByYou, ByOf(resumed, owner));
 
         // A listing event goes to the owner only: by the owner's own moves, or, for the
-        // reservation, by the buyer's accept, which for a listing event is the engine.
+        // reservation, by the buyer's accept, which for a listing event is the engine; T61: the
+        // hold is the engine's and the release the operator's.
         foreach (var listingEvent in events.Where(e => e.IsListingEvent))
         {
             Assert.All(messages.Where(m => m.EventId == listingEvent.Id), m => Assert.Equal(owner.Sub, m.Recipient));
             Assert.Equal(
-                listingEvent.Type == EngineEvent.ListingReserved ? EventMessages.ByEngine : EventMessages.ByYou,
+                listingEvent.Type switch
+                {
+                    EngineEvent.ListingReserved or EngineEvent.ListingHeld => EventMessages.ByEngine,
+                    EngineEvent.ListingReleased => EventMessages.ByOperator,
+                    _ => EventMessages.ByYou
+                },
                 ByOf(listingEvent, owner));
         }
+
+        var held = events.Single(e => e.Type == EngineEvent.ListingHeld);
+        Assert.All(messages.Where(m => m.EventId == held.Id), m => Assert.Equal("field-check", m.Body.GetProperty("reason").GetString()));
 
         // T22e1: the doorway's repeat stop, told to both parties, by the engine, with its reason.
         var stopped = events.Single(e => e.Type == EngineEvent.DoorwayStopped);
@@ -206,6 +267,44 @@ public class EventPrivacyTests
                 Assert.Equal(EngineEvent.ReasonPlatformDefault, m.Body.GetProperty("reason").GetString());
             });
         }
+
+        // T49-27 (T49 2.6): deal-feedback, one for each side of the deal on the second listing, both
+        // expanded in one pass: to its giver alone (its callback and the Platform for it), by
+        // "you", with that giver's own answers and nothing of the other's.
+        var given = events.Where(e => e.Type == EngineEvent.DealFeedback).ToList();
+        Assert.Equal(new[] { owner.Sub, s.Buyers[3].Sub }.Order(StringComparer.Ordinal), given.Select(e => e.ActorSub!).Order(StringComparer.Ordinal));
+        foreach (var e in given)
+        {
+            var (giver, other) = e.ActorSub == owner.Sub ? (owner, s.Buyers[3]) : (s.Buyers[3], owner);
+            var told = messages.Where(m => m.EventId == e.Id).ToList();
+            Assert.Equal(2, told.Count);
+            Assert.Single(told, m => m.ToPlatform);
+            Assert.Single(told, m => !m.ToPlatform && m.Request.Path == giver.CallbackPath);
+            Assert.All(told, m =>
+            {
+                Assert.Equal(giver.Sub, m.Recipient);
+                Assert.Equal(EventMessages.ByYou, m.By);
+                Assert.Equal([.. Base, .. Fields[EngineEvent.DealFeedback]], m.Body.EnumerateObject().Select(p => p.Name).ToArray());
+                Assert.Equal(s.Negotiations[4], m.Body.GetProperty("negotiationId").GetGuid());
+                Assert.Equal(s.Second, m.Body.GetProperty("listingId").GetGuid());
+                Assert.Equal(giver == owner, m.Body.GetProperty("wentThrough").GetBoolean());
+                Assert.Equal(giver == owner ? "up" : "down", m.Body.GetProperty("thumb").GetString());
+                Assert.DoesNotContain(other.Sub, m.Request.Body, StringComparison.Ordinal);
+            });
+        }
+
+        // T24 (T24 3.6): the suspension, by the operator, to the suspended person alone: once to the
+        // Platform and once to their address, with no member beyond every message's own.
+        var suspended = messages.Where(m => m.EventId == events.Single(e => e.Type == EngineEvent.ParticipantSuspended).Id).ToList();
+        Assert.Equal(2, suspended.Count);
+        Assert.Single(suspended, m => m.ToPlatform);
+        Assert.All(suspended, m =>
+        {
+            Assert.Equal(s.Suspended.Sub, m.Recipient);
+            Assert.Equal(EventMessages.ByOperator, m.By);
+            Assert.Equal(Base, m.Body.EnumerateObject().Select(p => p.Name));
+            Assert.DoesNotContain(SuspensionTestSupport.Reason, m.Request.Body, StringComparison.Ordinal);
+        });
 
         // The warning, with its end time.
         var expiring = events.Single(e => e.Type == EngineEvent.NegotiationExpiring);

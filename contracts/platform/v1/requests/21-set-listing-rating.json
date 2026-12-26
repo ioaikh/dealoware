@@ -1,0 +1,15 @@
+{
+  "description": "T49, power 4: set a listing's rating, in any status of the listing but removed.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "aO-SjO1Bz4BuJcPm_2MwkKlugnIonUXi",
+  "method": "PUT",
+  "target": "/platform/listings/c59c4d81-32ac-4553-b0c0-85db0c6c6282/rating",
+  "body": "{\"score\":655,\"level\":\"known\",\"reasons\":[\"An example reason for this listing.\"]}",
+  "authorization": null,
+  "idempotencyKey": null,
+  "bodySha256": "Sh1QsUXBJp49s7b__X1TtrfSIfM05LhSUhxNLHT5ZPc",
+  "signedText": "v1\n1798038000\naO-SjO1Bz4BuJcPm_2MwkKlugnIonUXi\nPUT\n/platform/listings/c59c4d81-32ac-4553-b0c0-85db0c6c6282/rating\nSh1QsUXBJp49s7b__X1TtrfSIfM05LhSUhxNLHT5ZPc\n\n",
+  "header": "kid=contract-test,t=1798038000,n=aO-SjO1Bz4BuJcPm_2MwkKlugnIonUXi,sig=O72q9r_WMRMPZOndJpS_Qkv_OHL0D_mjzXO5uzp7Je8",
+  "expectedStatus": 200
+}

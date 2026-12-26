@@ -52,6 +52,9 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
     /// <summary>Not ASCII, so "unchanged" is shown on the bytes, not on a lucky encoding.</summary>
     private const string TermsAsSent = "Net 30 — «as sent» ✓ 12½ % · naïve";
 
+    /// <summary>T24: the reason the seed's suspended participant has.</summary>
+    private const string SeedSuspensionReason = "TEST reason of the seed.";
+
     private static readonly string[] Types = ["participants", "artifacts", "negotiations", "offers"];
 
     private readonly EditWebApplicationFactory _factory;
@@ -71,7 +74,7 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
         var session = await NewSessionAsync();
         var read = await GetAsync("participants", seed.Suspended.Id, session);
 
-        using var response = await PatchAsync("participants", seed.Suspended.Id, new { isActive = true }, session, read.ETag);
+        using var response = await PatchAsync("participants", seed.Suspended.Id, new { isActive = true, reason = "Looked into, in order." }, session, read.ETag);
 
         var body = await OkAsync(response);
         Assert.True(body.GetProperty("isActive").GetBoolean());
@@ -80,11 +83,11 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
 
         var audit = Assert.Single(await AuditAsync(seed.Suspended.Id));
         AssertEditAudit(audit, "Participant", seed.Suspended.Id);
-        AssertSnapshot(audit.BeforeSnapshot, ("ParticipantActive", "false"), ("EntityVersion", "0"));
-        AssertSnapshot(audit.AfterSnapshot, ("ParticipantActive", "true"), ("EntityVersion", "1"));
+        AssertSnapshot(audit.BeforeSnapshot, ("ParticipantActive", "false"), ("ParticipantSuspensionReason", SeedSuspensionReason), ("EntityVersion", "0"));
+        AssertSnapshot(audit.AfterSnapshot, ("ParticipantActive", "true"), ("ParticipantSuspensionReason", "Looked into, in order."), ("EntityVersion", "1"));
 
         // And back: Active to Suspended, with the token the write returned.
-        using var back = await PatchAsync("participants", seed.Suspended.Id, new { isActive = false }, session, ETagOf(response));
+        using var back = await PatchAsync("participants", seed.Suspended.Id, new { isActive = false, reason = "TEST reason." }, session, ETagOf(response));
         Assert.False((await OkAsync(back)).GetProperty("isActive").GetBoolean());
         Assert.Equal(2u, (await ParticipantAsync(seed.Suspended.Id)).Version);
         Assert.Equal(2, (await AuditAsync(seed.Suspended.Id)).Count);
@@ -695,6 +698,8 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
     [InlineData("participants", """{"displayName":["x"]}""")]
     [InlineData("participants", """{"isActive":"yes"}""")]
     [InlineData("participants", """{"isActive":1}""")]
+    [InlineData("participants", """{"isActive":false,"reason":5}""")]
+    [InlineData("participants", """{"isActive":false,"reason":["x"]}""")]
     [InlineData("artifacts", """{"name":7}""")]
     [InlineData("artifacts", """{"name":{"text":"x"}}""")]
     [InlineData("artifacts", """{"description":5}""")]
@@ -1132,7 +1137,7 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
         partyA.UpdateContactEmail($"{tag}-alpha-contact@example.test");
         var partyB = Participant.Create($"{tag}-Beta");
         var suspended = Participant.Create($"{tag}-Suspended");
-        suspended.Deactivate();
+        suspended.Suspend(SeedSuspensionReason, DateTimeOffset.UtcNow);
         var deletedParty = Participant.Create($"{tag}-DeletedPerson");
         db.Participants.AddRange(partyA, partyB, suspended, deletedParty);
 
@@ -1211,7 +1216,7 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent, checkContact: true);
         Assert.Empty(errors);
         return offer!;
     }

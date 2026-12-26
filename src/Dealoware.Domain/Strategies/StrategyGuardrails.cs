@@ -162,11 +162,14 @@ public static class StrategyRules
     /// fails on an end time that has since passed. On success the guardrails as they are
     /// stored: the unit upper-cased, the values at two decimal places, the end time in UTC to
     /// the microsecond (what PostgreSQL keeps), each term as sent but trimmed at both ends.
+    /// T61 (task document 2.2): <paramref name="checkContact"/> says whether a contact detail in an
+    /// accepted term is refused, as in an offer's terms; the caller reads the operator's switch.
     /// </summary>
     public static (StrategyGuardrails? Guardrails, IReadOnlyList<string> Errors) Validate(
         StrategyGuardrailsInput? input,
         DateTimeOffset now,
-        DateTimeOffset? stored)
+        DateTimeOffset? stored,
+        bool checkContact)
     {
         if (input is null)
             return (StrategyGuardrails.Default, []);
@@ -202,7 +205,7 @@ public static class StrategyRules
                 errors.Add(LatestEndAtNotAfterNow);
         }
 
-        var terms = CheckTerms(input.AcceptedTerms, errors);
+        var terms = CheckTerms(input.AcceptedTerms, checkContact, errors);
 
         if (errors.Count > 0)
             return (null, errors);
@@ -228,7 +231,8 @@ public static class StrategyRules
     /// limit" bits (<see cref="StrategyParameters"/>).
     /// </summary>
     public static (StrategyGuardrails? Guardrails, int? EndsAfterMinutes, int NoLimit, IReadOnlyList<string> Errors) ValidateDefaults(
-        StrategyGuardrailsInput? input)
+        StrategyGuardrailsInput? input,
+        bool checkContact)
     {
         if (input is null)
             return (StrategyGuardrails.Default, null, 0, []);
@@ -239,7 +243,7 @@ public static class StrategyRules
 
         // The end time's date is never taken here, so the check of a date against the request's
         // time never runs: the instant given is not used.
-        var (guardrails, faults) = Validate(input with { LatestEndAt = null }, DateTimeOffset.MinValue, stored: null);
+        var (guardrails, faults) = Validate(input with { LatestEndAt = null }, DateTimeOffset.MinValue, stored: null, checkContact);
         errors.AddRange(faults);
         var minutes = EndsAfterMinutesOf(input.EndsAfterMinutes, errors);
         var noLimit = StrategyParameters.NoLimitBits(
@@ -258,13 +262,14 @@ public static class StrategyRules
     public static (StrategyGuardrails? Guardrails, int? EndsAfterMinutes, IReadOnlyList<string> Errors) ValidateCopyEdit(
         StrategyGuardrailsInput? input,
         DateTimeOffset now,
-        DateTimeOffset? stored)
+        DateTimeOffset? stored,
+        bool checkContact)
     {
         if (input is null)
             return (StrategyGuardrails.Default, null, []);
 
         var errors = new List<string>();
-        var (guardrails, faults) = Validate(input, now, stored);
+        var (guardrails, faults) = Validate(input, now, stored, checkContact);
         errors.AddRange(faults);
         var minutes = EndsAfterMinutesOf(input.EndsAfterMinutes, errors);
         if (input.EndsAfterMinutes is not null && input.LatestEndAt is not null)
@@ -341,7 +346,7 @@ public static class StrategyRules
     /// </summary>
     public static decimal TwoPlaces(decimal value) => decimal.Round(value, 2) + 0.00m;
 
-    private static AcceptedTerms CheckTerms(IReadOnlyList<string?>? entries, List<string> errors)
+    private static AcceptedTerms CheckTerms(IReadOnlyList<string?>? entries, bool checkContact, List<string> errors)
     {
         if (entries is null || entries.Count == 0)
             return AcceptedTerms.None;
@@ -365,7 +370,7 @@ public static class StrategyRules
                 continue;
             }
 
-            if (OfferTerms.Refusal(entry) is { } refusal)
+            if (OfferTerms.Refusal(entry, checkContact) is { } refusal)
             {
                 errors.Add(TermRefused(i, refusal));
                 continue;

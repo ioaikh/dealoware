@@ -94,12 +94,13 @@ internal static class WaitingAcceptSupport
     /// The one-owner events of 2.10, named here by type and reason (not read from
     /// <see cref="Dealoware.Domain.Events.EngineEvent.IsToItsActorOnly"/>, the rule under test):
     /// <c>approval-needed</c>, <c>approval-answered</c>, and <c>doorway-stopped</c> for a side's
-    /// daily limit or a participant's safety limit; T63f: <c>parameters-needed</c> (T63 2.10).
+    /// daily limit or a participant's safety limit; T63f: <c>parameters-needed</c> (T63 2.10); T49:
+    /// <c>deal-feedback</c> (T49 2.6).
     /// Each goes to its actor alone.
     /// </summary>
     public static bool IsToItsOwnerAlone(string type, string? reason)
         => type is Dealoware.Domain.Events.EngineEvent.ApprovalNeeded or Dealoware.Domain.Events.EngineEvent.ApprovalAnswered
-               or Dealoware.Domain.Events.EngineEvent.ParametersNeeded
+               or Dealoware.Domain.Events.EngineEvent.ParametersNeeded or Dealoware.Domain.Events.EngineEvent.DealFeedback
            || (type == Dealoware.Domain.Events.EngineEvent.DoorwayStopped
                && reason is Dealoware.Domain.Events.EngineEvent.ReasonDailyLimit or Dealoware.Domain.Events.EngineEvent.ReasonSafetyLimit);
 

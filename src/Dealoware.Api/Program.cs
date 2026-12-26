@@ -5,6 +5,7 @@ using Dealoware.Api.Events;
 using Dealoware.Api.Observability;
 using Dealoware.Api.Platform;
 using Dealoware.Infrastructure;
+using Dealoware.Infrastructure.FieldChecks;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
@@ -118,12 +119,24 @@ builder.Services.AddSingleton(provider => new Dealoware.Api.Auth.CallerCheck(pro
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);
 builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
 
+// T61 (E1.8, task document 2.2 to 2.5): the field check of a listing's texts and a start's intent,
+// and its settings, which the offers and the strategies read too.
+builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckWarnings>();
+builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckSettings>();
+builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>();
+// T61 (task document 2.4, "Two locks"): an outside service has a client here only when this copy was
+// given its key. The second lock, its switch, is an engine setting and starts off.
+var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
+builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
+
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
 
 // T22b (task document 2.2): the six deal moves, which the public routes call and, from T22e1, the
 // assistant doorway too.
 builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
+// T24 (A3, task document 3.8): a listing's removal, by its owner or by the operator's reports queue.
+builder.Services.AddScoped<Dealoware.Api.Moves.ListingRemoval>();
 // T22e1 (task document 2.2, 2.4): the doorway's moves through DealMoves, and the guard.
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
@@ -425,6 +438,11 @@ app.Logger.LogInformation(
     rateLimitOptions.AuthToken.PermitLimit, rateLimitOptions.AuthToken.WindowSeconds,
     Dealoware.Api.Speed.BodySizeMiddleware.MaxBytes);
 
+// T61: which outside field checks this copy could ask, said once at start-up. Never a key.
+app.Logger.LogInformation("[FieldCheck] Outside services: {Services}", fieldCheckAccess.ToString());
+foreach (var problem in fieldCheckAccess.Problems)
+    app.Logger.LogWarning("[FieldCheck] {Problem}", problem);
+
 // The search's settings, said once at start-up (spec §10.2): the release checks them here.
 var searchOptions = app.Services.GetRequiredService<Dealoware.Infrastructure.Persistence.ListingSearchOptions>();
 app.Logger.LogInformation(
@@ -499,6 +517,9 @@ app.UseWhen(
 // forwarded headers, the admin host gate, the static files and routing, before the endpoint.
 app.UseMiddleware<Dealoware.Api.Speed.BodySizeMiddleware>();
 app.UseMiddleware<Dealoware.Api.Speed.SpeedLimitMiddleware>();
+
+// T24 (E6.7, task document 3.2): the body of a 401 whose only cause is the caller's suspension.
+app.UseMiddleware<Dealoware.Api.Auth.SuspendedAnswerMiddleware>();
 
 // T20 (E6.3, task document 2.5): the scope rule, deny by default, on the caller the counting step
 // checked (no second check).
@@ -581,8 +602,14 @@ app.MapStrategyTemplateEndpoints();
 app.MapStrategyDefaultsEndpoints();
 // T63b: a person's usual negotiation goal
 app.MapNegotiationGoalEndpoints();
+// T24 (E8.1, E6.8): reports, and the caller's blocks.
+app.MapReportEndpoints();
+app.MapBlockEndpoints();
 // T63d: which default a person's side would get, and a person's reads of the platform defaults
 app.MapDefaultStrategyReadEndpoints();
+// T49: a person's own standing, and a side's feedback after a deal
+app.MapStandingEndpoints();
+app.MapDealFeedbackEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();
@@ -598,7 +625,9 @@ app.MapAdminReadEndpoints();
 app.MapAdminEventEndpoints();
 app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
+app.MapAdminListingHoldEndpoints();
 app.MapAdminDeleteEndpoints();
+app.MapAdminReportEndpoints();
 app.MapAdminAuthEndpoints();
 app.MapAdminTestExceptionEndpoint();
 app.MapAdminAuditEndpoints();
@@ -608,6 +637,7 @@ app.MapAdminBootstrap();
 app.MapAdminSecuritySettings();
 app.MapAdminEngineSettings();
 app.MapAdminPlatformDefaults();
+app.MapAdminFieldChecks();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

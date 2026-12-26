@@ -738,7 +738,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
         var participant = Participant.Create("P");
         var artifact = Artifact.Create(participant.Sub, [SubjectEntity.Create("A", "d")], "sell");
         var (negotiation, _) = Negotiation.Create(artifact.Id, participant.Sub, "participant:other", "sell", "buy");
-        var (offer, _) = Offer.Create(negotiation!.Id, participant.Sub, "participant:other", 12.5m, "usd", TermsAsSent);
+        var (offer, _) = Offer.Create(negotiation!.Id, participant.Sub, "participant:other", 12.5m, "usd", TermsAsSent, checkContact: true);
 
         Assert.True(participant.SoftDelete(at));
         Assert.True(artifact.SoftDelete(at));
@@ -834,7 +834,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
         partyA.UpdateContactEmail($"{tag}-alpha-contact@example.test");
         var partyB = Participant.Create($"{tag}-Beta");
         var suspended = Participant.Create($"{tag}-Suspended");
-        suspended.Deactivate();
+        suspended.Suspend("TEST reason of the seed.", DateTimeOffset.UtcNow);
         var deletedParty = Participant.Create($"{tag}-DeletedPerson");
         db.Participants.AddRange(partyA, partyB, suspended, deletedParty);
 
@@ -909,7 +909,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent, checkContact: true);
         Assert.Empty(errors);
         return offer!;
     }

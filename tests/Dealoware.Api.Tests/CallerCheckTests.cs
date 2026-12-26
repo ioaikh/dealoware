@@ -85,7 +85,7 @@ public sealed class CallerCheckTests
         }
 
         using (var deactivate = await AdminSendAsync(host, HttpMethod.Patch, $"/admin/api/participants/{c.Id}", session,
-                   body: JsonSerializer.Serialize(new { isActive = false }), headers: new Dictionary<string, string> { ["If-Match"] = etag }))
+                   body: JsonSerializer.Serialize(new { isActive = false, reason = "TEST reason." }), headers: new Dictionary<string, string> { ["If-Match"] = etag }))
         {
             var text = await deactivate.Content.ReadAsStringAsync();
             Assert.True(deactivate.StatusCode == HttpStatusCode.OK, $"{(int)deactivate.StatusCode}: {text}");

@@ -57,7 +57,11 @@ public static class ArtifactMapper
     /// <summary>T10 (spec §3.4): an empty or all-space text counts as left out.</summary>
     private static string? Given(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
-    public static ArtifactResponse ToResponse(Artifact artifact)
+    /// <summary>
+    /// The listing's answer to its owner, with its open hold when it has one and the owner may read
+    /// it (T61, task document 2.6). No other reader gets this answer.
+    /// </summary>
+    public static ArtifactResponse ToResponse(Artifact artifact, ListingHold? openHold)
     {
         return new ArtifactResponse
         {
@@ -104,13 +108,25 @@ public static class ArtifactMapper
                     State = artifact.LocationState,
                     City = artifact.LocationCity,
                     Zip = artifact.LocationZip
+                },
+            Hold = openHold is null
+                ? null
+                : new ListingHoldDto
+                {
+                    Source = openHold.Source,
+                    Field = openHold.Field,
+                    Reason = ListingHold.OwnerReasonNotSure,
+                    Since = openHold.HeldAt
                 }
         };
     }
 
-    public static List<ArtifactResponse> ToResponseList(IEnumerable<Artifact> artifacts)
+    public static List<ArtifactResponse> ToResponseList(
+        IEnumerable<Artifact> artifacts,
+        IReadOnlyDictionary<Guid, ListingHold> openHolds)
     {
-        return artifacts.Select(ToResponse).ToList();
+        ArgumentNullException.ThrowIfNull(openHolds);
+        return artifacts.Select(a => ToResponse(a, openHolds.GetValueOrDefault(a.Id))).ToList();
     }
 
     /// <summary>

@@ -8,8 +8,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T17 (task document 2.12, T17-28): migration <c>20261213154258_T17Events</c> is last, adds the
-/// eight tables and nothing else, passes the release check, and seeds the lease row free; the
+/// T17 (task document 2.12, T17-28): migration <c>20261213154258_T17Events</c> comes right after
+/// T16's, adds the eight tables and nothing else, passes the release check, and seeds the lease row free; the
 /// database numbers events in insert order. SQLite always; the PostgreSQL case when
 /// <c>DB_HOST</c> is set.
 /// </summary>
@@ -28,16 +28,21 @@ public class EventsMigrationTests
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T18's migration comes after it, then T20's, then T21's, then T62's, then T22's, then T63's, then T47's.
+        // T18's migration comes after it, then T20's, then T21's, then T62's, then T22's, then T63's, then T64's first, then T49's, then T24's, then T61's, then T64's drop, then T47's.
         Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^3]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^4]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^5]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^6]);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^7]);
-        Assert.Equal(T17Events.MigrationId, ordered[^8]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^9]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^3]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^4]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^5]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^6]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^7]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^8]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^9]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^10]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^11]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^12]);
+        Assert.Equal(T17Events.MigrationId, ordered[^13]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^14]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

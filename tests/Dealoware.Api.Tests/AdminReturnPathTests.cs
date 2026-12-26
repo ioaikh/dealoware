@@ -13,10 +13,12 @@ public class AdminReturnPathTests
     [InlineData("/admin/negotiations")]
     [InlineData("/admin/offers")]
     [InlineData("/admin/audit")]
+    [InlineData("/admin/reports")]
     [InlineData("/admin/participants/11111111-1111-1111-1111-111111111111")]
     [InlineData("/admin/audit/22222222-2222-2222-2222-222222222222")]
     [InlineData("/admin/settings/engine")]
     [InlineData("/admin/settings/default-strategies")]
+    [InlineData("/admin/settings/field-checks")]
     public void TdAdm023_C6_AllowsRemappedInventory(string input)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -57,6 +59,16 @@ public class AdminReturnPathTests
     public void T10_TheEngineSettingsPage_IsOnTheList_AsOneExactPath(string input, string expected)
         => Assert.Equal(expected, AdminReturnPath.Resolve(input));
 
+    // T61, S-E3: the same for the field checks page.
+    [Theory]
+    [InlineData("/admin/settings/field-checks", "/admin/settings/field-checks")]
+    [InlineData("/admin/settings/field-checks?kind=intent", "/admin/settings/field-checks")]
+    [InlineData("/admin/settings/field-checks/intent", "/admin/")]
+    [InlineData("/admin/settings/field-checks/", "/admin/")]
+    [InlineData("/admin/api/field-checks", "/admin/")]
+    public void T61_18_TheFieldChecksPage_IsOnTheList_AsOneExactPath(string input, string expected)
+        => Assert.Equal(expected, AdminReturnPath.Resolve(input));
+
     [Fact]
     public void TdAdm023_C6_NormalizesBareAdminToStats()
     {
@@ -91,7 +103,11 @@ public class AdminReturnPathTests
     [InlineData("/admin/offers?status=withdrawn,OPEN,Deleted,open", "/admin/offers?status=Open%2CWithdrawn")]
     [InlineData("/admin/negotiations?status=Withdrawn,Accepted", "/admin/negotiations")]
     [InlineData("/admin/participants?status=suspended", "/admin/participants?status=Suspended")]
+    // T61: a listing's own statuses, and "has an open hold", which is true or left out.
     [InlineData("/admin/artifacts?status=Open&participant=sub-1", "/admin/artifacts?participant=sub-1")]
+    [InlineData("/admin/artifacts?onHold=TRUE&status=held,Removed,paused", "/admin/artifacts?status=Paused%2CHeld&onHold=true")]
+    [InlineData("/admin/artifacts?onHold=false", "/admin/artifacts")]
+    [InlineData("/admin/negotiations?onHold=true", "/admin/negotiations")]
     // A date filter as the pages write it (an ET calendar date) stays a date.
     [InlineData("/admin/negotiations?createdFrom=2026-10-05&updatedTo=2026-13-40", "/admin/negotiations?createdFrom=2026-10-05")]
     // A date outside the years 1900 to 2999 is dropped (an end of day past the last date cannot be worked out).
@@ -106,7 +122,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/participants?q=%3Cscript%3E", "/admin/participants?q=%3Cscript%3E")]
     [InlineData("/admin/participants?q=a%0Ab", "/admin/participants")]
     [InlineData("/admin/participants?q=a%E2%80%8Bb", "/admin/participants")]
-    // Only the four entity lists and the audit list take a query.
+    // Only the four entity lists, the reports queue and the audit list take a query.
     [InlineData("/admin/?status=Open", "/admin/")]
     // The audit list keeps its own keys: actions from the fixed list (in the list's order), an entity type, days, a page.
     [InlineData("/admin/audit?action=sign_out", "/admin/audit?action=sign_out")]
@@ -116,6 +132,11 @@ public class AdminReturnPathTests
     [InlineData("/admin/audit?action=sign_out&action=login_success", "/admin/audit")]
     [InlineData("/admin/audit/" + Id + "?action=sign_out", "/admin/audit/" + Id)]
     [InlineData("/admin/offers/" + Id + "?status=Open", "/admin/offers/" + Id)]
+    // The reports queue (T24) keeps its own keys: one report, or the statuses (in the queue's order) and a page.
+    [InlineData("/admin/reports?status=SUSPENDED,nope,open&limit=100&offset=200&sort=createdAt&q=x", "/admin/reports?status=open%2Csuspended&offset=200&limit=100")]
+    [InlineData("/admin/reports?report=" + Id + "&bogus=%3Cx%3E", "/admin/reports?report=" + Id)]
+    [InlineData("/admin/reports?report=x&status=nope&limit=201&offset=-1", "/admin/reports")]
+    [InlineData("/admin/reports?status=open&status=dismissed", "/admin/reports")]
     public void TdAdm177_KnownListQuery_IsKeptCheckedAndReEncoded_UnknownIsDropped(string input, string expected)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -131,6 +152,8 @@ public class AdminReturnPathTests
     [InlineData("/admin/sign-in?q=1")]
     [InlineData("//evil.example/admin/participants?q=1")]
     [InlineData("/admin/settings/security?tab=1")]
+    // A report has no page of its own under the queue.
+    [InlineData("/admin/reports/" + Id + "?status=open")]
     public void TdAdm177_AQueryNeverRescuesAPathOffTheList(string input)
         => Assert.Equal("/admin/", AdminReturnPath.Resolve(input));
 
@@ -151,6 +174,9 @@ public class AdminReturnPathTests
         // The audit list: its filters and its page; no search, no sort, no actor (which can be an email address).
         Assert.Equal(new[] { "action", "entityType", "from", "to", "offset", "limit" }, AdminReturnQuery.KeysFor("/admin/audit"));
         Assert.Equal(AdminAuditPages.QueryKeys, AdminReturnQuery.KeysFor(AdminAuditPages.ListPath));
+        // The reports queue: one report, or its statuses and its page.
+        Assert.Equal(new[] { "report", "status", "offset", "limit" }, AdminReturnQuery.KeysFor("/admin/reports"));
+        Assert.Equal(AdminReportsPage.QueryKeys, AdminReturnQuery.KeysFor(AdminSignedInPage.Reports));
         Assert.Equal("sort", AdminReturnQuery.KeysFor("/admin/participants")[0]);
         Assert.Contains("amountMin", AdminReturnQuery.KeysFor("/admin/offers"));
         Assert.DoesNotContain("amountMin", AdminReturnQuery.KeysFor("/admin/negotiations"));
@@ -158,7 +184,9 @@ public class AdminReturnPathTests
         Assert.Contains("status", AdminReturnQuery.KeysFor("/admin/participants"));
         Assert.DoesNotContain("participant", AdminReturnQuery.KeysFor("/admin/participants"));
         Assert.DoesNotContain("artifact", AdminReturnQuery.KeysFor("/admin/artifacts"));
-        Assert.DoesNotContain("status", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.Contains("status", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.Contains("onHold", AdminReturnQuery.KeysFor("/admin/artifacts"));
+        Assert.DoesNotContain("onHold", AdminReturnQuery.KeysFor("/admin/negotiations"));
     }
 
     [Fact]

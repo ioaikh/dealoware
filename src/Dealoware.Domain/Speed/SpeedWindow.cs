@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Dealoware.Domain.Speed;
 
 /// <summary>
@@ -57,6 +60,21 @@ public sealed class SpeedWindow
     public static readonly IReadOnlyList<string> DoorwayKinds = [DoorwayDayKind, DoorwaySafetyKind];
 
     /// <summary>
+    /// T61 (task document 2.4; E1.8): the calls of an outside field check in a UTC day, all copies
+    /// together, under the adapter's name, window <see cref="DaySeconds"/>.
+    /// </summary>
+    public const string FieldCheckDayKind = "field-check-day";
+
+    /// <summary>
+    /// T61 (task document 2.4): one participant's calls to the outside field checks in a UTC day,
+    /// under <see cref="FieldCheckWhoSubject"/>, window <see cref="DaySeconds"/>.
+    /// </summary>
+    public const string FieldCheckWhoKind = "field-check-who";
+
+    /// <summary>The kinds whose window is a day, which the clean-up keeps two days: the doorway's and the field checks'.</summary>
+    public static readonly IReadOnlyList<string> DayKinds = [.. DoorwayKinds, FieldCheckDayKind, FieldCheckWhoKind];
+
+    /// <summary>
     /// T22: the doorway counters' window, 86,400 seconds; windows start at whole multiples of their
     /// length since 1970, so this window is exactly the UTC day.
     /// </summary>
@@ -64,6 +82,9 @@ public sealed class SpeedWindow
 
     /// <summary>Whether a kind is one of the two doorway kinds.</summary>
     public static bool IsDoorwayKind(string kind) => kind is DoorwayDayKind or DoorwaySafetyKind;
+
+    /// <summary>Whether a kind is one of <see cref="DayKinds"/>.</summary>
+    public static bool IsDayKind(string kind) => DayKinds.Contains(kind, StringComparer.Ordinal);
 
     /// <summary>
     /// T22: the subject of <see cref="DoorwayDayKind"/>: the negotiation's ID (<c>N</c> format) and
@@ -81,6 +102,20 @@ public sealed class SpeedWindow
     /// characters), as T18 keys its own rows by participant ID, never the sub.
     /// </summary>
     public static string DoorwaySafetySubject(Guid participantId) => participantId.ToString("D");
+
+    /// <summary>
+    /// T61: the subject of <see cref="FieldCheckWhoKind"/>: the participant's ID, as in the other
+    /// kinds. A sub of another form than <c>participant:{id}</c>, which can be longer than
+    /// <see cref="SubjectMax"/>, is counted by its SHA-256.
+    /// </summary>
+    public static string FieldCheckWhoSubject(string sub)
+    {
+        ArgumentNullException.ThrowIfNull(sub);
+        const string prefix = "participant:";
+        return sub.StartsWith(prefix, StringComparison.Ordinal) && Guid.TryParseExact(sub.AsSpan(prefix.Length), "D", out var id)
+            ? id.ToString("D")
+            : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sub)));
+    }
 
     public string Kind { get; private set; } = string.Empty;
 

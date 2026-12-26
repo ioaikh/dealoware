@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Platform;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
@@ -8,6 +9,7 @@ using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 
@@ -24,10 +26,11 @@ namespace Dealoware.Api.Moves;
 /// (T22-27).
 /// <para>
 /// Each move takes a <see cref="MoveOrigin"/>: by hand (every public route), or the doorway, with
-/// the assistant bot written to the history's <c>DoorwayBotId</c> and the hooks at their fixed
-/// points (after the replay, the guard, the final-move write, the answer builder, the accept's
-/// decision hook, the approval's final write). By hand, every hook is a no-op and the column is
-/// null. The doorway close alone takes the negotiation's hold first in its transaction
+/// the assistant bot written to the history's <c>DoorwayBotId</c> and, from T64, to the move's own
+/// event (E7.1), and the hooks at their fixed points (after the replay, the guard, the final-move
+/// write, the answer builder, the accept's decision hook, the approval's final write). By hand,
+/// every hook is a no-op and both columns are null. The doorway close alone takes the
+/// negotiation's hold first in its transaction
 /// (<see cref="INegotiationRepository.HoldAnyStatusAsync"/>; 2.4, point L); the public close is
 /// unchanged.
 /// </para>
@@ -47,6 +50,9 @@ public sealed class DealMoves
     private readonly IEngineEventLog _eventLog;
     private readonly EventSigner _signer;
     private readonly PlatformSettings _platform;
+    private readonly IListingHoldRepository _holds;
+    private readonly IEngineSettingRepository _settings;
+    private readonly FieldCheckSettings _fieldChecks;
 
     public DealMoves(
         INegotiationRepository negotiations,
@@ -61,7 +67,10 @@ public sealed class DealMoves
         DealowareDbContext db,
         IEngineEventLog eventLog,
         EventSigner signer,
-        PlatformSettings platform)
+        PlatformSettings platform,
+        IListingHoldRepository holds,
+        IEngineSettingRepository settings,
+        FieldCheckSettings fieldChecks)
     {
         _negotiations = negotiations;
         _offers = offers;
@@ -76,6 +85,9 @@ public sealed class DealMoves
         _eventLog = eventLog;
         _signer = signer;
         _platform = platform;
+        _holds = holds;
+        _settings = settings;
+        _fieldChecks = fieldChecks;
     }
 
     /// <summary>The holding index's columns as SQLite's message names them (T13 spec §4.3).</summary>
@@ -83,6 +95,13 @@ public sealed class DealMoves
 
     /// <summary>T13 spec §12, row 5, as the accept answers a lost reservation.</summary>
     private static string AgreedElsewhere => OfferEndpoints.AgreedElsewhere;
+
+    /// <summary>
+    /// T61 (task document 2.2): whether the terms of a place or a counter are checked for contact
+    /// details: the operator's switch, read once for each offer that has terms.
+    /// </summary>
+    private async Task<bool> ChecksContactAsync(string? terms, CancellationToken cancellationToken)
+        => string.IsNullOrWhiteSpace(terms) || await _fieldChecks.OfferTermsContactCheckAsync(_settings, cancellationToken);
 
     // ---- place ----------------------------------------------------------------------------------
 
@@ -144,6 +163,7 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
+            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)
@@ -189,7 +209,7 @@ public sealed class DealMoves
                     _offers.RecordHistory(offer, OfferHistoryEntry.Placed, sub, now, origin.DoorwayBotId);
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferPlaced, now, sub, negotiationId: offer.NegotiationId, offerId: offer.Id,
-                        amount: offer.Amount, currency: offer.Currency));
+                        amount: offer.Amount, currency: offer.Currency, doorwayBotId: origin.DoorwayBotId));
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status201Created, response, location, offer.NegotiationId, offer.Id), null);
                     return true;
                 },
@@ -280,6 +300,7 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
+            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)
@@ -332,7 +353,8 @@ public sealed class DealMoves
                     // T17 (E7.1): one event for the counter: the new offer, and the one it replaces.
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferCountered, now, sub, negotiationId: negotiationId, offerId: counterOffer.Id,
-                        replacesOfferId: id, amount: counterOffer.Amount, currency: counterOffer.Currency));
+                        replacesOfferId: id, amount: counterOffer.Amount, currency: counterOffer.Currency,
+                        doorwayBotId: origin.DoorwayBotId));
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status201Created, response, location, negotiationId, counterOffer.Id), null);
                     return true;
                 },
@@ -359,7 +381,7 @@ public sealed class DealMoves
     /// T16, T17, T20 and T21): the offer and negotiation read for the party, the offer made to the
     /// caller (404); T16's replay; the after-replay hook; the expiry on read, the status refusals
     /// and the offer Open (409); the verified-email rule (403, 409); then one transaction: the key's
-    /// claim, the listing's claim and read, the negotiation to Agreed at the version read,
+    /// claim, the listing's claim and read, T61's open hold (409), the negotiation to Agreed at the version read,
     /// <b>the decision hook</b>, the after-deal rule, the single path (the reservation, the other
     /// negotiations paused and expired, their offers cancelled), the offer to Accepted and the
     /// others cancelled, the two contact grants, the signed deal, <b>the approval's final
@@ -448,6 +470,16 @@ public sealed class DealMoves
                     if (listing is null)
                         return false;
 
+                    // T61 (task document 2.6): no accept while the listing has an open hold, for
+                    // a single item and a repeatable listing, Held or Paused, by hand, at the
+                    // doorway and at an approval; before the after-deal rule is asked. Every write
+                    // of a hold takes the listing's row first, which the claim above holds.
+                    if (await _holds.GetOpenAsync(artifactId, ct) is not null)
+                    {
+                        refusal = OfferEndpoints.ListingOnHold;
+                        return false;
+                    }
+
                     // 3: the negotiation to Agreed, at the version read, Open, not lapsed.
                     if (await _negotiations.AgreeAsync(negotiationId, negotiationVersion, now, ct) != 1)
                         return false;
@@ -507,7 +539,7 @@ public sealed class DealMoves
                         return false;
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.OfferAccepted, now, sub, negotiationId: negotiationId, offerId: id,
-                        amount: amount, currency: currency));
+                        amount: amount, currency: currency, doorwayBotId: origin.DoorwayBotId));
                     await _offers.CancelOpenOffersOfNegotiationsAsync(
                         [negotiationId], id, now, OfferHistoryEntry.EngineActor, EngineEvent.ReasonOtherOfferAccepted, doorwayBotId: null, ct);
 
@@ -579,6 +611,16 @@ public sealed class DealMoves
             return MoveResult.Conflict(OfferEndpoints.CannotBeAcceptedNow);
         return null;
     }
+
+    /// <summary>
+    /// T61 (task document 2.6): the accept's refusal while the listing has an open hold, for an
+    /// accept that would wait for its owner: the owner is not asked to approve what the engine would
+    /// refuse. Read without a claim: the approval reads the hold again, under the claim.
+    /// </summary>
+    public async Task<MoveResult?> OnHoldRefusalAsync(Guid artifactId, CancellationToken cancellationToken)
+        => (await _holds.GetOpenOfAsync([artifactId], cancellationToken)).Count > 0
+            ? MoveResult.Conflict(OfferEndpoints.ListingOnHold)
+            : null;
 
     /// <summary>The read copy of the offer shown Accepted: the accept's answer when the other party is not read.</summary>
     private static OfferResponse AcceptedOffer(Offer offer)
@@ -699,7 +741,7 @@ public sealed class DealMoves
 
                 _eventLog.Stage(EngineEvent.Record(
                     EngineEvent.OfferDeclined, now, sub, negotiationId: negotiationId, offerId: id,
-                    amount: offerAmount, currency: offerCurrency));
+                    amount: offerAmount, currency: offerCurrency, doorwayBotId: origin.DoorwayBotId));
 
                 answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, response, null, negotiationId, id), null);
                 return true;
@@ -792,7 +834,7 @@ public sealed class DealMoves
 
                 _eventLog.Stage(EngineEvent.Record(
                     EngineEvent.OfferWithdrawn, now, sub, negotiationId: negotiationId, offerId: id,
-                    amount: offerAmount, currency: offerCurrency));
+                    amount: offerAmount, currency: offerCurrency, doorwayBotId: origin.DoorwayBotId));
 
                 answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, response, null, negotiationId, id), null);
                 return true;
@@ -880,7 +922,8 @@ public sealed class DealMoves
                 if (await _negotiations.CloseAsync(id, statusRead, version, now, ct) != 1)
                     return false;
                 _eventLog.Stage(EngineEvent.Record(
-                    EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty));
+                    EngineEvent.NegotiationClosed, now, sub, negotiationId: id, reason: EngineEvent.ReasonParty,
+                    doorwayBotId: origin.DoorwayBotId));
                 await _offers.CancelOpenOffersOfNegotiationsAsync([id], null, now, sub, EngineEvent.ReasonNegotiationEnded, origin.DoorwayBotId, ct);
 
                 // T22b: the final-move write, after CloseAsync and the open offers it cancels

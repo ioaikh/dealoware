@@ -13,8 +13,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T47-23 (E9.1, task document 2.2, 3.6, 3.7): migration 28, <c>T47Knowledge</c>, is the last and
-/// sorts after T63's; it only adds, with no raw SQL, the three tables <c>KnowledgeFiles</c>,
+/// T47-23 (E9.1, task document 2.2, 3.6, 3.7): migration 33, <c>T47Knowledge</c>, is the last and
+/// sorts after T64's drop; it only adds, with no raw SQL, the three tables <c>KnowledgeFiles</c>,
 /// <c>KnowledgeRevisions</c> and <c>KnowledgeSuggestions</c> with their keys, indexes and checks,
 /// and passes the release check; the grants, the database check's lists and the SQLite time columns
 /// hold them. On both databases: the unique index refuses a second file for one kind, subject,
@@ -33,13 +33,13 @@ public class KnowledgeMigrationTests
     private static readonly string[] NewTables = [KnowledgeFile.TableName, KnowledgeRevision.TableName, KnowledgeSuggestion.TableName];
 
     [Fact]
-    public void T47_23_TheMigration_Is28thAndLast_SortsAfterT63s_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T47_23_TheMigration_Is33rdAndLast_SortsAfterT64sDrop_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(28, ordered.Count);
+        Assert.Equal(33, ordered.Count);
         Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^2]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
         Assert.EndsWith("_T47Knowledge", T47Knowledge.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
@@ -359,10 +359,10 @@ public class KnowledgeMigrationTests
                 others.Select(r => (r.Body, r.Source, r.Via, r.BotId, r.SuggestionId)).ToArray());
         }
 
-        // Down to T63's migration: the three tables go, and the previous schema stands. Up again: empty.
+        // Down to T64's drop, the migration before it: the three tables go, and the previous schema stands. Up again: empty.
         await using (var db = new DealowareDbContext(options))
         {
-            await db.GetService<IMigrator>().MigrateAsync(T63DefaultStrategies.MigrationId);
+            await db.GetService<IMigrator>().MigrateAsync(T64DropParticipantBudgets_Contract.MigrationId);
             foreach (var table in NewTables)
                 Assert.Empty(await db.Database.SqlQueryRaw<string>(columnsSql, table).ToListAsync());
             Assert.Equal(0, await db.PlatformDefaultStrategies.CountAsync());

@@ -229,9 +229,17 @@ public class CallbackAddressTests
         await ReadAsync(_factory, db => db.Participants.Where(p => p.Sub == owner.Sub)
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsActive, false)));
 
-        await AssertEmptyAsync(await AddAsync(owner.Client, UrlFor("another")), HttpStatusCode.Unauthorized);
-        await AssertEmptyAsync(await ChallengeAsync(owner.Client, id), HttpStatusCode.Unauthorized);
-        await AssertEmptyAsync(await ProveAsync(owner.Client, id, "00"), HttpStatusCode.Unauthorized);
+        // T24 (task document 3.2): the 401 says why, and here no reason is stored.
+        foreach (var refused in new[]
+        {
+            await AddAsync(owner.Client, UrlFor("another")),
+            await ChallengeAsync(owner.Client, id),
+            await ProveAsync(owner.Client, id, "00"),
+        })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+            Assert.Equal(SuspensionTestSupport.Body(null), await refused.Content.ReadAsStringAsync());
+        }
         Assert.Empty(env.Receiver.Requests);
         Assert.Equal(0, (await AddressAsync(_factory, id)).Challenges);
     }

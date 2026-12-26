@@ -41,6 +41,7 @@ const NAV = [
   { path: '/admin/artifacts', label: 'Artifacts', title: 'Artifacts · Dealoware admin', heading: 'Artifacts' },
   { path: '/admin/negotiations', label: 'Negotiations', title: 'Negotiations · Dealoware admin', heading: 'Negotiations' },
   { path: '/admin/offers', label: 'Offers', title: 'Offers · Dealoware admin', heading: 'Offers' },
+  { path: '/admin/reports', label: 'Reports', title: 'Reports · Dealoware admin', heading: 'Reports' },
   { path: '/admin/audit', label: 'Audit log', title: 'Audit log · Dealoware admin', heading: 'Audit log' },
   {
     path: '/admin/settings/engine', label: 'Engine settings',
@@ -49,6 +50,10 @@ const NAV = [
   {
     path: '/admin/settings/default-strategies', label: 'Default strategies',
     title: 'Default strategies · Dealoware admin', heading: 'Default strategies',
+  },
+  {
+    path: '/admin/settings/field-checks', label: 'Field checks',
+    title: 'Field checks · Dealoware admin', heading: 'Field checks',
   },
   {
     path: '/admin/settings/security', label: 'Security settings',

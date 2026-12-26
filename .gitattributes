@@ -2,3 +2,5 @@
 tests/assistant-sets/** text eol=lf
 # T25e: the Platform contract's examples are compared byte for byte, so they are LF on every checkout.
 contracts/** text eol=lf
+# T61: the field check examples are hashed in FieldCheckSetTests, so they are LF on every checkout.
+tests/field-check-sets/** text eol=lf

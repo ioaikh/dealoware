@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Data.Common;
 using Dealoware.Application.Search;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Dealoware.Api.Tests.ListingSearchCalls;
@@ -298,9 +299,13 @@ public class ListingSearchWordRulesTests : IClassFixture<ListingSearchWordRulesF
         var version = await ReadAsync(_factory, db => db.Database.SqlQueryRaw<string>("SELECT version() AS \"Value\"").SingleAsync());
         Assert.StartsWith("PostgreSQL 16.", version, StringComparison.Ordinal);
 
+        // T61 (task document 6): one worked example is an email address, so the listings are stored
+        // with the listings' contact check switched off, as those stored before T61 are.
         var listings = new List<(string Listing, Guid Id)>();
+        await FieldCheckTestSupport.SetAsync(_factory, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
         foreach (var (listing, _) in WorkedExamples)
             listings.Add((listing, await CreateListingAsync(owner.Client, listing)));
+        await FieldCheckTestSupport.ResetAsync(_factory);
 
         var wrong = new List<string>();
         for (var i = 0; i < WorkedExamples.Length; i++)

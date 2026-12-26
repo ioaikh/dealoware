@@ -44,6 +44,9 @@ public static class DatabaseTableGrants
     /// <summary>T63: each side's goal in a negotiation: the API may only read them and add to them.</summary>
     public const string NegotiationSideGoalsTable = "NegotiationSideGoals";
 
+    /// <summary>T49 (E10.2): the feedback after a deal: the API may only read it and add to it.</summary>
+    public const string DealFeedbacksTable = "DealFeedbacks";
+
     /// <summary>Tables the API may read, add to, change and remove from.</summary>
     public static readonly IReadOnlyList<string> MayChange =
     [
@@ -67,7 +70,6 @@ public static class DatabaseTableGrants
         "Negotiations",
         "OfferOpenSlots",
         "Offers",
-        "ParticipantBudgets",
         "Participants",
         // T62: a person's default parameters, written by an insert-or-update per save.
         "ParticipantStrategyDefaults",
@@ -111,6 +113,20 @@ public static class DatabaseTableGrants
         "PlatformDefaultStrategies",
         "ParticipantDefaultChoices",
 
+        // T49: a rating is changed in place by the Platform's power 4 (its history is the Platform's).
+        "Ratings",
+
+        // T24: a report's status moves at the operator's decision, and an unblock marks its row;
+        // the engine deletes neither.
+        "ParticipantBlocks",
+        "Reports",
+
+        // T61: the field checks' chains, term lists and proposed words (the console writes them; a
+        // list's entry is deleted for good), and the holds of listings, which a release ends.
+        "FieldCheckChains",
+        "FieldCheckTerms",
+        "FieldTermProposals",
+        "ListingHolds",
         // T47: the knowledge files (rewritten), their history (its oldest rows removed) and the
         // suggestions (approved or rejected).
         "KnowledgeFiles",
@@ -132,5 +148,8 @@ public static class DatabaseTableGrants
         // T63: a side's goal is written once by the start and never changed (T52 changes the
         // grant if it deletes them).
         NegotiationSideGoalsTable,
+        // T49: a side gives its feedback once; it is never changed or removed (T52 changes the
+        // grant if it deletes them).
+        DealFeedbacksTable,
     ];
 }

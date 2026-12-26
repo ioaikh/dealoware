@@ -59,7 +59,7 @@ public class AdminReadApiNamesTests
         alpha.UpdateContactEmail($"{prefix}-contact@example.test");
         var beta = Participant.Create($"{prefix}-Beta");
         var suspended = Participant.Create($"{prefix}-Sleeper");
-        suspended.Deactivate();
+        suspended.Suspend("TEST reason of the seed.", DateTimeOffset.UtcNow);
         var deleted = Participant.Create($"{prefix}-Gone");
         db.Participants.AddRange(alpha, beta, suspended, deleted);
 
@@ -72,12 +72,12 @@ public class AdminReadApiNamesTests
         var (deletedNegotiation, _) = Negotiation.Create(artifact.Id, alpha.Sub, beta.Sub, "sell", "buy");
         db.Negotiations.AddRange(open!, closed, deletedNegotiation!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 10m, "USD", $"{prefix}-terms");
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "USD", $"{prefix}-accepted");
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 10m, "USD", $"{prefix}-terms", checkContact: true);
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "USD", $"{prefix}-accepted", checkContact: true);
         accepted!.Accept(alpha.Sub);
-        var (declined, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-declined");
+        var (declined, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-declined", checkContact: true);
         declined!.Decline(beta.Sub);
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted");
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted", checkContact: true);
         db.Offers.AddRange(openOffer!, accepted, declined, deletedOffer!);
 
         var (strategy, _) = Strategy.Create(alpha.Sub, $"{prefix}-strat", $"{prefix}-STRATEGY-TEXT");
@@ -305,8 +305,8 @@ public class AdminReadApiNamesTests
         var goneThing = Artifact.Create(gone.Sub, [SubjectEntity.Create($"{prefix}-GoneThing", "d")], "sell");
         var (live, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
         var (goneNegotiation, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
-        var (liveOffer, _) = Offer.Create(live!.Id, gone.Sub, alpha.Sub, 5m, "USD", "t");
-        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t");
+        var (liveOffer, _) = Offer.Create(live!.Id, gone.Sub, alpha.Sub, 5m, "USD", "t", checkContact: true);
+        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t", checkContact: true);
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
@@ -400,7 +400,7 @@ public class AdminReadApiNamesTests
         var b = Participant.Create("Name-B");
         var artifact = Artifact.Create(a.Sub, [SubjectEntity.Create("Name-Artifact", "d")], "sell");
         var (negotiation, _) = Negotiation.Create(artifact.Id, a.Sub, b.Sub, "sell", "buy");
-        var (offer, _) = Offer.Create(negotiation!.Id, a.Sub, b.Sub, 1m, "USD", "t");
+        var (offer, _) = Offer.Create(negotiation!.Id, a.Sub, b.Sub, 1m, "USD", "t", checkContact: true);
         var related = new AdminRelatedRows(
             new Dictionary<string, Participant>(StringComparer.Ordinal) { [a.Sub] = a, [b.Sub] = b },
             new Dictionary<Guid, Artifact> { [artifact.Id] = artifact },

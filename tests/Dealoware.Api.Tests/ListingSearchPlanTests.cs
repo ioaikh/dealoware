@@ -10,7 +10,7 @@ namespace Dealoware.Api.Tests;
 /// that a full read that still appears means no index fitted. T11c and T11d add their own
 /// methods to <see cref="ListingSearchPlanTests"/> (plan §2); this fixture is what they share.
 /// </summary>
-public sealed class ListingSearchPlanDatabase : IAsyncLifetime
+public class ListingSearchPlanDatabase : IAsyncLifetime
 {
     /// <summary>The database's name, of this harness alone.</summary>
     public const string Name = "dealoware_ci_listing_search_plan";
@@ -26,14 +26,20 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
 
     private ListingSearchDatabase? _database;
 
+    /// <summary>The database of a harness that adds rows of its own (T24): another one than <see cref="Name"/>.</summary>
+    protected virtual string DatabaseName => Name;
+
+    /// <summary>What such a harness writes after the listings.</summary>
+    protected virtual IReadOnlyList<string> MoreStatements => [];
+
     public async Task InitializeAsync()
     {
         if (!ListingSearchDatabase.OnPostgres)
             return;
 
-        _database = await ListingSearchDatabase.CreateAsync(Name);
+        _database = await ListingSearchDatabase.CreateAsync(DatabaseName);
         await using var connection = Open();
-        foreach (var sql in SeedStatements)
+        foreach (var sql in SeedStatements.Concat(MoreStatements))
         {
             await using var command = new NpgsqlCommand(sql, connection);
             command.CommandTimeout = 120;
@@ -78,9 +84,9 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
         "ANALYZE \"TimePeriods\"",
     ];
 
-    private static NpgsqlConnection Open()
+    protected NpgsqlConnection Open()
     {
-        var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(Name));
+        var connection = new NpgsqlConnection(ListingSearchDatabase.PostgresConnectionString(DatabaseName));
         connection.Open();
         return connection;
     }
@@ -129,11 +135,17 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
     /// condition that holds more than the Active clause, which a partial index already holds.
     /// The one exception is a walk of index 2 in its own order (an index scan, not a bitmap),
     /// with or without its place as a condition, as the statement stops at one page.
+    /// <para>
+    /// T24 (task document 3.3): <c>IX_Participants_NotShown</c> holds the suspended and the removed
+    /// participants and no other row, and PostgreSQL looks an owner up in it or reads that list,
+    /// whichever costs less; so it is let through here. That a long list is never read again for each
+    /// listing is T24-11's own check. The participants' table itself is never read in full.
+    /// </para>
     /// </summary>
     public static void AssertNoFullRead(IReadOnlyList<string> plan)
     {
         var text = string.Join('\n', plan);
-        foreach (var table in new[] { "Artifacts", "ArtifactValues", "TimePeriods" })
+        foreach (var table in new[] { "Artifacts", "ArtifactValues", "TimePeriods", "Participants" })
             Assert.False(plan.Any(l => l.Contains($"Seq Scan on \"{table}\"", StringComparison.Ordinal)), $"A full read of {table}:\n{text}");
 
         for (var i = 0; i < plan.Count; i++)
@@ -143,6 +155,8 @@ public sealed class ListingSearchPlanDatabase : IAsyncLifetime
                 continue;
             if (node.StartsWith($"Index Scan using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)
                 || node.StartsWith($"Index Scan Backward using \"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal))
+                continue;
+            if (node.Contains($"\"{ParticipantEntityConfiguration.NotShownIndex}\"", StringComparison.Ordinal))
                 continue;
 
             // The node's own detail lines: those after it, indented past it, until the next node.
@@ -325,6 +339,17 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
             "        Filter: (((\"OwnerParticipantId\")::text <> 'participant:plan-caller'::text) AND (\"SearchWords\" @@ '''item'':*'::tsquery))",
         };
         ListingSearchPlanDatabase.AssertNoFullRead(walk);
+
+        // T24: the list of the owners not shown may be read by its own index; their whole table may not,
+        // nor any other index of it.
+        string[] WithOwners(string read) => ["Nested Loop Anti Join  (cost=0.43..60.49 rows=51 width=24)", .. walk.Skip(1), read];
+        ListingSearchPlanDatabase.AssertNoFullRead(WithOwners("  ->  Bitmap Index Scan on \"IX_Participants_NotShown\"  (cost=0.00..8.16 rows=6 width=0)"));
+        foreach (var read in new[]
+                 {
+                     "  ->  Seq Scan on \"Participants\" p  (cost=0.00..150.10 rows=6 width=27)",
+                     "  ->  Index Scan using \"IX_Participants_Sub\" on \"Participants\" p  (cost=0.28..300.10 rows=6 width=27)",
+                 })
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => ListingSearchPlanDatabase.AssertNoFullRead(WithOwners(read)));
     }
 
     // ---- T11d: T11-42 rule 2 for each filter (spec §13.7), F1 to F9 and M1 and M2 in kind ----------
@@ -372,13 +397,16 @@ public class ListingSearchPlanTests : IClassFixture<ListingSearchPlanDatabase>
         Assert.True(plan.Any(l => l.Contains("Scan", StringComparison.Ordinal) && searchIndexes.Any(i => l.Contains($"\"{i}\"", StringComparison.Ordinal))), "No index of §9.6: " + text);
 
         // And each index scan but a walk of index 2 has a condition, which for an index of §9.6
-        // is on its first column.
+        // is on its first column. T24: and but a read of the owners not shown, by their own index
+        // (AssertNoFullRead says why).
         for (var i = 0; i < plan.Count; i++)
         {
             var line = plan[i];
             var indexScan = line.Contains("Index", StringComparison.Ordinal) && line.Contains(" using \"", StringComparison.Ordinal);
             var bitmapScan = line.Contains("Bitmap Index Scan on \"", StringComparison.Ordinal);
-            if (!(indexScan || bitmapScan) || (indexScan && line.Contains($"\"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal)))
+            if (!(indexScan || bitmapScan)
+                || (indexScan && line.Contains($"\"{ListingSearchRules.NewestIndex}\"", StringComparison.Ordinal))
+                || line.Contains($"\"{ParticipantEntityConfiguration.NotShownIndex}\"", StringComparison.Ordinal))
             {
                 continue;
             }

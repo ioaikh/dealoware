@@ -594,6 +594,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("RemovalReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<uint?>("SearchTextVersion")
                         .HasColumnType("INTEGER");
 
@@ -720,6 +724,52 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.ToTable("EntityProperties", (string)null);
                 });
 
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ListingHold", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArtifactId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("EndedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EndedBy")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Field")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("HeldAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ArtifactId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ListingHolds_Open")
+                        .HasFilter("\"EndedAt\" IS NULL");
+
+                    b.ToTable("ListingHolds", (string)null);
+                });
+
             modelBuilder.Entity("Dealoware.Domain.Artifacts.SubjectEntity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -771,37 +821,6 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("ArtifactId");
 
                     b.ToTable("TimePeriods", (string)null);
-                });
-
-            modelBuilder.Entity("Dealoware.Domain.Budget.ParticipantBudget", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("LimitUnits")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("ParticipantSub")
-                        .IsRequired()
-                        .HasMaxLength(256)
-                        .HasColumnType("TEXT");
-
-                    b.Property<DateTimeOffset>("UpdatedAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<long>("UsedUnits")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ParticipantSub")
-                        .IsUnique();
-
-                    b.ToTable("ParticipantBudgets", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Doorway.DoorwayFinalMove", b =>
@@ -1124,6 +1143,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("DoorwayBotId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("TEXT");
 
@@ -1145,6 +1167,10 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("OrderGroup")
                         .IsRequired()
                         .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ParticipantSub")
+                        .HasMaxLength(200)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Reason")
@@ -1302,6 +1328,135 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         {
                             Id = 1
                         });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.FieldChecks.FieldCheckChain", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EndRule")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Steps")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind")
+                        .IsUnique();
+
+                    b.ToTable("FieldCheckChains", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.FieldChecks.FieldCheckTerm", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("List")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Term")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "Term")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FieldCheckTerms_Kind_Term");
+
+                    b.ToTable("FieldCheckTerms", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.FieldChecks.FieldTermProposal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Adapter")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("List")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Term")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TermHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Kind", "TermHash")
+                        .IsUnique()
+                        .HasDatabaseName("IX_FieldTermProposals_Kind_TermHash");
+
+                    b.ToTable("FieldTermProposals", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Knowledge.KnowledgeFile", b =>
@@ -2004,6 +2159,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("SuspendedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SuspensionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("UpdatedAt")
                         .HasColumnType("TEXT");
 
@@ -2022,7 +2184,42 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.HasIndex("Sub")
                         .IsUnique();
 
+                    b.HasIndex(new[] { "Sub" }, "IX_Participants_NotShown")
+                        .HasFilter("NOT \"IsActive\" OR \"DeletedAt\" IS NOT NULL");
+
                     b.ToTable("Participants", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Participants.ParticipantBlock", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BlockedSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OwnerSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerSub", "BlockedSub")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ParticipantBlocks_LivePair")
+                        .HasFilter("\"RemovedAt\" IS NULL");
+
+                    b.ToTable("ParticipantBlocks", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Participants.RevokedToken", b =>
@@ -2086,6 +2283,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("ArtifactId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("At")
                         .HasColumnType("TEXT");
 
@@ -2136,6 +2336,146 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_PlatformUses_PlatformKeyId_Nonce");
 
                     b.ToTable("PlatformUses", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Ratings.DealFeedback", b =>
+                {
+                    b.Property<Guid>("NegotiationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(1)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Thumb")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("WentThrough")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("NegotiationId", "Side");
+
+                    b.ToTable("DealFeedbacks", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DealFeedbacks_Side", "\"Side\" IN ('a', 'b')");
+
+                            t.HasCheckConstraint("CK_DealFeedbacks_Thumb", "\"Thumb\" IN ('up', 'down')");
+                        });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Ratings.Rating", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Level")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReasonsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Score")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Kind", "SubjectId");
+
+                    b.ToTable("Ratings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Ratings_Kind", "\"Kind\" IN ('participant', 'bot', 'listing')");
+
+                            t.HasCheckConstraint("CK_Ratings_Score", "\"Score\" >= 0 AND \"Score\" <= 1000");
+                        });
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Reports.Report", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReporterSub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectKind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SubjectOwnerSub")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReporterSub", "SubjectKind", "SubjectId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Reports_Open_Reporter_Subject")
+                        .HasFilter("\"Status\" = 'open'");
+
+                    b.HasIndex("Status", "CreatedAt", "Id")
+                        .HasDatabaseName("IX_Reports_Status_CreatedAt_Id");
+
+                    b.HasIndex("SubjectKind", "SubjectId", "Status")
+                        .HasDatabaseName("IX_Reports_Subject_Status");
+
+                    b.ToTable("Reports", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Reports_Status", "\"Status\" IN ('open', 'dismissed', 'removed', 'suspended')");
+
+                            t.HasCheckConstraint("CK_Reports_SubjectKind", "\"SubjectKind\" IN ('listing', 'participant')");
+                        });
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Settings.EngineSetting", b =>
@@ -2627,6 +2967,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .WithMany("Properties")
                         .HasForeignKey("SubjectEntityId")
                         .OnDelete(DeleteBehavior.Cascade);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ListingHold", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Artifacts.Artifact", null)
+                        .WithMany()
+                        .HasForeignKey("ArtifactId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Artifacts.SubjectEntity", b =>

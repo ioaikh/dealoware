@@ -214,7 +214,7 @@ public sealed class AdminAssistantSettingsTests
                 Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.AssistantSettingHint(key)), html, StringComparison.Ordinal);
             }
 
-            Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.AssistantSwitchSettingMissing), html, StringComparison.Ordinal);
+            Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.SwitchSettingMissing(on: true)), html, StringComparison.Ordinal);
             Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.SpeedLimitSettingMissing(1000)), html, StringComparison.Ordinal);
             foreach (var key in new[] { AssistantSetting.EveryAcceptWaitsKey, AssistantSetting.PrivateAdditionsWaitKey })
             {

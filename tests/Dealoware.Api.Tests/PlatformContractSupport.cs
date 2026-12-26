@@ -232,7 +232,15 @@ internal static class PlatformContractExamples
     public static readonly Guid Listing = Id("listing");
     public static readonly Guid Negotiation = Id("negotiation");
     public static readonly Guid OtherNegotiation = Id("negotiation:other");
+    /// <summary>The seller's assistant bot, which requests 03 to 05 make, re-key and cancel.</summary>
     public static readonly Guid Bot = Id("bot");
+
+    /// <summary>
+    /// T64: the buyer's assistant bot, whose key is <see cref="AssistantKey"/> (requests 12 to
+    /// 14): the one the buyer's own copy of its move names as <c>botId</c>. Never <see cref="Bot"/>
+    /// there, which is the other party's.
+    /// </summary>
+    public static readonly Guid BuyerAssistant = Id("bot:buyer-assistant");
     public static readonly Guid FirstOffer = Id("offer:first");
     public static readonly Guid Counter = Id("offer:counter");
     public static readonly Guid WithdrawnOffer = Id("offer:withdrawn");
@@ -379,9 +387,42 @@ internal static class PlatformContractExamples
         new("18-pass-reject",
             "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
+        new("19-set-participant-rating",
+            "T49, power 4: set a participant's rating: the score (a whole number from 0 to 1000, never shown to anyone), the level (low, new, known or trusted) and 1 to 5 reasons, which the participant reads. "
+            + "The answer gives back the score and the level, with repeat true when the stored rating already was this one. A participant's lower level lowers its bots that stand above it.",
+            "PUT", $"/platform/participants/{SellerSub}/rating",
+            """{"score":720,"level":"known","reasons":["Most of your deals went through.","A second reason, as an example."]}""", null, null, 200),
+        new("20-set-bot-rating",
+            "T49, power 4: set a bot's rating. Its level is never above its participant's (409); a participant with no rating stands at new.",
+            "PUT", $"/platform/bots/{Bot}/rating",
+            """{"score":410,"level":"new","reasons":["An example reason for this bot."]}""", null, null, 200),
+        new("21-set-listing-rating",
+            "T49, power 4: set a listing's rating, in any status of the listing but removed.",
+            "PUT", $"/platform/listings/{Listing}/rating",
+            """{"score":655,"level":"known","reasons":["An example reason for this listing."]}""", null, null, 200),
+        new("22-pass-standing",
+            "T49: the user's own standing, with a pass: the level and the reasons of the user's own rating, or new with no reasons when it has none. Never the score.",
+            "GET", "/profile/standing", "", Pass, null, 200),
+        new("23-pass-feedback",
+            "T49: the user's feedback after a deal, with a pass: did the deal go through (true or false), and a thumb about the other party (up or down). Once for each side of an agreed negotiation: "
+            + "the same again answers 200 with the stored one, so the call is safe to repeat and takes no request key; a different one is 409. The other party is never told.",
+            "POST", $"/negotiations/{Negotiation}/feedback",
+            """{"wentThrough":true,"thumb":"up"}""", Pass, null, 201),
+        new("24-pass-report",
+            "T24: the user reports a listing (or, with participantId in place of listingId, a person) with a pass. The report waits for the operator; nobody else is told of it, and no answer repeats its text. The same report again while the first is open is 200 with the same answer.",
+            "POST", "/reports",
+            $$"""{"listingId":"{{Listing}}","reason":"The pictures are of another bicycle."}""", Pass, null, 201),
+        new("25-pass-block",
+            "T24: the user blocks a person with a pass: that person can start no negotiation about the user's listings. Nobody is told; GET /blocks lists the user's own, and DELETE /blocks/{participantId} lifts one.",
+            "POST", "/blocks",
+            $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
     ];
 
-    /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
+    /// <summary>
+    /// An event message to write as an example: its event, recipient and other party; T64: and, for
+    /// a move made at the assistant doorway, the mover's assistant bot; T49: and, for feedback, the
+    /// giver's own answers.
+    /// </summary>
     public sealed record MessageSpec(
         string Name,
         string Description,
@@ -397,7 +438,10 @@ internal static class PlatformContractExamples
         Guid? Replaces = null,
         decimal? Amount = null,
         string? Currency = null,
-        DateTimeOffset? EndsAt = null)
+        DateTimeOffset? EndsAt = null,
+        Guid? ParticipantId = null,
+        Guid? DoorwayBot = null,
+        EventMessages.FeedbackAnswers? Feedback = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -408,13 +452,14 @@ internal static class PlatformContractExamples
         {
             var engineEvent = EngineEvent.Record(
                 Type, Time, Actor, negotiationId: Negotiation, offerId: Offer, artifactId: Listing, reason: Reason,
-                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt);
+                replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt,
+                participantId: ParticipantId, participantSub: ParticipantId is null ? null : Recipient, doorwayBotId: DoorwayBot);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
             return engineEvent;
         }
 
         /// <summary>The body, as the engine writes it for the recipient.</summary>
-        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal);
+        public string Body(EventMessages.SignedDealText? deal) => EventMessages.Build(MessageId, Event(), Recipient, OtherParty, deal, Feedback);
     }
 
     public static IReadOnlyList<MessageSpec> Messages { get; } =
@@ -423,8 +468,10 @@ internal static class PlatformContractExamples
             EngineEvent.NegotiationStarted, At, SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation),
         new("02-offer-placed", "The seller placed an offer; to the buyer.",
             EngineEvent.OfferPlaced, At.AddMinutes(1), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: FirstOffer, Amount: 449.99m, Currency: "USD"),
-        new("03-offer-countered", "The buyer countered it; to the seller. replacesOfferId names the offer the counter replaces.",
-            EngineEvent.OfferCountered, At.AddMinutes(2), SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation, Offer: Counter, Replaces: FirstOffer, Amount: 424.99m, Currency: "USD"),
+        new("03-offer-countered",
+            "The buyer's assistant countered it at the doorway; to the buyer. replacesOfferId names the offer the counter replaces. "
+            + "T64: botId is the buyer's own assistant bot that made the move, on the mover's copy alone; the seller's copy has by other-party and no botId, as of any counter.",
+            EngineEvent.OfferCountered, At.AddMinutes(2), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: Counter, Replaces: FirstOffer, Amount: 424.99m, Currency: "USD", DoorwayBot: BuyerAssistant),
         new("04-offer-declined", "The seller declined the counter; to the buyer.",
             EngineEvent.OfferDeclined, At.AddMinutes(3), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: Counter, Amount: 424.99m, Currency: "USD"),
         new("05-offer-withdrawn", "The seller withdrew an offer of terms only; to the buyer. An offer with no amount sends neither amount nor currency.",
@@ -467,6 +514,22 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
+        new("22-deal-feedback",
+            "The buyer gave its feedback on the deal: it went through, and a thumb up about the seller; to the buyer only, never to the other party. "
+            + "Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
+            EngineEvent.DealFeedback, At.AddHours(48), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Listing: Listing,
+            Feedback: new EventMessages.FeedbackAnswers(WentThrough: true, Thumb: "up")),
+        new("23-participant-suspended",
+            "The platform's operator suspended the other buyer; to that person only. The message names no reason: "
+            + "the website reads it in the refusal of the person's next pass (POST /platform/passes, 409, reason). "
+            + "It is sent although the person is suspended, as listing-removed by the operator is; every other message to them is dropped until the suspension is lifted, which sends no message.",
+            EngineEvent.ParticipantSuspended, At.AddHours(49), OtherBuyerSub, null, EngineEvent.ActorOperator, ParticipantId: Id("participant-row:other-buyer")),
+        new("24-listing-held",
+            "A check was not sure about the listing's text, so the listing waits for the platform's operator; to its owner only. reason names the check, not the text and not the field. "
+            + "What is on hold is read from the owner's GET /artifacts/{id} (hold).",
+            EngineEvent.ListingHeld, At.AddHours(25), SellerSub, null, EngineEvent.ActorEngine, Listing: Listing, Reason: ListingHold.SourceFieldCheck),
+        new("25-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
+            EngineEvent.ListingReleased, At.AddHours(25).AddMinutes(20), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

@@ -87,10 +87,15 @@ public class EventEndToEndTests
         async Task<List<string>> RecipientsAsync(EngineEvent e)
         {
             // T22f (task document 2.10): an approval event goes to its owner (the actor) only;
-            // T63f (T63 2.10): so does parameters-needed, one for each side of each plain start.
+            // T63f (T63 2.10): so does parameters-needed, one for each side of each plain start;
+            // T49 (T49 2.6): so does deal-feedback, one for each side that gave it.
             // Named by type and reason, not read from the rule under test.
             if (WaitingAcceptSupport.IsToItsOwnerAlone(e.Type, e.Reason))
                 return [e.ActorSub!];
+
+            // T24 (T24 3.6): the suspended person alone.
+            if (e.Type == EngineEvent.ParticipantSuspended)
+                return [scenario.Suspended.Sub];
 
             if (e.NegotiationId is { } n)
             {
@@ -102,7 +107,9 @@ public class EventEndToEndTests
         }
 
         string OrderGroupOf(ReceivedMessage m)
-            => m.Negotiation is { } n ? $"n:{n}" : $"l:{m.Body.GetProperty("listingId").GetGuid()}";
+            => m.Negotiation is { } n ? $"n:{n}"
+                : m.Body.TryGetProperty("listingId", out var l) ? $"l:{l.GetGuid()}"
+                : $"p:{m.Recipient}";
     }
 
     [Fact]

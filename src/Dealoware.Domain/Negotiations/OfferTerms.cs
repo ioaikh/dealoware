@@ -4,8 +4,9 @@ namespace Dealoware.Domain.Negotiations;
 
 /// <summary>
 /// T15 (E3.12): offer terms have a length limit and cannot carry contact details.
-/// Terms are stored exactly as sent, or the offer is refused. The fuller field
-/// check (E1.8) is T61.
+/// Terms are stored exactly as sent, or the offer is refused. T61 (task document 2.2): the
+/// operator can switch the contact check off (<c>offer-terms-contact-check</c>, on by default);
+/// nothing else reads what offer terms say: no term list, no chain and no model.
 /// </summary>
 public static partial class OfferTerms
 {
@@ -23,7 +24,12 @@ public static partial class OfferTerms
     public static readonly string HasNul = StoredText.NulFault("Terms");
 
     /// <summary>Null when the terms may be stored. The refusal sentence otherwise.</summary>
-    public static string? Refusal(string? terms)
+    /// <param name="terms">The terms as sent.</param>
+    /// <param name="checkContact">
+    /// T61: whether contact details are refused: the operator's switch, read by the caller. No
+    /// default, so that each caller says it. The length limit holds either way.
+    /// </param>
+    public static string? Refusal(string? terms, bool checkContact)
     {
         if (string.IsNullOrWhiteSpace(terms))
             return null;
@@ -32,7 +38,7 @@ public static partial class OfferTerms
         if (text.Length > MaxLength)
             return TooLong;
 
-        if (HasContactDetails(text))
+        if (checkContact && HasContactDetails(text))
             return ContactDetails;
 
         return null;

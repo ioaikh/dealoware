@@ -170,7 +170,86 @@ public sealed class FieldClass
     /// every other caller type, CoreOwner and Platform included, denied.
     /// </summary>
     public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
+
+    /// <summary>
+    /// T49 (RAT-6, RAT-9, task document 2.7): the score of a rating. Platform writes; every other
+    /// caller type, the person it is about and CoreOwner included, denied. Nobody reads it.
+    /// </summary>
+    public static readonly FieldClass RatingScore = new("RatingScore");
+
+    /// <summary>
+    /// T49 (E10.1, E10.3, task document 2.7): the level of a rating. Platform writes; User reads its
+    /// own; every other caller type, CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass RatingLevel = new("RatingLevel");
+
+    /// <summary>
+    /// T49 (E10.1, E10.3, task document 2.7): the reasons of a rating, shown to the person it is
+    /// about. The same rule as <see cref="RatingLevel"/>.
+    /// </summary>
+    public static readonly FieldClass RatingReasons = new("RatingReasons");
+
+    /// <summary>
+    /// T49 (E10.2, task document 2.5, 2.7): what a side of an agreed negotiation said of the deal:
+    /// whether it went through, its thumb about the other party, and whether it answered at all.
+    /// User reads and writes its own; every other caller type, the other party, the Platform and
+    /// CoreOwner included, denied.
+    /// </summary>
+    public static readonly FieldClass DealFeedback = new("DealFeedback");
+
+    /// <summary>
+    /// T24 (E6.7, ADM-2, task document 3.10): why a participant is suspended, and since when.
+    /// CoreOwner R/W/List; User reads its own; every other caller type denied: the person's own
+    /// assistant, the other party and the Platform. The pass refusal that carries it to the website
+    /// is decided as the person's own read.
+    /// </summary>
+    public static readonly FieldClass ParticipantSuspensionReason = new("ParticipantSuspensionReason");
+
+    /// <summary>
+    /// T24 (ADM-2, task document 3.8, 3.10): why the operator removed a listing. CoreOwner R/W/List;
+    /// User (the listing's owner) reads its own; every other caller type denied.
+    /// </summary>
+    public static readonly FieldClass ListingRemovalReason = new("ListingRemovalReason");
+
+    /// <summary>
+    /// T24 (E8.1, task document 3.7, 3.10): a report's text. The reporter writes it (User, asked with
+    /// the reporter as the resource's owner); CoreOwner reads and lists it; every other caller type
+    /// denied, and the reporter's own read too: there is no route to read reports outside the console.
+    /// </summary>
+    public static readonly FieldClass ReportReason = new("ReportReason");
+
+    /// <summary>
+    /// T24 (E8.1, PRD G4, task document 3.10): who reported. CoreOwner Read/List; every other caller
+    /// type denied: the reported person is never told.
+    /// </summary>
+    public static readonly FieldClass ReportReporter = new("ReportReporter");
+
+    /// <summary>
+    /// T24 (A3, task document 3.8, 3.10): what became of a report. CoreOwner R/W/List (the queue and
+    /// its audit rows); every other caller type denied.
+    /// </summary>
+    public static readonly FieldClass ReportStatus = new("ReportStatus");
+
+    /// <summary>
+    /// T24 (E6.8, ADM-5, task document 3.9, 3.10): whom a person has blocked. User R/W/List its own;
+    /// CoreOwner reads; every other caller type denied, the blocked person included.
+    /// </summary>
+    public static readonly FieldClass BlockedParticipant = new("BlockedParticipant");
     
+    /// <summary>
+    /// T61 (E1.8, A6, task document 2.8): the setup of the field checks: the chains, the term lists'
+    /// entries and the proposed words. CoreOwner R/W/List; every other caller type denied, so
+    /// nobody learns from the engine which words are on a list.
+    /// </summary>
+    public static readonly FieldClass FieldCheckSetup = new("FieldCheckSetup");
+
+    /// <summary>
+    /// T61 (E1.6, task document 2.6, 2.8): a listing's open hold: its source, kind of field, reason
+    /// and time. User reads its own listing's; CoreOwner R/W/List (the release); every other caller
+    /// type denied, the owner's own assistant included.
+    /// </summary>
+    public static readonly FieldClass ListingHold = new("ListingHold");
+
     /// <summary>
     /// Creates a custom FieldClass for extension.
     /// Unknown/unregistered classes default to deny.

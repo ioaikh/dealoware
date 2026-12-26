@@ -1,0 +1,10 @@
+{
+  "description": "The buyer gave its feedback on the deal: it went through, and a thumb up about the seller; to the buyer only, never to the other party. Each side gives it once, so each side's message holds that side's own answers. The deal message of the same negotiationId names both parties.",
+  "type": "deal-feedback",
+  "headers": {
+    "Dealoware-Message-Id": "f527ba5c-9052-4fa8-8b32-34c60aede9a3",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "ZLl9bu1XVo-v89L3936RH6enButu2BjK7nOtALU6oim5-UObWKunzHEFURbpfwfAlQYylHLRA3Rhgae1MuyuLw"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"f527ba5c-9052-4fa8-8b32-34c60aede9a3\",\"eventId\":\"fe3daab8-0eaf-4554-9612-76fdf04370bd\",\"type\":\"deal-feedback\",\"formatVersion\":1,\"time\":\"2026-12-25T15:00:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\",\"wentThrough\":true,\"thumb\":\"up\"}"
+}

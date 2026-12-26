@@ -1,0 +1,15 @@
+{
+  "description": "T49, power 4: set a bot's rating. Its level is never above its participant's (409); a participant with no rating stands at new.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "VC3UvYqRrgvBsBNZbqZq4k-bpvSKmJcA",
+  "method": "PUT",
+  "target": "/platform/bots/2f4b1573-c064-41b9-a576-d8a889d60b2d/rating",
+  "body": "{\"score\":410,\"level\":\"new\",\"reasons\":[\"An example reason for this bot.\"]}",
+  "authorization": null,
+  "idempotencyKey": null,
+  "bodySha256": "uXwIs7ULO_lUcMDFFHZAABSoLk46GE7rEDxCUALX6yo",
+  "signedText": "v1\n1798038000\nVC3UvYqRrgvBsBNZbqZq4k-bpvSKmJcA\nPUT\n/platform/bots/2f4b1573-c064-41b9-a576-d8a889d60b2d/rating\nuXwIs7ULO_lUcMDFFHZAABSoLk46GE7rEDxCUALX6yo\n\n",
+  "header": "kid=contract-test,t=1798038000,n=VC3UvYqRrgvBsBNZbqZq4k-bpvSKmJcA,sig=RSxMmuVoD9dhPDowXa_MWNgFAYvrBNUcvHotwlcO-SI",
+  "expectedStatus": 200
+}
