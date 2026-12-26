@@ -7,7 +7,7 @@
 | Requirements | Product requirements, version 20: ADM-2, ADM-4, ADM-5, G4, RAT-8 |
 | Depends on | T17 (closed). Written at `701bcf8`, after T22 and T63 |
 | Form | One document in place of the architecture step, the specification and the implementation plan, as for T15 to T22, T53, T62 and T63 |
-| Status | Written 26 December 2026. No open question. The findings of its two independent reviews are applied |
+| Status | Written 26 December 2026. No open question: the one that was put to the owner is answered (settled point 14). The findings of its two independent reviews are applied |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 **The owner** is the owner of the product. **The operator** is the person signed in to the admin console. **Suspended** means `IsActive` is false on a participant that is not deleted. A **sub** is the participant's public ID (`participant:{guid}`), the one negotiation answers already show.
@@ -62,8 +62,8 @@ The build of 13 December 2026 (`2e21a4f`) was read as a reference only. This des
 - `IsActive` stays the flag. Two new columns on `Participants`, both null: `SuspensionReason` (up to 500 characters) and `SuspendedAt`. They are set by the suspension and cleared by the reinstatement. The reason for a reinstatement is kept in the audit log only.
 - The domain method `Deactivate()` becomes `Suspend(reason, now)`, and `Activate()` becomes `Reinstate()`. There is one service, `ParticipantSuspension`, used by the edit route (4.1) and by the queue (3.8). It runs inside its caller's transaction, after the caller has claimed the participant row. It sets the columns and moves the version, takes the listing holds of 3.5, stages the event of 3.6 and returns the audit values. The edit route and the queue route each own the transaction, the claim, the audit rows, the commit and the call to `CallerCheck.DropParticipant` after it.
 - A reason is trimmed text of 1 to 500 characters without U+0000. Line breaks are kept.
-- **Audit.** A suspension or a reinstatement writes an audit row of its own that holds the state, the reason and the version, and nothing else. When the same save changes other fields, they go in a second row with the same correlation ID. The reason is written whole, not cut to a length as long texts are: 500 characters take at most 3,000 of the 4,096 an audit value may have. The audit log's own redaction still runs over it, as over every audit text: a part that looks like a secret is taken out. The texts of the second row keep the built rule, which cuts a long one to its beginning, its length and its hash.
-- **Open reports.** Every suspension, from the edit page or from the queue, settles as `suspended` all open reports about that participant (3.8). Part 2 adds this to the service, with the reports.
+- **Audit.** A suspension or a reinstatement writes an audit row of its own that holds the state, the reason and the version, and nothing else. When the same save changes other fields, they go in a second row with the same correlation ID. The reason is written whole, not cut to a length as long texts are: 500 characters take at most 3,000 of the 4,096 an audit value may have. The audit log's own redaction still runs over it, as over every audit text: a part that looks like a secret is taken out. As built, that redaction gave up on a text with an emoji, or any other character outside Unicode's first plane, and the whole row became `{"_invalid":true}`: the state, the reason and the version were lost. T24 repairs it in `AdminAuditSnapshots`, for every audit row: such a text is kept as written, and a secret beside an emoji is still taken out. The texts of the second row keep the built rule, which cuts a long one to its beginning, its length and its hash.
+- **Open reports.** Every suspension, from the edit page or from the queue, settles as `suspended` all open reports about that participant (3.8). The service does it, last, in the lock order of 3.5, and returns what it settled for the audit rows.
 - A participant deactivated before T24 is suspended with no reason: the answers of 3.2 then leave `reason` out.
 
 ### 3.2 What the suspended person gets, on every caller path
@@ -77,7 +77,7 @@ Today's status codes stay. What is new is a body on a 401 whose only cause is th
 - `CallerCheck` checks the whole credential first (the key's hash and state; the token's signature, life, revocation and its key; the pass's signature, life and `jti`) and only then `IsActive`. When `IsActive` is the only failing point, it returns no caller, as now, and puts the participant's reason in the request's items. A wrong, revoked or expired credential, or a deleted participant, gets today's empty 401, so nobody without a working credential learns of a suspension.
 - A new small middleware, `SuspendedAnswerMiddleware`, right after the speed limit, writes the body when the answer is 401, nothing has been written, and the item is present. No endpoint changes. `POST /auth/token` sets the same item, for the key in its body, whatever the header carries. A 401 that names another cause in `WWW-Authenticate` (a Platform route on a call that is not signed) stays as it is.
 - An assistant key, or a token from one, gets `error` only: the reason is for the person, not for their assistant (S6).
-- A write that finds the participant suspended inside its own transaction (the claims of a start, a new listing, a strategy, a callback) answers today's empty 401; the next call gives the reason.
+- A write that finds the participant suspended inside its own transaction (the claims of a start, a new listing, a strategy, a callback, a report, a block) answers today's empty 401; the next call gives the reason.
 
 | Path | While suspended |
 |------|-----------------|
@@ -136,22 +136,23 @@ AND NOT EXISTS
 
 | Body | Rule |
 |------|------|
-| `listingId` or `participantId` | Exactly one. `listingId` is a GUID, `participantId` a sub |
+| `listingId` or `participantId` | Exactly one. `listingId` is a GUID, `participantId` a sub. A paused listing, a suspended owner's listing and a suspended person can be reported; a removed one cannot |
 | `reason` | 1 to 1,000 characters after trimming, no U+0000 |
 
 | Answer | When |
 |--------|------|
 | 201 `{ "id", "status": "open", "createdAt" }` | Stored |
 | 200, the same body | The same person already has an open report about the same target; nothing new is stored |
-| 400 `errors` | A body fault; your own listing; yourself |
+| 400 `errors` | A body fault, all of them together; your own listing; yourself |
 | 401 | Not signed in, or suspended |
-| 404 | No such listing or participant, or it is removed |
+| 404, no body | No such listing or participant, or it is removed |
 | 409 `{"error":"You have 100 reports waiting to be looked at."}` | The person already has 100 open reports |
 
 - The answer repeats neither the reason nor the target. There is no route to read reports outside the console. Nothing is sent to the reported person, and no answer to anyone else says that a report exists.
 - For T52 (the data file and deletion): a person's file gives the reports they made, with their text. Of the reports about them it gives only the outcome and its time, never the text or who reported (GA, the data file's rule). `Reports.Reason`, `Participants.SuspensionReason`, `Artifacts.RemovalReason` and their copies in the audit log are free text and may hold contact details, so T52's file and its deletion must cover them. After a deletion a report stays as the operator's record: its IDs, status and times. `Reports.Reason` can be null, so its text can be erased without the row.
 - For a listing, the report also keeps who owned it when it was reported (`SubjectOwnerSub`).
-- Concurrency: the caller's participant row is claimed first, so two equal reports give one row; a unique index also holds it.
+- The order: sign-in, the field policy, the body; then, in one transaction, the caller's row, the target, your own listing, the open report about the same target, the limit. So a repeat is answered at the limit too, and an unknown target is 404 there. The 201 has no `Location`, since no route reads a report.
+- Concurrency: the caller's participant row is claimed first, so two equal reports give one row; a unique index also holds it. The target's row is not held: a report sent in the same instant as the operator's decision about that target may be stored open just after it, and the operator then dismisses it.
 
 ### 3.8 The queue: dismiss, remove the listing, suspend the participant
 
@@ -159,28 +160,30 @@ All under `/admin/api/reports`, behind the admin session, the origin check and a
 
 | Route | What |
 |-------|------|
-| `GET /admin/api/reports?status=&offset=&limit=` | Default `open`, oldest first. Each item: ID, time, kind, target (ID, name, state now), the target's owner for a listing, the reason, who reported, how many open reports the target has. When the listing's owner at the report and now differ, both are given |
-| `GET /admin/api/reports/{id}` | The same for one report, with an `ETag` over everything the actions act on (below) |
+| `GET /admin/api/reports?status=&offset=&limit=` | Default `open`, oldest first; `status` names one or more of `open`, `dismissed`, `removed`, `suspended`, with commas, and the open ones come first. Each item: ID, times, kind, target (ID, name, state now), the target's owner for a listing, the reason, who reported, how many open reports the target has. When the listing's owner at the report and now differ, both are given |
+| `GET /admin/api/reports/{id}` | The same for one report, with its `version`, and an `ETag` over everything the actions act on (below) |
 | `POST /admin/api/reports/{id}/dismiss` | `If-Match`. This report becomes `dismissed` |
 | `POST /admin/api/reports/{id}/suspend` | `If-Match`, `{ "reason", "participantId" }`. Suspends the reported participant, or the reported listing's owner, through `ParticipantSuspension` (3.1). `participantId` is the person the operator was shown. It is compared, inside the transaction, with the reported participant, or with the listing's owner once the listing row is held; a difference is 409 and nothing is written |
 | `POST /admin/api/reports/{id}/removal-intent` | `If-Match`. Listing reports only. Answers what will change (the number of negotiations ended and offers cancelled, the deals that stay) and a confirm token |
 | `POST /admin/api/reports/{id}/remove` | `If-Match`, `X-Admin-Confirm-Token`, `{ "reason" }`. Removes the listing |
 
-- **Removal** does what the owner's own removal does, with the operator as the actor: Open and Paused negotiations are ended, their open offers cancelled, an Agreed one and its deal left alone, the listing removed, the built events staged with `by: operator`. The steps move out of `RemoveArtifact` into one shared service that both call. The console's existing delete stays as built.
-- **The confirm token** is the built one (five minutes, one use, bound to the session), with its type `report-removal`, the report's ID, and a hash over the listing, its live negotiations and open offers with their versions. Anything changed since the intent: 409.
+- **The answers.** The list is `{ offset, limit, total, items }`, as the console's other lists. An item has `id`, `kind` (`listing`, `participant`), `status`, `createdAt`, `decidedAt`, `target`, `owner` (a listing's), `ownerAtReport` (only when it is another person), `reason`, `reporter` and `openReports`. A person is `{ id, participantId, name, state }`, the state `Active`, `Suspended` or `Removed`; a listing is `{ id, name, state }`, the state its status. The intent answers `{ id, negotiationsEnded, offersCancelled, dealsKept, confirmToken, expiresAt }`, with `Cache-Control: no-store`. Dismiss, suspend and remove answer 200 with the report as `GET` gives it now, and its new `ETag`.
+- **Removal** does what the owner's own removal does, with the operator as the actor: Open and Paused negotiations are ended, their open offers cancelled, an Agreed one and its deal left alone, the listing removed, the built events staged with `by: operator`. The steps move out of `RemoveArtifact` into one shared service, `ListingRemoval`, that both call. The console's existing delete stays as built.
+- **The confirm token** is the built one (five minutes, one use, bound to the session), with its type `report-removal`, the report's ID, and a hash over the listing, its live negotiations and open offers with their versions. Anything changed since the intent: 409. A new intent for the same report in the same session replaces the token before it. A refused removal does not use its token up.
 - **The owner sees the reason** (ADM-2). New nullable column `Artifacts.RemovalReason` (500 characters). `GET /artifacts/{id}` by the owner of a listing removed this way stays 404 and gains a body `{"error":"This listing was removed by the operator.","reason":"..."}`. Everyone else, and the owner's assistant, gets today's answer. The event tells the owner's website to look.
-- **What the `ETag` covers.** The report's ID, version and status; for a listing's report, the listing's version, removal and owner; and the version, state and removal of the participant who would be suspended. It is checked again on the claimed rows. Any difference: 409, nothing written.
+- **What the `ETag` covers.** The report's ID, version and status; for a listing's report, the listing's version, removal and owner; and the version, state and removal of the participant who would be suspended. It is checked again on the claimed rows, held in the lock order of 3.5: the participant, the listing, its negotiations and offers for a removal, and the reports last, each settled only while open and, for the report acted on, at the version read. Any difference, or a collision with another write: 409, nothing written.
 - **What an action settles.** Every suspension, from the edit page or the queue, settles as `suspended` all open reports about that participant; one made from a listing's report also settles all open reports about that listing. Reports about their other listings stay open, since those listings may still need removing. A removal settles as `removed` every open report about that listing. A dismissal settles only its own report.
-- **Refusals:** 404 unknown report; 409 for a report already decided or changed since it was read, a target already removed or already suspended (the operator then dismisses), or a used, expired or stale token; 428 without `If-Match`; 400 with `fields` for the reason. The texts follow `AdminDeny`.
-- **Audit:** each action writes, in its own transaction, an `entity_edit` row for every report settled (its status before and after) and a row for the participant or the listing with the reason, tied by one correlation ID. A removal also writes one row per negotiation it ends (its status and version before and after) and one per offer it cancels, on rows claimed as the console's delete claims them. An audit row never holds the report's text or who reported.
+- **Refusals:** 404 unknown report; 409 for a report already decided or changed since it was read, a target already removed or already suspended (the operator then dismisses), or a used, expired or stale token; 428 without `If-Match`, and without the confirm token at `remove`; 400 with `fields.reason` for the reason, with the sentences of the edit page; the generic 400 for any other body, for a query string on an action, and for a removal from a participant's report. The shapes follow `AdminDeny`: a 409 is `{ error, message }`, with `error` `Conflict`, or `ConfirmTokenInvalid` for the token; the messages are in `AdminReportCopy`.
+- **A listing that is removed already** stops a removal from its report, not a suspension: the operator can still suspend its owner from there, and that settles the report.
+- **Audit:** each action writes, in its own transaction, an `entity_edit` row for every report settled (its status before and after) and a row for the participant or the listing with the reason, tied by one correlation ID. A removal also writes one row per negotiation it ends (its status and version before and after) and one per offer it cancels, on rows claimed as the console's delete claims them. The listing's row is an `entity_delete`; every other one is an `entity_edit`. A dismissal writes one row alone, with no correlation ID. An audit row never holds the report's text or who reported.
 
 ### 3.9 Blocking
 
 | Route | What |
 |-------|------|
-| `POST /blocks` `{ "participantId" }` | 201 `{ "participantId", "createdAt" }`; 200 when already blocked; 400 for yourself or a body fault; 404 unknown or removed; 409 at 1,000 live blocks |
+| `POST /blocks` `{ "participantId" }` | 201 `{ "participantId", "createdAt" }`; 200 when already blocked; 400 for yourself or a body fault; 404 unknown or removed; 409 `{"error":"You have blocked 1,000 people. Unblock one first."}` at 1,000 live blocks. The order and the claim are those of a report (3.7) |
 | `GET /blocks` | The caller's own live blocks, newest first |
-| `DELETE /blocks/{participantId}` | 204, also when there was none |
+| `DELETE /blocks/{participantId}` | 204, also when there was none, so it does not say whether the person exists |
 
 - In `CheckStartAsync`, beside row 10: when the listing's owner has blocked the caller, the answer is the paused listing's 409, byte for byte. No answer says that there is a block.
 - **Known limit.** A blocked person can work it out: the listing is in search, but a start is refused; and with a live negotiation about that listing they get row 10's words in place of row 12's. E6.8 names only the start, so the listing is not hidden from them.
@@ -214,7 +217,7 @@ New field classes, denied to everyone not named:
 
 None may be shared outward, and none is open to an assistant, to the other party or to the Platform. The reason and the report's text are data: encoded on every page, never put in an address, a title or a prompt.
 
-Logs: one Information line per suspension, reinstatement, report made, report decided and block, with IDs and the outcome. Never a reason, a report's text, who reported, or an email.
+Logs: one Information line per suspension, reinstatement, report made, report decided, block made and block lifted, with IDs and the outcome. Never a reason, a report's text, who reported, or an email.
 
 ## 4. The console
 
@@ -227,8 +230,8 @@ Logs: one Information line per suspension, reinstatement, report made, report de
 ## 5. README, Postman and the contract
 
 - **README:** "Authentication" and "Speed Limits" (the 401 body, `:165`, `:689`, `:944`), "The Platform, Bots and Passes" (the 409's `reason`), "Artifact API" (search, the owner's 404 body), "Negotiation API" (row 10, blocks, contact while suspended), "Events" (the type, who gets it), and a new section "Reports, Suspension and Blocking (T24)".
-- **Postman:** a new folder `20-Reports-and-Blocks` in the negotiations collection: report, repeat, own listing, block, a start refused, unblock, a start made. It runs in CI with the others. Suspension needs the console and is covered by the tests of section 7.
-- **Contract:** `contracts/platform/v1`: one message example for `participant-suspended` and two request examples, a pass reporting and a pass blocking, each with the next free number at merge; the README's notes on the pass 409 and on the 401 body. The note on the reason says that it is for the signed-in person only, shown as text, and never logged or stored. All changes only add; the contract stays v1. The exit tool needs no change: its event table lists what its own run causes, and the run suspends nobody. A `participant-suspended` message that reached it would fail the run, since it names neither the run's negotiations nor its listing; a test proves that.
+- **Postman:** a new folder `20-Reports-and-Blocks` in the negotiations collection: report, repeat, own listing, block, the list, a start refused, unblock, a start made. CI runs the whole collection, this folder with the others, with Newman against the commit's own engine: the job `Postman collection` in `ci.yml`, added here, since CI had only read the collection's text before. Suspension needs the console and is covered by the tests of section 7.
+- **Contract:** `contracts/platform/v1`: one message example for `participant-suspended` and two request examples, a pass reporting (`19-pass-report`) and a pass blocking (`20-pass-block`), each with the next free number at merge; the README's notes on the pass 409 and on the 401 body. The note on the reason says that it is for the signed-in person only, shown as text, and never logged or stored. All changes only add; the contract stays v1. The exit tool needs no change: its event table lists what its own run causes, and the run suspends nobody. A `participant-suspended` message that reached it would fail the run, since it names neither the run's negotiations nor its listing; a test proves that.
 - **Operator note:** `docs/ops/2026-12-26__devops__ops__t24-reports-suspension-operator-note.md`: how to suspend, reinstate and work through the queue, what the person sees, the notes of section 4 on what not to write in a reason, the release and the rollback.
 
 ## 6. Release and rollback
@@ -280,11 +283,13 @@ Each engine test carries its number. "PG" also runs on PostgreSQL in CI; the cla
 | T24-33 | all | The migration on both databases, up from T63 with data kept, and T63's queries on the new schema; grants, the database check and the SQLite rewrite tied to the model (PG) |
 | T24-34 | A3, A4 | The page tests: the edit page's reason and dialog, the notes of section 4 at all four reason boxes, the record page, the Reports page in each state, text encoded, the audit pages; every new route refused without a session, without anti-forgery and from another origin |
 | T24-35 | A3, A4 | In the browser (`e2e/console/reports.spec.ts`, `edit.spec.ts`): suspend and reinstate, dismiss, remove, a conflict shown, keyboard only, axe clean |
-| T24-36 | E8.1, E6.8 | The Postman folder in CI |
+| T24-36 | E8.1, E6.8 | The Postman folder in CI: every request of the collection sent to the running engine (the job `Postman collection`), and the folder's requests and statuses held by a test |
 
 Tests on `main` that set the flag through the console, or name the method, get a reason and keep every check they have: `AdminEditApiTests`, `AdminEditDomainTests`, `AdminEditPageTests`, `AdminOfferHistoryTests`, `CallerCheckTests`, `CallerCheckPostgresTests`, `AdminRouteDenialTests`, `NegotiationStartRefusalTests`, `edit.spec.ts`. Run locally: the classes touched and the pinned-list classes. CI is the full run.
 
 Part 1's own classes: `SuspensionEditTests` (01, 02), `SuspensionCallerTests` (03 to 08), `SuspensionWaitingAcceptTests` (09), `SuspensionSearchTests` (10), `SuspensionSearchPlanTests` (11), `SuspensionDealTests` (12 to 15), `SuspensionRacePostgresTests` (16), `SuspensionEventTests` (17 to 19), `SuspensionFieldPolicyTests` and `SuspensionLogTests` (32), `SuspensionMigrationTests` (33). The contract example of 19 is held by `PlatformContractTests`, and the exit tool's answer to it by `ExitRunCheckTests`.
+
+Part 2's own classes: `ReportTests` (20, 22, 23), `ReportRacePostgresTests` (21, 29), `AdminReportQueueTests` (24 to 26), `AdminReportRemovalTests` (27, 28), `BlockTests` (30, 31), `ReportLogTests` (32), `PostmanCollectionHygieneTests` (36). The two request examples are held by `PlatformContractTests`, the new routes' refusals by `AdminRouteDenialTests`, and the audit's repair (3.1) by `AdminAuditSecretStripTests`.
 
 ## 8. Order of building and settled points
 
@@ -311,4 +316,4 @@ Settled here from the plan and the code, so not asked:
 11. The limits of 100 open reports and 1,000 blocks per person protect the queue and the start from abuse. They are constants, not settings.
 12. A removal from the queue ends negotiations as the owner's own removal does; the console's older delete, which refuses while any exist, stays as built (T10's record).
 13. The second look at a suspension is T55's; no text here promises one.
-14. A suspension changes no negotiation, offer or deal, and the other side is not told: the owner's answer of 21 December 2026 expects deals signed while a party is suspended, T13's architecture keeps the pause limit running for a suspended owner's listing, and E6.7 names no signal to the other side.
+14. A suspension changes no negotiation, offer or deal, and the other side is not told: they see nothing special, and the negotiation stays open. This is the owner's answer of 26 December 2026. It agrees with what was there before it: the owner's answer of 21 December 2026 expects deals signed while a party is suspended, T13's architecture keeps the pause limit running for a suspended owner's listing, and E6.7 names no signal to the other side.
