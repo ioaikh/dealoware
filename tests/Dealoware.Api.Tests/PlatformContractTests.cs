@@ -844,13 +844,39 @@ public class PlatformContractTests
                         Assert.Equal(HttpStatusCode.Unauthorized, read.StatusCode);
                         break;
                     }
+                    // T24: a report's answer repeats neither its target nor its text.
+                    case "listingId" when path == "/reports":
+                        Assert.Equal(member.Value.GetString(), (await ReportAsync()).SubjectId);
+                        break;
+                    case "reason" when path == "/reports":
+                        Assert.Equal(member.Value.GetString(), (await ReportAsync()).Reason);
+                        break;
                     default:
                         Assert.Fail($"{example.Name}: the answer has no {member.Name}, and this test does not know where the engine keeps it.");
                         break;
                 }
             }
 
+            // T24: made by the pass's own person, about the listing, or against the other party.
+            if (path == "/reports")
+            {
+                var report = await ReportAsync();
+                Assert.Equal((world.Buyer.Sub, "listing", "open"), (report.ReporterSub, report.SubjectKind, report.Status));
+            }
+            else if (path == "/blocks")
+            {
+                var block = await host.ReadAsync(db => db.ParticipantBlocks.AsNoTracking().SingleAsync(b => b.OwnerSub == world.Buyer.Sub));
+                Assert.Equal((world.Seller.Sub, null), (block.BlockedSub, block.RemovedAt));
+            }
+
             return;
+
+            Task<Dealoware.Domain.Reports.Report> ReportAsync()
+                => host.ReadAsync(db =>
+                {
+                    var id = answer.GetProperty("id").GetGuid();
+                    return db.Reports.AsNoTracking().SingleAsync(r => r.Id == id);
+                });
         }
 
         if (path.StartsWith("/platform/bots/", StringComparison.Ordinal))

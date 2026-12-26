@@ -379,6 +379,14 @@ internal static class PlatformContractExamples
         new("18-pass-reject",
             "T22: the user rejects the waiting accept with a pass; the offer stays open and the assistant is told ownerRejected on its next accept of it.",
             "POST", $"/waiting-accepts/{WaitingAccept}/reject", "", Pass, null, 200),
+        new("19-pass-report",
+            "T24: the user reports a listing (or, with participantId in place of listingId, a person) with a pass. The report waits for the operator; nobody else is told of it, and no answer repeats its text. The same report again while the first is open is 200 with the same answer.",
+            "POST", "/reports",
+            $$"""{"listingId":"{{Listing}}","reason":"The pictures are of another bicycle."}""", Pass, null, 201),
+        new("20-pass-block",
+            "T24: the user blocks a person with a pass: that person can start no negotiation about the user's listings. Nobody is told; GET /blocks lists the user's own, and DELETE /blocks/{participantId} lifts one.",
+            "POST", "/blocks",
+            $$"""{"participantId":"{{SellerSub}}"}""", Pass, null, 201),
     ];
 
     /// <summary>An event message to write as an example: its event, recipient and other party.</summary>
