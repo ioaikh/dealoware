@@ -175,6 +175,8 @@ jobs:
           if [ "$MODE" = context ]; then
             # every spec that comes before platform-defaults in the whole suite, then the test PD_REPEAT times
             PD_REPEAT="$REPEAT" bash e2e/console/run.sh audit console.spec delete edit engine-settings field-checks lists platform-defaults.spec --forbid-only
+          elif [ "$MODE" = loops ]; then
+            LOOP_MINUTES="$REPEAT" bash e2e/console/run.sh loops.spec --forbid-only
           else
             bash e2e/console/run.sh -g "$GREP" --repeat-each="$REPEAT" --forbid-only
           fi

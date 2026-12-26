@@ -17,3 +17,7 @@ test('shape C: the body waits for a click that is never possible', async ({ page
   await page.goto(HERE);
   try { await page.getByRole('button', { name: 'none such' }).click(); } finally { await page.goto(HERE); }
 });
+test('shape D: the body waits for a click that is never possible, with a load wait already begun', async ({ page }) => {
+  await page.goto(HERE);
+  try { const l = page.waitForEvent('load'); await page.getByRole('button', { name: 'none such' }).click(); await l; } finally { await page.goto(HERE); }
+});
