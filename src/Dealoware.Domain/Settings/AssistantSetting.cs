@@ -3,13 +3,15 @@ using System.Globalization;
 namespace Dealoware.Domain.Settings;
 
 /// <summary>
-/// T22 (task document 2.9; A6, PRD decision 110): the four settings of the assistant doorway, each
-/// a row of the engine settings table with a key and a row ID fixed in the code, so every audit row
-/// of a setting points at one record (T10's rule). None is seeded: a missing row means the default.
+/// T22 (task document 2.9; A6, PRD decision 110) and T47 (task document 2.9): the settings of the
+/// assistant doorway, each a row of the engine settings table with a key and a row ID fixed in the
+/// code, so every audit row of a setting points at one record (T10's rule). None is seeded: a
+/// missing row means the default.
 /// <list type="bullet">
-/// <item>"Every accept waits" (E5.5): on or off, default on. Only the exact text <see cref="Off"/>
-/// is off; anything else, a missing row included, is on, so no fault ever turns it off. Read by one
-/// row read in each doorway accept's decision, so turning it on acts at once.</item>
+/// <item>The two switches, on or off, default on: "every accept waits" (E5.5) and, from T47,
+/// "private additions wait" (E9.4). Only the exact text <see cref="Off"/> is off; anything else, a
+/// missing row included, is on, so no fault ever turns one off. Each is read by one row read in the
+/// decision it is for (each doorway accept, each private addition), so a change acts at once.</item>
 /// <item>The round limit (E5.7): a side's assistant rounds in one negotiation, 1 to 100, default 20.</item>
 /// <item>The daily call limit (E5.7): a side's assistant's doorway calls on one negotiation in a
 /// UTC day, 1 to 10,000, default 100.</item>
@@ -34,10 +36,13 @@ public static class AssistantSetting
     /// <summary>The safety limit (E6.4): the sets' <c>doorwayActionLimit</c>.</summary>
     public const string SafetyLimitKey = "assistant-calls-per-participant-per-day";
 
-    /// <summary>The one value that turns "every accept waits" off.</summary>
+    /// <summary>T47: "private additions wait" (E9.4): what an assistant adds to its owner's private knowledge waits for the owner.</summary>
+    public const string PrivateAdditionsWaitKey = "assistant-private-additions-wait";
+
+    /// <summary>The one value that turns a switch off.</summary>
     public const string Off = "off";
 
-    /// <summary>The value that turns "every accept waits" on (the default).</summary>
+    /// <summary>The value that turns a switch on (the default).</summary>
     public const string On = "on";
 
     /// <summary>The round limit with no row: 20 (question 3 (a)).</summary>
@@ -49,13 +54,14 @@ public static class AssistantSetting
     /// <summary>The safety limit with no row: 1,000 a participant a UTC day (question 2 (a)).</summary>
     public const int SafetyLimitDefault = 1_000;
 
-    /// <summary>The four keys, in the order the engine settings page shows them.</summary>
+    /// <summary>Every key, in the order the engine settings page shows them.</summary>
     public static readonly IReadOnlyList<string> Keys =
     [
         EveryAcceptWaitsKey,
         RoundLimitKey,
         DailyCallLimitKey,
         SafetyLimitKey,
+        PrivateAdditionsWaitKey,
     ];
 
     /// <summary>The three limits, read with T18's speed settings.</summary>
@@ -73,7 +79,11 @@ public static class AssistantSetting
         [RoundLimitKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100a00"),
         [DailyCallLimitKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100b00"),
         [SafetyLimitKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100c00"),
+        [PrivateAdditionsWaitKey] = new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100d00"),
     };
+
+    /// <summary>T47: whether a key is one of the switches, on or off; every other key is a limit.</summary>
+    public static bool IsSwitch(string key) => key is EveryAcceptWaitsKey or PrivateAdditionsWaitKey;
 
     /// <summary>Whether a key is one of the three limits.</summary>
     public static bool IsLimitKey(string key) => key is RoundLimitKey or DailyCallLimitKey or SafetyLimitKey;
@@ -118,15 +128,15 @@ public static class AssistantSetting
     /// <summary>The limit a stored row gives: its value when allowed, otherwise (and with no row) the default.</summary>
     public static int LimitFrom(string key, string? value) => Parse(key, value) ?? DefaultOf(key);
 
-    /// <summary>Whether a value is one "every accept waits" allows: exactly <see cref="On"/> or <see cref="Off"/>.</summary>
-    public static bool IsEveryAcceptWaitsValue(string? value) => value is On or Off;
+    /// <summary>Whether a value is one a switch allows: exactly <see cref="On"/> or <see cref="Off"/>.</summary>
+    public static bool IsSwitchValue(string? value) => value is On or Off;
 
     /// <summary>
-    /// Whether every accept waits, from the stored value: false only for exactly <see cref="Off"/>;
+    /// Whether a switch is on, from its stored value: false only for exactly <see cref="Off"/>;
     /// anything else, a missing row (null) included, is on.
     /// </summary>
-    public static bool EveryAcceptWaitsFrom(string? value) => !string.Equals(value, Off, StringComparison.Ordinal);
+    public static bool SwitchFrom(string? value) => !string.Equals(value, Off, StringComparison.Ordinal);
 
-    /// <summary>"Every accept waits" as the setting's value stores it.</summary>
-    public static string EveryAcceptWaitsText(bool on) => on ? On : Off;
+    /// <summary>A switch as the setting's value stores it.</summary>
+    public static string SwitchText(bool on) => on ? On : Off;
 }

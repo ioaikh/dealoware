@@ -493,12 +493,12 @@ public static class AdminEditPage
             : null;
 
     /// <summary>
-    /// T22 (task document 2.9): "every accept waits" on S-E1, as two radio buttons, On and Off; the
-    /// script sends the checked one's value, <c>on</c> or <c>off</c>.
+    /// T22 (task document 2.9), T47 (2.9): one of the assistant's switches on S-E1, as two radio
+    /// buttons, On and Off; the script sends the checked one's value, <c>on</c> or <c>off</c>.
     /// </summary>
-    internal static string? EveryAcceptWaitsSetting(Plan plan, bool on)
+    internal static string? AssistantSwitchSetting(Plan plan, bool on)
     {
-        if (plan.AssistantSettingKey != Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey)
+        if (plan.AssistantSettingKey is not { } key || !Dealoware.Domain.Settings.AssistantSetting.IsSwitch(key))
             return null;
         var x = plan.Suffix;
         string Radio(string value, string label, bool chosen)
@@ -506,10 +506,10 @@ public static class AdminEditPage
                + $" aria-describedby=\"edit-value-hint{x} edit-value-error{x}\"><label for=\"edit-value-{value}{x}\">{E(label)}</label></span>";
         return Edit(
             $"<fieldset id=\"edit-value{x}\" class=\"edit-choice\" data-key=\"value\">"
-            + $"<legend>{E(AdminConsoleCopy.AssistantSettingName(plan.AssistantSettingKey))}</legend>"
-            + $"<p id=\"edit-value-hint{x}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(plan.AssistantSettingKey))}</p>"
-            + Radio(Dealoware.Domain.Settings.AssistantSetting.On, AdminConsoleCopy.EveryAcceptWaitsOn, on)
-            + Radio(Dealoware.Domain.Settings.AssistantSetting.Off, AdminConsoleCopy.EveryAcceptWaitsOff, !on)
+            + $"<legend>{E(AdminConsoleCopy.AssistantSettingName(key))}</legend>"
+            + $"<p id=\"edit-value-hint{x}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(key))}</p>"
+            + Radio(Dealoware.Domain.Settings.AssistantSetting.On, AdminConsoleCopy.AssistantSwitchOn, on)
+            + Radio(Dealoware.Domain.Settings.AssistantSetting.Off, AdminConsoleCopy.AssistantSwitchOff, !on)
             + "</fieldset>"
             + Error("value", x));
     }

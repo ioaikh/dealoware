@@ -411,6 +411,7 @@ public static class AdminConsoleCopy
         Dealoware.Domain.Settings.AssistantSetting.RoundLimitKey => "Assistant rounds per negotiation",
         Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitKey => "Assistant calls per negotiation in a day",
         Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey => "Assistant calls per participant in a day",
+        Dealoware.Domain.Settings.AssistantSetting.PrivateAdditionsWaitKey => "Private additions wait",
         _ => key,
     };
 
@@ -425,20 +426,22 @@ public static class AdminConsoleCopy
             "The most calls one side's assistant can make on one negotiation in a UTC day, reads included. A whole number from 1 to 10,000. A change applies within a minute.",
         Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey =>
             "The most calls one participant's assistants can make in a UTC day, across all its negotiations. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Settings.AssistantSetting.PrivateAdditionsWaitKey =>
+            "When on, what an assistant adds to its owner's private notes waits for the owner to approve it; when off, it is added at once. What it adds to public notes always waits. On or off. A change applies to the next addition.",
         _ => string.Empty,
     };
 
     /// <summary>T22: an assistant setting's Edit on S-E1, by its name.</summary>
     public static string EditAssistantSetting(string key) => "Edit " + AssistantSettingName(key).ToLowerInvariant();
 
-    /// <summary>T22: "every accept waits" as S-E1 shows it, and its two choices.</summary>
-    public const string EveryAcceptWaitsOn = "On";
+    /// <summary>T22, T47: a switch as S-E1 shows it when it is on, and the choice that turns it on.</summary>
+    public const string AssistantSwitchOn = "On";
 
-    /// <summary>T22: the other choice of "every accept waits".</summary>
-    public const string EveryAcceptWaitsOff = "Off";
+    /// <summary>T22, T47: a switch that is off, and the choice that turns it off.</summary>
+    public const string AssistantSwitchOff = "Off";
 
-    /// <summary>T22: S-E1 with no row stored for "every accept waits": on, the default, in use.</summary>
-    public const string EveryAcceptWaitsSettingMissing = "No setting is stored, so the default, on, is in use. Saving a value stores it.";
+    /// <summary>T22, T47: S-E1 with no row stored for a switch: on, the default, in use.</summary>
+    public const string AssistantSwitchSettingMissing = "No setting is stored, so the default, on, is in use. Saving a value stores it.";
 
     /// <summary>A participant with no limit of their own: the setting applies.</summary>
     public const string ListingLimitFromSetting = "Uses the listing limit setting";

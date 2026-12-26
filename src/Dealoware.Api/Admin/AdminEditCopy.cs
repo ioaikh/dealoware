@@ -62,8 +62,8 @@ public static class AdminEditCopy
         => $"This limit must be a whole number from {Dealoware.Domain.Settings.AssistantSetting.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} "
            + $"to {Dealoware.Domain.Settings.AssistantSetting.MaxOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.";
 
-    /// <summary>T22 (task document 2.9, 3.3): "every accept waits" takes on or off.</summary>
-    public const string EveryAcceptWaitsInvalid = "Every accept waits must be on or off.";
+    /// <summary>T22 (task document 2.9, 3.3), T47 (2.9): the rule of each of the assistant's switches.</summary>
+    public static string AssistantSwitchInvalid(string key) => AdminConsoleCopy.AssistantSettingName(key) + " must be on or off.";
 
     /// <summary>A participant's own listing limit's rule (T10 spec §8.4).</summary>
     public const string ListingLimitOverrideInvalid =

@@ -7,7 +7,7 @@ namespace Dealoware.Domain.Settings;
 /// its value kept as text and read by the code for its key. The id is fixed
 /// in the code, so every audit row of a setting points at one record. T10
 /// has one setting, the listing limit (§8.2); T13 adds the pause limit (T13 spec
-/// §9.1); T18 adds its speed limits (<c>SpeedLimit</c>), and T22 the assistant's four
+/// §9.1); T18 adds its speed limits (<c>SpeedLimit</c>), and T22 and T47 the assistant's
 /// (<see cref="AssistantSetting"/>), as more rows.
 /// </summary>
 public sealed class EngineSetting
