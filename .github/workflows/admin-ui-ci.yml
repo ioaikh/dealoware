@@ -189,6 +189,9 @@ jobs:
           if [ "$MODE" = context ] || [ "$MODE" = forced ]; then
             # every spec that comes before platform-defaults in the whole suite, then the test PD_REPEAT times
             PD_REPEAT="$REPEAT" bash e2e/console/run.sh audit console.spec delete edit engine-settings field-checks lists platform-defaults.spec --forbid-only
+          elif [ "$MODE" = stall ]; then
+            # the spec as it is on main and as proposed, with the same three forced faults; both fail on purpose
+            bash e2e/console/run.sh stall- --forbid-only || true
           elif [ "$MODE" = loops ]; then
             LOOP_MINUTES="$REPEAT" bash e2e/console/run.sh loops.spec --forbid-only
           else
