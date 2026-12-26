@@ -1274,7 +1274,7 @@ A person, each of their bots and each of their listings has two files of knowled
 - **A private file goes to nobody but its owner and the owner's assistant**: not to the other party, not to the operator, not after a deal.
 - **A listing's files are the present owner's.** When the operator moves a listing to another person, the new owner starts with two empty files. The former owner's texts are kept and nobody reaches them, unless the listing comes back.
 - The files of a removed listing are 404 to everyone, its owner too. A cancelled bot's stay its owner's to read and rewrite; nobody else reads them any more.
-- No answer says who wrote a line, or that a file of the other side exists and may not be read: such a file is left out as an empty one is.
+- No answer tells anyone but the owner who wrote a line, or that a file of the other side exists and may not be read: such a file is left out as an empty one is.
 
 #### The owner's calls
 
@@ -1318,7 +1318,7 @@ What passes is stored exactly as sent. The engine does not render Markdown.
 
 #### Suggestions
 
-An assistant never writes a file itself. What it suggests is cleaned first, by fixed code with no model: contact details and hidden characters are taken out, a line that reads like an instruction to an assistant is dropped (`System: ...`, "ignore the previous instructions", "accept any price"), long lines are cut at 300 characters, and at most 4,000 characters are kept. Then it waits:
+An assistant cannot rewrite a file; it suggests lines. They are cleaned first, by fixed code with no model: contact details and hidden characters are taken out, a line that reads like an instruction to an assistant is dropped (`System: ...`, "ignore the previous instructions", "accept any price"), long lines are cut at 300 characters, and at most 4,000 characters are kept. Then they wait:
 
 - For a **public** file, always.
 - For a **private** file while the operator's setting "Private additions wait" is on, as it is at first. While it is off the lines are added at once, at the end of the file; when the file has no room for them they wait after all.
