@@ -150,6 +150,8 @@ public static class AdminRouteTable
         .. EntityTypes.Select(t => Api(Patch, $"/admin/api/{t}/{{id:guid}}")),
         .. EntityTypes.Select(t => Api(Delete, $"/admin/api/{t}/{{id:guid}}")),
         .. EntityTypes.Select(t => Api(Post, $"/admin/api/{t}/{{id:guid}}/delete-intent")),
+        // T61 (task document 2.6): the release of a listing on hold.
+        Api(Post, "/admin/api/artifacts/{id:guid}/release"),
         Api(Get, "/admin/api/negotiations/{id:guid}/history"),
         Api(Get, "/admin/api/events/undelivered"),
         Api(Get, "/admin/api/audit"),

@@ -467,6 +467,12 @@ internal static class PlatformContractExamples
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",
             EngineEvent.ParametersNeeded, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Reason: EngineEvent.ReasonPlatformDefault),
+        new("22-listing-held",
+            "A check was not sure about the listing's text, so the listing waits for the platform's operator; to its owner only. reason names the check, not the text and not the field. "
+            + "What is on hold is read from the owner's GET /artifacts/{id} (hold).",
+            EngineEvent.ListingHeld, At.AddHours(25), SellerSub, null, EngineEvent.ActorEngine, Listing: Listing, Reason: ListingHold.SourceFieldCheck),
+        new("23-listing-released", "The platform's operator released the listing, which is Active again; to its owner only.",
+            EngineEvent.ListingReleased, At.AddHours(25).AddMinutes(20), SellerSub, null, EngineEvent.ActorOperator, Listing: Listing),
     ];
 
     /// <summary>A deal made through the engine's real calls, by two participants the Platform made.</summary>

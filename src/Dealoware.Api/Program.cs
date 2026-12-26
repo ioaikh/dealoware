@@ -118,6 +118,12 @@ builder.Services.AddSingleton(provider => new Dealoware.Api.Auth.CallerCheck(pro
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);
 builder.Services.AddScoped<Dealoware.Application.Search.ListingSearch>();
 
+// T61 (E1.8, task document 2.2 to 2.5): the field check of a listing's texts and a start's intent,
+// and its settings, which the offers and the strategies read too.
+builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckWarnings>();
+builder.Services.AddSingleton<Dealoware.Application.FieldChecks.FieldCheckSettings>();
+builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>();
+
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
 
@@ -571,6 +577,7 @@ app.MapAdminReadEndpoints();
 app.MapAdminEventEndpoints();
 app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
+app.MapAdminListingHoldEndpoints();
 app.MapAdminDeleteEndpoints();
 app.MapAdminAuthEndpoints();
 app.MapAdminTestExceptionEndpoint();

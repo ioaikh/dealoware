@@ -1,0 +1,10 @@
+{
+  "description": "A check was not sure about the listing's text, so the listing waits for the platform's operator; to its owner only. reason names the check, not the text and not the field. What is on hold is read from the owner's GET /artifacts/{id} (hold).",
+  "type": "listing-held",
+  "headers": {
+    "Dealoware-Message-Id": "fec09a12-2a59-44ad-87a0-d18315e4df6a",
+    "Dealoware-Key-Id": "contract-test-events",
+    "Dealoware-Signature": "37vI3BAkSdn49Me_0utMa09ub8c1EJ6Wtg19e6tg3QLABJJLyjSOaXcz-XM-3BoZsfjyohvKuDNeEeBCd6Y36A"
+  },
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"fec09a12-2a59-44ad-87a0-d18315e4df6a\",\"eventId\":\"076d4806-7de4-45ac-a1b5-a67b184fe28b\",\"type\":\"listing-held\",\"formatVersion\":1,\"time\":\"2026-12-24T16:00:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"engine\",\"listingId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\",\"reason\":\"field-check\"}"
+}

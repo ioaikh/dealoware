@@ -42,7 +42,10 @@ public class EventPrivacyTests
         [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
         // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
-        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"]
+        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"],
+        // T61 (task document 3.2): a listing on hold and its release: the check's name, no text and no field.
+        [EngineEvent.ListingHeld] = ["listingId", "reason"],
+        [EngineEvent.ListingReleased] = ["listingId"]
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -167,14 +170,23 @@ public class EventPrivacyTests
         Assert.Equal(EventMessages.ByYou, ByOf(resumed, owner));
 
         // A listing event goes to the owner only: by the owner's own moves, or, for the
-        // reservation, by the buyer's accept, which for a listing event is the engine.
+        // reservation, by the buyer's accept, which for a listing event is the engine; T61: the
+        // hold is the engine's and the release the operator's.
         foreach (var listingEvent in events.Where(e => e.IsListingEvent))
         {
             Assert.All(messages.Where(m => m.EventId == listingEvent.Id), m => Assert.Equal(owner.Sub, m.Recipient));
             Assert.Equal(
-                listingEvent.Type == EngineEvent.ListingReserved ? EventMessages.ByEngine : EventMessages.ByYou,
+                listingEvent.Type switch
+                {
+                    EngineEvent.ListingReserved or EngineEvent.ListingHeld => EventMessages.ByEngine,
+                    EngineEvent.ListingReleased => EventMessages.ByOperator,
+                    _ => EventMessages.ByYou
+                },
                 ByOf(listingEvent, owner));
         }
+
+        var held = events.Single(e => e.Type == EngineEvent.ListingHeld);
+        Assert.All(messages.Where(m => m.EventId == held.Id), m => Assert.Equal("field-check", m.Body.GetProperty("reason").GetString()));
 
         // T22e1: the doorway's repeat stop, told to both parties, by the engine, with its reason.
         var stopped = events.Single(e => e.Type == EngineEvent.DoorwayStopped);

@@ -337,7 +337,7 @@ public partial class AdminRouteDenialTests
             {
                 Session = session,
                 Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? "{}" : null,
-                IfMatch = method == "PATCH" ? etag : null,
+                IfMatch = method == "PATCH" || IsRelease(row.Pattern) ? etag : null,
                 ConfirmToken = method == "DELETE" ? new string('0', 64) : null
             };
             var missing = await SendAsync(method, row.PathFor(AdminRouteTable.NoSuchId), ask);
@@ -358,6 +358,9 @@ public partial class AdminRouteDenialTests
 
         Assert.Equal(tables, await EntityTablesAsync());
     }
+
+    /// <summary>T61's release: a POST with no body that takes the record's edit token.</summary>
+    private static bool IsRelease(string pattern) => pattern.EndsWith("/release", StringComparison.Ordinal);
 
     /// <summary>An edit the record's type takes, so that a refusal can only be about the record.</summary>
     private static string GoodEditOf(string type) => type switch
@@ -449,6 +452,8 @@ public partial class AdminRouteDenialTests
             return pattern.StartsWith("/admin/api/artifacts/", StringComparison.Ordinal)
                 ? 409  // reads no body; the seeded artifact has a negotiation, so its delete is blocked
                 : 200; // reads no body: asks for a confirm token, changes no record
+        if (IsRelease(pattern))
+            return 409; // reads no body; the seeded artifact is not on hold
         return pattern switch
         {
             AdminSecuritySettingsEndpoints.PasswordPath => 400,

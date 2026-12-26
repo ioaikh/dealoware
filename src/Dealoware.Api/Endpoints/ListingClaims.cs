@@ -50,6 +50,23 @@ internal static class ListingClaims
     }
 
     /// <summary>
+    /// T61 (task document 2.6, 2.9): claims the listing for the owner's resume, while it is the
+    /// owner's, not removed and at the version read, so that its open hold is read after an
+    /// operator's release or before it, never in between. A claim that matches nothing throws
+    /// <see cref="DbUpdateConcurrencyException"/>, as the others.
+    /// </summary>
+    public static async Task ForOwnerResumeAsync(
+        IArtifactRepository listings,
+        Guid artifactId,
+        string ownerParticipantId,
+        uint version,
+        CancellationToken cancellationToken)
+    {
+        if (await listings.ClaimForOwnerEditAsync(artifactId, ownerParticipantId, version, cancellationToken) != 1)
+            throw new DbUpdateConcurrencyException("The listing changed before the move.");
+    }
+
+    /// <summary>
     /// Claims the listing while it is not removed and still at the content
     /// version read before the transaction. A claim that matches nothing
     /// (a material edit got in first, or the listing was removed) throws

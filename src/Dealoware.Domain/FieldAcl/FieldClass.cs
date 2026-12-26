@@ -156,6 +156,20 @@ public sealed class FieldClass
     public static readonly FieldClass PlatformDefaultGuidance = new("PlatformDefaultGuidance");
     
     /// <summary>
+    /// T61 (E1.8, A6, task document 2.8): the setup of the field checks: the chains, the term lists'
+    /// entries and the proposed words. CoreOwner R/W/List; every other caller type denied, so
+    /// nobody learns from the engine which words are on a list.
+    /// </summary>
+    public static readonly FieldClass FieldCheckSetup = new("FieldCheckSetup");
+
+    /// <summary>
+    /// T61 (E1.6, task document 2.6, 2.8): a listing's open hold: its source, kind of field, reason
+    /// and time. User reads its own listing's; CoreOwner R/W/List (the release); every other caller
+    /// type denied, the owner's own assistant included.
+    /// </summary>
+    public static readonly FieldClass ListingHold = new("ListingHold");
+
+    /// <summary>
     /// Creates a custom FieldClass for extension.
     /// Unknown/unregistered classes default to deny.
     /// </summary>

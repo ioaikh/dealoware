@@ -3,11 +3,13 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
@@ -289,6 +291,7 @@ public static partial class AdminEditEndpoints
         IAdminAuditRecorder recorder,
         IAdminClock clock,
         IStrategyCopyRepository strategyCopies,
+        FieldCheckRunner fieldCheck,
         TimeProvider engineClock,
         CancellationToken cancellationToken)
     {
@@ -385,6 +388,21 @@ public static partial class AdminEditEndpoints
             newOwnerSub = await owners.Select(p => p.Sub).FirstOrDefaultAsync(cancellationToken);
             if (newOwnerSub is null)
                 return AdminDeny.BadRequestResult();
+        }
+
+        // T61 (task document 2.5): the field check of the new texts, before the transaction, each
+        // only when it differs from the stored one. A doubt passes: a hold waits for the operator,
+        // whose edit this is.
+        var newTexts = new List<CheckedText>();
+        if (request.Has("name") && name != subject!.Name)
+            newTexts.Add(new CheckedText(FieldKinds.Subject, "name", name!));
+        if (request.Has("description") && !string.IsNullOrWhiteSpace(description) && description != subject!.Description)
+            newTexts.Add(new CheckedText(FieldKinds.Description, "description", description));
+        var check = await fieldCheck.CheckAsync(new FieldCheckRequest(newTexts), cancellationToken);
+        if (check.IsRefused)
+        {
+            db.ChangeTracker.Clear();
+            return AdminDeny.ValidationResult(check.Refusals.ToDictionary(r => r.Field, FieldCheckRefusal));
         }
 
         var version = artifact.Version;
@@ -502,6 +520,14 @@ public static partial class AdminEditEndpoints
                 db, fieldPolicy, request.Principal, id, includeDeleted: false, cancellationToken),
             cancellationToken);
     }
+
+    /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>
+    private static string FieldCheckRefusal(FieldRefusal refusal) => refusal.Reason switch
+    {
+        FieldCheckReasons.ContactDetails => AdminEditCopy.TextHasContactDetails,
+        FieldCheckReasons.RefusedWord => AdminEditCopy.TextHasRefusedWord,
+        _ => AdminEditCopy.TextNotAccepted
+    };
 
     // ---- Negotiation: E6 endsAt, E7 Open or Paused to Closed, E8 Open to Expired ------
 

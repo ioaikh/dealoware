@@ -295,7 +295,8 @@ public class PlatformContractTests
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
-    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side.
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T61:
+    /// on a third listing an edit a check is not sure about, and the operator's release.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -357,8 +358,14 @@ public class PlatformContractTests
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
         await ListingTestHarness.RemoveOkAsync(owner, removed);
 
+        // T61: a listing whose edit a check is not sure about is held, then released by the operator.
+        var held = await ListingTestHarness.CreateIdAsync(owner);
+        await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
+        await FieldCheckTestSupport.ReleaseOkAsync(host, held);
+
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
+            .Concat(await EventTestSupport.EventsOfListingAsync(host, held))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains(events, e => e.Type == EngineEvent.NegotiationPaused && e.NegotiationId == paused);

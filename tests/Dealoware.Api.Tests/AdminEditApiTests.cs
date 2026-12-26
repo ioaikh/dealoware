@@ -1211,7 +1211,7 @@ public partial class AdminEditApiTests : IClassFixture<EditWebApplicationFactory
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent, checkContact: true);
         Assert.Empty(errors);
         return offer!;
     }

@@ -2,6 +2,7 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Budget;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Settings;
@@ -185,6 +186,18 @@ public class DealowareDbContext : DbContext
     /// <summary>T22 (E5.7, question 6): a stopped side's one final move, read and add only.</summary>
     public DbSet<Dealoware.Domain.Doorway.DoorwayFinalMove> DoorwayFinalMoves => Set<Dealoware.Domain.Doorway.DoorwayFinalMove>();
 
+    /// <summary>T61 (E1.8): the stored chains of the field checks, one per kind of field.</summary>
+    public DbSet<FieldCheckChain> FieldCheckChains => Set<FieldCheckChain>();
+
+    /// <summary>T61 (E1.8): the entries of the term lists.</summary>
+    public DbSet<FieldCheckTerm> FieldCheckTerms => Set<FieldCheckTerm>();
+
+    /// <summary>T61 (E1.8, A6): the words the AI model proposed for the lists.</summary>
+    public DbSet<FieldTermProposal> FieldTermProposals => Set<FieldTermProposal>();
+
+    /// <summary>T61 (E1.6): the holds of listings; one open hold per listing at most.</summary>
+    public DbSet<ListingHold> ListingHolds => Set<ListingHold>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -308,6 +321,11 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new WaitingAcceptEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayStopEntityConfiguration());
         modelBuilder.ApplyConfiguration(new DoorwayFinalMoveEntityConfiguration());
+        // T61: the field checks' chains, term lists and proposed words, and the holds of listings
+        modelBuilder.ApplyConfiguration(new FieldCheckChainEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldCheckTermEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new FieldTermProposalEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ListingHoldEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

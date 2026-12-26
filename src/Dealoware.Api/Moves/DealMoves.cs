@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Platform;
+using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
@@ -8,6 +9,7 @@ using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 
@@ -47,6 +49,9 @@ public sealed class DealMoves
     private readonly IEngineEventLog _eventLog;
     private readonly EventSigner _signer;
     private readonly PlatformSettings _platform;
+    private readonly IListingHoldRepository _holds;
+    private readonly IEngineSettingRepository _settings;
+    private readonly FieldCheckSettings _fieldChecks;
 
     public DealMoves(
         INegotiationRepository negotiations,
@@ -61,7 +66,10 @@ public sealed class DealMoves
         DealowareDbContext db,
         IEngineEventLog eventLog,
         EventSigner signer,
-        PlatformSettings platform)
+        PlatformSettings platform,
+        IListingHoldRepository holds,
+        IEngineSettingRepository settings,
+        FieldCheckSettings fieldChecks)
     {
         _negotiations = negotiations;
         _offers = offers;
@@ -76,6 +84,9 @@ public sealed class DealMoves
         _eventLog = eventLog;
         _signer = signer;
         _platform = platform;
+        _holds = holds;
+        _settings = settings;
+        _fieldChecks = fieldChecks;
     }
 
     /// <summary>The holding index's columns as SQLite's message names them (T13 spec §4.3).</summary>
@@ -83,6 +94,13 @@ public sealed class DealMoves
 
     /// <summary>T13 spec §12, row 5, as the accept answers a lost reservation.</summary>
     private static string AgreedElsewhere => OfferEndpoints.AgreedElsewhere;
+
+    /// <summary>
+    /// T61 (task document 2.2): whether the terms of a place or a counter are checked for contact
+    /// details: the operator's switch, read once for each offer that has terms.
+    /// </summary>
+    private async Task<bool> ChecksContactAsync(string? terms, CancellationToken cancellationToken)
+        => string.IsNullOrWhiteSpace(terms) || await _fieldChecks.OfferTermsContactCheckAsync(_settings, cancellationToken);
 
     // ---- place ----------------------------------------------------------------------------------
 
@@ -144,6 +162,7 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
+            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)
@@ -280,6 +299,7 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
+            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)
@@ -359,7 +379,7 @@ public sealed class DealMoves
     /// T16, T17, T20 and T21): the offer and negotiation read for the party, the offer made to the
     /// caller (404); T16's replay; the after-replay hook; the expiry on read, the status refusals
     /// and the offer Open (409); the verified-email rule (403, 409); then one transaction: the key's
-    /// claim, the listing's claim and read, the negotiation to Agreed at the version read,
+    /// claim, the listing's claim and read, T61's open hold (409), the negotiation to Agreed at the version read,
     /// <b>the decision hook</b>, the after-deal rule, the single path (the reservation, the other
     /// negotiations paused and expired, their offers cancelled), the offer to Accepted and the
     /// others cancelled, the two contact grants, the signed deal, <b>the approval's final
@@ -447,6 +467,16 @@ public sealed class DealMoves
                     var listing = await _artifacts.GetClaimedForAcceptAsync(artifactId, ct);
                     if (listing is null)
                         return false;
+
+                    // T61 (task document 2.6): no accept while the listing has an open hold, for
+                    // a single item and a repeatable listing, Held or Paused, by hand, at the
+                    // doorway and at an approval; before the after-deal rule is asked. Every write
+                    // of a hold takes the listing's row first, which the claim above holds.
+                    if (await _holds.GetOpenAsync(artifactId, ct) is not null)
+                    {
+                        refusal = OfferEndpoints.ListingOnHold;
+                        return false;
+                    }
 
                     // 3: the negotiation to Agreed, at the version read, Open, not lapsed.
                     if (await _negotiations.AgreeAsync(negotiationId, negotiationVersion, now, ct) != 1)
@@ -579,6 +609,16 @@ public sealed class DealMoves
             return MoveResult.Conflict(OfferEndpoints.CannotBeAcceptedNow);
         return null;
     }
+
+    /// <summary>
+    /// T61 (task document 2.6): the accept's refusal while the listing has an open hold, for an
+    /// accept that would wait for its owner: the owner is not asked to approve what the engine would
+    /// refuse. Read without a claim: the approval reads the hold again, under the claim.
+    /// </summary>
+    public async Task<MoveResult?> OnHoldRefusalAsync(Guid artifactId, CancellationToken cancellationToken)
+        => (await _holds.GetOpenOfAsync([artifactId], cancellationToken)).Count > 0
+            ? MoveResult.Conflict(OfferEndpoints.ListingOnHold)
+            : null;
 
     /// <summary>The read copy of the offer shown Accepted: the accept's answer when the other party is not read.</summary>
     private static OfferResponse AcceptedOffer(Offer offer)

@@ -87,7 +87,8 @@ public static class StrategyDefaultsEndpoints
         var errors = new List<string>();
         if (StrategyRules.VersionFault(request.Version) is { } versionFault)
             errors.Add(versionFault);
-        var (guardrails, endsAfterMinutes, noLimit, faults) = StrategyRules.ValidateDefaults(StrategyMapper.ToInput(request));
+        // The profile takes no accepted terms, so there is no text to check for contact details.
+        var (guardrails, endsAfterMinutes, noLimit, faults) = StrategyRules.ValidateDefaults(StrategyMapper.ToInput(request), checkContact: true);
         errors.AddRange(faults);
         if (errors.Count > 0)
             return Invalid(errors);

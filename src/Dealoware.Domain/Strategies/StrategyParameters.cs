@@ -312,7 +312,8 @@ public static class StrategyParameters
             Currency: columns.HasFlag(ParameterColumns.Currency) ? saved.Currency : profile.Currency,
             EndsAfterMinutes: columns.HasFlag(ParameterColumns.EndTime) ? saved.EndsAfterMinutes : profile.EndsAfterMinutes,
             NoLimit: NamesOf((profile.NoLimit & ~mask) | (saved.NoLimit & mask)));
-        var faults = StrategyRules.ValidateDefaults(merged).Errors;
+        // The profile holds no accepted terms, so there is no text to check for contact details.
+        var faults = StrategyRules.ValidateDefaults(merged, checkContact: true).Errors;
         if (faults.Count == 0)
             return null;
         return faults.Count == 1 && faults[0] == StrategyRules.LowestAboveHighest

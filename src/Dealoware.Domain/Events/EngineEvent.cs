@@ -92,13 +92,26 @@ public sealed class EngineEvent
     /// </summary>
     public const string ParametersNeeded = "parameters-needed";
 
-    /// <summary>Every type the engine writes: T17's seventeen, T22's and T63's.</summary>
+    /// <summary>
+    /// T61 (E1.6, E7.1, T61 task document 2.6, 3.2): a listing became Held: a check was in doubt
+    /// about it, and it waits for the operator. Its actor the engine, to the listing's owner only;
+    /// its reason names the check (<see cref="ReasonFieldCheck"/>); no field and no text.
+    /// </summary>
+    public const string ListingHeld = "listing-held";
+
+    /// <summary>
+    /// T61 (E1.6, E7.1, T61 task document 2.6, 3.2): the operator released a Held listing, which is
+    /// Active again. Its actor the operator, to the listing's owner only.
+    /// </summary>
+    public const string ListingReleased = "listing-released";
+
+    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's and T61's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
-        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded
+        DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, ListingHeld, ListingReleased
     ];
 
     // ---- Reasons ----
@@ -150,6 +163,9 @@ public sealed class EngineEvent
 
     /// <summary>T63f: <c>parameters-needed</c>: the copy came from the side's own default (T63 2.10).</summary>
     public const string ReasonOwnDefault = "own-default";
+
+    /// <summary>T61: <c>listing-held</c>: the field check was not sure of a text.</summary>
+    public const string ReasonFieldCheck = Artifacts.ListingHold.SourceFieldCheck;
 
     /// <summary>The text <see cref="Record"/> refuses an event with, when it names neither a negotiation nor a listing.</summary>
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";

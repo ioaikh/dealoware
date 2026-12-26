@@ -14,6 +14,13 @@ public interface IArtifactRepository
     Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// T61 (task document 2.4): whether the listing is Active and not removed, read with no claim:
+    /// asked before a text of a start would be sent to an outside service, which a start that is
+    /// refused anyway does not need. The start's claim decides.
+    /// </summary>
+    Task<bool> IsActiveAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Gets an artifact by ID only if the caller is the owner.
     /// Returns null if the artifact doesn't exist OR if the caller is not the owner.
     /// This enforces owner-scope authorization at the query plane (not fetch-then-filter).

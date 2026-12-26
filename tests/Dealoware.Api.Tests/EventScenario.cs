@@ -164,6 +164,11 @@ public sealed class EventScenario
         await OkAsync(AcceptAsync(Buyers[3].Client, second));
         await OkAsync(CompleteAsync(o, Second));
 
+        // T61: an edit a check is not sure about holds the main listing, its negotiation and its
+        // offers left as they are; then the operator releases it.
+        await FieldCheckTestSupport.HoldByEditAsync(host, o, Main, name: ListingName);
+        await FieldCheckTestSupport.ReleaseOkAsync(host, Main);
+
         // Removed: the main listing, closing the warned negotiation.
         await RemoveOkAsync(o, Main);
     }

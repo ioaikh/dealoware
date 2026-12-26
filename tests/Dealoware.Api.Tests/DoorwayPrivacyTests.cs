@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Settings;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -120,9 +121,13 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         var values = await IdentityValuesAsync(owner, buyer);
 
         // Text the owner wrote, holding an email and a phone run of its own (not the run's): answered as written (point M).
+        // T61 (task document 6): stored with the listings' contact check switched off, as a listing
+        // stored before T61 is; what the doorway says of it does not change.
         var word = ListingSearchCalls.Word();
         var description = $"Write to desk.{word.ToLowerInvariant()}@example.org or call 555 0100 2233 for the {word} frame";
+        await FieldCheckTestSupport.SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client, FullListingBody(word, description));
+        await FieldCheckTestSupport.ResetAsync(_host);
         var original = await StrategyTestSupport.CreateIdAsync(owner.Client,
             """{"name":"TEST hold","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":400,"currency":"USD"}}""");
         await StrategyTestSupport.AttachOkAsync(owner.Client, StrategyTestSupport.OnListing(listing), original);

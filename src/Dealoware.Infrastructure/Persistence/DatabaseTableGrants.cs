@@ -110,6 +110,13 @@ public static class DatabaseTableGrants
         // and soft delete) and a person's default choices (an insert-or-update per choice).
         "PlatformDefaultStrategies",
         "ParticipantDefaultChoices",
+
+        // T61: the field checks' chains, term lists and proposed words (the console writes them; a
+        // list's entry is deleted for good), and the holds of listings, which a release ends.
+        "FieldCheckChains",
+        "FieldCheckTerms",
+        "FieldTermProposals",
+        "ListingHolds",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

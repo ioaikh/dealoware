@@ -68,6 +68,11 @@ public class ArtifactRepository : IArtifactRepository
     public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken = default)
         => _context.Artifacts.AnyAsync(a => a.Id == id && a.DeletedAt == null, cancellationToken);
 
+    public Task<bool> IsActiveAsync(Guid id, CancellationToken cancellationToken = default)
+        => _context.Artifacts.AnyAsync(
+            a => a.Id == id && a.DeletedAt == null && a.StoredStatus == ListingStatus.Active,
+            cancellationToken);
+
     /// <remarks>
     /// The owner's edit relies on one snapshot: when the content it is sent is the content
     /// read, it writes nothing and answers 200 with the version read, so a read that took

@@ -17,6 +17,8 @@ namespace Dealoware.Domain.FieldAcl;
 /// | The deal classes (T22) | no rule | Read    | Deny                  | Deny     | Deny                       |
 /// | PlatformDefaultStrategy (T63) | Read/List | Deny | Deny             | Deny     | Deny                       |
 /// | PlatformDefaultGuidance (T63) | Deny | Deny   | Deny                  | Deny     | Deny                       |
+/// | FieldCheckSetup (T61) | Deny | Deny          | Deny                  | Deny     | Deny                       |
+/// | ListingHold (T61) | Read | Deny              | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -59,7 +61,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.StrategyDefaults.Name,
         FieldClass.DoorwayFacts.Name,
         FieldClass.PlatformDefaultStrategy.Name,
-        FieldClass.PlatformDefaultGuidance.Name
+        FieldClass.PlatformDefaultGuidance.Name,
+        FieldClass.FieldCheckSetup.Name,
+        FieldClass.ListingHold.Name
     };
 
     /// <summary>
@@ -199,6 +203,11 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.PlatformDefaultStrategy || fieldClass == FieldClass.PlatformDefaultGuidance)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
+        // T61 (task document 2.8): the operator keeps the chains, the lists and the queue, and
+        // reads and ends a listing's hold.
+        if (fieldClass == FieldClass.FieldCheckSetup || fieldClass == FieldClass.ListingHold)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
         return false;
     }
     
@@ -267,6 +276,11 @@ public sealed class FieldPolicy : IFieldPolicy
         // participant caller writes either; PlatformDefaultGuidance has no rule here at all.
         if (fieldClass == FieldClass.PlatformDefaultStrategy)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.List;
+
+        // T61 (task document 2.8): a listing's owner reads its hold and nobody else does.
+        // FieldCheckSetup has no rule here at all.
+        if (fieldClass == FieldClass.ListingHold)
+            return principalType == PrincipalType.User && action == FieldAction.Read;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

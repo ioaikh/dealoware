@@ -183,7 +183,8 @@ public class StrategyFieldPolicyTests
         var guardrails = StrategyRules.Validate(
             new StrategyGuardrailsInput(MaxRounds: 7, AcceptedTerms: ["Pick-up only"]),
             DateTimeOffset.UtcNow,
-            stored: null).Guardrails;
+            stored: null,
+            checkContact: true).Guardrails;
         return Strategy.Create(Owner, "Secret name", "Secret body", guardrails).Strategy!;
     }
 }

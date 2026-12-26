@@ -79,12 +79,12 @@ public class AdminEditPageTests
         var (bare, _) = Negotiation.Create(two.Id, alpha.Sub, beta.Sub, "sell", "buy");
         db.Negotiations.AddRange(open!, closed, lapsed!, bare!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", $"{prefix}-terms");
-        var (second, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", null);
-        var (third, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "EUR", null);
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 40m, "EUR", $"{prefix}-accepted");
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", $"{prefix}-terms", checkContact: true);
+        var (second, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", null, checkContact: true);
+        var (third, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 30m, "EUR", null, checkContact: true);
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 40m, "EUR", $"{prefix}-accepted", checkContact: true);
         accepted!.Accept(alpha.Sub);
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 50m, "USD", null);
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 50m, "USD", null, checkContact: true);
         db.Offers.AddRange(openOffer!, second!, third!, accepted, deletedOffer!);
 
         var (strategy, _) = Strategy.Create(alpha.Sub, $"{prefix}-strat", $"{prefix}-STRATEGY-TEXT");
