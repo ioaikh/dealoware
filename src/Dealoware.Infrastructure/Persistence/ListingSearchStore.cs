@@ -59,9 +59,10 @@ public sealed class ListingSearchStore
     /// owner is never shown) is kept by what the statements select and the answer's type.
     /// <para>
     /// T24 (E6.7, T24 task document 3.3), the fifth rule: not the listing of a suspended or a
-    /// removed owner. The listing's owner is looked up among those not shown, by
-    /// <c>IX_Participants_NotShown</c>, whose condition this repeats. Not <c>NOT IN</c>: PostgreSQL
-    /// would read the whole list again for every listing once it no longer fits in <c>work_mem</c>.
+    /// removed owner. Those owners are read by <c>IX_Participants_NotShown</c>, whose condition this
+    /// repeats: each listing's owner looked up, or the list read once, as PostgreSQL finds cheaper.
+    /// Not <c>NOT IN</c>: it would read the whole list again for every listing once the list no
+    /// longer fits in <c>work_mem</c>.
     /// </para>
     /// </summary>
     internal const string WhoIsShownSql =

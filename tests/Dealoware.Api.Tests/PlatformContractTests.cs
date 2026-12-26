@@ -295,7 +295,8 @@ public class PlatformContractTests
     /// owner's complete; on a second listing the doorway's repeat stop (T22e1, by an assistant
     /// key), a negotiation warned, then expired, then the owner's removal. T63f (T63 2.10): each
     /// start is on a listing whose owner has no copy and no own default, by a buyer who names no
-    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side.
+    /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T24:
+    /// last, the operator's suspension of the other buyer.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -356,9 +357,11 @@ public class PlatformContractTests
         await ListingTestHarness.SetEndsAtAsync(host, lapsing, DateTimeOffset.UtcNow.AddMinutes(-2));
         await host.ReadAsync(db => Dealoware.Api.Negotiations.NegotiationExpiryPass.RunAsync(db, DateTimeOffset.UtcNow));
         await ListingTestHarness.RemoveOkAsync(owner, removed);
+        await SuspensionTestSupport.SuspendAsync(host, other.Sub);
 
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
+            .Concat(await SuspensionTestSupport.EventsAsync(host, other.Sub))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
         Assert.Contains(events, e => e.Type == EngineEvent.NegotiationPaused && e.NegotiationId == paused);
@@ -967,6 +970,10 @@ public class PlatformContractTests
                     ? both.Where(p => p.Item1 == engineEvent.ActorSub).ToList()
                     : both;
             }
+
+            // T24 (T24 3.6): the participant it is about, alone.
+            if (engineEvent.Type == EngineEvent.ParticipantSuspended)
+                return new List<(string, string?)> { (engineEvent.ParticipantSub!, null) };
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();
             return new List<(string, string?)> { (listingOwner!, null) };

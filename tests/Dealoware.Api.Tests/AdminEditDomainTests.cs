@@ -25,19 +25,54 @@ public class AdminEditDomainTests
         return offer!;
     }
 
-    // E1
+    // E1. T24 (E6.7, A4): with the reason and the time, set by the suspension, cleared by the reinstatement.
     [Fact]
     public void TD_ADM_178_E1_Activate_SuspendedToActive_AndBack()
     {
+        var at = new DateTimeOffset(2026, 12, 26, 7, 0, 0, TimeSpan.FromHours(-5));
         var participant = Participant.Create("Ada");
-        participant.Deactivate();
+        Assert.Null(participant.SuspensionReason);
+        Assert.Null(participant.SuspendedAt);
+
+        Assert.True(participant.Suspend("First reason.", at));
         Assert.False(participant.IsActive);
+        Assert.Equal("First reason.", participant.SuspensionReason);
+        Assert.Equal(at, participant.SuspendedAt);
+        Assert.Equal(TimeSpan.Zero, participant.SuspendedAt!.Value.Offset);
 
-        participant.Activate();
-        Assert.True(participant.IsActive);
+        // Suspended already: the first reason and time stay.
+        Assert.False(participant.Suspend("Second reason.", at.AddHours(1)));
+        Assert.False(participant.IsActive);
+        Assert.Equal("First reason.", participant.SuspensionReason);
+        Assert.Equal(at, participant.SuspendedAt);
 
-        participant.Activate();
+        Assert.True(participant.Reinstate());
         Assert.True(participant.IsActive);
+        Assert.Null(participant.SuspensionReason);
+        Assert.Null(participant.SuspendedAt);
+
+        Assert.False(participant.Reinstate());
+        Assert.True(participant.IsActive);
+    }
+
+    // T24-01: the limits of the reason, held by the entity itself; nothing changes on a refusal.
+    [Fact]
+    public void T24_01_Suspend_NeedsATrimmedReasonOfAtMost500WithoutNul()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var participant = Participant.Create("Ada");
+        foreach (var bad in new[] { "", "   ", "\n", " leading", "trailing\n", "with\0nul", new string('r', Participant.SuspensionReasonMax + 1) })
+            Assert.ThrowsAny<ArgumentException>(() => participant.Suspend(bad, at));
+        Assert.ThrowsAny<ArgumentException>(() => participant.Suspend(null!, at));
+        Assert.True(participant.IsActive);
+        Assert.Null(participant.SuspensionReason);
+        Assert.Null(participant.SuspendedAt);
+
+        Assert.Equal(500, Participant.SuspensionReasonMax);
+        Assert.True(participant.Suspend(new string('r', Participant.SuspensionReasonMax), at));
+        Assert.True(participant.Reinstate());
+        Assert.True(participant.Suspend("Two\nlines.", at));
+        Assert.Equal("Two\nlines.", participant.SuspensionReason);
     }
 
     // E3

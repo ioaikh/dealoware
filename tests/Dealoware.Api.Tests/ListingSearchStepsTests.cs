@@ -14,6 +14,8 @@ namespace Dealoware.Api.Tests;
 /// in twenty-five is the caller's own. A value in USD for one in three, a time period for one
 /// in three. Every Active listing is in Texas or California, and no Texas listing is in the
 /// category <c>vehicles</c>, so that a common word under those two filters has no match.
+/// T24: the owners and the caller are participants, as every owner is in the engine's database, none
+/// of them suspended or removed, among a thousand others of whom ten are.
 /// <para>
 /// The store's K (50,000) is more than this table holds. On so small a table PostgreSQL reads
 /// the Active listings whole and sorts them in place of the walk, at most K rows either way;
@@ -64,6 +66,10 @@ public sealed class ListingSearchStepsDatabase : IAsyncLifetime
         "VACUUM ANALYZE \"Artifacts\"",
         "ANALYZE \"ArtifactValues\"",
         "ANALYZE \"TimePeriods\"",
+        "INSERT INTO \"Participants\" (\"Id\", \"Sub\", \"DisplayName\", \"CreatedAt\", \"IsActive\", \"DeletedAt\", \"Version\") "
+        + "SELECT gen_random_uuid(), CASE WHEN i < 40 THEN 'participant:steps-owner-' || i WHEN i = 40 THEN '" + Caller + "' ELSE 'participant:steps-other-' || i END, "
+        + "'Steps ' || i, now(), i % 200 <> 100, CASE WHEN i % 200 = 150 THEN now() END, 0 FROM generate_series(0, 1040) AS g(i)",
+        "VACUUM ANALYZE \"Participants\"",
     ];
 
     public async Task InitializeAsync()

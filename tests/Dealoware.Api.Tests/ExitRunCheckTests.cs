@@ -169,6 +169,35 @@ public sealed class ExitRunCheckTests
         Assert.Contains(failures, f => f.Contains("missing", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// T24-19 (task document 5): the run suspends nobody, so its table has no
+    /// <c>participant-suspended</c>, and one that reached an address fails the run: it names neither
+    /// the run's negotiations nor its listing.
+    /// </summary>
+    [Fact]
+    public void AParticipantSuspendedMessage_FailsTheRun()
+    {
+        var table = EventTable.Build(Ids, all: true);
+        foreach (var me in new[] { Seller, Buyer, Buyer2 })
+        {
+            Assert.DoesNotContain(table[me.Role], e => e.Type == "participant-suspended");
+            var messages = Received(me, table[me.Role]).ToList();
+            var body = new JsonObject
+            {
+                ["kind"] = "dealoware.event",
+                ["id"] = Guid.NewGuid().ToString(),
+                ["eventId"] = Guid.NewGuid().ToString(),
+                ["type"] = "participant-suspended",
+                ["formatVersion"] = 1,
+                ["time"] = "2026-12-21T10:00:00.000Z",
+                ["recipient"] = me.Sub,
+                ["by"] = "operator",
+            };
+            messages.Add(Unsigned(me.Role, body.ToJsonString(), messages[^1].ReceivedAt.AddSeconds(1)));
+            Assert.NotEmpty(MessageChecks.Check(me.Role, messages, table[me.Role], me, Others(me), RunId, Forbidden));
+        }
+    }
+
     [Fact]
     public void ARepeatWithTheSameId_CountsOnce_ButARepeatedEventWithANewId_Fails()
     {

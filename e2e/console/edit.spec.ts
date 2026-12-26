@@ -188,7 +188,17 @@ test('participant: Edit shows Display name and Active or Suspended; Save waits f
   await shot(page, 'edit_participant_desktop');
 
   await page.getByLabel('Display name', { exact: true }).fill('Casey N. Novak');
+  // The reason of the change (T24) is asked for only while the choice differs from the page's.
+  const reason = page.getByLabel('Reason for the reinstatement (required)', { exact: true });
+  await expect(reason).toBeHidden();
   await page.getByRole('radio', { name: 'Active', exact: true }).check();
+  await expect(reason).toBeVisible();
+  await expect(page.locator('#edit-reason-hint')).toHaveText('Kept in the audit log for good. Do not write names, emails or phone numbers.');
+  await page.getByRole('radio', { name: 'Suspended', exact: true }).check();
+  await expect(reason).toBeHidden();
+  await page.getByRole('radio', { name: 'Active', exact: true }).check();
+  await reason.fill('Looked into, in order.');
+  await expectNoSeriousAxeFindings(page, 'edit_participant_reason');
   await expect(saveButton(page)).toBeEnabled();
 
   const patches = patchesOf(page);
@@ -205,7 +215,7 @@ test('participant: Edit shows Display name and Active or Suspended; Save waits f
 
   await expect(live(page)).toHaveText('Changes saved.');
   expect(patches).toHaveLength(1);
-  expect(patches[0].postDataJSON()).toEqual({ displayName: 'Casey N. Novak', isActive: true });
+  expect(patches[0].postDataJSON()).toEqual({ displayName: 'Casey N. Novak', isActive: true, reason: 'Looked into, in order.' });
   expect(patches[0].headers()['if-match']).toMatch(/^"\d+-[0-9a-f]{16}"$/);
   expect(patches[0].url()).toBe(`${ORIGIN}/admin/api/participants/${casey.id}`);
   await expect(page.locator('.details')).toContainText('Casey N. Novak');

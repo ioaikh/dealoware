@@ -345,6 +345,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "DoorwayFacts",
                 // T63 (task document 3.6): a platform default strategy and its guidance.
                 "PlatformDefaultStrategy", "PlatformDefaultGuidance",
+                // T24 (task document 3.10): the two reasons, a report's text, reporter and status, a block.
+                "ParticipantSuspensionReason", "ListingRemovalReason", "ReportReason", "ReportReporter", "ReportStatus", "BlockedParticipant",
             },
             classes);
     }

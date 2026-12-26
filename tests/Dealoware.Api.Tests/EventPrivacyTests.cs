@@ -42,7 +42,9 @@ public class EventPrivacyTests
         [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
         // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
-        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"]
+        [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"],
+        // T24 (T24 3.6): a suspension: who it is about is the recipient, and nothing else is said.
+        [EngineEvent.ParticipantSuspended] = []
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -206,6 +208,19 @@ public class EventPrivacyTests
                 Assert.Equal(EngineEvent.ReasonPlatformDefault, m.Body.GetProperty("reason").GetString());
             });
         }
+
+        // T24 (T24 3.6): the suspension, by the operator, to the suspended person alone: once to the
+        // Platform and once to their address, with no member beyond every message's own.
+        var suspended = messages.Where(m => m.EventId == events.Single(e => e.Type == EngineEvent.ParticipantSuspended).Id).ToList();
+        Assert.Equal(2, suspended.Count);
+        Assert.Single(suspended, m => m.ToPlatform);
+        Assert.All(suspended, m =>
+        {
+            Assert.Equal(s.Suspended.Sub, m.Recipient);
+            Assert.Equal(EventMessages.ByOperator, m.By);
+            Assert.Equal(Base, m.Body.EnumerateObject().Select(p => p.Name));
+            Assert.DoesNotContain(SuspensionTestSupport.Reason, m.Request.Body, StringComparison.Ordinal);
+        });
 
         // The warning, with its end time.
         var expiring = events.Single(e => e.Type == EngineEvent.NegotiationExpiring);

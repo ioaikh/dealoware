@@ -92,6 +92,10 @@ public class EventEndToEndTests
             if (WaitingAcceptSupport.IsToItsOwnerAlone(e.Type, e.Reason))
                 return [e.ActorSub!];
 
+            // T24 (T24 3.6): the suspended person alone.
+            if (e.Type == EngineEvent.ParticipantSuspended)
+                return [scenario.Suspended.Sub];
+
             if (e.NegotiationId is { } n)
             {
                 var negotiation = await NegotiationAsync(_factory, n);
@@ -102,7 +106,9 @@ public class EventEndToEndTests
         }
 
         string OrderGroupOf(ReceivedMessage m)
-            => m.Negotiation is { } n ? $"n:{n}" : $"l:{m.Body.GetProperty("listingId").GetGuid()}";
+            => m.Negotiation is { } n ? $"n:{n}"
+                : m.Body.TryGetProperty("listingId", out var l) ? $"l:{l.GetGuid()}"
+                : $"p:{m.Recipient}";
     }
 
     [Fact]

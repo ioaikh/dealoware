@@ -19,23 +19,28 @@ public sealed record ScenarioParty(ListingParty Party, Guid Callback, string Cal
 /// T17 (T17-08, T17-24): one run through the engine that writes every event type of the task
 /// document's 2.2, among an owner and four buyers, each with a proved callback address, a
 /// contact email and a login email. The owner's listings carry a name the owner wrote, and
-/// every offer carries the harness's terms text.
+/// every offer carries the harness's terms text. T24: a sixth participant, with the same, who does
+/// nothing and is suspended at the end.
 /// </summary>
 public sealed class EventScenario
 {
     public const string ListingName = "Road bike, only the owner wrote this";
 
-    private EventScenario(ScenarioParty owner, ScenarioParty[] buyers)
+    private EventScenario(ScenarioParty owner, ScenarioParty[] buyers, ScenarioParty suspended)
     {
         Owner = owner;
         Buyers = buyers;
+        Suspended = suspended;
     }
 
     public ScenarioParty Owner { get; }
 
     public ScenarioParty[] Buyers { get; }
 
-    public IEnumerable<ScenarioParty> Everyone => Buyers.Prepend(Owner);
+    /// <summary>T24: in no negotiation; the operator suspends them at the end.</summary>
+    public ScenarioParty Suspended { get; }
+
+    public IEnumerable<ScenarioParty> Everyone => Buyers.Prepend(Owner).Append(Suspended);
 
     /// <summary>The first listing: reserved, reopened, then removed.</summary>
     public Guid Main { get; private set; }
@@ -73,7 +78,7 @@ public sealed class EventScenario
         var buyers = new ScenarioParty[4];
         for (var i = 0; i < buyers.Length; i++)
             buyers[i] = await PartyAsync($"buyer{i + 1}");
-        var s = new EventScenario(owner, buyers);
+        var s = new EventScenario(owner, buyers, await PartyAsync("suspended"));
         await QuietAsync(env.Host);
         await s.PlayAsync(env);
         return s;
@@ -166,12 +171,16 @@ public sealed class EventScenario
 
         // Removed: the main listing, closing the warned negotiation.
         await RemoveOkAsync(o, Main);
+
+        // T24: the suspension.
+        await SuspensionTestSupport.SuspendAsync(host, Suspended.Sub);
     }
 
-    /// <summary>Every event of the scenario's listings and their negotiations, in number order.</summary>
+    /// <summary>Every event of the scenario's listings and their negotiations, and the suspension's, in number order.</summary>
     public async Task<List<EngineEvent>> EventsAsync(CallbackEnvironment env)
         => (await EventTestSupport.EventsOfListingAsync(env.Host, Main))
             .Concat(await EventTestSupport.EventsOfListingAsync(env.Host, Second))
+            .Concat(await SuspensionTestSupport.EventsAsync(env.Host, Suspended.Sub))
             .OrderBy(e => e.Sequence)
             .ToList();
 }

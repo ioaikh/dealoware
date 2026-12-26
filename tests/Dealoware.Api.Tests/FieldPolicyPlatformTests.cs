@@ -38,6 +38,9 @@ public class FieldPolicyPlatformTests
         FieldClass.StrategyGuardrails, FieldClass.StrategyAttachment,
         // T62: nor the profile defaults.
         FieldClass.StrategyDefaults,
+        // T24: nor any of its six.
+        FieldClass.ParticipantSuspensionReason, FieldClass.ListingRemovalReason, FieldClass.ReportReason,
+        FieldClass.ReportReporter, FieldClass.ReportStatus, FieldClass.BlockedParticipant,
     ];
 
     private static readonly FieldClass[] PlatformWrites =
