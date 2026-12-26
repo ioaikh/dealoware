@@ -655,7 +655,7 @@ The questions were put to the owner on 25 December 2026, each with its options a
 |---|---|---|---|---|
 | 14:29:44 | Which 400 shape does a wrong body get on the console's routes (`/admin/api/platform-defaults`)? | (a) the console's own, the generic 400 with a `fields` map, as every console route on `main` (recommended); (b) `ValidationProblem` with `errors`, as a person's routes | "Console's own (Recommended)" | 3.3 |
 | 17:48:43 | Keep a copy's "not set" bits in the restore test's comparison, though the migrate step's full pass clears a bit beside a value? | (a) keep them checked: the clear sets the copy's `UpdatedAt`, so a copy cleared after the cutoff is left out of the live side's known records (recommended); (b) leave `NotSet` out of the hash, as T11 and T62 did for their passes | "Keep them checked (Recommended)" | 2.8, 2.13, 3.7 |
-| 17:48:43 | Should the console's Default strategies page reserve its status message's space, so the list does not move after a change? | (a) reserve the space (recommended); (b) leave it as is | "Reserve the space (Recommended)" | A fix of its own on `main`, outside T63f: #175, open when T63g was written (the closing record hands it on) |
+| 17:48:43 | Should the console's Default strategies page reserve its status message's space, so the list does not move after a change? | (a) reserve the space (recommended); (b) leave it as is | "Reserve the space (Recommended)" | A fix of its own on `main`, outside T63f: #175, merged on 25 December 2026 at 19:32 ET (`0250ad9`) |
 | 18:02:57 | The OK on the sets' version 3 (S13 written anew, every other case as version 2) | (a) OK version 3 (recommended); (b) change S13 first | "OK version 3 (Recommended)" | 2.16: the manifest's `written` is 2026-12-25 |
 | 18:09:51 | The OK on the five texts of Appendix A | (a) OK all five (recommended); (b) change a text first | "OK all five (Recommended)" | 2.5, Appendix A |
 
@@ -734,7 +734,7 @@ Wording only, each checked against the code on `main` first; nothing of the desi
 - **2.5**: the five built-in texts are no longer called drafts awaiting the owner's OK: the OK was given on 25 December 2026 at 18:09 ET (5.2).
 - **2.13**: the full pass's bit clear acts on the parties' copies on the negotiation, detached ones too, as `DefaultStrategyFill` does (its clear has no filter on `DetachedAt`). Nothing reads a detached copy's bits; such a copy's `UpdatedAt` may then be later than its `DetachedAt`. The restore test is unaffected: a copy changed after the cutoff is left out of the live side's known records.
 - **3.5 and T63-12**: a copy whose stale bit the full pass clears answers `updatedAt` the time of that pass, its `version` unchanged (decision 8 of T63f; the owner's answer of 17:48 ET).
-- **5.2**: the row of "Reserve the space (Recommended)" says the fix is a pull request of its own, #175, open when T63g was written; the closing record hands it on.
+- **5.2**: the row of "Reserve the space (Recommended)" says the fix is a pull request of its own, #175, merged on 25 December 2026 at 19:32 ET (`0250ad9`).
 
 ## 6. Tests
 
