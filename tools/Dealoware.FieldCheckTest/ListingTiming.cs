@@ -124,7 +124,7 @@ internal static class ListingTiming
          "table chair lamp bike frame wheel door shelf drawer handle top side corner summer winter spring kept used made shown " +
          "photo scratch box set pair room garden kitchen street river park pick up works fine well once").Split(' ');
 
-    /// <summary>A listing as people write one: about 600 characters in 14 texts.</summary>
+    /// <summary>A listing as people write one: about 600 characters in 17 texts.</summary>
     public static CreateArtifactRequest Usual(int number)
     {
         var random = new Random(number);

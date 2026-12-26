@@ -335,6 +335,11 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
             Assert.DoesNotContain(code, why, StringComparison.Ordinal);
         }
 
+        // This code says that the call was full, which a short text meets too: never that the text is long.
+        Assert.Equal(
+            "Field check, Description and facts: the text did not fit in the call to the outside service",
+            AdminConsoleCopy.HoldWhy(ListingHold.SourceFieldCheck, FieldKinds.Description, FieldCheckReasons.OverLimit));
+
         Assert.Equal("another, photo: other", AdminConsoleCopy.HoldWhy("another", "photo", "other"));
     }
 

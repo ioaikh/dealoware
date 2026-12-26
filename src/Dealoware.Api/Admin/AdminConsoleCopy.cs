@@ -392,7 +392,7 @@ public static class AdminConsoleCopy
         Dealoware.Domain.FieldChecks.FieldCheckReasons.LowConfidence => "the outside service was not sure enough",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Timeout => "the outside service did not answer in time",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Error => "the outside service failed",
-        Dealoware.Domain.FieldChecks.FieldCheckReasons.OverLimit => "the text was too long to send",
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.OverLimit => "the text did not fit in the call to the outside service",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Capped => "the calls of the day were used up",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Locked => "the outside service is off or has no key",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
