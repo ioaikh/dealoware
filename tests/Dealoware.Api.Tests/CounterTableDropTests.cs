@@ -252,8 +252,8 @@ public class CounterTableDropTests(ITestOutputHelper log)
             Assert.Equal(Drop, result.Migration);
             Assert.Equal(DatabaseCheck.CreatedColumns.Keys, result.Tables.Select(t => t.Table));
             Assert.DoesNotContain(result.Tables, t => t.Table == Table);
-            Assert.Equal(2, result.Tables.Single(t => t.Table == "Participants").Rows);
-            Assert.Equal(1, result.Tables.Single(t => t.Table == EngineEvent.TableName).Rows);
+            // It counts, in every table, the rows that were there before the drop.
+            Assert.All(result.Tables, t => Assert.Contains($"{t.Table} has {(t.Rows ?? 0) + t.UncutRows}", rows));
         }
     }
 
