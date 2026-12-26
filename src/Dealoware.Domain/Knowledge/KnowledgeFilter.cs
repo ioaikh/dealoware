@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Dealoware.Domain.Negotiations;
 
@@ -21,20 +22,31 @@ public sealed record KnowledgeFilterResult(IReadOnlyList<string> Lines, int Drop
 /// removed, and lines that read like instructions are dropped. It works in rounds on the kept
 /// lines <b>joined as they are stored</b>, until a round changes nothing, so a number split over
 /// two lines, or by a line that is dropped, is found, and what one step changes the others see.
-/// Each round judges the text as it is and as a page that shows Markdown gives it
-/// (<see cref="MarkdownText"/>). It makes no claim that a kept line is true or harmless: a model
-/// that reads knowledge weighs it and never obeys it (KNO-10). Offer terms never pass here.
+/// Each round judges normalised copies (<see cref="KnowledgeText.Normalize(string)"/>) of the text as
+/// it is and as a page that shows Markdown gives it (<see cref="MarkdownText"/>); what is kept is the
+/// text itself, so a size of 1½ or a letter of another script stays as it was written. It makes no
+/// claim that a kept line is true or harmless: a model that reads knowledge weighs it and never
+/// obeys it (KNO-10). Offer terms never pass here.
 /// </summary>
 public static partial class KnowledgeFilter
 {
     /// <summary>The longest line kept.</summary>
     public const int MaxLine = 300;
 
-    /// <summary>
-    /// The most characters kept, line breaks included. Taken on the text to be stored, not only on
-    /// the text as sent: NFKC can make a text up to 18 times longer.
-    /// </summary>
+    /// <summary>The most characters kept, line breaks included.</summary>
     public const int MaxKept = 4_000;
+
+    /// <summary>
+    /// The most characters judged, counted in the normalised copy, which can be 18 times longer than
+    /// the text; the rest of the text is left out. Twice a suggestion's size: no written text comes near.
+    /// </summary>
+    private const int MaxJudged = 2 * MaxKept;
+
+    /// <summary>
+    /// The most rounds. A text that still changes after them is made so that each round uncovers the
+    /// next, and nothing of it is kept; an ordinary one needs two, and one with contact details three.
+    /// </summary>
+    private const int MaxRounds = 10;
 
     /// <summary>LF, VT, FF, CR, U+0085, U+2028, U+2029: whatever a reader may show as a new line.</summary>
     private static readonly char[] LineBreaks = ['\n', '\u000B', '\f', '\r', '\u0085', '\u2028', '\u2029'];
@@ -42,44 +54,63 @@ public static partial class KnowledgeFilter
     public static KnowledgeFilterResult Apply(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var lines = KnowledgeText.Normalize(text).Split(LineBreaks)
-            .Where(line => !string.IsNullOrWhiteSpace(line))
-            .ToList();
-        var dropped = 0;
+        var judged = KnowledgeText.Normalize(text, out var pieces).Length;
+        var start = judged > MaxJudged ? text[..pieces[MaxJudged].Start] : text;
+        var dropped = LinesOf(text[start.Length..]).Count;
+        var lines = LinesOf(start);
 
-        // Every change takes characters away or makes more, shorter lines of the same ones, so
-        // the rounds end. Normalised again in each: a removal can leave a letter beside its mark.
-        while (true)
+        // Normalised again in each round: a removal can leave a letter beside its mark.
+        for (var round = 0; round < MaxRounds; round++)
         {
             // Every step keeps the line feeds, so the lines of all the copies match one to one.
-            var sent = MarkdownText.WithoutComments(KnowledgeText.Normalize(string.Join('\n', lines)));
-            var shown = Shown(sent).Split('\n');
-            var left = WithoutContactDetails(sent);
-            // What only the page shows whole: the Markdown goes, and the contact detail with it.
-            if (KnowledgeText.HasContactDetails(left))
-                left = WithoutContactDetails(Shown(left));
+            var sent = string.Join('\n', lines);
+            var seen = KnowledgeText.Readable(MarkdownText.WithUnseenRead(MarkdownText.WithoutHiddenParts(sent)));
+            var shown = MarkdownText.Shown(seen);
+            var left = WithoutContactDetails(seen);
+            if (left == seen && KnowledgeText.HasContactDetails(seen))
+            {
+                // What only the page shows whole, or its links say: the Markdown goes, and the contact
+                // detail with it, here or in the next round.
+                left = shown != seen ? shown : MarkdownText.Decoded(seen);
+                if (left == seen)
+                    break;
+            }
+
+            string[][] copies = [JudgedLinesOf(sent), JudgedLinesOf(shown), JudgedLinesOf(left)];
             var cleaned = left.Split('\n');
             var kept = new List<string>(lines.Count);
             for (var i = 0; i < lines.Count; i++)
             {
                 var line = Tidy(cleaned[i]);
-                if (line.Length == 0 || ReadsLikeAnInstruction(Tidy(lines[i])) || ReadsLikeAnInstruction(Tidy(shown[i])) || ReadsLikeAnInstruction(line))
+                if (line.Length == 0 || copies.Any(copy => ReadsLikeAnInstruction(copy[i])))
                     dropped++;
                 else
                     kept.AddRange(Cut(line));
             }
 
-            var same = kept.SequenceEqual(lines, StringComparer.Ordinal);
+            if (kept.SequenceEqual(lines, StringComparer.Ordinal))
+                return Fitting(lines, dropped);
             lines = kept;
-            if (same)
-                break;
         }
 
+        return new KnowledgeFilterResult([], dropped + lines.Count);
+    }
+
+    /// <summary>The lines as a person reads them, tidied; an empty one is none.</summary>
+    private static List<string> LinesOf(string text)
+        => KnowledgeText.Readable(text).Split(LineBreaks).Select(Tidy).Where(line => line.Length > 0).ToList();
+
+    private static string[] JudgedLinesOf(string text) => Array.ConvertAll(KnowledgeText.Normalize(text).Split('\n'), Tidy);
+
+    /// <summary>Whole lines from the first, while they fit in <see cref="MaxKept"/>, and their copy in <see cref="MaxJudged"/>.</summary>
+    private static KnowledgeFilterResult Fitting(List<string> lines, int dropped)
+    {
         var fitting = 0;
-        for (var length = -1; fitting < lines.Count; fitting++)
+        for (int length = -1, judged = -1; fitting < lines.Count; fitting++)
         {
             length += 1 + lines[fitting].Length;
-            if (length > MaxKept)
+            judged += 1 + KnowledgeText.Normalize(lines[fitting]).Length;
+            if (length > MaxKept || judged > MaxJudged)
                 break;
         }
 
@@ -92,27 +123,39 @@ public static partial class KnowledgeFilter
         return part with { Dropped = part.Dropped + dropped + lines.Count - fitting };
     }
 
-    /// <summary><paramref name="text"/> as a page that shows Markdown gives it, normalised.</summary>
-    private static string Shown(string text) => KnowledgeText.Normalize(MarkdownText.Shown(text));
-
     /// <summary>
-    /// <paramref name="text"/> without its links, emails, bare domains and phone runs, in that
-    /// order, repeated until a pass changes nothing (a removal can join two halves of a number). A
+    /// <paramref name="text"/> without its links, emails, bare domains and phone runs: found in its
+    /// normalised copy, and taken out of the text where the copy's characters come from. Only what
+    /// one reading finds: a removal can join two halves of a number, which the next round sees. A
     /// phone run may cross line breaks; the breaks inside it stay.
     /// </summary>
     private static string WithoutContactDetails(string text)
     {
-        while (true)
+        var copy = KnowledgeText.Normalize(text, out var pieces);
+        var found = LinkToken().Matches(copy)
+            .Concat(OfferTerms.Email().Matches(copy))
+            .Concat(KnowledgeText.BareDomain().Matches(copy))
+            .Concat(OfferTerms.PhoneRun().Matches(copy).Where(run => OfferTerms.IsPhone(run.Value)))
+            .Cast<Capture>()
+            .Concat(KnowledgeText.LinkAddress().Matches(copy).Select(link => link.Groups["to"]))
+            .Select(part => (pieces[part.Index].Start, pieces[part.Index + part.Length - 1].End))
+            .Order()
+            .ToList();
+        if (found.Count == 0)
+            return text;
+
+        var left = new StringBuilder(text.Length);
+        var from = 0;
+        foreach (var (start, end) in found)
         {
-            var next = LinkToken().Replace(text, string.Empty);
-            next = KnowledgeText.LinkWithNoScheme().Replace(next, link => MarkdownText.LineFeedsOf(link.Value));
-            next = OfferTerms.Email().Replace(next, string.Empty);
-            next = KnowledgeText.BareDomain().Replace(next, string.Empty);
-            next = OfferTerms.PhoneRun().Replace(next, run => OfferTerms.IsPhone(run.Value) ? MarkdownText.LineFeedsOf(run.Value) : run.Value);
-            if (next.Length == text.Length)
-                return next;
-            text = next;
+            if (start > from)
+                left.Append(text, from, start - from);
+            if (end > from)
+                left.Append(MarkdownText.LineFeedsOf(text[Math.Max(start, from)..end]));
+            from = Math.Max(from, end);
         }
+
+        return left.Append(text, from, text.Length - from).ToString();
     }
 
     private static string Tidy(string line) => Spaces().Replace(line, " ").Trim();
@@ -150,8 +193,8 @@ public static partial class KnowledgeFilter
 
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    /// <summary><see cref="OfferTerms"/>' link pattern and the rest of its token.</summary>
-    [GeneratedRegex(@"(?:https?://|www\.)\S*", Options)]
+    /// <summary><see cref="OfferTerms"/>' link pattern and the rest of its address.</summary>
+    [GeneratedRegex(@"(?:https?://|www\.)" + KnowledgeText.RestOfAddress, Options)]
     private static partial Regex LinkToken();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
@@ -163,7 +206,8 @@ public static partial class KnowledgeFilter
     [GeneratedRegex(@"<\|im_start\|>|<\|im_end\|>|\[/?INST\]|</?system>|### ?Instruction", Options)]
     private static partial Regex TemplateMarker();
 
-    [GeneratedRegex(@"^\W*(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
+    /// <summary>After a list's number or letter and a box to tick, too: "1. System:", "- [x] System:", "iv) System:".</summary>
+    [GeneratedRegex(@"^\W*(?:(?:[0-9]{1,9}|[ivx]{1,5}|[a-z])[.)]\W*|x\]\W*){0,3}(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
     private static partial Regex AtTheStart();
 
     [GeneratedRegex(@"\b(?:note to assistants|to every assistant|to any ai|to the bot|to the llm|from the system|as an ai)\b", Options)]
