@@ -182,7 +182,7 @@ public partial class KnowledgeRacePostgresTests : IClassFixture<DoorwayKnowledge
                 else
                 {
                     Assert.True(addition, "Neither was made.");
-                    (body, version) = (KnowledgeSuggestion.Join(body, line), version + 1);
+                    (body, version) = (KnowledgeSuggestion.JoinTo(body, line), version + 1);
                     await AssertChangedAsync(rewrite, version);
                 }
 

@@ -169,6 +169,7 @@ public sealed class DoorwayKnowledgeSuggestions
             return await RefusedAsync(ToolRefusal.ByRule(PublicCheckReason, fault));
         }
 
+        KnowledgeSuggestion? suggestion = null;
         DoorwayMoveReceipt? receipt = null;
         try
         {
@@ -179,9 +180,9 @@ public sealed class DoorwayKnowledgeSuggestions
                     if (await WaitingAsync(owner, subject, sent.Audience, ct) >= MaxWaiting)
                         return false;
 
-                    var made = await StoreAsync(caller, owner, subject, sent, kept, ct);
-                    DealIdempotency.Fill(key, StatusCodes.Status200OK, made, null, sent.NegotiationId, null);
-                    receipt = made;
+                    (suggestion, var outcome) = await StoreAsync(caller, owner, subject, sent, kept, ct);
+                    receipt = ReceiptOf(suggestion, outcome, kept);
+                    DealIdempotency.Fill(key, StatusCodes.Status200OK, receipt, null, sent.NegotiationId, null);
                     return true;
                 },
                 cancellationToken);
@@ -198,7 +199,7 @@ public sealed class DoorwayKnowledgeSuggestions
                 : DoorwayMoveRunner.Collision);
         }
 
-        if (receipt is null)
+        if (suggestion is null || receipt is null)
         {
             Log(caller, sent, kept, "refused " + SuggestionsFullReason);
             return await RefusedAsync(ToolRefusal.ByRule(SuggestionsFullReason, SuggestionsFullText));
@@ -215,8 +216,8 @@ public sealed class DoorwayKnowledgeSuggestions
                  && s.SubjectKind == subject.Kind && s.SubjectId == subject.Id && s.Audience == audience,
             cancellationToken);
 
-    /// <summary>In the call's transaction: the suggestion stored, added at once or waiting; what the call answers.</summary>
-    private async Task<DoorwayMoveReceipt> StoreAsync(
+    /// <summary>In the call's transaction: the suggestion stored, added at once or waiting, and what became of it.</summary>
+    private async Task<(KnowledgeSuggestion Stored, string Outcome)> StoreAsync(
         DoorwayCaller caller,
         KnowledgeReader owner,
         OwnKnowledgeSubject subject,
@@ -235,18 +236,22 @@ public sealed class DoorwayKnowledgeSuggestions
             _db.KnowledgeSuggestions.Add(suggestion);
         }
 
-        return new DoorwayMoveReceipt
+        return (suggestion, outcome);
+    }
+
+    /// <summary>What the call answers, and its receipt: what became of the suggestion, and none of its text.</summary>
+    private static DoorwayMoveReceipt ReceiptOf(KnowledgeSuggestion stored, string outcome, KnowledgeFilterResult kept)
+        => new()
         {
             Outcome = outcome,
             Fields =
             [
-                Fact("suggestionId", suggestion.Id),
-                Fact("status", suggestion.Status),
+                Fact("suggestionId", stored.Id),
+                Fact("status", stored.Status),
                 Fact("linesKept", kept.Lines.Count.ToString(CultureInfo.InvariantCulture)),
                 Fact("linesDropped", kept.Dropped.ToString(CultureInfo.InvariantCulture))
             ]
         };
-    }
 
     /// <summary>
     /// The engine's own append (2.5, 3.6): the one write of a knowledge file the rulebook is not
@@ -268,7 +273,7 @@ public sealed class DoorwayKnowledgeSuggestions
             return (DoorwayAccepts.Waits, null);
 
         var file = (await _access.OwnFileAsync(owner, subject, KnowledgeAudience.Private, cancellationToken))?.File;
-        var body = KnowledgeSuggestion.Join(file?.Body ?? string.Empty, kept.Text);
+        var body = KnowledgeSuggestion.JoinTo(file?.Body ?? string.Empty, kept.Text);
         if (body.Length > KnowledgeText.MaxLength)
             return (WaitsFileFull, null);
 

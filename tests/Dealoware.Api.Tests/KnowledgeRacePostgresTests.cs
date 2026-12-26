@@ -14,8 +14,7 @@ namespace Dealoware.Api.Tests;
 /// an index that two transactions meet on, so they run on PostgreSQL only; the PostgreSQL CI job
 /// runs this class by its name. Each has a form with the order forced (the first holds its row
 /// inside its transaction, the second is started then and seen to wait) and one with no order
-/// arranged, sent together several times over. The assistant's additions at once are in
-/// KnowledgeRacePostgresTests.Additions.cs.
+/// arranged, sent together several times over.
 /// </summary>
 [Collection("WebAppTests")]
 public partial class KnowledgeRacePostgresTests
