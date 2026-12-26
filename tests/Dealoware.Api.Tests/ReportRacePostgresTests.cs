@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Dealoware.Api.Admin;
+using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Participants;
 using Dealoware.Domain.Reports;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -15,8 +18,9 @@ using static Dealoware.Api.Tests.ReportTestSupport;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T24-21 and T24-29 (E8.1, A3, task document 3.7, 3.8): two equal reports at once give one row; the
-/// operator's removal against an accept, against the owner's own removal and against another action of
+/// T24-20, T24-21, T24-29 and T24-30 (E8.1, A3, task document 3.7, 3.8): two equal reports at once give
+/// one row; different ones at the limit, and different blocks, give one more and no more; the operator's
+/// removal against an accept, against the owner's own removal and against another action of
 /// the operator gives one outcome, with no half state and no audit row for the one refused. These need
 /// row locks: PostgreSQL only, in CI's PostgreSQL list by name.
 /// </summary>
@@ -82,6 +86,85 @@ public sealed class ReportRacePostgresTests
             Assert.Equal(2, (await ReportsOfAsync(_factory, reporter.Sub)).Count);
             Assert.Equal(1, await ReadAsync(_factory, db => db.ParticipantBlocks.CountAsync(b => b.OwnerSub == reporter.Sub)));
         }
+    }
+
+    // ---- T24-20 and T24-30: different targets at the limit ---------------------------------------------
+
+    /// <summary>
+    /// One place left and five sent, each about another target: the first is held after its write, not yet
+    /// committed, until the other four wait for the person's row. So a count read before that row is held
+    /// reads one too few in all four, and this fails.
+    /// </summary>
+    private async Task AssertOneMoreAsync(
+        ListingParty person, string path, IReadOnlyList<Func<HttpClient, Task<HttpResponseMessage>>> sends, string tooMany)
+    {
+        var others = new List<Task<HttpResponseMessage>>();
+        await using var host = WithEngineWriteHooks(_factory, PostEndingWith(path), afterWrite: async () =>
+        {
+            others.AddRange(sends.Skip(1).Select(send => send(person.Client)));
+            await WaitUntilARequestWaitsOnARowLockAsync(_factory, atLeast: others.Count);
+            Assert.DoesNotContain(others, o => o.IsCompleted);
+        });
+        using var client = ClientOf(host, person);
+
+        await AssertStatusAsync(sends[0](client), HttpStatusCode.Created);
+
+        Assert.Equal(4, others.Count);
+        foreach (var other in others)
+        {
+            using var refused = await other;
+            Assert.Equal(
+                (HttpStatusCode.Conflict, JsonSerializer.Serialize(new { error = tooMany })),
+                (refused.StatusCode, await refused.Content.ReadAsStringAsync()));
+        }
+    }
+
+    [PostgresOnlyFact]
+    public async Task T24_20_AtTheLimit_ReportsAboutDifferentListings_SentTogether_MakeExactlyOneMore()
+    {
+        var owner = await RegisterAsync(_factory, "owner");
+        var reporter = await RegisterAsync(_factory, "reporter");
+        var sends = new List<Func<HttpClient, Task<HttpResponseMessage>>>();
+        for (var i = 0; i < 5; i++)
+        {
+            var listing = await CreateIdAsync(owner.Client);
+            sends.Add(client => ReportListingAsync(client, listing));
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await StoreAsync(_factory, Enumerable.Range(0, Report.MostOpenPerReporter - 1)
+            .Select(_ => Report.OfListing(reporter.Sub, Guid.NewGuid(), owner.Sub, WhyReported, now)));
+        try
+        {
+            await AssertOneMoreAsync(reporter, "/reports", sends, ReportEndpoints.TooMany);
+            Assert.Equal(Report.MostOpenPerReporter, (await ReportsOfAsync(_factory, reporter.Sub)).Count(r => r.Status == Report.Open));
+        }
+        finally
+        {
+            // The operator's queue is one for all, and other classes read it in this database.
+            await ReadAsync(_factory, db => db.Reports.Where(r => r.ReporterSub == reporter.Sub).ExecuteDeleteAsync());
+        }
+    }
+
+    [PostgresOnlyFact]
+    public async Task T24_30_AtTheLimit_BlocksOfDifferentPeople_SentTogether_MakeExactlyOneMore()
+    {
+        var person = await RegisterAsync(_factory, "person");
+        var sends = new List<Func<HttpClient, Task<HttpResponseMessage>>>();
+        for (var i = 0; i < 5; i++)
+        {
+            var other = await RegisterAsync(_factory, "other");
+            sends.Add(client => client.PostAsJsonAsync("/blocks", new { participantId = other.Sub }));
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        await StoreAsync(_factory, Enumerable.Range(0, ParticipantBlock.MostPerParticipant - 1)
+            .Select(_ => ParticipantBlock.Create(person.Sub, $"participant:{Guid.NewGuid()}", now)));
+
+        await AssertOneMoreAsync(person, "/blocks", sends, BlockEndpoints.TooMany);
+        Assert.Equal(
+            ParticipantBlock.MostPerParticipant,
+            await ReadAsync(_factory, db => db.ParticipantBlocks.CountAsync(b => b.OwnerSub == person.Sub && b.RemovedAt == null)));
     }
 
     // ---- T24-29: the operator's removal and another write of the same listing --------------------------
