@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Dealoware.Api.Events;
 using Dealoware.Api.Platform;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
@@ -373,12 +374,19 @@ public class PlatformContractTests
         await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
         await FieldCheckTestSupport.ReleaseOkAsync(host, held);
 
+        // T47: what the buyer's assistant learned waits for the buyer.
+        var helper = await host.ReadAsync(db => db.Bots.AsNoTracking().SingleAsync(
+            b => b.Scope == Dealoware.Domain.Participants.Bot.ScopeAssistant && db.Participants.Any(p => p.Id == b.ParticipantId && p.Sub == buyer.Sub)));
+        await KnowledgeTestSupport.TellAsync(host, await KnowledgeTestSupport.StoreAsync(host, KnowledgeSuggestion.Waits(
+            helper.ParticipantId, KnowledgeSubjectKind.Participant, helper.ParticipantId, KnowledgeAudience.Private, "Pays on collection.", helper.Id, first, DateTimeOffset.UtcNow)));
+
         // T24: last, the operator suspends the other buyer.
         await SuspensionTestSupport.SuspendAsync(host, other.Sub);
 
         var events = (await EventTestSupport.EventsOfListingAsync(host, listing))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, removed))
             .Concat(await EventTestSupport.EventsOfListingAsync(host, held))
+            .Concat(await KnowledgeTestSupport.EventsNamingOnlyAsync(host, buyer.Sub))
             .Concat(await SuspensionTestSupport.EventsAsync(host, other.Sub))
             .ToList();
         Assert.Equal(EngineEvent.Types.Order(StringComparer.Ordinal), events.Select(e => e.Type).Distinct().Order(StringComparer.Ordinal));
@@ -848,12 +856,12 @@ public class PlatformContractTests
         var path = world.Map(example.Path);
         var body = world.Map(example.Body);
 
-        // T22h: the doorway's calls. The tool list names the eleven tools; a call's tool and its
+        // T22h: the doorway's calls. The tool list names the thirteen tools; a call's tool and its
         // parameters are those the answer gives back.
         if (path == "/assistant/capabilities")
         {
             Assert.Equal(
-                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Order(StringComparer.Ordinal),
+                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Concat(DoorwayTestSupport.KnowledgeTools).Order(StringComparer.Ordinal),
                 answer.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal));
             return;
         }
@@ -874,6 +882,22 @@ public class PlatformContractTests
                 Assert.Equal("waiting", fields["status"].Value.GetString());
             }
 
+            return;
+        }
+
+        // T47: the file as written, one version after the one sent, in the pass's own person's profile.
+        if (path == "/knowledge/participant/public")
+        {
+            var sent = JsonDocument.Parse(body).RootElement;
+            Assert.Equal(["body", "version"], sent.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(sent.GetProperty("body").GetString(), answer.GetProperty("body").GetString());
+            Assert.Equal(sent.GetProperty("version").GetUInt32() + 1, answer.GetProperty("version").GetUInt32());
+            // The two people of this world alone: on PostgreSQL other classes write files in the same database.
+            var owner = await KnowledgeTestSupport.ParticipantIdAsync(host, world.Buyer.Sub);
+            var file = Assert.Single(await KnowledgeTestSupport.StoredFilesAsync(host, owner));
+            Assert.Empty(await KnowledgeTestSupport.StoredFilesAsync(host, await KnowledgeTestSupport.ParticipantIdAsync(host, world.Seller.Sub)));
+            Assert.Equal((owner, "participant", owner, "public"), (file.ParticipantId, file.SubjectKind, file.SubjectId, file.Audience));
+            Assert.Equal((sent.GetProperty("body").GetString(), 1u), (file.Body, file.Version));
             return;
         }
 
@@ -1077,7 +1101,7 @@ public class PlatformContractTests
         };
     }
 
-    /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, or a listing's owner.</summary>
+    /// <summary>The recipients the delivery gives an event, each with its other party: both parties of a negotiation, a listing's owner, or the one participant it names.</summary>
     private static Task<List<(string Recipient, string? OtherParty)>> PartiesOfAsync(PlatformTestHost host, EngineEvent engineEvent)
         => host.ReadAsync(async db =>
         {
@@ -1096,6 +1120,10 @@ public class PlatformContractTests
             // T24 (T24 3.6): the participant it is about, alone.
             if (engineEvent.Type == EngineEvent.ParticipantSuspended)
                 return new List<(string, string?)> { (engineEvent.ParticipantSub!, null) };
+
+            // T47 (T47 2.10): the owner whose assistant suggested, alone.
+            if (engineEvent.Type == EngineEvent.KnowledgeWaiting)
+                return new List<(string, string?)> { (engineEvent.ActorSub!, null) };
 
             var listingOwner = await db.Artifacts.AsNoTracking().Where(a => a.Id == engineEvent.ArtifactId).Select(a => a.OwnerParticipantId).SingleAsync();
             return new List<(string, string?)> { (listingOwner!, null) };

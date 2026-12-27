@@ -78,6 +78,10 @@ public static class DatabaseCheck
             ["FieldCheckTerms"] = "CreatedAt",
             ["FieldTermProposals"] = "CreatedAt",
             ["IssuedTokens"] = "CreatedAt",
+            // T47: a file is made by its first write; a revision and a suggestion are made once.
+            ["KnowledgeFiles"] = "CreatedAt",
+            ["KnowledgeRevisions"] = "CreatedAt",
+            ["KnowledgeSuggestions"] = "CreatedAt",
             // T61: a hold is opened once, by the check in doubt.
             ["ListingHolds"] = "HeldAt",
             ["ListingReservations"] = "ReservedAt",
@@ -184,6 +188,10 @@ public static class DatabaseCheck
             ["FieldCheckChains"] = ["UpdatedAt"],
             ["FieldTermProposals"] = ["DecidedAt"],
             ["ListingHolds"] = ["UpdatedAt", "EndedAt"],
+            // T47: every change of a file sets UpdatedAt; the approval and the rejection of a
+            // suggestion set DecidedAt with the status. A revision never changes.
+            ["KnowledgeFiles"] = ["UpdatedAt"],
+            ["KnowledgeSuggestions"] = ["DecidedAt"],
             ["ListingReservations"] = ["ReleasedAt"],
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
@@ -225,7 +233,8 @@ public static class DatabaseCheck
 
     /// <summary>
     /// The tables the engine hard-deletes rows from (expired or used tokens, sessions, recovery
-    /// codes, failure events, and a listing's content rows, which the owner's edit replaces).
+    /// codes, failure events, a listing's content rows, which the owner's edit replaces, and the
+    /// oldest changes of a knowledge file).
     /// Their count on the live database may be lower than on a copy
     /// restored to an earlier moment. <c>DatabaseCheckCommandTests</c> scans the source for
     /// deletes, and the cascades they set off in the model, and fails when they and this list differ.
@@ -245,6 +254,8 @@ public static class DatabaseCheck
         "FieldCheckTerms",
         // T18: the clean-up deletes expired token records and counters of old windows.
         "IssuedTokens",
+        // T47: a knowledge file's history keeps its latest 100 changes (KnowledgeHistory).
+        "KnowledgeRevisions",
         // T20: the clean-up deletes pass records an hour after they expired.
         "PlatformPasses",
         "RevokedTokens",

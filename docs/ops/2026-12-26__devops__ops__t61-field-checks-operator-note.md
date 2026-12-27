@@ -36,7 +36,7 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 
 | Setting | At first | What it does |
 |---------|----------|--------------|
-| `listing-contact-check` | on | Refuses contact details in listings and intents. Only `off` is off. Off also takes the question about hidden contact details out of what the outside services are asked, and no word is proposed for the lists meanwhile |
+| `listing-contact-check` | on | Refuses contact details in listings and intents. Only `off` is off. Off also takes the question about hidden contact details out of what the outside services are asked, for public notes too, and no word is proposed for the lists meanwhile. Public notes themselves can never hold contact details, whatever this says |
 | `offer-terms-contact-check` | on | Refuses contact details in the terms of offers and counters, and in a strategy's accepted terms. Off: terms are stored as written, and nothing in the engine judges them. A platform default strategy, which you write, is checked whatever this says |
 | `field-check-jev` | off | Lets the engine ask Jev. Only `on` is on, and it cannot be turned on without its key |
 | `field-check-model` | off | The same for the AI model |
@@ -81,7 +81,7 @@ Forward again (where the counter's table was made again, follow T64's note first
 3. Approve the spend. At 1,000 calls a day with every call at its largest, it is about $0.70 a day for Jev and about $1.20 a day for the AI model. An ordinary listing costs a small part of that.
 4. Say OK to one live run of the accuracy test, over made-up texts only, and run it yourself with the test key ([the tool's README](../../tools/Dealoware.FieldCheckTest/README.md) has the commands). It takes about five minutes and costs at most $0.02 for Jev and $0.18 for the AI model. Then delete the test key in the company's console.
 5. Look at the result: it says "The run PASSED" or which line failed. A service that fails is not turned on, and the word lists stand.
-6. Say OK to sending that company the words of a listing, its locations included, and the intent of a start. This OK is recorded.
+6. Say OK to sending that company the words of a listing, its locations included, the intent of a start and the text of public notes (T47), an assistant's suggestion for them before its owner approves it. This OK is recorded.
 7. Put the engine's key into the hosted service's secret store yourself, as `DEALOWARE_FIELD_CHECK_JEV_KEY` (`DEALOWARE_FIELD_CHECK_MODEL_KEY`), then approve the release that refers to it.
 8. In the engine's console turn the service on in "Engine settings", then add it to the chains on "Field checks": Jev as in "A first chain" below, the AI model only to Description and facts.
 

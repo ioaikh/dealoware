@@ -353,6 +353,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "ParticipantSuspensionReason", "ListingRemovalReason", "ReportReason", "ReportReporter", "ReportStatus", "BlockedParticipant",
                 // T61 (task document 2.8): the field checks' setup and a listing's open hold.
                 "FieldCheckSetup", "ListingHold",
+                // T47 (task document 3.6): a public and a private knowledge file's text.
+                "KnowledgePublic", "KnowledgePrivate",
             },
             classes);
     }

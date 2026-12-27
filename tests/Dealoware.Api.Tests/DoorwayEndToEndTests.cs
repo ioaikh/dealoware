@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Dealoware.Api.Events;
-using Dealoware.Api.Platform;
 using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
@@ -58,48 +57,6 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
         _host = host;
     }
 
-    /// <summary>One side: its participant, its assistant key's client, the owner's pass client, and every identifying value it has.</summary>
-    private sealed record Side(string Sub, HttpClient Assistant, HttpClient Owner, Guid BotId, IReadOnlyList<string> Identifying);
-
-    /// <summary>
-    /// A participant through <c>POST /platform/participants</c>, its one bot, an <c>assistant</c>,
-    /// through <c>POST /platform/participants/{sub}/bots</c>, and a pass through
-    /// <c>POST /platform/passes</c>, every call signed by the Platform.
-    /// </summary>
-    private async Task<Side> SideAsync(string role)
-    {
-        var displayName = $"{role} {TestIds.Letters(10)}";
-        var email = PlatformTestSupport.NewEmail();
-        var platformRef = PlatformTestSupport.NewRef();
-        var (sub, _) = await PlatformTestSupport.CreateParticipantAsync(_host, platformRef, email, displayName);
-        var botName = $"Helper of {displayName}";
-        var botRef = PlatformTestSupport.NewRef("bot");
-        var bot = await PlatformTestSupport.CreateBotAsync(_host, sub, "assistant", botRef, botName);
-        var pass = await PlatformTestSupport.IssuePassAsync(_host, sub, PlatformTestSupport.NewSession());
-
-        var participant = await ListingTestHarness.ReadAsync(_host, db => db.Participants.AsNoTracking().Where(p => p.Sub == sub).Select(p => p.Id).SingleAsync());
-        var bots = await ListingTestHarness.ReadAsync(_host, db => db.Bots.AsNoTracking()
-            .Where(b => b.ParticipantId == participant).Select(b => b.Scope).ToListAsync());
-        Assert.Equal(["assistant"], bots);
-
-        IReadOnlyList<string> identifying = [sub, platformRef, displayName, email, email.Split('@')[0], bot.ApiKey, bot.BotId.ToString("D"), botName, botRef, pass];
-        return new Side(sub, PlatformTestSupport.KeyClient(_host, bot.ApiKey), _host.CreateDefaultClient(new PassSigner(_host, pass)), bot.BotId, identifying);
-    }
-
-    /// <summary>Signs every request as the Platform does for a participant's pass: the signature covers the <c>Authorization</c> value and the key.</summary>
-    private sealed class PassSigner(PlatformTestHost host, string pass) : DelegatingHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);
-            var key = request.Headers.TryGetValues(PlatformSignature.IdempotencyKeyHeader, out var keys) ? keys.Single() : null;
-            var call = PlatformTestSupport.Sign(host, request.Method, request.RequestUri!.PathAndQuery, body, $"Bearer {pass}", key);
-            request.Headers.TryAddWithoutValidation(PlatformSignature.HeaderName, call.Header);
-            request.Headers.TryAddWithoutValidation("Authorization", call.Authorization);
-            return await base.SendAsync(request, cancellationToken);
-        }
-    }
-
     [Fact]
     public async Task T22_37_EndToEnd_WithAssistantKeysOnly_PlaceCounterAccept_TheAcceptWaits_ThePassApproves_TheDealIsMade()
     {
@@ -107,8 +64,8 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
         await SetEveryAcceptWaitsAsync(_host, on: true);
         _host.Clock.Move(TimeSpan.FromSeconds(61));
 
-        var seller = await SideAsync("seller");
-        var buyer = await SideAsync("buyer");
+        var seller = await PassSide.MakeAsync(_host, "seller");
+        var buyer = await PassSide.MakeAsync(_host, "buyer");
         var answers = new List<(string Tool, string Text)>();
 
         // The owners, through the Platform's pass: the seller's listing, the buyer's negotiation
@@ -125,7 +82,7 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
             .Where(e => e.NegotiationId == negotiation).MaxAsync(e => e.Sequence));
 
         // Each assistant reads first, as a model would (3.2).
-        foreach (var (side, tool, parameters) in new (Side, string, object)[]
+        foreach (var (side, tool, parameters) in new (PassSide, string, object)[]
                  {
                      (buyer, "get_listing", new { artifactId = listing }),
                      (buyer, "get_negotiation", Target(negotiation)),

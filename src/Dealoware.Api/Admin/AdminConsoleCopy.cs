@@ -496,6 +496,7 @@ public static class AdminConsoleCopy
         Dealoware.Domain.Settings.AssistantSetting.RoundLimitKey => "Assistant rounds per negotiation",
         Dealoware.Domain.Settings.AssistantSetting.DailyCallLimitKey => "Assistant calls per negotiation in a day",
         Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey => "Assistant calls per participant in a day",
+        Dealoware.Domain.Settings.AssistantSetting.PrivateAdditionsWaitKey => "Private additions wait",
         _ => key,
     };
 
@@ -510,20 +511,13 @@ public static class AdminConsoleCopy
             "The most calls one side's assistant can make on one negotiation in a UTC day, reads included. A whole number from 1 to 10,000. A change applies within a minute.",
         Dealoware.Domain.Settings.AssistantSetting.SafetyLimitKey =>
             "The most calls one participant's assistants can make in a UTC day, across all its negotiations. A whole number from 1 to 1,000,000. A change applies within a minute.",
+        Dealoware.Domain.Settings.AssistantSetting.PrivateAdditionsWaitKey =>
+            "When on, what an assistant adds to its owner's private notes waits for the owner to approve it; when off, it is added at once. What it adds to public notes always waits. On or off. A change applies to the next addition.",
         _ => string.Empty,
     };
 
     /// <summary>T22: an assistant setting's Edit on S-E1, by its name.</summary>
     public static string EditAssistantSetting(string key) => "Edit " + AssistantSettingName(key).ToLowerInvariant();
-
-    /// <summary>T22: "every accept waits" as S-E1 shows it, and its two choices.</summary>
-    public const string EveryAcceptWaitsOn = "On";
-
-    /// <summary>T22: the other choice of "every accept waits".</summary>
-    public const string EveryAcceptWaitsOff = "Off";
-
-    /// <summary>T22: S-E1 with no row stored for "every accept waits": on, the default, in use.</summary>
-    public const string EveryAcceptWaitsSettingMissing = "No setting is stored, so the default, on, is in use. Saving a value stores it.";
 
     /// <summary>T61 (task document 3.3): the heading of S-E1's field check settings.</summary>
     public const string FieldChecksHeading = "Field checks";
@@ -542,10 +536,16 @@ public static class AdminConsoleCopy
     /// <summary>
     /// T61 (task document 2.4): what goes to an outside service with the words, and which of them stay
     /// here. Only what <c>ListingContactRules</c> finds stays; a hidden contact detail is what the
-    /// service is there to find, so it goes.
+    /// service is there to find, so it goes. T47: the text of a public knowledge file goes too, an
+    /// assistant's suggestion for one before its owner has approved it.
     /// </summary>
+    private const string WhatIsSent =
+        "The words of a listing, its locations included, the intent of a start and the text of public notes are sent to ";
+
+    /// <inheritdoc cref="WhatIsSent"/>
     private const string WhatIsNotSent =
-        "Nothing of the account, no price and no date is sent with them. "
+        "What an assistant suggests for public notes is sent before its owner approves it. "
+        + "Nothing of the account, no price and no date is sent with them. "
         + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
         + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.";
 
@@ -560,12 +560,14 @@ public static class AdminConsoleCopy
             "When on, an offer's terms and a strategy's accepted terms cannot hold an email address, a link or a phone number. A change acts on the next offer.",
         Dealoware.Domain.Settings.FieldCheckSetting.ListingContactCheckKey =>
             "When on, a listing's texts and the intent of a start cannot hold an email address, a link or a phone number. "
-            + "Off also turns off the search for hidden contact details by the outside services. A change acts on the next listing or start.",
+            + "Off also turns off the search for hidden contact details by the outside services, in public notes too. "
+            + "Public notes themselves can never hold an email address, a link or a phone number, whatever this says. "
+            + "A change acts on the next listing, start or change of public notes.",
         Dealoware.Domain.Settings.FieldCheckSetting.JevKey =>
-            "When on, a chain on the Field checks page can ask Jev. The words of a listing, its locations included, and the intent of a start are sent to TypeSafe AI, another company. "
+            "When on, a chain on the Field checks page can ask Jev. " + WhatIsSent + "TypeSafe AI, another company. "
             + WhatIsNotSent,
         Dealoware.Domain.Settings.FieldCheckSetting.ModelKey =>
-            "When on, a chain on the Field checks page can ask the AI model. The words of a listing, its locations included, and the intent of a start are sent to Anthropic, another company. "
+            "When on, a chain on the Field checks page can ask the AI model. " + WhatIsSent + "Anthropic, another company. "
             + WhatIsNotSent,
         Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey =>
             "The most calls the engine makes to each outside service in a UTC day. Past it a text is not sure. A whole number from 0 to 100,000. A change acts on the next call.",
@@ -580,13 +582,13 @@ public static class AdminConsoleCopy
         _ => "Edit " + FieldCheckSettingName(key).ToLowerInvariant(),
     };
 
-    /// <summary>T61: a field check setting that is on or off, as S-E1 shows it, and its two choices.</summary>
+    /// <summary>T22, T47, T61: a setting that is on or off, as S-E1 shows it, and its two choices.</summary>
     public const string SettingOn = "On";
 
     /// <inheritdoc cref="SettingOn"/>
     public const string SettingOff = "Off";
 
-    /// <summary>T61: S-E1 with no row stored for a field check that is on or off: its default is in use.</summary>
+    /// <summary>T22, T47, T61: S-E1 with no row stored for a setting that is on or off: its default is in use.</summary>
     public static string SwitchSettingMissing(bool on)
         => $"No setting is stored, so the default, {(on ? "on" : "off")}, is in use. Saving a value stores it.";
 

@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 /// only its fields; <c>by</c> is right per recipient, <c>engine</c> for a sub that is not a party.
 /// T64-05 (S7; T64 task document 2.3, 2.5): <c>botId</c> is on the six moves alone, right after a
 /// <c>by</c> of <c>you</c>, the recipient's own assistant bot; no message holds another
-/// participant's bot.
+/// participant's bot. T47-20: <c>knowledge-waiting</c> says nothing beyond every message's own members.
 /// </summary>
 [Collection("WebAppTests")]
 public class EventPrivacyTests
@@ -54,7 +54,9 @@ public class EventPrivacyTests
         [EngineEvent.ParticipantSuspended] = [],
         // T61 (task document 3.2): a listing on hold and its release: the check's name, no text and no field.
         [EngineEvent.ListingHeld] = ["listingId", "reason"],
-        [EngineEvent.ListingReleased] = ["listingId"]
+        [EngineEvent.ListingReleased] = ["listingId"],
+        // T47 (T47 2.10): something waits for the recipient, and nothing else is said.
+        [EngineEvent.KnowledgeWaiting] = []
     };
 
     private readonly IsolatedWebApplicationFactory _factory;
@@ -151,8 +153,10 @@ public class EventPrivacyTests
         var bots = await ListingTestHarness.ReadAsync(env.Host, db => db.Bots.AsNoTracking()
             .Join(db.Participants.Where(p => subs.Contains(p.Sub)), b => b.ParticipantId, p => p.Id, (b, p) => new { b.Id, p.Sub })
             .ToListAsync());
-        var assistant = Assert.Single(bots);
-        Assert.Equal(s.Buyers[2].Sub, assistant.Sub);
+        // T47: the owner's assistant suggested a knowledge line and made no move.
+        Assert.Equal(new[] { s.Owner.Sub, s.Buyers[2].Sub }.Order(StringComparer.Ordinal), bots.Select(b => b.Sub).Order(StringComparer.Ordinal));
+        Assert.Equal(s.OwnersAssistant, bots.Single(b => b.Sub == s.Owner.Sub).Id);
+        var assistant = bots.Single(b => b.Sub == s.Buyers[2].Sub);
 
         // The scenario's assistant made two counters; its third was refused, and its accept waited.
         var made = events.Where(e => e.DoorwayBotId is not null).ToList();
@@ -169,6 +173,8 @@ public class EventPrivacyTests
         });
         Assert.All(messages.Where(m => m.Recipient != assistant.Sub),
             m => Assert.DoesNotContain(assistant.Id.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase));
+        // The owner's own is in no message at all, the owner's included.
+        Assert.All(messages, m => Assert.DoesNotContain(s.OwnersAssistant.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase));
 
         // The other side was told of the same two counters, with no sign of an assistant.
         foreach (var e in made)
@@ -304,6 +310,20 @@ public class EventPrivacyTests
             Assert.Equal(EventMessages.ByOperator, m.By);
             Assert.Equal(Base, m.Body.EnumerateObject().Select(p => p.Name));
             Assert.DoesNotContain(SuspensionTestSupport.Reason, m.Request.Body, StringComparison.Ordinal);
+        });
+
+        // T47-20 (T47 2.10): what the owner's assistant suggested waits: to the owner alone, once to
+        // the Platform and once to their address, by "you", with no member beyond every message's own.
+        var knowledge = messages.Where(m => m.EventId == events.Single(e => e.Type == EngineEvent.KnowledgeWaiting).Id).ToList();
+        Assert.Equal(2, knowledge.Count);
+        Assert.Single(knowledge, m => m.ToPlatform);
+        Assert.Single(knowledge, m => !m.ToPlatform && m.Request.Path == owner.CallbackPath);
+        Assert.All(knowledge, m =>
+        {
+            Assert.Equal(owner.Sub, m.Recipient);
+            Assert.Equal(EventMessages.ByYou, m.By);
+            Assert.Equal(Base, m.Body.EnumerateObject().Select(p => p.Name));
+            Assert.DoesNotContain("serviced", m.Request.Body, StringComparison.Ordinal);
         });
 
         // The warning, with its end time.

@@ -45,6 +45,8 @@ public class FieldPolicyPlatformTests
         // T24: nor any of its six.
         FieldClass.ParticipantSuspensionReason, FieldClass.ListingRemovalReason, FieldClass.ReportReason,
         FieldClass.ReportReporter, FieldClass.ReportStatus, FieldClass.BlockedParticipant,
+        // T47: nor a knowledge file, public or private.
+        FieldClass.KnowledgePublic, FieldClass.KnowledgePrivate,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

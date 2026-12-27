@@ -206,6 +206,9 @@ public static class AdminRouteTable
         Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-negotiation-per-day"]),
         Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
         Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-calls-per-participant-per-day"]),
+        // T47 (task document 2.9): "private additions wait".
+        Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-private-additions-wait"]),
+        Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-private-additions-wait"]),
         // T63 (task document 2.5 and 3.1): the platform default strategies.
         Api(Get, AdminPlatformDefaultsEndpoints.BasePath),
         Api(Post, AdminPlatformDefaultsEndpoints.BasePath),

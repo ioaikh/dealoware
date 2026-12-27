@@ -127,6 +127,11 @@ public static class DatabaseTableGrants
         "FieldCheckTerms",
         "FieldTermProposals",
         "ListingHolds",
+        // T47: the knowledge files (rewritten), their history (its oldest rows removed) and the
+        // suggestions (approved or rejected).
+        "KnowledgeFiles",
+        "KnowledgeRevisions",
+        "KnowledgeSuggestions",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>

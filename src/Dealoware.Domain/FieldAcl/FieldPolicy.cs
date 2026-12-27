@@ -26,6 +26,8 @@ namespace Dealoware.Domain.FieldAcl;
 /// | BlockedParticipant (T24) | R/W (own) | Deny | Deny                 | Deny     | Deny                       |
 /// | FieldCheckSetup (T61) | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// | ListingHold (T61) | Read | Deny              | Deny                  | Deny     | Deny                       |
+/// | KnowledgePublic (T47)  | R/W | Read (owner) | Read                  | Read     | Deny                       |
+/// | KnowledgePrivate (T47) | R/W | Read (owner) | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -80,7 +82,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.ReportStatus.Name,
         FieldClass.BlockedParticipant.Name,
         FieldClass.FieldCheckSetup.Name,
-        FieldClass.ListingHold.Name
+        FieldClass.ListingHold.Name,
+        FieldClass.KnowledgePublic.Name,
+        FieldClass.KnowledgePrivate.Name
     };
 
     /// <summary>
@@ -243,6 +247,12 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.FieldCheckSetup || fieldClass == FieldClass.ListingHold)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
 
+        // T47 (task document 2.3, 3.6; HLS E9.2): the operator, who sees every listing, may read a
+        // public knowledge text; the code that picks the files keeps that to a listing's.
+        // KnowledgePrivate has no rule here: no one but its owner's side reads it.
+        if (fieldClass == FieldClass.KnowledgePublic)
+            return action == FieldAction.Read;
+
         return false;
     }
     
@@ -341,12 +351,31 @@ public sealed class FieldPolicy : IFieldPolicy
         // FieldCheckSetup has no rule here at all.
         if (fieldClass == FieldClass.ListingHold)
             return principalType == PrincipalType.User && action == FieldAction.Read;
+        if (fieldClass == FieldClass.KnowledgePublic || fieldClass == FieldClass.KnowledgePrivate)
+            return EvaluateKnowledge(principalType, fieldClass, action);
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))
             return principalType == PrincipalType.OwnAgent && action == FieldAction.Read;
         
         return false;
+    }
+
+    /// <summary>
+    /// T47 (E9.2, KNO-2, KNO-3, task document 2.3, 3.6): the owner reads, writes and lists both
+    /// classes. OwnAgent reads both and writes neither: an assistant only suggests, and the private
+    /// addition made at once is the engine's own append. Counterparty and Stranger read the public
+    /// class alone.
+    /// </summary>
+    private static bool EvaluateKnowledge(PrincipalType principalType, FieldClass fieldClass, FieldAction action)
+    {
+        return principalType switch
+        {
+            PrincipalType.User => action is FieldAction.Read or FieldAction.Write or FieldAction.List,
+            PrincipalType.OwnAgent => action == FieldAction.Read,
+            PrincipalType.Counterparty or PrincipalType.Stranger => fieldClass == FieldClass.KnowledgePublic && action == FieldAction.Read,
+            _ => false
+        };
     }
 
     /// <summary>

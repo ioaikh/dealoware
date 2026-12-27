@@ -25,6 +25,9 @@ using Dealoware.Domain.FieldAcl;
 /// accept that takes effect answers the offer and the negotiation's status (<c>Agreed</c>), never
 /// a contact; one that waits answers the waiting accept's ID, the offer's ID and its status, all
 /// <c>DoorwayFacts</c>.
+/// T47 (its task document 2.5): the two knowledge tools, thirteen in all: <c>read_knowledge</c>
+/// answers the files the caller may read, each text of its audience's class;
+/// <c>suggest_knowledge</c> answers what became of the suggestion, never its text.
 /// </summary>
 public sealed class ToolAllowlist : IToolAllowlist
 {
@@ -35,6 +38,7 @@ public sealed class ToolAllowlist : IToolAllowlist
         _tools = new Dictionary<string, AgentTool>(StringComparer.OrdinalIgnoreCase);
         RegisterMvpTools();
         RegisterMoves();
+        RegisterKnowledge();
     }
 
     private void RegisterMvpTools()
@@ -131,6 +135,21 @@ public sealed class ToolAllowlist : IToolAllowlist
             "Close a negotiation the caller is a party to.",
             FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
             FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus)));
+    }
+
+    private void RegisterKnowledge()
+    {
+        Register(AgentTool.Create(
+            "read_knowledge",
+            "Read the knowledge files of the caller's own side, and the public ones of a negotiation or a listing.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+            FieldClassDeclaration.ForRead(FieldClass.KnowledgePublic),
+            FieldClassDeclaration.ForRead(FieldClass.KnowledgePrivate)));
+
+        Register(AgentTool.Create(
+            "suggest_knowledge",
+            "Suggest lines for a knowledge file of the caller's own side: they wait for the owner, or are added at once.",
+            FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts)));
     }
 
     private void Register(AgentTool tool)

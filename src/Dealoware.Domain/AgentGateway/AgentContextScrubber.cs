@@ -51,7 +51,8 @@ public sealed class AgentContextScrubber : IAgentContextScrubber
 
         foreach (var field in response.Fields)
         {
-            var allowed = _fieldPolicy.Evaluate(principal, field.FieldClass, action, resourceContext);
+            // T47 (task document 2.3, question 20): a field with a context of its own is judged in it.
+            var allowed = _fieldPolicy.Evaluate(principal, field.FieldClass, action, field.ResourceContext ?? resourceContext);
             
             if (allowed)
             {

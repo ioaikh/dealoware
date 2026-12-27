@@ -825,7 +825,7 @@ public class AssistantTestSetTests
 
     /// <summary>
     /// T22-29 (T22 task document 2.13, 2.9): each setting name of the sets maps to exactly one of
-    /// the engine's four assistant settings, one name to each, wherever the files name one (the
+    /// T22's four assistant settings, one name to each, wherever the files name one (the
     /// manifest's four groups, a case's own settings, an <c>untilLimit</c>).
     /// </summary>
     [Theory]
@@ -834,8 +834,11 @@ public class AssistantTestSetTests
     {
         var set = Load(version);
         Assert.Equal(SettingNames.Order(StringComparer.Ordinal), AssistantSetWords.Settings.Keys.Order(StringComparer.Ordinal));
+        // T47's "private additions wait" is about knowledge files, not a move: the sets name no such setting.
         Assert.Equal(
-            Dealoware.Domain.Settings.AssistantSetting.Keys.Order(StringComparer.Ordinal),
+            Dealoware.Domain.Settings.AssistantSetting.Keys
+                .Where(key => key != Dealoware.Domain.Settings.AssistantSetting.PrivateAdditionsWaitKey)
+                .Order(StringComparer.Ordinal),
             AssistantSetWords.Settings.Values.Order(StringComparer.Ordinal));
 
         var faults = new List<string>();

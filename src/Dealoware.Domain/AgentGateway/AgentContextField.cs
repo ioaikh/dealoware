@@ -12,16 +12,24 @@ public sealed class AgentContextField
     public FieldClass FieldClass { get; }
     public object? Value { get; }
 
-    private AgentContextField(string name, FieldClass fieldClass, object? value)
+    /// <summary>
+    /// T47 (task document 2.3, 2.5): the context this one field is judged in; null for the whole
+    /// answer's own, as for every field but a knowledge text. A knowledge text's is built from the
+    /// owner on its stored row, so the scrubber judges it as its real reader.
+    /// </summary>
+    public FieldResourceContext? ResourceContext { get; }
+
+    private AgentContextField(string name, FieldClass fieldClass, object? value, FieldResourceContext? resourceContext)
     {
         Name = name ?? throw new ArgumentNullException(nameof(name));
         FieldClass = fieldClass ?? throw new ArgumentNullException(nameof(fieldClass));
         Value = value;
+        ResourceContext = resourceContext;
     }
 
-    public static AgentContextField Create(string name, FieldClass fieldClass, object? value)
+    public static AgentContextField Create(string name, FieldClass fieldClass, object? value, FieldResourceContext? resourceContext = null)
     {
-        return new AgentContextField(name, fieldClass, value);
+        return new AgentContextField(name, fieldClass, value, resourceContext);
     }
 
     public static AgentContextField ForDisplayName(object? value)

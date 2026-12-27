@@ -227,7 +227,13 @@ public class AssistantScopeTests
         Assert.True(failures.Count == 0, "Not refused to an assistant key:\n" + string.Join("\n", failures));
         Assert.Equal(Doorway.Order(), marked.Order());
         Assert.Equal(ExemptFromCounting.Order(), outside.Where(o => !o.Split(' ')[1].StartsWith("/admin", StringComparison.OrdinalIgnoreCase)).Order());
-        foreach (var named in new[] { "POST /auth/revoke", "POST /callbacks", "POST /platform/participants" })
+        foreach (var named in new[]
+                 {
+                     "POST /auth/revoke", "POST /callbacks", "POST /platform/participants",
+                     // T47-15: an assistant never decides on what it suggested.
+                     "GET /knowledge/suggestions", "GET /knowledge/suggestions/{id:guid}",
+                     "POST /knowledge/suggestions/{id:guid}/approve", "POST /knowledge/suggestions/{id:guid}/reject"
+                 })
             Assert.Contains(named, walked);
         Assert.Equal(3, walked.Count(w => w.Contains(" /connectors/", StringComparison.Ordinal)));
         Assert.Contains(walked, w => w.StartsWith("GET /search", StringComparison.Ordinal));

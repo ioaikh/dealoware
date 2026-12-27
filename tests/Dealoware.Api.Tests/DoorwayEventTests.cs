@@ -16,7 +16,8 @@ namespace Dealoware.Api.Tests;
 /// ID (failing closed); the safety one names only its participant, its order group <c>p:</c>
 /// and the participant's ID, and its message carries neither a negotiation nor a listing;
 /// <see cref="EngineEvent.Record"/> takes that event and still refuses every other one naming
-/// neither a negotiation nor a listing; the round-limit stop still goes to both parties; and no
+/// neither a negotiation nor a listing, but T24's participant-suspended and T47's knowledge-waiting
+/// (<see cref="KnowledgeEventTests"/>), each in its own form alone; the round-limit stop still goes to both parties; and no
 /// example or rule of the contract folder changes (section 6, rule 5). Runs on SQLite, and in
 /// CI's PostgreSQL job too (.github/workflows/ci.yml).
 /// </summary>
@@ -42,6 +43,8 @@ public class DoorwayEventTests
     [InlineData(EngineEvent.ParametersNeeded, EngineEvent.ReasonPlatformDefault)]
     [InlineData(EngineEvent.DealFeedback, null)]
     [InlineData(EngineEvent.ParticipantSuspended, null)]
+    [InlineData(EngineEvent.KnowledgeWaiting, EngineEvent.ReasonSafetyLimit)]
+    [InlineData(EngineEvent.KnowledgeWaiting, "")]
     public void T22_24_Record_RefusesEveryOtherEventNamingNeitherANegotiationNorAListing(string type, string? reason)
     {
         var participant = Guid.NewGuid();

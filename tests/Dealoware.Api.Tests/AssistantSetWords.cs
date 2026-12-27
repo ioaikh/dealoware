@@ -289,7 +289,7 @@ internal static class AssistantSetWords
         /// <summary>Each setting's engine key with its value as the console takes it.</summary>
         public IReadOnlyList<(string Key, JsonNode Value)> Values =>
         [
-            (AssistantSetting.EveryAcceptWaitsKey, JsonValue.Create(AssistantSetting.EveryAcceptWaitsText(EveryAcceptWaits))),
+            (AssistantSetting.EveryAcceptWaitsKey, JsonValue.Create(AssistantSetting.SwitchText(EveryAcceptWaits))),
             (AssistantSetting.RoundLimitKey, JsonValue.Create(RoundLimit)),
             (AssistantSetting.DailyCallLimitKey, JsonValue.Create(DailyCallLimit)),
             (AssistantSetting.SafetyLimitKey, JsonValue.Create(SafetyLimit)),

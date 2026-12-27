@@ -20,7 +20,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T64-12, T64-13 (E6.4; T64 task document 3): the September usage counter's table is dropped.
-/// T64-12: the migration is the last; the drop is its only operation; the release check takes it
+/// T64-12: the migration is followed only by T47's; the drop is its only operation; the release check takes it
 /// once the release its comment names is tagged, and refuses it before; its <c>Down</c> makes the
 /// Baseline's table and index; neither the model nor any list holds the table, and the frozen
 /// baseline keeps it. T64-13, on both databases, from the schema before it with counter rows
@@ -31,7 +31,7 @@ namespace Dealoware.Api.Tests;
 /// ask for, with its owner and rights. The names and numbers of other migrations are not used
 /// here, so a new ID for this one changes nothing in this class; a later step's migration, whatever
 /// tables and columns it adds, changes one pin,
-/// <see cref="T64_12_TheMigration_IsLast_AndTheDropIsItsOnlyOperation"/>'s. SQLite always; the
+/// <see cref="T64_12_TheMigration_IsFollowedOnlyByT47s_AndTheDropIsItsOnlyOperation"/>'s. SQLite always; the
 /// PostgreSQL case when <c>DB_HOST</c> is set (the PostgreSQL CI job runs this class by name).
 /// </summary>
 public class CounterTableDropTests(ITestOutputHelper log)
@@ -62,9 +62,10 @@ public class CounterTableDropTests(ITestOutputHelper log)
     // ---- T64-12: the migration ------------------------------------------------------------------
 
     [Fact]
-    public void T64_12_TheMigration_IsLast_AndTheDropIsItsOnlyOperation()
+    public void T64_12_TheMigration_IsFollowedOnlyByT47s_AndTheDropIsItsOnlyOperation()
     {
-        Assert.Equal(Drop, Ordered[^1]);
+        Assert.Equal(T47Knowledge.MigrationId, Ordered[^1]);
+        Assert.Equal(Drop, Ordered[^2]);
         Assert.EndsWith("_T64DropParticipantBudgets" + ReleaseMigrationRules.ContractSuffix, Drop, StringComparison.Ordinal);
         foreach (var provider in ReleaseMigrationRules.Providers)
         {
@@ -231,9 +232,9 @@ public class CounterTableDropTests(ITestOutputHelper log)
         Assert.Equal(rights, await PostgresRightsAsync(super));
 
         // Release N's lists are this commit's without the tables of later steps (T49's two, T24's
-        // two and T61's four), and with this one. This commit's step finds one table too many, this
+        // two, T61's four and T47's three), and with this one. This commit's step finds one table too many, this
         // one, and none missing: no table release N lists is missing. Its step would still refuse
-        // the other eight (the operator's note, "Forward again after that", step 1).
+        // the other eleven (the operator's note, "Forward again after that", step 1).
         await using (var db = Migrate())
         {
             Assert.Empty(await RowsOfAsync(db, Table));

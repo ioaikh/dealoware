@@ -29,6 +29,14 @@ public sealed class DoorwayRequestKey : IDoorwayRequestKey
 
     public DealKey Key { get; }
 
+    /// <summary>T16's key of a doorway call; null when it has none.</summary>
+    internal static DealKey? Of(IDoorwayRequestKey? requestKey) => requestKey switch
+    {
+        null => null,
+        DoorwayRequestKey doorwayKey => doorwayKey.Key,
+        _ => throw new InvalidOperationException("A doorway call's key is the doorway's own.")
+    };
+
     public Task<DoorwayStoredAnswer?> ReplayAsync(CancellationToken cancellationToken) => Key.ReplayStoredAsync(cancellationToken);
 }
 
@@ -84,6 +92,9 @@ public sealed class DoorwayMoveRunner
 
     /// <summary>A collision's wait before trying again (3.4): one second.</summary>
     public static readonly TimeSpan CollisionWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>The answer of that collision: 503, its text and its wait.</summary>
+    internal static ToolRefusal Collision { get; } = new(null, StatusCodes.Status503ServiceUnavailable, TryAgainShortly, CollisionWait);
 
     public const string PrimaryKeyOfFinalMoves = "PK_" + DoorwayFinalMove.TableName;
     public const string FinalMovesKeyColumns = DoorwayFinalMove.TableName + ".NegotiationId, " + DoorwayFinalMove.TableName + ".Side";
@@ -211,13 +222,7 @@ public sealed class DoorwayMoveRunner
         IDoorwayRequestKey? requestKey,
         CancellationToken cancellationToken)
     {
-        var key = requestKey switch
-        {
-            null => null,
-            DoorwayRequestKey doorwayKey => doorwayKey.Key,
-            _ => throw new InvalidOperationException("A doorway move's key is the doorway's own.")
-        };
-
+        var key = DoorwayRequestKey.Of(requestKey);
         var state = new DoorwayMoveState();
         DoorwayLimits.DailyStop? dailyStop = null;
 
@@ -314,7 +319,7 @@ public sealed class DoorwayMoveRunner
             if (DealIdempotency.IsReceiptRace(exception))
                 return ToolResponse.Refused(tool.Name, ToolRefusal.MoveRefused(StatusCodes.Status409Conflict, DealIdempotency.InProgress));
             if (DatabaseErrors.IsTransactionCollision(exception))
-                return ToolResponse.Refused(tool.Name, new ToolRefusal(null, StatusCodes.Status503ServiceUnavailable, TryAgainShortly, CollisionWait));
+                return ToolResponse.Refused(tool.Name, Collision);
             // A write that lost to another (the negotiation or the offer changed meanwhile): the
             // public route's answer, EngineWriteConflictMiddleware's 409 and its text (T22-23: a
             // place that meets a Closed negotiation after a close).
@@ -450,11 +455,15 @@ public sealed class DoorwayMoveRunner
     }
 
     private static ToolResponse Moved(AgentTool tool, DoorwayMoveReceipt receipt)
-        => ToolResponse.Moved(
-            tool.Name,
-            receipt.Outcome,
-            ResponseTextOf(tool.Name, receipt.Outcome),
-            receipt.Fields.Select(f => AgentContextField.Create(f.Name, ClassOf(f.FieldClass), f.Value)));
+        => Moved(tool, receipt, outcome => (outcome, ResponseTextOf(tool.Name, outcome)));
+
+    /// <summary>The answer a receipt holds; <paramref name="said"/> gives the outcome and the fixed text of the stored outcome.</summary>
+    internal static ToolResponse Moved(AgentTool tool, DoorwayMoveReceipt receipt, Func<string, (string Outcome, string Text)> said)
+    {
+        var (outcome, text) = said(receipt.Outcome);
+        return ToolResponse.Moved(
+            tool.Name, outcome, text, receipt.Fields.Select(f => AgentContextField.Create(f.Name, ClassOf(f.FieldClass), f.Value)));
+    }
 
     /// <summary>
     /// T16's answer of a repeated key, at the doorway: the twin's stored field list rebuilt (it goes
@@ -462,19 +471,28 @@ public sealed class DoorwayMoveRunner
     /// refusal, <c>MOVE_REFUSED</c> with T16's text.
     /// </summary>
     private static ToolResponse FromStored(AgentTool tool, DoorwayStoredAnswer stored)
+        => FromStored(tool, stored, outcome => (outcome, ResponseTextOf(tool.Name, outcome)));
+
+    /// <summary>As above, with the outcome and the text <paramref name="said"/> gives of the stored outcome.</summary>
+    internal static ToolResponse FromStored(AgentTool tool, DoorwayStoredAnswer stored, Func<string, (string Outcome, string Text)> said)
     {
         if (stored.IsStored)
         {
             using var document = JsonDocument.Parse(stored.Body!);
             var root = document.RootElement;
-            var fields = root.GetProperty("fields").EnumerateArray()
-                .Select(f => AgentContextField.Create(
-                    f.GetProperty("name").GetString()!,
-                    ClassOf(f.GetProperty("fieldClass").GetString()!),
-                    ValueOf(f.GetProperty("value"))))
-                .ToList();
-            var outcome = root.GetProperty("outcome").GetString()!;
-            return ToolResponse.Moved(tool.Name, outcome, ResponseTextOf(tool.Name, outcome), fields);
+            var receipt = new DoorwayMoveReceipt
+            {
+                Outcome = root.GetProperty("outcome").GetString()!,
+                Fields = root.GetProperty("fields").EnumerateArray()
+                    .Select(f => new DoorwayStoredField
+                    {
+                        Name = f.GetProperty("name").GetString()!,
+                        FieldClass = f.GetProperty("fieldClass").GetString()!,
+                        Value = ValueOf(f.GetProperty("value"))
+                    })
+                    .ToList()
+            };
+            return Moved(tool, receipt, said);
         }
 
         if (stored.Status == StatusCodes.Status404NotFound)

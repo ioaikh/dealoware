@@ -302,8 +302,11 @@ public static class WaitingAcceptEndpoints
                 cancellationToken);
     }
 
-    /// <summary>2.6, 3.6: the credential that decided, and the full bot when one did.</summary>
-    private static (string Via, Guid? BotId) DecidedBy(CheckedCaller caller)
+    /// <summary>
+    /// 2.6, 3.6: the credential that decided, and the full bot when one did. T47 records an owner's
+    /// rewrite of a knowledge file the same way.
+    /// </summary>
+    internal static (string Via, Guid? BotId) DecidedBy(CheckedCaller caller)
     {
         if (caller.IsPass)
             return (WaitingAccept.ViaPass, null);

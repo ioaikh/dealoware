@@ -40,8 +40,9 @@ namespace Dealoware.Api.Admin;
 /// audit row; a second first change at once finds the row stored and is 409.
 /// </para>
 /// <para>
-/// T22 (task document 2.9; A6): the assistant's four settings at <c>BasePath/{key}</c>
-/// (<see cref="AssistantPaths"/>), built as the speed limits, none seeded: "every accept waits"
+/// T22 (task document 2.9; A6) and T47 (2.9): the assistant's settings at <c>BasePath/{key}</c>
+/// (<see cref="AssistantPaths"/>), built as the speed limits, none seeded: a switch
+/// (<see cref="AssistantSetting.IsSwitch"/>: "every accept waits", "private additions wait")
 /// takes the text <c>on</c> or <c>off</c> and reads as the one in force (on for a missing row or any
 /// value but <c>off</c>); the three limits take a whole number in their range
 /// (<see cref="AssistantSetting.MinOf"/> to <see cref="AssistantSetting.MaxOf"/>) and read as the
@@ -133,20 +134,20 @@ public static class AdminEngineSettingsEndpoints
         StringComparer.Ordinal);
 
     /// <summary>
-    /// T22 (task document 2.9): the assistant's four settings, by key. "Every accept waits" takes
-    /// the JSON text <c>on</c> or <c>off</c>, exactly; each limit a whole number in its range.
+    /// T22 (task document 2.9), T47 (2.9): the assistant's settings, by key. A switch takes the JSON
+    /// text <c>on</c> or <c>off</c>, exactly; each limit a whole number in its range.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, Kind> AssistantKinds = AssistantSetting.Keys.ToDictionary(
         key => key,
-        key => key == AssistantSetting.EveryAcceptWaitsKey
+        key => AssistantSetting.IsSwitch(key)
             ? new Kind(
                 key,
-                value => value.ValueKind == JsonValueKind.String && AssistantSetting.IsEveryAcceptWaitsValue(value.GetString())
+                value => value.ValueKind == JsonValueKind.String && AssistantSetting.IsSwitchValue(value.GetString())
                     ? value.GetString()
                     : null,
-                AdminEditCopy.EveryAcceptWaitsInvalid,
+                AdminEditCopy.AssistantSwitchInvalid(key),
                 (setting, policy, principal, _) => AdminReadProjection.TextSetting(
-                    setting, AssistantSetting.EveryAcceptWaitsText(AssistantSetting.EveryAcceptWaitsFrom(setting.Value)), policy, principal),
+                    setting, AssistantSetting.SwitchText(AssistantSetting.SwitchFrom(setting.Value)), policy, principal),
                 AssistantSetting.RowIds[key])
             : new Kind(
                 key,
@@ -212,8 +213,8 @@ public static class AdminEngineSettingsEndpoints
         api.MapGet("/pause-limit", GetPauseLimit).WithName("AdminGetPauseLimit");
         api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
 
-        // T18 (task document §2.12): the five speed limits; T22 (task document 2.9): the assistant's
-        // four; T61 (task document 3.3): the field checks' five.
+        // T18 (task document §2.12): the five speed limits; T22 and T47 (2.9): the assistant's; T61
+        // (task document 3.3): the field checks' five.
         foreach (var kind in SpeedKinds.Values.Concat(AssistantKinds.Values).Concat(FieldCheckKinds.Values))
         {
             api.MapGet("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)

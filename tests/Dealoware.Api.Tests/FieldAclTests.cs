@@ -163,6 +163,8 @@ public class FieldAclTests
         Assert.False(canReadLoginEmail, "Stranger should be denied LoginEmail");
         Assert.False(canReadContactEmail, "Stranger should be denied ContactEmail");
         Assert.False(canReadDisplayName, "Stranger should be denied DisplayName");
+        // T47 (E9.2): a private knowledge file is its owner's and their own assistant's alone.
+        Assert.False(fieldPolicy.Evaluate(principal, FieldClass.KnowledgePrivate, FieldAction.Read, context));
     }
 
     [Fact]
@@ -179,6 +181,9 @@ public class FieldAclTests
 
         Assert.False(canReadLoginEmail, "Counterparty should be denied LoginEmail");
         Assert.False(canReadContactEmail, "Counterparty should be denied ContactEmail");
+        // T47 (E9.2): the other side's public knowledge file is read; its private one never.
+        Assert.True(fieldPolicy.Evaluate(principal, FieldClass.KnowledgePublic, FieldAction.Read, context));
+        Assert.False(fieldPolicy.Evaluate(principal, FieldClass.KnowledgePrivate, FieldAction.Read, context));
     }
 
     [Fact]
@@ -299,6 +304,8 @@ public class FieldAclTests
         Assert.True(fieldPolicy.IsRegistered(FieldClass.LoginEmail));
         Assert.True(fieldPolicy.IsRegistered(FieldClass.ContactEmail));
         Assert.True(fieldPolicy.IsRegistered(FieldClass.DisplayName));
+        Assert.True(fieldPolicy.IsRegistered(FieldClass.KnowledgePublic));
+        Assert.True(fieldPolicy.IsRegistered(FieldClass.KnowledgePrivate));
     }
 
     #endregion
@@ -322,6 +329,8 @@ public class FieldAclTests
         Assert.False(canShareLoginEmail, "ShareOutbound should be denied for LoginEmail");
         Assert.False(canShareContactEmail, "ShareOutbound should be denied for ContactEmail (Stage B HOLD)");
         Assert.False(canShareDisplayName, "ShareOutbound should be denied for DisplayName");
+        Assert.False(fieldPolicy.Evaluate(userPrincipal, FieldClass.KnowledgePublic, FieldAction.ShareOutbound, context));
+        Assert.False(fieldPolicy.Evaluate(userPrincipal, FieldClass.KnowledgePrivate, FieldAction.ShareOutbound, context));
     }
 
     #endregion

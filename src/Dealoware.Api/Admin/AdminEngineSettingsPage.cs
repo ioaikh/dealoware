@@ -15,12 +15,12 @@ namespace Dealoware.Api.Admin;
 /// ids end in <see cref="PauseSuffix"/>). T18 (task document §2.12) adds the five speed
 /// limits, each a record of its own whose parts' ids end in <see cref="SpeedSuffix"/> of its key;
 /// with no row stored, each shows the default the engine uses, says so, and offers the change that
-/// stores it. T22 (task document 2.9) adds the assistant's four under a heading of their own,
-/// "The assistant", each a record whose parts' ids end in <see cref="AssistantSuffix"/> of its key,
-/// built as the speed limits ("every accept waits" as two radio buttons, On and Off). T61 (task
-/// document 3.3) adds the field checks' five under the heading "Field checks", each a record whose
-/// parts' ids end in <see cref="FieldCheckSuffix"/> of its key; what each does, and for an outside
-/// service what is sent and to whom, stands beside it as text, in view before anyone edits.
+/// stores it. T22 (task document 2.9) adds the assistant's under a heading of their own, "The
+/// assistant", each a record whose parts' ids end in <see cref="AssistantSuffix"/> of its key, built
+/// as the speed limits (a switch as two radio buttons, On and Off); T47 adds one switch more. T61
+/// (task document 3.3) adds the field checks' five under the heading "Field checks", each a record
+/// whose parts' ids end in <see cref="FieldCheckSuffix"/> of its key; what each does, and for an
+/// outside service what is sent and to whom, stands beside it as text, in view before anyone edits.
 /// <para>
 /// The page is a detail page in the console's edit pattern (S-B6,
 /// <see cref="AdminEditPage"/>): the value as text, its input hidden beside
@@ -87,7 +87,7 @@ public static class AdminEngineSettingsPage
             speedHtml.Append(SpeedLimitBody(key, speed, speedPlan, speedSettings.DefaultOf(key)));
         }
 
-        // T22 (task document 2.9): the assistant's four, under their own heading.
+        // T22 (task document 2.9), T47 (2.9): the assistant's, under their own heading.
         speedHtml.Append($"<h2 id=\"assistant-heading\">{E(AdminConsoleCopy.AssistantHeading)}</h2>");
         foreach (var key in AssistantSetting.Keys)
         {
@@ -202,13 +202,13 @@ public static class AdminEngineSettingsPage
     {
         var record = detail.Dto;
         var x = AssistantSuffix(key);
-        var waits = key == AssistantSetting.EveryAcceptWaitsKey;
+        var isSwitch = AssistantSetting.IsSwitch(key);
         var html = new StringBuilder(4096);
         var missing = record.TryGetValue("version", out var version) ? version is 0u : record.GetValueOrDefault("updatedAt") is null;
         if (missing)
         {
-            var sentence = waits
-                ? AdminConsoleCopy.EveryAcceptWaitsSettingMissing
+            var sentence = isSwitch
+                ? AdminConsoleCopy.SwitchSettingMissing(on: true)
                 : AdminConsoleCopy.SpeedLimitSettingMissing(AssistantSetting.DefaultOf(key));
             html.Append($"<p id=\"assistant-missing{x}\" class=\"hint\">{E(sentence)}</p>");
         }
@@ -219,11 +219,11 @@ public static class AdminEngineSettingsPage
         html.Append($"<dl id=\"details{x}\" class=\"details\">");
         string? valueHtml;
         string? editHtml;
-        if (waits)
+        if (isSwitch)
         {
-            var on = record.TryGetValue("value", out var v) && v is string text ? (bool?)AssistantSetting.EveryAcceptWaitsFrom(text) : null;
-            valueHtml = E(on switch { true => AdminConsoleCopy.EveryAcceptWaitsOn, false => AdminConsoleCopy.EveryAcceptWaitsOff, null => AdminConsoleCopy.NoValue });
-            editHtml = plan is null || on is null ? null : AdminEditPage.EveryAcceptWaitsSetting(plan, on.Value);
+            var on = record.TryGetValue("value", out var v) && v is string text ? (bool?)AssistantSetting.SwitchFrom(text) : null;
+            valueHtml = E(on switch { true => AdminConsoleCopy.SettingOn, false => AdminConsoleCopy.SettingOff, null => AdminConsoleCopy.NoValue });
+            editHtml = plan is null || on is null ? null : AdminEditPage.AssistantSwitchSetting(plan, on.Value);
         }
         else
         {

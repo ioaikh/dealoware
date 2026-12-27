@@ -140,9 +140,10 @@ public class NegotiationStartPrivacyTests
         var allowlist = new ToolAllowlist();
 
         // T22d: the five reads; T22e1: the moves but the accept (T22f); share_contact_email is gone.
+        // T47: the two knowledge tools.
         Assert.Equal(
             ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile",
-             "get_strategy", "list_artifacts", "withdraw_offer"],
+             "get_strategy", "list_artifacts", "read_knowledge", "suggest_knowledge", "withdraw_offer"],
             allowlist.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.False(allowlist.IsAllowed("create_negotiation"));
         Assert.False(allowlist.IsAllowed("start_negotiation"));
@@ -181,6 +182,8 @@ public class NegotiationStartPrivacyTests
                 // T49: the caller's own feedback after a deal (.../feedback, read and given); neither makes a negotiation.
                 "GET /negotiations/{id:guid}/feedback GetDealFeedback",
                 "GET /negotiations/{id:guid}/history GetNegotiationHistory",
+                // T47: the public knowledge files a party may read; a read.
+                "GET /negotiations/{id:guid}/knowledge GetNegotiationKnowledge",
                 "GET /negotiations/{id:guid}/strategy GetNegotiationStrategy",
                 "PATCH /negotiations/{id:guid}/strategy EditNegotiationStrategy",
                 "POST /assistant/invoke InvokeAssistant",

@@ -10,8 +10,9 @@ using static Dealoware.Api.Tests.SpeedTestSupport;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T22-25 (task document 2.9; A6, E5.5), the part T22c builds: the assistant's four settings on the
-/// engine settings page, under "The assistant", and their admin routes. No row is seeded: the read
+/// T22-25 (task document 2.9; A6, E5.5), the part T22c builds: the assistant's settings on the
+/// engine settings page, under "The assistant", and their admin routes; T47-16 adds the fifth,
+/// "private additions wait", whose own tests are <see cref="AdminKnowledgeSettingTests"/>. No row is seeded: the read
 /// gives the default, the first change stores the row, each change with the page's version check
 /// and an audit row. A value outside its range is refused; a missing or broken row is read as the
 /// default (the broken one said once a minute); "every accept waits" is off only for <c>off</c>; a
@@ -103,15 +104,16 @@ public sealed class AdminAssistantSettingsTests
            && !(audit.BeforeSnapshot ?? string.Empty).Contains($"\"{after}\"", StringComparison.Ordinal);
 
     [Fact]
-    public void T22_25_TheFourSettings_KeysRowIdsDefaultsAndRanges()
+    public void T22_25_TheFiveSettings_KeysRowIdsDefaultsAndRanges()
     {
         Assert.Equal(
-            ["assistant-every-accept-waits", "assistant-rounds-per-negotiation", "assistant-calls-per-negotiation-per-day", "assistant-calls-per-participant-per-day"],
+            ["assistant-every-accept-waits", "assistant-rounds-per-negotiation", "assistant-calls-per-negotiation-per-day", "assistant-calls-per-participant-per-day", "assistant-private-additions-wait"],
             AssistantSetting.Keys.ToArray());
         Assert.Equal(new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100900"), AssistantSetting.RowIds[AssistantSetting.EveryAcceptWaitsKey]);
         Assert.Equal(new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100a00"), AssistantSetting.RowIds[AssistantSetting.RoundLimitKey]);
         Assert.Equal(new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100b00"), AssistantSetting.RowIds[AssistantSetting.DailyCallLimitKey]);
         Assert.Equal(new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100c00"), AssistantSetting.RowIds[AssistantSetting.SafetyLimitKey]);
+        Assert.Equal(new Guid("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d100d00"), AssistantSetting.RowIds[AssistantSetting.PrivateAdditionsWaitKey]);
         Assert.All(AssistantSetting.Keys, key => Assert.True(key.Length <= EngineSetting.MaxKeyLength, key));
 
         // No row of another setting shares a key or a row id with them.
@@ -142,8 +144,8 @@ public sealed class AdminAssistantSettingsTests
     [InlineData("no", true)]
     [InlineData("false", true)]
     [InlineData("0", true)]
-    public void T22_25_EveryAcceptWaits_IsOffOnlyForTheExactTextOff(string? stored, bool waits)
-        => Assert.Equal(waits, AssistantSetting.EveryAcceptWaitsFrom(stored));
+    public void T22_25_ASwitch_IsOffOnlyForTheExactTextOff(string? stored, bool on)
+        => Assert.Equal(on, AssistantSetting.SwitchFrom(stored));
 
     [Theory]
     [InlineData(AssistantSetting.RoundLimitKey, null, 20)]
@@ -163,17 +165,21 @@ public sealed class AdminAssistantSettingsTests
         => Assert.Equal(expected, AssistantSetting.LimitFrom(key, stored));
 
     [Fact]
-    public async Task T22_25_WithNoRow_EachReadsItsDefault_AtVersion0_AndThePageShowsTheFourUnderTheAssistant()
+    public async Task T22_25_WithNoRow_EachReadsItsDefault_AtVersion0_AndThePageShowsTheFiveUnderTheAssistant()
     {
         await using var host = await HostAsync();
         try
         {
             var session = await AdminSessionAsync(host);
-            var (waits, _) = await ReadOkAsync(host, session, AssistantSetting.EveryAcceptWaitsKey);
-            Assert.Equal(AssistantSetting.RowIds[AssistantSetting.EveryAcceptWaitsKey], waits.GetProperty("id").GetGuid());
-            Assert.Equal(AssistantSetting.EveryAcceptWaitsKey, waits.GetProperty("key").GetString());
-            Assert.Equal("on", waits.GetProperty("value").GetString());
-            Assert.Equal(0, waits.GetProperty("version").GetInt32());
+            foreach (var key in new[] { AssistantSetting.EveryAcceptWaitsKey, AssistantSetting.PrivateAdditionsWaitKey })
+            {
+                var (waits, _) = await ReadOkAsync(host, session, key);
+                Assert.Equal(AssistantSetting.RowIds[key], waits.GetProperty("id").GetGuid());
+                Assert.Equal(key, waits.GetProperty("key").GetString());
+                Assert.Equal("on", waits.GetProperty("value").GetString());
+                Assert.Equal(0, waits.GetProperty("version").GetInt32());
+            }
+
             foreach (var (key, value) in new[] { (AssistantSetting.RoundLimitKey, 20), (AssistantSetting.DailyCallLimitKey, 100), (AssistantSetting.SafetyLimitKey, 1000) })
             {
                 var (body, _) = await ReadOkAsync(host, session, key);
@@ -192,7 +198,7 @@ public sealed class AdminAssistantSettingsTests
             Assert.Equal(HttpStatusCode.OK, page.StatusCode);
             var heading = html.IndexOf("<h2 id=\"assistant-heading\">The assistant</h2>", StringComparison.Ordinal);
             Assert.True(heading > 0, "No heading \"The assistant\" on the page.");
-            // The heading comes after every speed limit's record, and the four come after it, in order.
+            // The heading comes after every speed limit's record, and the five come after it, in order.
             foreach (var speedKey in Dealoware.Domain.Speed.SpeedLimit.Keys)
                 Assert.True(html.IndexOf($"id=\"details{AdminEngineSettingsPage.SpeedSuffix(speedKey)}\"", StringComparison.Ordinal) < heading, speedKey);
             var at = heading;
@@ -208,12 +214,16 @@ public sealed class AdminAssistantSettingsTests
                 Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.AssistantSettingHint(key)), html, StringComparison.Ordinal);
             }
 
-            Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.EveryAcceptWaitsSettingMissing), html, StringComparison.Ordinal);
+            Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.SwitchSettingMissing(on: true)), html, StringComparison.Ordinal);
             Assert.Contains(AdminSignedOutPage.Encode(AdminConsoleCopy.SpeedLimitSettingMissing(1000)), html, StringComparison.Ordinal);
-            var waitsX = AdminEngineSettingsPage.AssistantSuffix(AssistantSetting.EveryAcceptWaitsKey);
-            Assert.Contains($"<fieldset id=\"edit-value{waitsX}\" class=\"edit-choice\" data-key=\"value\">", html, StringComparison.Ordinal);
-            Assert.Contains($"id=\"edit-value-on{waitsX}\" name=\"value{waitsX}\" value=\"on\" checked", html, StringComparison.Ordinal);
-            Assert.Contains($"id=\"edit-value-off{waitsX}\" name=\"value{waitsX}\" value=\"off\" aria-describedby", html, StringComparison.Ordinal);
+            foreach (var key in new[] { AssistantSetting.EveryAcceptWaitsKey, AssistantSetting.PrivateAdditionsWaitKey })
+            {
+                var waitsX = AdminEngineSettingsPage.AssistantSuffix(key);
+                Assert.Contains($"<fieldset id=\"edit-value{waitsX}\" class=\"edit-choice\" data-key=\"value\">", html, StringComparison.Ordinal);
+                Assert.Contains($"id=\"edit-value-on{waitsX}\" name=\"value{waitsX}\" value=\"on\" checked", html, StringComparison.Ordinal);
+                Assert.Contains($"id=\"edit-value-off{waitsX}\" name=\"value{waitsX}\" value=\"off\" aria-describedby", html, StringComparison.Ordinal);
+            }
+
             Assert.Contains("<div class=\"view\">On</div>", html, StringComparison.Ordinal);
             Assert.Contains("<div class=\"view\">1,000</div>", html, StringComparison.Ordinal);
         }
@@ -396,7 +406,7 @@ public sealed class AdminAssistantSettingsTests
             var text = await refused.Content.ReadAsStringAsync();
             Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"{(int)refused.StatusCode}: {text}");
             var field = Assert.Single(JsonDocument.Parse(text).RootElement.GetProperty("fields").EnumerateObject());
-            var message = key == AssistantSetting.EveryAcceptWaitsKey ? AdminEditCopy.EveryAcceptWaitsInvalid : AdminEditCopy.AssistantLimitInvalid(key);
+            var message = key == AssistantSetting.EveryAcceptWaitsKey ? "Every accept waits must be on or off." : AdminEditCopy.AssistantLimitInvalid(key);
             Assert.Equal(("value", message), (field.Name, field.Value.GetString()));
             Assert.False(await host.ReadAsync(db => db.EngineSettings.AnyAsync(s => s.Key == key)));
             Assert.Empty(await AuditsSinceAsync(host, AssistantSetting.RowIds[key], earlier));

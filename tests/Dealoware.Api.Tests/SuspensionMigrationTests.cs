@@ -18,7 +18,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T24-33 (task document 3.10, 6): migration 30, <c>T24ReportsSuspensionBlocking</c>, is the 30th,
-/// followed only by T61's (migration 31) and the counter's drop (migration 32), and sorts after T49's; it only adds, with no raw SQL and no data, the four nullable columns
+/// followed only by T61's (migration 31), the counter's drop (migration 32) and T47's (migration 33), and sorts after T49's; it only adds, with no raw SQL and no data, the four nullable columns
 /// (<c>Participants.SuspensionReason</c> and <c>SuspendedAt</c>, <c>Artifacts.RemovalReason</c>,
 /// <c>EngineEvents.ParticipantSub</c>), the index <c>IX_Participants_NotShown</c> and the tables
 /// <c>Reports</c> and <c>ParticipantBlocks</c>, and passes the release check; the grants, the database
@@ -41,16 +41,17 @@ public class SuspensionMigrationTests
     ];
 
     [Fact]
-    public void T24_33_TheMigration_Is30th_FollowedOnlyByT61sAndTheCountersDrop_SortsAfterT49s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T24_33_TheMigration_Is30th_FollowedOnlyByT61sTheCountersDropAndT47s_SortsAfterT49s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T61's migration (31) and the counter's drop (32) come after it.
-        Assert.Equal(32, ordered.Count);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^1]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^2]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^3]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^4]);
+        // T61's migration (31), the counter's drop (32) and T47's (33) come after it.
+        Assert.Equal(33, ordered.Count);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^3]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^4]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^5]);
         Assert.EndsWith("_T24ReportsSuspensionBlocking", T24ReportsSuspensionBlocking.MigrationId, StringComparison.Ordinal);
         Assert.True(string.CompareOrdinal(T24ReportsSuspensionBlocking.MigrationId, T49Ratings.MigrationId) > 0);
 

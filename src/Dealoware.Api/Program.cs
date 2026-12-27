@@ -128,6 +128,9 @@ builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>()
 // given its key. The second lock, its switch, is an engine setting and starts off.
 var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
 builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
+// T47 (E9.6, task document 2.6): the same check for a public knowledge text, behind T47's seam.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeFieldCheck>();
 
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
 builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealoware.Api.Doorway.DoorwayToolExecutor>();
@@ -142,6 +145,8 @@ builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayLimits>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayAccepts>();
+// T47 (task document 2.5): what an assistant suggests for its owner's knowledge files.
+builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayKnowledgeSuggestions>();
 
 // Fail closed outside Development: catch InvalidOperationException from key validation and
 // Environment.Exit(1) when running as the real Dealoware.Api process. An unhandled throw here
@@ -231,6 +236,34 @@ builder.Services.AddSingleton(platformSettings);
 builder.Services.AddSingleton<Dealoware.Api.Platform.PlatformSignatureWarnings>();
 builder.Services.AddPlatformEndpoints();
 builder.Services.AddEventServices(builder.Configuration);
+
+// T47 (E9.7, task document 2.8): the secure store of platform knowledge, none by default. An
+// unknown adapter, or a missing or wrong setting of the https one, exits with 1 when running as
+// the real Dealoware.Api process, with one line naming the setting, never its value. The store
+// itself is not called at start.
+Dealoware.Infrastructure.Knowledge.PlatformKnowledgeOptions platformKnowledge;
+try
+{
+    platformKnowledge = Dealoware.Infrastructure.Knowledge.PlatformKnowledgeOptions.Read(
+        key => builder.Configuration[key], builder.Environment.IsDevelopment());
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddPlatformKnowledge(platformKnowledge);
+// T47 (E9.2, E9.5, task document 2.3): the one place that says who reads and writes which file.
+builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeAccess>();
+// T47 (E7.1, task document 2.10): tells the owner, once a UTC day, that a suggestion waits.
+builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeWaitingTeller>();
 
 var jwtSettings = new JwtSettings
 {
@@ -396,6 +429,9 @@ else
 app.Logger.LogInformation("{PlatformLine}", platformSettings.StartupLine());
 if (platformSettings.NoWayToMakeParticipants)
     app.Logger.LogWarning("[Platform] Open sign-up is off and no Platform identity is set: no participant can be made.");
+
+// T47 (task document 2.8): which adapter reads platform knowledge, never the store's address or key.
+app.Logger.LogInformation("[PlatformKnowledge] Adapter: {Adapter}", platformKnowledge.Adapter);
 
 // The speed limits, said once at start-up (a JSON log line like every other), T18 (task document
 // §2.1): every limit, the engine settings' five as their defaults on this copy (a settings row
@@ -583,6 +619,10 @@ app.MapDefaultStrategyReadEndpoints();
 // T49: a person's own standing, and a side's feedback after a deal
 app.MapStandingEndpoints();
 app.MapDealFeedbackEndpoints();
+// T47: the owner's calls on their knowledge files, and the public files others may read
+app.MapKnowledgeEndpoints();
+// T47: the owner's decisions on what their assistant suggested for those files
+app.MapKnowledgeSuggestionEndpoints();
 app.MapAssistantEndpoints();
 app.MapBudgetEndpoints();
 app.MapInboundConnectorEndpoints();

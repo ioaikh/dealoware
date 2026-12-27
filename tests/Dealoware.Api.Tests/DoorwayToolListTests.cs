@@ -7,7 +7,8 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T22-01 (task document 3.1): the assistant's list holds the five reads and the six moves (the
 /// accept from T22f), each declaring only what its answer carries and only to read it; no tool
-/// declares an identity class or a share, and <c>share_contact_email</c> is gone.
+/// declares an identity class or a share, and <c>share_contact_email</c> is gone. T47-27: the two
+/// knowledge tools, thirteen in all.
 /// </summary>
 public class DoorwayToolListTests
 {
@@ -26,12 +27,12 @@ public class DoorwayToolListTests
         => tool.FieldDeclarations.Select(d => d.FieldClass.Name).ToArray();
 
     [Fact]
-    public void T22_01_TheList_IsTheEleven_TheFiveReads_AndTheSixMoves()
+    public void T22_01_TheList_IsTheThirteen_TheFiveReads_TheSixMoves_AndTheTwoKnowledgeTools()
     {
         var list = new ToolAllowlist();
         Assert.Equal(
             ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile",
-             "get_strategy", "list_artifacts", "withdraw_offer"],
+             "get_strategy", "list_artifacts", "read_knowledge", "suggest_knowledge", "withdraw_offer"],
             list.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.Equal(
             [DoorwayTools.GetProfile, DoorwayTools.GetNegotiation, DoorwayTools.GetStrategy, DoorwayTools.GetListing, DoorwayTools.ListArtifacts],
@@ -41,7 +42,16 @@ public class DoorwayToolListTests
             DoorwayMoves);
         Assert.All(DoorwayMoves, m => Assert.True(DoorwayTools.IsMove(m)));
         Assert.All(DoorwayReads, r => Assert.False(DoorwayTools.IsMove(r)));
-        Assert.Equal(11, list.GetAllowedToolNames().Count());
+        Assert.Equal((DoorwayTools.ReadKnowledge, DoorwayTools.SuggestKnowledge), ("read_knowledge", "suggest_knowledge"));
+        Assert.Equal(13, list.GetAllowedToolNames().Count());
+
+        // T47 (its 2.1): a request key is taken by what changes something: the moves, and the
+        // suggestion, which is no move.
+        Assert.Equal(
+            [.. DoorwayMoves.Append("suggest_knowledge").Order(StringComparer.Ordinal)],
+            list.GetAllowedToolNames().Where(DoorwayTools.TakesRequestKey).Order(StringComparer.Ordinal).ToArray());
+        Assert.False(DoorwayTools.IsMove("read_knowledge"));
+        Assert.False(DoorwayTools.IsMove("suggest_knowledge"));
         foreach (var gone in new[] { "share_contact_email", "raw_db_query" })
         {
             Assert.False(list.IsAllowed(gone));
@@ -70,6 +80,9 @@ public class DoorwayToolListTests
         Assert.Equal(
             ["DoorwayFacts", "OfferNegotiationId", "OfferAmount", "OfferCurrency", "OfferTerms", "OfferStatus", "NegotiationStatus"],
             Declared(list.GetTool("accept_offer")!));
+        // T47 (its 2.5): the files' texts, each of its audience's class; what became of a suggestion.
+        Assert.Equal(["DoorwayFacts", "KnowledgePublic", "KnowledgePrivate"], Declared(list.GetTool("read_knowledge")!));
+        Assert.Equal(["DoorwayFacts"], Declared(list.GetTool("suggest_knowledge")!));
 
         foreach (var name in list.GetAllowedToolNames())
         {

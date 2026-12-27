@@ -126,14 +126,21 @@ public sealed class EngineEvent
     /// </summary>
     public const string ListingReleased = "listing-released";
 
-    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's, T49's, T24's and T61's.</summary>
+    /// <summary>
+    /// T47 (E9.4, E7.1, T47 task document 2.10): what an assistant suggests for its owner's knowledge
+    /// waits for the owner. Its actor the owner, to the owner only; it names no negotiation, no file
+    /// and no text. Once per owner and UTC day, by its dedupe key (<see cref="KnowledgeWaitingKey"/>).
+    /// </summary>
+    public const string KnowledgeWaiting = "knowledge-waiting";
+
+    /// <summary>Every type the engine writes: T17's seventeen, T22's, T63's, T49's, T24's, T61's and T47's.</summary>
     public static readonly IReadOnlyList<string> Types =
     [
         NegotiationStarted, OfferPlaced, OfferCountered, OfferAccepted, OfferDeclined, OfferWithdrawn,
         OfferCancelled, NegotiationClosed, NegotiationExpired, NegotiationExpiring, NegotiationPaused,
         NegotiationResumed, ListingReserved, ListingCompleted, ListingReopened, ListingRemoved, Deal,
         DoorwayStopped, ApprovalNeeded, ApprovalAnswered, ParametersNeeded, DealFeedback, ParticipantSuspended,
-        ListingHeld, ListingReleased
+        ListingHeld, ListingReleased, KnowledgeWaiting
     ];
 
     // ---- Reasons ----
@@ -307,17 +314,20 @@ public sealed class EngineEvent
         // T22e2 (2.10): an event that names neither a negotiation nor a listing is taken only for
         // the safety-limit stop, its actor a participant's sub and that participant's ID given for
         // its order group; T24 (3.6): and for the operator's participant-suspended, with the
-        // participant's ID and sub. Every other one is refused with the built text. A participant's
-        // ID is given for nothing else, and their sub for participant-suspended alone.
+        // participant's ID and sub; T47 (2.10): and for knowledge-waiting, as the safety-limit stop
+        // is, with no reason. Every other one is refused with the built text. A participant's ID is
+        // given for nothing else, and their sub for participant-suspended alone.
         var hasParticipant = participantId is { } p && p != Guid.Empty;
         var isSafetyStop = type == DoorwayStopped && reason == ReasonSafetyLimit && kind == ActorParticipant
             && hasParticipant && participantSub is null;
         var isSuspension = type == ParticipantSuspended && kind == ActorOperator && reason is null
             && hasParticipant && !string.IsNullOrWhiteSpace(participantSub);
+        var isKnowledgeWaiting = type == KnowledgeWaiting && kind == ActorParticipant && reason is null
+            && hasParticipant && participantSub is null;
         var namesOnlyItsParticipant = negotiationId is null && artifactId is null;
         if (namesOnlyItsParticipant
-            ? !(isSafetyStop || isSuspension)
-            : participantId is not null || participantSub is not null || type == ParticipantSuspended)
+            ? !(isSafetyStop || isSuspension || isKnowledgeWaiting)
+            : participantId is not null || participantSub is not null || type is ParticipantSuspended or KnowledgeWaiting)
         {
             throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
         }
@@ -394,6 +404,10 @@ public sealed class EngineEvent
     /// <summary>T49 (T49 2.6): the dedupe key of <c>deal-feedback</c>, one per negotiation and side (<c>a</c> or <c>b</c>).</summary>
     public static string DealFeedbackKey(Guid negotiationId, string side) => $"{DealFeedback}:{negotiationId:N}:{side}";
 
+    /// <summary>T47 (T47 2.10): the dedupe key of <c>knowledge-waiting</c>, one per owner and UTC date.</summary>
+    public static string KnowledgeWaitingKey(Guid participantId, DateOnly utcDate)
+        => $"{KnowledgeWaiting}:{participantId:N}:{DateText(utcDate)}";
+
     private static string DateText(DateOnly utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string GroupOf(Guid? negotiationId, Guid? artifactId, Guid? participantId)
@@ -403,11 +417,11 @@ public sealed class EngineEvent
 
     /// <summary>
     /// A listing event goes to the owner only; the others to both parties. T22e2: an event that
-    /// names only its participant (the safety-limit stop) is not a listing event.
+    /// names only its participant (<see cref="NamesOnlyItsParticipant"/>) is not a listing event.
     /// </summary>
     public bool IsListingEvent => NegotiationId is null && ArtifactId is not null;
 
-    /// <summary>T22e2 (2.10): the safety-limit stop, and T24's participant-suspended, which name neither a negotiation nor a listing.</summary>
+    /// <summary>T22e2 (2.10): the safety-limit stop, T24's participant-suspended and T47's knowledge-waiting, which name neither a negotiation nor a listing.</summary>
     public bool NamesOnlyItsParticipant => NegotiationId is null && ArtifactId is null;
 
     /// <summary>
@@ -415,12 +429,13 @@ public sealed class EngineEvent
     /// the Platform for that actor: <c>doorway-stopped</c> for a side's daily limit or a
     /// participant's safety limit; T22f: <c>approval-needed</c> and <c>approval-answered</c>, to the
     /// waiting accept's owner; T63f: <c>parameters-needed</c>, to the side's owner (T63 2.10); T49:
-    /// <c>deal-feedback</c>, to its giver (T49 2.6).
+    /// <c>deal-feedback</c>, to its giver (T49 2.6); T47: <c>knowledge-waiting</c>, to the owner whose
+    /// assistant suggested (T47 2.10).
     /// Every other event goes to both parties of its negotiation, or to its listing's owner, as
     /// built. By type and reason, in this one place.
     /// </summary>
     public bool IsToItsActorOnly
-        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded or DealFeedback
+        => Type is ApprovalNeeded or ApprovalAnswered or ParametersNeeded or DealFeedback or KnowledgeWaiting
            || (Type == DoorwayStopped && Reason is ReasonDailyLimit or ReasonSafetyLimit);
 
     /// <summary>

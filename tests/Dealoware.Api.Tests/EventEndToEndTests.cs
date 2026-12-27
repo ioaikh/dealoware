@@ -88,7 +88,8 @@ public class EventEndToEndTests
         {
             // T22f (task document 2.10): an approval event goes to its owner (the actor) only;
             // T63f (T63 2.10): so does parameters-needed, one for each side of each plain start;
-            // T49 (T49 2.6): so does deal-feedback, one for each side that gave it.
+            // T49 (T49 2.6): so does deal-feedback, one for each side that gave it; T47 (T47 2.10):
+            // so does knowledge-waiting, which names no negotiation.
             // Named by type and reason, not read from the rule under test.
             if (WaitingAcceptSupport.IsToItsOwnerAlone(e.Type, e.Reason))
                 return [e.ActorSub!];

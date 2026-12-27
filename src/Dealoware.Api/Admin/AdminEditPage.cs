@@ -547,14 +547,14 @@ public static class AdminEditPage
             : null;
 
     /// <summary>
-    /// T22 (task document 2.9): "every accept waits" on S-E1, as two radio buttons, On and Off; the
-    /// script sends the checked one's value, <c>on</c> or <c>off</c>.
+    /// T22 (task document 2.9), T47 (2.9): one of the assistant's switches on S-E1, as two radio
+    /// buttons, On and Off; the script sends the checked one's value, <c>on</c> or <c>off</c>.
     /// </summary>
-    internal static string? EveryAcceptWaitsSetting(Plan plan, bool on)
-        => plan.AssistantSettingKey == Dealoware.Domain.Settings.AssistantSetting.EveryAcceptWaitsKey
+    internal static string? AssistantSwitchSetting(Plan plan, bool on)
+        => plan.AssistantSettingKey is { } key && Dealoware.Domain.Settings.AssistantSetting.IsSwitch(key)
             ? Edit(OnOffInput(
-                AdminConsoleCopy.AssistantSettingName(plan.AssistantSettingKey),
-                $"<p id=\"edit-value-hint{plan.Suffix}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(plan.AssistantSettingKey))}</p>",
+                AdminConsoleCopy.AssistantSettingName(key),
+                $"<p id=\"edit-value-hint{plan.Suffix}\" class=\"hint\">{E(AdminConsoleCopy.AssistantSettingHint(key))}</p>",
                 "edit-value-hint" + plan.Suffix, on, plan.Suffix))
             : null;
 

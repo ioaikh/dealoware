@@ -203,7 +203,12 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
         foreach (var (key, company) in new[] { (FieldCheckSetting.JevKey, "TypeSafe AI"), (FieldCheckSetting.ModelKey, "Anthropic") })
         {
             var about = AdminConsoleCopy.FieldCheckSettingAbout(key);
-            Assert.Contains("The words of a listing, its locations included, and the intent of a start are sent to " + company, about, StringComparison.Ordinal);
+            // T47: public notes too, and an assistant's suggestion for them before its owner has approved it.
+            Assert.Contains(
+                "The words of a listing, its locations included, the intent of a start and the text of public notes are sent to " + company + ", another company. "
+                + "What an assistant suggests for public notes is sent before its owner approves it. ",
+                about,
+                StringComparison.Ordinal);
             // What stays here is what the engine's own rules find, and no more: he decides on these words.
             Assert.EndsWith(
                 "Nothing of the account, no price and no date is sent with them. "
@@ -213,7 +218,11 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
                 StringComparison.Ordinal);
         }
 
-        Assert.Contains("Off also turns off the search for hidden contact details", AdminConsoleCopy.FieldCheckSettingAbout(FieldCheckSetting.ListingContactCheckKey), StringComparison.Ordinal);
+        Assert.Contains(
+            "Off also turns off the search for hidden contact details by the outside services, in public notes too. "
+            + "Public notes themselves can never hold an email address, a link or a phone number, whatever this says.",
+            AdminConsoleCopy.FieldCheckSettingAbout(FieldCheckSetting.ListingContactCheckKey),
+            StringComparison.Ordinal);
 
         // The contact checks are on and the services off, with no row; the cap is 1,000.
         foreach (var (key, on) in new[]

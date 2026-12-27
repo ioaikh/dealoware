@@ -2,6 +2,7 @@ using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldChecks;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Ratings;
@@ -204,6 +205,14 @@ public class DealowareDbContext : DbContext
 
     /// <summary>T61 (E1.6): the holds of listings; one open hold per listing at most.</summary>
     public DbSet<ListingHold> ListingHolds => Set<ListingHold>();
+    /// <summary>T47 (E9.1): the knowledge files, one per kind, subject, audience and owner.</summary>
+    public DbSet<KnowledgeFile> KnowledgeFiles => Set<KnowledgeFile>();
+
+    /// <summary>T47 (E9.1): the files' history, the latest 100 changes of each.</summary>
+    public DbSet<KnowledgeRevision> KnowledgeRevisions => Set<KnowledgeRevision>();
+
+    /// <summary>T47 (E9.4): what assistants proposed for their owners' files.</summary>
+    public DbSet<KnowledgeSuggestion> KnowledgeSuggestions => Set<KnowledgeSuggestion>();
 
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
@@ -336,6 +345,10 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new FieldCheckTermEntityConfiguration());
         modelBuilder.ApplyConfiguration(new FieldTermProposalEntityConfiguration());
         modelBuilder.ApplyConfiguration(new ListingHoldEntityConfiguration());
+        // T47: the knowledge files, their history and the suggestions
+        modelBuilder.ApplyConfiguration(new KnowledgeFileEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeRevisionEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new KnowledgeSuggestionEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

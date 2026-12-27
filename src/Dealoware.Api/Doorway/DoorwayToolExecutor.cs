@@ -1,4 +1,6 @@
+using System.Globalization;
 using Dealoware.Api.Endpoints;
+using Dealoware.Api.Knowledge;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Search;
@@ -28,9 +30,13 @@ namespace Dealoware.Api.Doorway;
 /// <item><c>list_artifacts</c>: T11's one search function, <see cref="ListingSearch"/>;</item>
 /// <item><c>get_profile</c>: the caller's safety allowance only (T22e2; 2.7, 3.2): the limit, the
 /// day's count (this call included, the handler having taken it) and the next UTC midnight.</item>
+/// <item><c>read_knowledge</c> (T47, its task document 2.5): the knowledge files
+/// <see cref="KnowledgeAccess"/> lets the caller read, each text judged by the scrubber as its real
+/// reader.</item>
 /// </list>
-/// T22e2 (2.7): a read that names a negotiation (<c>get_negotiation</c>, <c>get_strategy</c>) takes
-/// the caller's side's daily counter once the negotiation is found as the caller may see it, so a
+/// <c>suggest_knowledge</c> is <see cref="DoorwayKnowledgeSuggestions"/>'.
+/// T22e2 (2.7): a read that names a negotiation (<c>get_negotiation</c>, <c>get_strategy</c>,
+/// <c>read_knowledge</c> with one) takes the caller's side's daily counter once the negotiation is found as the caller may see it, so a
 /// call on a negotiation the caller cannot see is 404 and not counted there.
 /// No field holds a name, an email, a bot's name or any participant's sub, the caller's own
 /// included: a participant is <c>you</c> or <c>other-party</c>, and a listing's owner is left out
@@ -48,6 +54,8 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     private readonly DealowareDbContext _db;
     private readonly DoorwayMoveRunner _moves;
     private readonly DoorwayLimits _limits;
+    private readonly KnowledgeAccess _knowledge;
+    private readonly DoorwayKnowledgeSuggestions _suggestions;
 
     public DoorwayToolExecutor(
         INegotiationRepository negotiations,
@@ -56,7 +64,9 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         ListingSearch search,
         DealowareDbContext db,
         DoorwayMoveRunner moves,
-        DoorwayLimits limits)
+        DoorwayLimits limits,
+        KnowledgeAccess knowledge,
+        DoorwayKnowledgeSuggestions suggestions)
     {
         _negotiations = negotiations;
         _artifacts = artifacts;
@@ -65,6 +75,8 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         _db = db;
         _moves = moves;
         _limits = limits;
+        _knowledge = knowledge;
+        _suggestions = suggestions;
     }
 
     public async Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
@@ -81,6 +93,8 @@ public sealed class DoorwayToolExecutor : IToolExecutor
             DoorwayTools.GetStrategy => await GetStrategyAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
             DoorwayTools.GetListing => await GetListingAsync(tool.Name, caller, Parameters<ListingTarget>(request).ArtifactId, cancellationToken),
             DoorwayTools.ListArtifacts => await ListArtifactsAsync(tool.Name, caller, Parameters<SearchParameters>(request), cancellationToken),
+            DoorwayTools.ReadKnowledge => await ReadKnowledgeAsync(tool.Name, caller, Parameters<KnowledgeReadParameters>(request), cancellationToken),
+            DoorwayTools.SuggestKnowledge => await _suggestions.SuggestAsync(tool, caller, Parameters<KnowledgeSuggestionParameters>(request), request.RequestKey, cancellationToken),
             // T22e1 (2.2): the moves, through the shared move code with the guard.
             _ when DoorwayTools.IsMove(tool.Name) => await _moves.RunAsync(tool, caller, request.Parameters, request.RequestKey, cancellationToken),
             _ => throw new InvalidOperationException("The doorway has no such tool.")
@@ -309,6 +323,69 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     }
 
     /// <summary>
+    /// T47 (its task document 2.5): whole knowledge files, as their owners wrote them. With no
+    /// member, the caller's own side's; with a negotiation, those and what a party may read of it,
+    /// the daily counter and then the end time applied first, as <c>get_negotiation</c> does; with a
+    /// listing, its files alone. Which files is <see cref="KnowledgeAccess"/>'s to say.
+    /// </summary>
+    private async Task<ToolResponse> ReadKnowledgeAsync(
+        string toolName, DoorwayCaller caller, KnowledgeReadParameters parameters, CancellationToken cancellationToken)
+    {
+        var reader = new KnowledgeReader(caller.Sub, caller.ParticipantId);
+        if (parameters.ArtifactId is { } listingId)
+        {
+            return await _knowledge.ListingForAssistantAsync(reader, listingId, cancellationToken) is { } files
+                ? ToolResponse.Ok(toolName, KnowledgeFields(files))
+                : ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+        }
+
+        Negotiation? negotiation = null;
+        if (parameters.NegotiationId is { } id)
+        {
+            negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
+            if (negotiation is null)
+                return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+
+            if (await DailyAsync(negotiation, caller, cancellationToken) is { } limited)
+                return ToolResponse.Refused(toolName, limited);
+
+            negotiation = await ExpiryOnRead.ApplyOnReadAsync(
+                negotiation, _db, ct => _negotiations.GetByIdForPartyAsync(id, caller.Sub, ct), cancellationToken);
+            if (negotiation is null)
+                return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
+        }
+
+        return ToolResponse.Ok(
+            toolName, KnowledgeFields(await _knowledge.ForAssistantAsync(reader, caller.BotId, negotiation, cancellationToken)));
+    }
+
+    /// <summary>
+    /// T47 (2.5, 3.2): the fields of the files picked for the caller: whose side, about what, for
+    /// whom, the version for the own side alone, and the text when there is any. The text's class and
+    /// context come from the stored row, never from <see cref="AssistantKnowledge.Own"/>: a private
+    /// row of somebody else's, taken for the caller's by a mistake of the code, is stripped by the
+    /// scrubber.
+    /// </summary>
+    internal static List<AgentContextField> KnowledgeFields(IReadOnlyList<AssistantKnowledge> files)
+    {
+        var fields = new List<AgentContextField>();
+        for (var i = 0; i < files.Count; i++)
+        {
+            var (own, subject, audience, read) = files[i];
+            var at = $"files.{i}.";
+            fields.Add(Field(at + "whose", FieldClass.DoorwayFacts, own ? "you" : "other-party"));
+            fields.Add(Field(at + "subject", FieldClass.DoorwayFacts, subject));
+            fields.Add(Field(at + "audience", FieldClass.DoorwayFacts, audience));
+            if (own)
+                fields.Add(Field(at + "version", FieldClass.DoorwayFacts, (read?.File.Version ?? 0).ToString(CultureInfo.InvariantCulture)));
+            if (read is { File.Body.Length: > 0 })
+                fields.Add(AgentContextField.Create(at + "text", read.FieldClass, read.File.Body, read.Context));
+        }
+
+        return fields;
+    }
+
+    /// <summary>
     /// A listing at the doorway (3.2's table): the members of a search item under their own
     /// names, each path with one class. Never the owner.
     /// </summary>
@@ -377,7 +454,17 @@ public static class DoorwayTools
     public const string WithdrawOffer = "withdraw_offer";
     public const string CloseNegotiation = "close_negotiation";
 
-    /// <summary>T22e1: a tool that changes something, which takes T16's request key (3.3).</summary>
+    // T47 (its task document 2.5): the knowledge tools.
+    public const string ReadKnowledge = "read_knowledge";
+    public const string SuggestKnowledge = "suggest_knowledge";
+
+    /// <summary>T22e1: a negotiation move, which the guard judges (2.4).</summary>
     public static bool IsMove(string toolName)
         => toolName is CreateOffer or CounterOffer or AcceptOffer or DeclineOffer or WithdrawOffer or CloseNegotiation;
+
+    /// <summary>
+    /// A tool that changes something, which takes T16's request key (3.3): the moves and, from T47,
+    /// <c>suggest_knowledge</c>, which is no move. A read ignores the key.
+    /// </summary>
+    public static bool TakesRequestKey(string toolName) => IsMove(toolName) || toolName == SuggestKnowledge;
 }
