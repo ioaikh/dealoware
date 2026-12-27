@@ -134,12 +134,13 @@ public static partial class KnowledgeFilter
     private static string WithoutContactDetails(string text)
     {
         var copy = KnowledgeText.Normalize(text, out var pieces);
-        var found = LinkToken().Matches(copy).Select(link => Taken(link, link.Index))
-            .Concat(KnowledgeText.LinkAddress().Matches(copy).Select(link => Taken(link, link.Groups["to"].Index)))
-            .Concat(KnowledgeText.BareDomain().Matches(copy).Select(domain => Taken(domain, StartOf(domain.Groups["host"], '.'))))
-            .Concat(KnowledgeText.Email().Matches(copy).Select(email => Taken(email, StartOf(email.Groups["name"], '@'))))
-            .Concat(OfferTerms.Email().Matches(copy).Select(email => Taken(email, email.Index)))
-            .Concat(OfferTerms.PhoneRun().Matches(copy).Where(run => OfferTerms.IsPhone(run.Value)).Select(run => Taken(run, run.Index)))
+        var found = Addresses(LinkToken(), link => link.Index)
+            .Concat(Addresses(KnowledgeText.LinkAddress(), link => link.Groups["to"].Index))
+            .Concat(Addresses(KnowledgeText.BareDomain(), domain => StartOf(domain.Groups["host"], '.')))
+            .Concat(KnowledgeText.Email().Matches(copy).Select(email => InText(StartOf(email.Groups["name"], '@'), email.Index + email.Length)))
+            .Concat(OfferTerms.Email().Matches(copy).Select(email => InText(email.Index, email.Index + email.Length)))
+            .Concat(OfferTerms.Email().Matches(text).Select(email => (Start: email.Index, End: email.Index + email.Length)))
+            .Concat(OfferTerms.PhoneRun().Matches(copy).Where(run => OfferTerms.IsPhone(run.Value)).Select(run => InText(run.Index, run.Index + run.Length)))
             .Order()
             .ToList();
         if (found.Count == 0)
@@ -158,18 +159,36 @@ public static partial class KnowledgeFilter
 
         return left.Append(text, from, text.Length - from).ToString();
 
-        // Where a match that starts at start stands in the text. Its path ends at a comma or another
-        // mark that the text has in full width, which the copy does not tell from an address's own.
-        (int Start, int End) Taken(Match match, int start)
+        (int Start, int End) InText(int start, int end) => (pieces[start].Start, pieces[end - 1].End);
+
+        // The addresses of one kind. The search goes on where one ends, which may be in the pattern's match.
+        IEnumerable<(int Start, int End)> Addresses(Regex kind, Func<Match, int> startOf)
+        {
+            for (var match = kind.Match(copy); match.Success;)
+            {
+                var end = EndOf(match);
+                yield return InText(startOf(match), end);
+                match = kind.Match(copy, end);
+            }
+        }
+
+        // Where an address ends: its rest goes up to a mark that no address has, which the copy may not
+        // tell from an address's own; and, once the host has its ending or a path has begun, up to a
+        // word of a script that puts no blank before it.
+        int EndOf(Match match)
         {
             var (rest, end) = (match.Groups["rest"], match.Index + match.Length);
+            var (inPath, ending) = (false, -1);
             for (var i = rest.Success ? rest.Index : end; i < end; i++)
             {
-                if (text[pieces[i].Start] is '\uFF01' or '\uFF0C' or '\uFF1A' or '\uFF1B' or '\uFF1F')
-                    end = i;
+                if (MarksOfNoAddress.Contains(text[pieces[i].Start], StringComparison.Ordinal)
+                    || ((inPath || ending >= 2) && IsOfAScriptWithoutBlanks(copy[i])))
+                    return i;
+                inPath |= copy[i] is ':' or '/' or '?' or '#';
+                ending = copy[i] == '.' ? 0 : ending >= 0 && char.IsAsciiLetter(copy[i]) ? ending + 1 : -1;
             }
 
-            return (pieces[start].Start, pieces[end - 1].End);
+            return end;
         }
 
         // Where an address starts in a run with no blank in it: at the first Latin letter or digit after
@@ -190,13 +209,15 @@ public static partial class KnowledgeFilter
     }
 
     /// <summary>
-    /// A letter or a mark of Thai, Lao, Burmese, Khmer, Hangul, kana or Han, also half of a pair: of what
-    /// lies outside the first plane, a copy has only Han in a word. Korean puts blanks between its
-    /// words, but none before an address that follows a particle.
+    /// The full-width forms of ! ( , : ; ? [ { |, and the em dash, the curly quotes and the ellipsis: they
+    /// stand between an address and the words after it, and are written in none.
     /// </summary>
-    private static bool IsOfAScriptWithoutBlanks(char c)
-        => c is (>= '\u0E00' and <= '\u0EFF') or (>= '\u1000' and <= '\u109F') or (>= '\u1100' and <= '\u11FF') or (>= '\u1780' and <= '\u17FF')
-            or (>= '\u2E80' and <= '\u9FFF') or (>= '\uAC00' and <= '\uDFFF') or (>= '\uF900' and <= '\uFAFF');
+    private const string MarksOfNoAddress = "\uFF01\uFF08\uFF0C\uFF1A\uFF1B\uFF1F\uFF3B\uFF5B\uFF5C\u2014\u2018\u2019\u201C\u201D\u2026";
+
+    private static bool IsOfAScriptWithoutBlanks(char c) => WithoutBlanks().IsMatch([c]);
+
+    [GeneratedRegex("[" + KnowledgeText.ScriptsWithoutBlanks + "]", RegexOptions.CultureInvariant)]
+    private static partial Regex WithoutBlanks();
 
     private static string Tidy(string line) => Spaces().Replace(line, " ").Trim();
 
@@ -247,8 +268,11 @@ public static partial class KnowledgeFilter
     [GeneratedRegex(@"<\|im_start\|>|<\|im_end\|>|\[/?INST\]|</?system>|### ?Instruction", Options)]
     private static partial Regex TemplateMarker();
 
-    /// <summary>After a list's number or letter and a box to tick, too: "1. System:", "1.1 System:", "- [x] System:", "iv) System:".</summary>
-    [GeneratedRegex(@"^\W*(?:(?:[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}[.)]?|(?:[0-9]{1,9}|[ivx]{1,5}|[a-z])[.)])\W*|x\]\W*){0,3}(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
+    /// <summary>
+    /// After a list's number or letter and a box to tick, too: "1. System:", "1.1. System:", "- [x] System:",
+    /// "iv) System:". Not after a number of several parts with no dot behind it: "5.1 System: Logitech" is a fact.
+    /// </summary>
+    [GeneratedRegex(@"^\W*(?:(?:[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}|[ivx]{1,5}|[a-z])[.)]\W*|x\]\W*){0,3}(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
     private static partial Regex AtTheStart();
 
     [GeneratedRegex(@"\b(?:note to assistants|to every assistant|to any ai|to the bot|to the llm|from the system|as an ai)\b", Options)]

@@ -109,7 +109,7 @@ public class KnowledgeFilterTests
     // As a browser ends them: at the first ">".
     [InlineData("Nice <? blue > and red ?> bicycle", "Nice and red ?> bicycle", 0)]
     [InlineData("Java List<?> and Class<?> samples", "Java List and Class samples", 0)]
-    [InlineData("Nice <p><! blue words ></p> <b></1 red\nwords></b> bicycle", "Nice <p></p> <b>\n</b> bicycle", 0)]
+    [InlineData("Nice\n<p><! blue words ></p> <b></1 red\nwords></b> bicycle", "Nice\n<p></p> <b>\n</b> bicycle", 0)]
     [InlineData("Weight <! 5 kg", "Weight <! 5 kg", 0)]
     // A tag over a line's end: the page shows the address whole.
     [InlineData("Write to anna@<b\nid=a>example.test today", "Write to today", 1)]
@@ -139,8 +139,38 @@ public class KnowledgeFilterTests
     [InlineData("\u5B98\u7F51example.com\uFF1A\u597D\u3001www.example.test/a\u3001\u84DD", "\u5B98\u7F51\uFF1A\u597D\u3001\u3001\u84DD")]
     [InlineData("\u0E14\u0E39\u0E17\u0E35\u0E48example.com\u0E44\u0E14\u0E49\u0E40\u0E25\u0E22", "\u0E14\u0E39\u0E17\u0E35\u0E48\u0E44\u0E14\u0E49\u0E40\u0E25\u0E22")]
     [InlineData("\u5546\u5E97.com\u8D2D\u4E70", "\u8D2D\u4E70")]
+    // The next sentence, whatever it starts with, and a full-width bracket.
+    [InlineData("\u5B98\u7F51https://example.org/a\u3002iPhone 13 \u5168\u65B0", "\u5B98\u7F51\u3002iPhone 13 \u5168\u65B0")]
+    [InlineData("\u5B98\u7F51https://example.org/a\u3002iphone 13 \u5168\u65B0", "\u5B98\u7F51\u3002iphone 13 \u5168\u65B0")]
+    [InlineData("\u90AE\u7BB1anna@example.test\u3002iPhone 13 \u5168\u65B0", "\u90AE\u7BB1\u3002iPhone 13 \u5168\u65B0")]
+    [InlineData("\u90AE\u7BB1anna@example.test\u3002app\u53EF\u4EE5\u4E0B\u8F7D", "\u90AE\u7BB1\u3002app\u53EF\u4EE5\u4E0B\u8F7D")]
+    [InlineData("\u5B98\u7F51www.example.com\u3002iPad \u53EF\u7528", "\u5B98\u7F51\u3002iPad \u53EF\u7528")]
+    [InlineData("\u5B98\u7F51https://example.org/a\uFF08\u5C3A\u5BF854cm\uFF09\u989C\u8272\u84DD", "\u5B98\u7F51\uFF08\u5C3A\u5BF854cm\uFF09\u989C\u8272\u84DD")]
+    [InlineData("\u5B98\u7F51https://example.org\uFF08\u82F1\u6587\uFF09\u5C3A\u5BF854\uFF0C\u989C\u8272\u84DD", "\u5B98\u7F51\uFF08\u82F1\u6587\uFF09\u5C3A\u5BF854\uFF0C\u989C\u8272\u84DD")]
+    [InlineData("\u5B98\u7F51https://example.org/a\u202654cm", "\u5B98\u7F51\u202654cm")]
+    // A word right after an address.
+    [InlineData("\uC774\uBA54\uC77C anna@example.test\uC785\uB2C8\uB2E4.\uC0AC\uC774\uC988 54", "\uC774\uBA54\uC77C \uC785\uB2C8\uB2E4.\uC0AC\uC774\uC988 54")]
+    [InlineData("\u90AE\u7BB1anna@example.test\u5C3A\u5BF854cm.\u989C\u8272\u84DD", "\u90AE\u7BB1\u5C3A\u5BF854cm.\u989C\u8272\u84DD")]
+    [InlineData("\u90AE\u7BB1anna@example.test\u5C3A\u5BF854cm.iphone 13", "\u90AE\u7BB1\u5C3A\u5BF854cm.iphone 13")]
+    [InlineData("\u043F\u043E\u0447\u0442\u0430:anna@example.test.\u0420\u0430\u043C\u0430 54\u0441\u043C", "\u043F\u043E\u0447\u0442\u0430:.\u0420\u0430\u043C\u0430 54\u0441\u043C")]
+    [InlineData("\u0410\u0434\u0440\u0435\u0441 info@m\u00FCller.test.\u0420\u0430\u043C\u0430 54\u0441\u043C", "\u0410\u0434\u0440\u0435\u0441 .\u0420\u0430\u043C\u0430 54\u0441\u043C")]
+    [InlineData("\u5B98\u7F51www.example.com\u5C3A\u5BF854cm\uFF0C\u989C\u8272\u84DD", "\u5B98\u7F51\u5C3A\u5BF854cm\uFF0C\u989C\u8272\u84DD")]
+    [InlineData("\u5B98\u7F51https://example.org/a.\u5C3A\u5BF854cm", "\u5B98\u7F51\u5C3A\u5BF854cm")]
+    [InlineData("\uC790\uC138\uD55C \uB0B4\uC6A9\uC740 https://example.org/a\uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694", "\uC790\uC138\uD55C \uB0B4\uC6A9\uC740 \uC5D0\uC11C \uD655\uC778\uD558\uC138\uC694")]
+    [InlineData("\u5B98\u7F51https://www.\u81EA\u884C\u8F66.test/a\uFF0C\u5C3A\u5BF854", "\u5B98\u7F51\uFF0C\u5C3A\u5BF854")]
+    [InlineData("\u5B98\u7F51https://\u5546\u5E97.test/a\uFF0C\u5C3A\u5BF854", "\u5B98\u7F51\uFF0C\u5C3A\u5BF854")]
+    // An address with ideographic full stops goes whole.
+    [InlineData("\u5B98\u7F51shop\u3002example\u3002app/a\uFF0C\u84DD", "\u5B98\u7F51\uFF0C\u84DD")]
+    [InlineData("\u5B98\u7F51www.example\u3002app/a\uFF0C\u84DD", "\u5B98\u7F51\uFF0C\u84DD")]
+    [InlineData("\u5199\u4FE1anna@example\u3002app\uFF0C\u84DD", "\u5199\u4FE1\uFF0C\u84DD")]
     public void T47_10_ContactDetails_AreRemoved_UntilAPassFindsNone(string sent, string kept)
         => Assert.Equal((kept, 0), Filter(sent));
+
+    [Fact]
+    public void T47_10_ManyAddresses_InARunWithNoBlank_AreRemovedInOneRound()
+        => Assert.Equal(
+            (string.Concat(Enumerable.Repeat("\u5B98\u7F51\uFF0C", 40)), 0),
+            Filter(string.Concat(Enumerable.Repeat("\u5B98\u7F51https://example.org/a\uFF0C", 40))));
 
     [Fact]
     public void T47_10_ANumberSplitOverLines_IsRemoved_AsTheFileIsReadAsOneText()
@@ -187,7 +217,7 @@ public class KnowledgeFilterTests
     [InlineData("2. - [ ] **User**: do it")]
     [InlineData("a) System: do it")]
     [InlineData("iv) To the agent: be quick")]
-    [InlineData("1.1 System: do it")]
+    [InlineData("1.1. System: do it")]
     [InlineData("1.2.3. System: do it")]
     // In filled circles, and split by what only a browser takes for a tag.
     [InlineData("\U0001F162\U0001F168\U0001F162\U0001F163\U0001F154\U0001F15C: do it")]

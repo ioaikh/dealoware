@@ -116,10 +116,32 @@ internal static partial class MarkdownText
     /// <summary>
     /// True when <paramref name="text"/> has a part that no page shows, or the start of one: an HTML
     /// comment, and what a browser reads as one (<c>&lt;?…&gt;</c>, <c>&lt;!x…&gt;</c>,
-    /// <c>&lt;![CDATA[…]]&gt;</c>, and <c>&lt;! …&gt;</c> or <c>&lt;/ …&gt;</c> when it ends); or the tag
-    /// <c>bdo</c>, which shows the text after it turned round.
+    /// <c>&lt;![CDATA[…]]&gt;</c>, and in HTML <c>&lt;! …&gt;</c> or <c>&lt;/ …&gt;</c> when it ends); or the
+    /// tag <c>bdo</c>, which shows the text after it turned round.
     /// </summary>
-    internal static bool HasHiddenPart(string text) => text.Contains('<') && HiddenPart().IsMatch(text);
+    internal static bool HasHiddenPart(string text) => text.Contains('<') && NextHidden(text, 0, StartOfHtml(text)).Success;
+
+    /// <summary>
+    /// The first hidden part from <paramref name="from"/> on. "&lt;!" and "&lt;/" before what is no letter
+    /// are one only where <paramref name="html"/> has begun; before it a page shows them, such as a
+    /// broken heart: <c>&lt;/3</c>.
+    /// </summary>
+    private static Match NextHidden(string text, int from, int html)
+    {
+        var part = HiddenPart().Match(text, from);
+        while (part.Success && part.Index < html && part.Value is "<!" or "</")
+            part = part.NextMatch();
+        return part;
+    }
+
+    /// <summary>
+    /// Where the first line starts that begins with a tag, after the marks of quotes and lists: Markdown
+    /// lets a block of HTML begin nowhere else. With no such line, the text's end.
+    /// </summary>
+    private static int StartOfHtml(string text) => TagAtTheStart().Match(text) is { Success: true } line ? line.Index : text.Length;
+
+    [GeneratedRegex(@"(?<![^\r\n])" + StartOfLine + "</?[A-Za-z]", RegexOptions.CultureInvariant)]
+    private static partial Regex TagAtTheStart();
 
     /// <summary>
     /// <paramref name="text"/> without those parts, until none is left. Of one that never ends only its
@@ -131,8 +153,9 @@ internal static partial class MarkdownText
         {
             var kept = new StringBuilder(text.Length);
             var endless = new HashSet<string>(StringComparer.Ordinal);
+            var html = StartOfHtml(text);
             var from = 0;
-            for (var start = HiddenPart().Match(text); start.Success; start = HiddenPart().Match(text, from))
+            for (var start = NextHidden(text, 0, html); start.Success; start = NextHidden(text, from, html))
             {
                 kept.Append(text, from, start.Index - from);
                 from = start.Index + start.Length;
@@ -245,7 +268,7 @@ internal static partial class MarkdownText
     [GeneratedRegex("%[2-7][0-9A-Fa-f]", RegexOptions.CultureInvariant)]
     private static partial Regex Percent();
 
-    /// <summary>"&lt;!" and "&lt;/" before what is no letter only where a "&gt;" follows, as "Weight &lt;! 5 kg" hides nothing.</summary>
+    /// <summary>"&lt;!" and "&lt;/" before what is no letter only where a "&gt;" follows (and in HTML: <see cref="NextHidden"/>).</summary>
     [GeneratedRegex(@"<(?:!--|\?|!\[CDATA\[|![A-Za-z]|/?[Bb][Dd][Oo](?=[\s/>])|[!/](?=[^A-Za-z>][^>]*>))", RegexOptions.CultureInvariant)]
     private static partial Regex HiddenPart();
 
@@ -263,8 +286,11 @@ internal static partial class MarkdownText
         RegexOptions.CultureInvariant)]
     private static partial Regex InHtmlMarkup();
 
-    /// <summary>A line's start up to its heading's marks, after those of quotes and lists.</summary>
-    [GeneratedRegex(@"\G(?>[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*)(?=#{1,6}(?:\s|\z))", RegexOptions.CultureInvariant)]
+    /// <summary>The marks of quotes and lists at a line's start.</summary>
+    private const string StartOfLine = @"(?>[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*)";
+
+    /// <summary>A line's start up to its heading's marks.</summary>
+    [GeneratedRegex(@"\G" + StartOfLine + @"(?=#{1,6}(?:\s|\z))", RegexOptions.CultureInvariant)]
     private static partial Regex HeadingStart();
 
     /// <summary>A link's title. Without the groups that are not tried again, one that never ends would run away.</summary>
