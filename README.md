@@ -1310,9 +1310,9 @@ Every route here needs a sign-in (401 without) and refuses an assistant key (403
 
 A **private** file is only checked for its size and for characters the database cannot hold. A **public** file, at each rewrite and at the approval of a suggestion for it, is also refused for:
 
-- **Contact details**: an email address, a link, a web address without `https://` (`example.com`), or a run of ten or more digits. The check reads the text as sent and as a page that shows Markdown gives it, so `555**123**4567` and `anna&#64;example.com` are found too, as are full-width letters and invisible characters between the digits. `Public knowledge cannot contain contact details.`
-- **Hidden text**: a character that turns the direction of the text, a tag character, or an HTML comment (`<!--`), which a page does not show and a model reads. `Public knowledge cannot contain hidden characters.`
-- **What the operator's field checks refuse** in a listing's description (see [Field Checks](#field-checks-t61)). A file cannot be put on hold, so a text the checks are not sure about, where a listing would be held, is refused.
+- **Contact details**: an email address, a link, a web address without `https://` (`example.com`), or a run of ten or more digits. The check reads the text as sent, as a page that shows Markdown gives it and as a browser reads its HTML, so `555**123**4567` and `anna&#64;example.com` are found too, as are full-width letters, digits in circles and invisible characters between the digits. `Public knowledge cannot contain contact details.`
+- **Hidden text**: a character that turns the direction of the text, a tag character, or an HTML comment (`<!--`) and what a browser reads as one (`<?…>`, `<!…>`), which a page does not show and a model reads. Code with such a start, `List<?>`, is written `List&lt;?>`. `Public knowledge cannot contain hidden characters.`
+- **What the operator's field checks refuse** in a listing's description (see [Field Checks](#field-checks-t61)). A file cannot be put on hold, so a text the checks are not sure about, where a listing would be held, is refused. An outside service that the operator has turned on is sent public text too, an assistant's suggestion for it before its owner approves it, and never a write that is refused anyway.
 
 What passes is stored exactly as sent. The engine does not render Markdown.
 

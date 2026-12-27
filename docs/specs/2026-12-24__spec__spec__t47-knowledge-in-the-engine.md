@@ -566,7 +566,9 @@ Two more ran on 26 December 2026, on the document brought in line with T22 and T
 | SEC-11 | The operator denied a listing's public file, against E9.2 | The rulebook allows it, for a listing only (2.3, 3.6; question 16) |
 | SEC-12 | Two rows of section 8 said more of the hosted service than belongs here | Rewritten |
 
-An early review of the built text rules, on the same day, found that a contact detail could be hidden with Markdown's own marks (`555**123**4567`, `anna&#64;example.com`), that long runs of combining marks took too long to read, and that an HTML comment shows a model what no page shows. The three are fixed at their cause (2.6; T47-09, T47-10).
+An early review of the built text rules, on the same day, found that a contact detail could be hidden with Markdown's own marks (`555**123**4567`, `anna&#64;example.com`), that long runs of combining marks took too long to read, and that an HTML comment shows a model what no page shows. The three are fixed at their cause (2.6; T47-09, T47-10). A review of that fix found thirteen points more, and a second look at theirs fifteen, all answered in 2.6 or stated in 5.5.
+
+**The reviews of the pull request**, on the same day: fidelity, correctness, and security and privacy. What they changed in this document: the count of 50 and a rewrite's version are asked before a public check too, since T61's rule sends nothing outside for a write that is refused anyway (2.4, 2.5, 3.4); the calling bot is part of a request key's request (2.5); **the column `Size`, a small addition to the data model** (3.6), so that the list of files reads no body; and T47-27's list of the tests that change. The closing record names each finding.
 
 ### 5.3 The owner's answers
 

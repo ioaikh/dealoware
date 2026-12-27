@@ -6,7 +6,7 @@
 | Task document | `docs/specs/2026-12-24__spec__spec__t47-knowledge-in-the-engine.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in the six parts of its section 7, on one branch, `claude/t47-knowledge-docs`, with one pull request. T47 closes when that pull request is reviewed and merged |
 | Built from | `main` at `701bcf8`; merged in since: T64, T49, T24 and T61, to `c2fbb09` (release 20). T47's migration is the 33rd |
-| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, below. The pull request: its independent review comes after it is opened |
+| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, a review of its fix and a second look, below. The pull request: fidelity, correctness, and security and privacy, on 26 December, below |
 | The owner's answers | 26 December 2026, 13:55 ET: questions 4 and 17. 14:04 ET: question 7, with plan change D4. Each as recommended, (a) (task document 5.3). No question is open |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t47-knowledge-files-operator-note.md` |
 | Outside services | None. The store of platform knowledge is `none` by default, and nothing calls its reader |
@@ -15,19 +15,21 @@
 
 | Part | What | Commits |
 |------|------|---------|
-| 1. The data and the text rules | Migration 33, `20261226190434_T47Knowledge`: `KnowledgeFiles`, `KnowledgeRevisions`, `KnowledgeSuggestions`, and nothing else. The field classes `KnowledgePublic` and `KnowledgePrivate`. The checks on a body, the code filter, the seam for the listing checks | `08c4072f`, `8cb98037`, `603b807c`, `24af838f`; made again as the 33rd in `3998c434` |
+| 1. The data and the text rules | Migration 33, `20261226190434_T47Knowledge`: `KnowledgeFiles` (with `Size`, added after the review), `KnowledgeRevisions`, `KnowledgeSuggestions`, and nothing else. The field classes `KnowledgePublic` and `KnowledgePrivate`. The checks on a body, the code filter, the seam for the listing checks | `08c4072f`, `8cb98037`, `603b807c`, `24af838f`; made again as the 33rd in `3998c434` |
 | 2. The setting and the store | "Private additions wait" on the console; the reader of platform knowledge with its two adapters, its settings and its check at the start | `b66ae5e2`, `7066e243` |
 | 3. The owner's calls | List, read, rewrite, history; a listing's public file; the other side's public files in a negotiation; one place that says who reads what (`KnowledgeAccess`), and the rulebook asked again from the stored row | `f3520160`, `df81ec15`, `8edac0d6` |
 | T61's field check on public files | `PublicKnowledgeFieldCheck` | `56b174b1` |
 | 4. The doorway's two tools | `read_knowledge`, `suggest_knowledge`: thirteen tools | `abcc4d81`, `1419e372` |
 | 5. The owner's decisions and the event | The four suggestion routes; `knowledge-waiting`, the 26th event type, with its contract example | `27108498` |
 | The text rules after the early review | What only Markdown hides, HTML comments, long runs of marks | `2ca1ac41` |
+| The text rules after their review, and after the second look | Thirteen points and fifteen, below | `287c1327`, merged in `b7fdcb04`; `25acb04a` |
+| The reviews of the pull request | Seven findings of fidelity and security, three of correctness, below | `25acb04a` |
 | 6. The whole, and its papers | `suggest_knowledge` tells the owner; the marker walk, the safety set's two cases, the log, end to end; the contract's request 26; the README, the Postman folder, the operator's note and this record | `0fad67b7` and the commits after it |
 
 ## Points settled in building
 
 1. **T61 merged first, so T47 connects its field check** (task document 2.6; the rule that T61's document has too). A public file passes the listing contact rules and the chain of "Description and facts". A file cannot be on hold, so what would hold a listing refuses the file. The operator's note warns of it.
-2. **The switch `listing-contact-check` does not reach the engine's own contact check of public files.** That check is T47's (KNO-11, S7) and always on.
+2. **The switch `listing-contact-check` does not reach the engine's own contact check of public files.** That check is T47's (KNO-11, S7) and always on. Off does take the question about hidden contact details out of what the outside services are asked, for public files too; the console and both operator's notes say so.
 3. **One line break is Markdown's.** An approval adds the lines after one line break, only when the body does not end with one. A carriage return alone is a line break in Markdown, so it counts as one (2.7).
 4. **The owner is told after the suggestion has committed**, in a transaction of its own. A fault there is logged by its type and changes neither the suggestion nor the assistant's answer.
 5. **The Postman folder is `22-Knowledge-Files`** and the contract's request and message have number 26: T49 and T24 took the numbers that this document first named.
@@ -41,7 +43,42 @@ An independent review of parts 1 and 3's text rules, on 26 December 2026, before
 - An HTML comment shows a model what no page shows. A public body with one is refused; the filter takes comments out.
 - Long runs of combining marks made the reading slow. Runs are cut to 30 marks, as T61's checking form does, and the filter's patterns with a gap in them do not backtrack.
 
+**The review of that fix** found thirteen points (R1 to R13), all real and all answered: hidden characters and comments written in other ways, links with no scheme, a bound on what is judged and on the rounds, honest texts that were refused (Japanese and Chinese sentences, code comments, sizes), and that the filter now keeps the text as it was written and normalises copies only.
+
+**The second look** found fifteen more (P1 to P15), all real, answered in `25acb04a`:
+
+| Point | What passed, or was wrongly refused | Now |
+|-------|--------------------------------------|-----|
+| P1 | A domain right before a Chinese, Japanese, Korean or Thai letter | Found |
+| P2 | `<! … >` and `</ … >`, comments to a browser | Refused; the filter takes them out |
+| P3, P4 | A contact split by what only a browser takes for a tag, or by a tag over a line's end | Two more readings of the text are judged |
+| P5 | `href= //…`, blanks and no quote | Found |
+| P6, P7, P8 | Letters outside ASCII beside the `@`; one mark on a letter or on each digit; filled circles and squares | Found |
+| P9, P10 | `#` inside a line; `。` before a word such as `app` | Accepted |
+| P11 | A removal took the whole clause where words have no blanks between them | It takes the address |
+| P12 | Code such as `List<?>` | Stays refused, and is stated with the way to write it (5.5, item 11); the filter keeps what follows it |
+| P13 | A template marker in bold, a role after `1.1` | Dropped |
+| P14 | A contact split by a hidden element or turned by a style | Stated (5.5, item 3); a blank label hides none any more |
+| P15 | A rule with no test of its own | Tested |
+
+Against the code before it, 34 of the new contact samples passed the check and 34 tests of the two classes failed.
+
 What a pattern check still misses is in the task document's 5.5, items 1, 3, 4 and 11.
+
+## The reviews of the pull request
+
+Three independent reviews of the whole, on 26 December 2026. All findings were real; each was fixed in `25acb04a`, with a test that fails without the fix where code changed.
+
+| Finding | What | Fixed by |
+|---------|------|----------|
+| SEC-1 | A request key repeated by another assistant of the same owner, for its own bot's file, answered the first one's addition as its own | The calling bot is part of the request for the target `bot`; T47-17 |
+| SEC-2 | A stale rewrite, and a suggestion where 50 wait, were sent to an outside service and used the owner's share of its calls before they were refused | The version and the count are asked before the public check, and again in the transaction; T47-09 |
+| SEC-3 | The console and the papers said that only listings and intents are sent outside | They name public notes, and suggestions before their approval |
+| SEC-4 | The list of files read every body, up to 100 of 16,000 characters, to count it | The column `Size`, a small addition to the data model: neither database counts a text's length as the limit does; T47-01, T47-23 |
+| FID-1 | An approval against an addition made at once had no race test | Four ordered tests on PostgreSQL; T47-21 |
+| FID-2 | The Postman text of the doorway's folder named eleven tools | It names thirteen, and the three reasons |
+| FID-3 | Seven changed test classes were not in the task document's list | Listed (T47-27) |
+| COR-1, COR-2, COR-3 | Three tests that could not fail: a page's end between two rows of one time, 50 waiting on one of two listings, the owner told of the daily stop by `suggest_knowledge` | Each now does |
 
 ## Tests
 
@@ -76,7 +113,7 @@ No test calls an outside service: the store is a test adapter or a server on the
 
 ## CI
 
-Counts are from each run's results files (`.trx`), over every `UnitTestResult`. "Not executed" are skipped tests: on SQLite the PostgreSQL-only tests, on PostgreSQL the few that skip there. In each run every job passed: Build & Test, PostgreSQL Sec Tests, the Postman collection (from part 3 on, with `main` merged in), the database changes since the last release, the upgrade rehearsal from the last release, the new database rehearsal and the image build.
+Counts are from each run's results files (`.trx`), over every `UnitTestResult`. "Not executed" are skipped tests: on SQLite the PostgreSQL-only tests, on PostgreSQL the few that skip there. In each run every job passed, but for the PostgreSQL job of two runs named below: Build & Test, PostgreSQL Sec Tests, the Postman collection (from part 3 on, with `main` merged in), the database changes since the last release, the upgrade rehearsal from the last release, the new database rehearsal and the image build.
 
 | Head | CI run | Build & Test (SQLite) | PostgreSQL Sec Tests |
 |------|--------|-----------------------|----------------------|
@@ -87,10 +124,14 @@ Counts are from each run's results files (`.trx`), over every `UnitTestResult`. 
 | `ca2c7e0e` (part 4, its last commit) | 52014921773 | 7,222 passed, 0 failed (403) | 4,056 passed, 0 failed (3) |
 | `27108498` (part 5) | 52010774679 | 7,241 passed, 0 failed (404) | 4,078 passed, 0 failed (3) |
 | `6b94e4be` (part 5, its last commit) | 52014864942 | 7,241 passed, 0 failed (404) | 4,078 passed, 0 failed (3) |
+| `58923bbd` (all six parts) | 52023613401 | 7,346 passed, 0 failed (414) | 4,140 passed, **1 failed** (3) |
+| `b7fdcb04` (the text rules after their review) | 52030297167 | 7,382 passed, 0 failed (414) | 4,140 passed, **the same 1 failed** (3) |
 
 One run failed on the way, in the PostgreSQL job: 52000441173, T20-01's call dated 62 seconds ahead. The host's own start had used up the margin; the test now starts the host first (`37013ff5`).
 
-The runs of the later heads, with part 6 in them, are in the pull request's text with their counts.
+The run of `58923bbd` failed in one test of the PostgreSQL job, `PlatformContractTests`' example `26-pass-knowledge-rewrite`: it read every knowledge file in the database, which other classes write to at the same time, and expected one. It now reads the files of the example's own two people, as strictly as before. The run of `b7fdcb04`, which has the same test, failed the same way.
+
+The runs of the later heads are in the pull request's text with their counts.
 
 ## What waits for the owner
 
