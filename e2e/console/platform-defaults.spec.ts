@@ -45,6 +45,8 @@ const SAVED = 'Changes saved.';
 let owner: Owner;
 let cspMessages: string[] = [];
 let pageErrors: string[] = [];
+/** What the test under way must undo; the hook after it does so. */
+let putBack: ((tab: Page) => Promise<void>) | undefined;
 
 function engine(): string {
   return test.info().project.name;
@@ -118,20 +120,36 @@ async function putTheRowsBack(page: Page, prefix: string): Promise<void> {
   }
 }
 
+/** Collects a tab's content-security-policy messages and page errors, which the last hook judges. */
+function watch(tab: Page): void {
+  tab.on('console', (message) => {
+    const text = message.text();
+    if (!/content[- ]security[- ]policy/i.test(text)) return;
+    if (text.includes('/favicon.ico')) return;
+    const path = new URL(tab.url()).pathname;
+    if (path.startsWith('/admin/api/') || path.startsWith('/admin/assets/')) return;
+    cspMessages.push(text);
+  });
+  tab.on('pageerror', (error) => pageErrors.push(error.message));
+}
+
 test.beforeEach(async ({ page }) => {
   owner = seedOwner({ enrolled: true });
   cspMessages = [];
   pageErrors = [];
-  page.on('console', (message) => {
-    const text = message.text();
-    if (!/content[- ]security[- ]policy/i.test(text)) return;
-    if (text.includes('/favicon.ico')) return;
-    const path = new URL(page.url()).pathname;
-    if (path.startsWith('/admin/api/') || path.startsWith('/admin/assets/')) return;
-    cspMessages.push(text);
-  });
-  page.on('pageerror', (error) => pageErrors.push(error.message));
+  putBack = undefined;
+  watch(page);
   await answerCloudflare(page, { token: PASS_TOKEN });
+});
+
+// Here and not in a "finally" of the test: an error of the clean-up there takes the place of the
+// test's own, and after a time-out it only says that the page has been closed. In a tab of its own,
+// so that a test which waited too long is still seen waiting at its own line. Each failure is reported.
+test.afterEach(async ({ page }) => {
+  if (!putBack) return;
+  const tab = await page.context().newPage();
+  watch(tab);
+  await putBack(tab);
 });
 
 test.afterEach(() => {
@@ -183,116 +201,114 @@ test('S-E2: Add a service default; its end time refused under the field, then a 
   await signIn(page);
   await page.goto(PAGE);
   await expectStyled(page);
-  try {
-    // Add: one POST, then the page loads itself anew and says so.
-    const posts: unknown[] = [];
-    page.on('request', (r) => {
-      if (r.method() === 'POST' && new URL(r.url()).pathname === API) posts.push(r.postDataJSON());
-    });
-    const open = page.getByRole('button', { name: 'Add a default strategy', exact: true });
-    await open.click();
-    await expect(open).toHaveAttribute('aria-expanded', 'true');
-    const form = page.locator('#pd-new-form');
-    await expect(form.getByLabel('Type', { exact: true })).toBeFocused();
-    await form.getByLabel('Type', { exact: true }).selectOption('service');
-    await form.getByLabel('Name', { exact: true }).fill(first);
-    await form.getByLabel('Guidance', { exact: true }).fill('Agree the scope first, then the price, one point at a time.');
-    await expect(form.getByLabel('Ends after', { exact: true })).toHaveValue('20160');
-    await expectNoSeriousAxeFindings(page, 'default_strategies_create');
-    await form.getByRole('button', { name: 'Add', exact: true }).click();
-    await expect(live(page)).toHaveText(ADDED);
-    expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ type: 'service', name: first, guardrails: { endsAfterMinutes: 20160, stricterAfterDeal: false } });
+  putBack = (tab) => putTheRowsBack(tab, prefix);
 
-    const added = recordNamed(page, first);
-    await expect(added.locator('.badges')).toHaveText('Not in use');
+  // Add: one POST, then the page loads itself anew and says so.
+  const posts: unknown[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === API) posts.push(r.postDataJSON());
+  });
+  const open = page.getByRole('button', { name: 'Add a default strategy', exact: true });
+  await open.click();
+  await expect(open).toHaveAttribute('aria-expanded', 'true');
+  const form = page.locator('#pd-new-form');
+  await expect(form.getByLabel('Type', { exact: true })).toBeFocused();
+  await form.getByLabel('Type', { exact: true }).selectOption('service');
+  await form.getByLabel('Name', { exact: true }).fill(first);
+  await form.getByLabel('Guidance', { exact: true }).fill('Agree the scope first, then the price, one point at a time.');
+  await expect(form.getByLabel('Ends after', { exact: true })).toHaveValue('20160');
+  await expectNoSeriousAxeFindings(page, 'default_strategies_create');
+  await form.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(live(page)).toHaveText(ADDED);
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ type: 'service', name: first, guardrails: { endsAfterMinutes: 20160, stricterAfterDeal: false } });
 
-    // Edit: an end time of 0 is refused, the server's sentence under the field, the focus on it.
-    await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
-    const minutes = added.getByLabel('Ends after', { exact: true });
-    await minutes.fill('0');
-    await added.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(added.locator('.field-error').filter({ hasText: MUST_END })).toBeVisible();
-    await expect(minutes).toHaveAttribute('aria-invalid', 'true');
-    await expect(minutes).toBeFocused();
-    await expect(live(page)).toHaveText(NOT_SAVED);
-    await expectNoSeriousAxeFindings(page, 'default_strategies_error');
-    await shot(page, 'default_strategies_error');
-    await added.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const added = recordNamed(page, first);
+  await expect(added.locator('.badges')).toHaveText('Not in use');
 
-    // Edit again: a new name and a day's end time; one PATCH of every field with the row's
-    // edit token, then the page loads itself anew and says so.
-    const etag = await added.getAttribute('data-etag');
-    expect(etag).toBeTruthy();
-    const edits: { body: unknown; request: Request }[] = [];
-    page.on('request', (r) => {
-      if (r.method() === 'PATCH') edits.push({ body: r.postDataJSON(), request: r });
-    });
-    await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
-    await added.getByLabel('Name', { exact: true }).fill(name);
-    await added.getByLabel('Ends after', { exact: true }).fill('1440');
-    await added.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(live(page)).toHaveText(SAVED);
-    expect(edits).toHaveLength(1);
-    expect((await edits[0].request.allHeaders())['if-match']).toBe(etag);
-    expect(edits[0].body).toMatchObject({
-      name,
-      guardrails: { endsAfterMinutes: 1440, acceptedTerms: [], stricterAfterDeal: false },
-    });
-    expect(edits[0].body).not.toHaveProperty('inUse');
-    expect(edits[0].body).not.toHaveProperty('type');
-    const record = recordNamed(page, name);
-    await expect(record.locator('h3.pd-name')).toHaveText(name);
-    await expect(record.locator('dd').filter({ hasText: '1,440 minutes (1 day)' })).toHaveCount(1);
-    await expect(record.locator('.pd-form')).toBeHidden();
-    await expectNoSeriousAxeFindings(page, 'default_strategies_saved');
+  // Edit: an end time of 0 is refused, the server's sentence under the field, the focus on it.
+  await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+  const minutes = added.getByLabel('Ends after', { exact: true });
+  await minutes.fill('0');
+  await added.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(added.locator('.field-error').filter({ hasText: MUST_END })).toBeVisible();
+  await expect(minutes).toHaveAttribute('aria-invalid', 'true');
+  await expect(minutes).toBeFocused();
+  await expect(live(page)).toHaveText(NOT_SAVED);
+  await expectNoSeriousAxeFindings(page, 'default_strategies_error');
+  await shot(page, 'default_strategies_error');
+  await added.getByRole('button', { name: 'Cancel', exact: true }).click();
 
-    // Use it: one PATCH {"inUse": true}; it is now the service's, the built-in offers Use and Delete.
-    const patches: unknown[] = [];
-    page.on('request', (r) => {
-      if (r.method() === 'PATCH') patches.push(r.postDataJSON());
-    });
-    await record.getByRole('button', { name: `Use for its type ${name}`, exact: true }).click();
-    await expect(live(page)).toHaveText(CHOSEN);
-    expect(patches).toEqual([{ inUse: true }]);
-    await expect(recordNamed(page, name).locator('.badges')).toHaveText('In use');
-    const builtIn = recordNamed(page, 'Platform default: a service');
-    await expect(builtIn.locator('.badges')).toContainText('Not in use');
-    // The live region still says CHOSEN from the first Use, so that sentence alone does not show
-    // that this Use's page has come. Wait for the page's load, then for its own note: the script
-    // says it 50 ms after it runs, and its banner pushes every row down. A click in between can
-    // press on the Delete button and let go on the row's details, and nothing opens.
-    const loaded = page.waitForEvent('load');
-    await builtIn.getByRole('button', { name: 'Use for its type Platform default: a service', exact: true }).click();
-    await loaded;
-    await expect(live(page)).toHaveText(CHOSEN);
-    await expect(recordNamed(page, 'Platform default: a service').locator('.badges')).toContainText('In use');
+  // Edit again: a new name and a day's end time; one PATCH of every field with the row's
+  // edit token, then the page loads itself anew and says so.
+  const etag = await added.getAttribute('data-etag');
+  expect(etag).toBeTruthy();
+  const edits: { body: unknown; request: Request }[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH') edits.push({ body: r.postDataJSON(), request: r });
+  });
+  await added.getByRole('button', { name: `Edit ${first}`, exact: true }).click();
+  await added.getByLabel('Name', { exact: true }).fill(name);
+  await added.getByLabel('Ends after', { exact: true }).fill('1440');
+  await added.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(live(page)).toHaveText(SAVED);
+  expect(edits).toHaveLength(1);
+  expect((await edits[0].request.allHeaders())['if-match']).toBe(etag);
+  expect(edits[0].body).toMatchObject({
+    name,
+    guardrails: { endsAfterMinutes: 1440, acceptedTerms: [], stricterAfterDeal: false },
+  });
+  expect(edits[0].body).not.toHaveProperty('inUse');
+  expect(edits[0].body).not.toHaveProperty('type');
+  const record = recordNamed(page, name);
+  await expect(record.locator('h3.pd-name')).toHaveText(name);
+  await expect(record.locator('dd').filter({ hasText: '1,440 minutes (1 day)' })).toHaveCount(1);
+  await expect(record.locator('.pd-form')).toBeHidden();
+  await expectNoSeriousAxeFindings(page, 'default_strategies_saved');
 
-    // Delete it: the server asks first, then the dialog; Cancel keeps it, Delete sends one DELETE.
-    const remove = recordNamed(page, name).getByRole('button', { name: `Delete ${name}`, exact: true });
-    await remove.click();
-    const dialog = page.getByRole('dialog', { name: 'Delete this default strategy?' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator('#pd-delete-name')).toHaveText(name);
-    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
-    await expectNoSeriousAxeFindings(page, 'default_strategies_delete');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await expect(remove).toBeFocused();
+  // Use it: one PATCH {"inUse": true}; it is now the service's, the built-in offers Use and Delete.
+  const patches: unknown[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'PATCH') patches.push(r.postDataJSON());
+  });
+  await record.getByRole('button', { name: `Use for its type ${name}`, exact: true }).click();
+  await expect(live(page)).toHaveText(CHOSEN);
+  expect(patches).toEqual([{ inUse: true }]);
+  await expect(recordNamed(page, name).locator('.badges')).toHaveText('In use');
+  const builtIn = recordNamed(page, 'Platform default: a service');
+  await expect(builtIn.locator('.badges')).toContainText('Not in use');
+  // The live region still says CHOSEN from the first Use, so that sentence alone does not show
+  // that this Use's page has come. Wait for the page's load, then for its own note: the script
+  // says it 50 ms after it runs, and its banner pushes every row down. A click in between can
+  // press on the Delete button and let go on the row's details, and nothing opens.
+  const loaded = page.waitForEvent('load');
+  await builtIn.getByRole('button', { name: 'Use for its type Platform default: a service', exact: true }).click();
+  await loaded;
+  await expect(live(page)).toHaveText(CHOSEN);
+  await expect(recordNamed(page, 'Platform default: a service').locator('.badges')).toContainText('In use');
 
-    const deletes: string[] = [];
-    page.on('request', (r) => {
-      if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
-    });
-    await remove.click();
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(live(page)).toHaveText(DELETED);
-    expect(deletes).toHaveLength(1);
-    await expect(recordNamed(page, name)).toHaveCount(0);
-  } finally {
-    await putTheRowsBack(page, prefix);
-  }
+  // Delete it: the server asks first, then the dialog; Cancel keeps it, Delete sends one DELETE.
+  const remove = recordNamed(page, name).getByRole('button', { name: `Delete ${name}`, exact: true });
+  await remove.click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this default strategy?' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#pd-delete-name')).toHaveText(name);
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'default_strategies_delete');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(remove).toBeFocused();
+
+  const deletes: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'DELETE') deletes.push(new URL(r.url()).pathname);
+  });
+  await remove.click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(live(page)).toHaveText(DELETED);
+  expect(deletes).toHaveLength(1);
+  await expect(recordNamed(page, name)).toHaveCount(0);
 });
 
 test('S-E2: the note said after a change moves nothing: the list stays put, at full width and at 320 px; a one-line note sits in the middle of its banner', async ({ page }) => {
@@ -303,72 +319,72 @@ test('S-E2: the note said after a change moves nothing: the list stays put, at f
   // the page's, and pausing at an earlier time fails ("Cannot fast-forward to the past").
   await page.clock.install();
   await page.clock.pauseAt(Date.now() + 1_000);
-  try {
-    // "Default strategy added. ..." is the longest note: one line at full width, two at 320 px.
-    for (const width of [1280, 320]) {
-      const name = `${prefix} ${width}`;
-      await page.setViewportSize({ width, height: 900 });
-      await page.goto(PAGE);
-      await expectStyled(page);
-      await page.getByRole('button', { name: 'Add a default strategy', exact: true }).click();
-      const form = page.locator('#pd-new-form');
-      await form.getByLabel('Type', { exact: true }).selectOption('exchange');
-      await form.getByLabel('Name', { exact: true }).fill(name);
-      await form.getByLabel('Guidance', { exact: true }).fill('Agree what is given for what, one item at a time.');
-      const loaded = page.waitForEvent('load');
-      await form.getByRole('button', { name: 'Add', exact: true }).click();
-      await loaded;
-      await expectStyled(page);
-      await expect(recordNamed(page, name)).toHaveCount(1);
-      await expect(live(page)).toHaveText('');
-
-      // Tops in the page, not on the screen: a scroll the browser makes to keep what is in view
-      // in place would hide a move.
-      const where = async () => ({
-        list: await page.locator('#pd-root').evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
-        row: await recordNamed(page, name).evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
-        live: await live(page).evaluate((el) => el.getBoundingClientRect().height),
-      });
-      const before = await where();
-      await page.clock.runFor(100);
-      await expect(live(page)).toHaveText(ADDED);
-      const after = await where();
-      expect(Math.abs(after.list - before.list)).toBeLessThanOrEqual(1);
-      expect(Math.abs(after.row - before.row)).toBeLessThanOrEqual(1);
-      // The space kept is the banner's own: the same height empty and full.
-      expect(Math.abs(after.live - before.live)).toBeLessThanOrEqual(1);
-      expect(before.live).toBeGreaterThan(0);
-
-      // A Save loads the page anew too and says "Changes saved.", one line at every width:
-      // nothing moves, and the line sits in the middle of the banner (of the two lines kept at
-      // 320 px), not on its top line.
-      const row = recordNamed(page, name);
-      await row.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
-      await row.getByLabel('Ends after', { exact: true }).fill('1440');
-      const saved = page.waitForEvent('load');
-      await row.getByRole('button', { name: 'Save', exact: true }).click();
-      await saved;
-      await expectStyled(page);
-      await expect(live(page)).toHaveText('');
-      const beforeSave = await where();
-      await page.clock.runFor(100);
-      await expect(live(page)).toHaveText(SAVED);
-      const afterSave = await where();
-      expect(Math.abs(afterSave.list - beforeSave.list)).toBeLessThanOrEqual(1);
-      expect(Math.abs(afterSave.row - beforeSave.row)).toBeLessThanOrEqual(1);
-      expect(Math.abs(afterSave.live - beforeSave.live)).toBeLessThanOrEqual(1);
-      expect(Math.abs(afterSave.live - after.live)).toBeLessThanOrEqual(1);
-      const gaps = await live(page).evaluate((el) => {
-        const box = el.getBoundingClientRect();
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const text = range.getBoundingClientRect();
-        return { above: text.top - box.top, below: box.bottom - text.bottom };
-      });
-      expect(Math.abs(gaps.above - gaps.below)).toBeLessThanOrEqual(2);
-    }
-  } finally {
+  putBack = async (tab) => {
     await page.clock.resume();
-    await putTheRowsBack(page, prefix);
+    await putTheRowsBack(tab, prefix);
+  };
+
+  // "Default strategy added. ..." is the longest note: one line at full width, two at 320 px.
+  for (const width of [1280, 320]) {
+    const name = `${prefix} ${width}`;
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(PAGE);
+    await expectStyled(page);
+    await page.getByRole('button', { name: 'Add a default strategy', exact: true }).click();
+    const form = page.locator('#pd-new-form');
+    await form.getByLabel('Type', { exact: true }).selectOption('exchange');
+    await form.getByLabel('Name', { exact: true }).fill(name);
+    await form.getByLabel('Guidance', { exact: true }).fill('Agree what is given for what, one item at a time.');
+    const loaded = page.waitForEvent('load');
+    await form.getByRole('button', { name: 'Add', exact: true }).click();
+    await loaded;
+    await expectStyled(page);
+    await expect(recordNamed(page, name)).toHaveCount(1);
+    await expect(live(page)).toHaveText('');
+
+    // Tops in the page, not on the screen: a scroll the browser makes to keep what is in view
+    // in place would hide a move.
+    const where = async () => ({
+      list: await page.locator('#pd-root').evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
+      row: await recordNamed(page, name).evaluate((el) => el.getBoundingClientRect().top + window.scrollY),
+      live: await live(page).evaluate((el) => el.getBoundingClientRect().height),
+    });
+    const before = await where();
+    await page.clock.runFor(100);
+    await expect(live(page)).toHaveText(ADDED);
+    const after = await where();
+    expect(Math.abs(after.list - before.list)).toBeLessThanOrEqual(1);
+    expect(Math.abs(after.row - before.row)).toBeLessThanOrEqual(1);
+    // The space kept is the banner's own: the same height empty and full.
+    expect(Math.abs(after.live - before.live)).toBeLessThanOrEqual(1);
+    expect(before.live).toBeGreaterThan(0);
+
+    // A Save loads the page anew too and says "Changes saved.", one line at every width:
+    // nothing moves, and the line sits in the middle of the banner (of the two lines kept at
+    // 320 px), not on its top line.
+    const row = recordNamed(page, name);
+    await row.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+    await row.getByLabel('Ends after', { exact: true }).fill('1440');
+    const saved = page.waitForEvent('load');
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    await saved;
+    await expectStyled(page);
+    await expect(live(page)).toHaveText('');
+    const beforeSave = await where();
+    await page.clock.runFor(100);
+    await expect(live(page)).toHaveText(SAVED);
+    const afterSave = await where();
+    expect(Math.abs(afterSave.list - beforeSave.list)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterSave.row - beforeSave.row)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterSave.live - beforeSave.live)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterSave.live - after.live)).toBeLessThanOrEqual(1);
+    const gaps = await live(page).evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const text = range.getBoundingClientRect();
+      return { above: text.top - box.top, below: box.bottom - text.bottom };
+    });
+    expect(Math.abs(gaps.above - gaps.below)).toBeLessThanOrEqual(2);
   }
 });
