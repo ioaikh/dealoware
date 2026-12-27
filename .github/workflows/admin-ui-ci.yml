@@ -74,7 +74,24 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  journal:
+    name: Probe (start of the listing)
+    if: inputs.mode == 'journal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          count() { journalctl --quiet --no-pager --identifier=systemd-coredump --since="@$1" --output=short-iso | grep -c ' systemd-coredump\[[0-9]*\]: Process' || true; }
+          crash() { sleep 60 & local p=$!; sleep 0.05; kill -ABRT "$p"; wait "$p" 2>/dev/null || true; until journalctl --quiet --no-pager --identifier=systemd-coredump | grep -q "Process $p "; do sleep 0.05; done; }
+          for i in 1 2 3 4 5; do
+            while [ "$(date +%N | cut -c1)" != 0 ]; do sleep 0.02; done
+            crash; S="$(date +%s.%N)"; crash; sleep 1
+            echo "PROBE $i start $S: crashes since the whole second $(count "${S%.*}"), since the start with its fraction $(count "$S")"
+          done
+          journalctl --quiet --no-pager --identifier=systemd-coredump --output=short-iso-precise | grep ' systemd-coredump\[[0-9]*\]: Process' | cut -c1-31
+
   admin-ui-test:
+    if: inputs.mode != 'journal'
     name: Probe (${{ matrix.engine }} ${{ matrix.shard }})
     # Not ubuntu-latest, which has moved on to a newer Ubuntu: the pinned
     # Playwright (1.55.1) knows the system packages and has browser builds
