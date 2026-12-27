@@ -84,7 +84,7 @@ native_path() {
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
 
-STARTED="$(date +%s)"
+STARTED="$(date +%s.%N)"
 ROOT="$(native_path "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)")"
 E2E="$ROOT/e2e"
 SUITE_DIR="$E2E/$SUITE"
