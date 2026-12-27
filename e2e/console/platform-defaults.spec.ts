@@ -120,20 +120,25 @@ async function putTheRowsBack(page: Page, prefix: string): Promise<void> {
   }
 }
 
+/** Collects a tab's content-security-policy messages and page errors, which the last hook judges. */
+function watch(tab: Page): void {
+  tab.on('console', (message) => {
+    const text = message.text();
+    if (!/content[- ]security[- ]policy/i.test(text)) return;
+    if (text.includes('/favicon.ico')) return;
+    const path = new URL(tab.url()).pathname;
+    if (path.startsWith('/admin/api/') || path.startsWith('/admin/assets/')) return;
+    cspMessages.push(text);
+  });
+  tab.on('pageerror', (error) => pageErrors.push(error.message));
+}
+
 test.beforeEach(async ({ page }) => {
   owner = seedOwner({ enrolled: true });
   cspMessages = [];
   pageErrors = [];
   putBack = undefined;
-  page.on('console', (message) => {
-    const text = message.text();
-    if (!/content[- ]security[- ]policy/i.test(text)) return;
-    if (text.includes('/favicon.ico')) return;
-    const path = new URL(page.url()).pathname;
-    if (path.startsWith('/admin/api/') || path.startsWith('/admin/assets/')) return;
-    cspMessages.push(text);
-  });
-  page.on('pageerror', (error) => pageErrors.push(error.message));
+  watch(page);
   await answerCloudflare(page, { token: PASS_TOKEN });
 });
 
@@ -141,7 +146,10 @@ test.beforeEach(async ({ page }) => {
 // test's own, and after a time-out it only says that the page has been closed. In a tab of its own,
 // so that a test which waited too long is still seen waiting at its own line. Each failure is reported.
 test.afterEach(async ({ page }) => {
-  if (putBack) await putBack(await page.context().newPage());
+  if (!putBack) return;
+  const tab = await page.context().newPage();
+  watch(tab);
+  await putBack(tab);
 });
 
 test.afterEach(() => {
