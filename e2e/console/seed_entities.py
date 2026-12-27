@@ -26,6 +26,7 @@ marked for it (e2e/signed-out/harness.sh). Given any other path it stops
 before it opens anything.
 """
 import json
+import os
 import sqlite3
 import sys
 import uuid
@@ -162,6 +163,8 @@ def main() -> None:
 
             def person(name, active, created, updated=None, deleted=None, mail=False):
                 pid = str(uuid.uuid4())
+                if name == os.environ.get('PROBE_FIRST'):
+                    pid = '00000000-0000-4000-8000-000000000060'
                 sub = f"participant:{pid}"
                 slug = name.lower().replace(" ", ".")
                 con.execute(

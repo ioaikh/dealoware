@@ -84,6 +84,7 @@ native_path() {
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
 
+STARTED="$(date +%s)"
 ROOT="$(native_path "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)")"
 E2E="$ROOT/e2e"
 SUITE_DIR="$E2E/$SUITE"
@@ -136,17 +137,30 @@ stop_process() {
   wait "$pid" 2>/dev/null || true
 }
 
+# Playwright tells of a crash only when a test holds the page. The journal, where
+# there is one, has a line for every process that crashed: print them, so that
+# they stay in the job's log. Never fails a run.
+print_crashes() {
+  local journal crashes
+  command -v journalctl >/dev/null 2>&1 || return 0
+  if ! journal="$(journalctl --quiet --no-pager --identifier=systemd-coredump \
+      --since="@$STARTED" --output=short-iso 2>&1)"; then
+    echo "${SUITE}: the journal could not be read for crashed processes: ${journal%%$'\n'*}"
+    return 0
+  fi
+  # The first line of each entry, without the machine's name; the rest is modules and stacks.
+  crashes="$(sed -n 's/^\([^ ]*\) [^ ]* systemd-coredump\[[0-9]*\]: /  \1 /p' <<<"$journal")"
+  echo "${SUITE}: processes that crashed during this run, from the journal: $(grep -c . <<<"$crashes" || true)"
+  if [[ -n "$crashes" ]]; then
+    printf '%s\n' "$crashes"
+  fi
+}
+
 cleanup() {
-  "$PY" "$ROOT/e2e/signed-out/probe_slow.py" "$WORKDIR" || true
-  stop_process "${SAMPLER_PID:-}"
-  echo "PROBE core_pattern: $(cat /proc/sys/kernel/core_pattern); limit soft $(ulimit -S -c) hard $(ulimit -H -c)"
-  echo "PROBE stored cores:"; sudo ls -la --time-style=full-iso /var/lib/systemd/coredump 2>&1 | tail -40 || true
-  echo "PROBE coredumpctl:"; sudo coredumpctl list --no-pager 2>&1 | tail -40 || true
-  sudo coredumpctl info --no-pager -1 2>&1 | grep -v -i "hostname\|machine id\|boot id" | head -70 || true
-  echo "PROBE journal:"; sudo journalctl --no-pager -t systemd-coredump 2>&1 | cut -c1-220 | grep -i "limits\|dumped\|terminated" | tail -40 || true
   stop_process "${PROXY_PID:-}"
   stop_process "${VERIFY_PID:-}"
   stop_process "${API_PID:-}"
+  print_crashes || true
   rm -rf "$WORKDIR" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -291,9 +305,6 @@ ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 PY
   VERIFY_PID=$!
 
-  bash "$ROOT/e2e/signed-out/probe_sampler.sh" "$WORKDIR" & SAMPLER_PID=$!
-  export PROBE_DIR="$WORKDIR"
-  env "Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command=Information" "Logging__LogLevel__Microsoft.AspNetCore.Hosting.Diagnostics=Information" \
   dotnet run --project "$ROOT/src/Dealoware.Api/Dealoware.Api.csproj" --no-launch-profile \
     >"$WORKDIR/api.log" 2>&1 &
   API_PID=$!
@@ -368,6 +379,18 @@ PY
   wait_for_port "$VERIFY_PORT" "$VERIFY_PID" "verifier stand-in"
 }
 
+# Linux only: a process started from here that crashes leaves a core without its
+# memory. CI's runner writes every core to disk, whatever "ulimit -c" says, and a
+# browser's in full holds up the app's every commit for half a minute. The
+# browsers inherit this. "self" is the shell that runs the line, a subshell too.
+small_cores() {
+  local filter=/proc/self/coredump_filter
+  [[ -e "$filter" ]] || return 0
+  if ! { echo 0 >"$filter"; } 2>/dev/null; then
+    echo "${SUITE}: ${filter} could not be written; a browser that crashes may slow this run down" >&2
+  fi
+}
+
 # Runs the suite's spec on each engine in turn, against the one running app.
 # The suite folder has its own package.json (Playwright at the version
 # e2e/package.json pins, plus axe); Admin UI CI installs the browsers from
@@ -403,6 +426,8 @@ run_playwright() {
     mkdir -p "$E2E_REPORT_DIR"
     set -- --reporter=list,json "$@"
   fi
+
+  small_cores
 
   local engine artifacts failed=""
   for engine in $ENGINES; do

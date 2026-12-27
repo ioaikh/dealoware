@@ -50,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       jobs:
-        default: '[{"engine":"chromium","shard":"stall"},{"engine":"firefox","shard":"stall"},{"engine":"webkit","shard":"stall"},{"engine":"webkit","shard":"ways"}]'
+        default: '[{"engine":"webkit","shard":"harness"},{"engine":"webkit","shard":"delete"},{"engine":"chromium","shard":"delete"},{"engine":"firefox","shard":"delete"}]'
       repeat:
         default: '100'
       grep:
@@ -156,20 +156,28 @@ jobs:
         # "dotnet run" then finds it up to date.
         run: dotnet build src/Dealoware.Api/Dealoware.Api.csproj
 
-      - name: The spec as on main and as proposed, under three forced faults (they fail on purpose)
-        if: matrix.shard == 'stall'
-        run: bash e2e/console/run.sh stall- --forbid-only || true
-
-      - name: A web process of another page crashes as each test starts, four ways
-        if: matrix.shard == 'ways'
+      - name: Forced crashes under the harness as proposed, and without its new line
+        if: matrix.shard == 'harness'
         run: |
-          forced() { bash e2e/console/run.sh platform-defaults.spec -g 'Add a service default' --repeat-each="$1" --forbid-only || true; }
-          own() { SE2_OWN_CRASH=1 bash e2e/console/run.sh own-crash.spec --forbid-only || true; }
-          echo "PROBE WAY no crash"; forced 6
-          echo "PROBE WAY crash, as the runner is"; export SE2_CRASH=1; forced 6; own
-          echo "PROBE WAY crash, coredump_filter 0"
-          (echo 0 > "/proc/$BASHPID/coredump_filter"; echo "filter $(cat "/proc/$BASHPID/coredump_filter")"; forced 20; own)
-          echo "PROBE WAY crash, core limit of one byte"
-          (prlimit --core=1:1 --pid "$BASHPID"; prlimit --core --pid "$BASHPID"; forced 20; own; sudo dmesg | grep -i "core" | tail -5)
+          id
+          disk() { awk '$3 ~ /^(sd[a-z]|nvme[0-9]n[0-9])$/{s+=$10; w+=$11} END{printf "%d MB written, %d ms of write wait", s/2048, w}' /proc/diskstats; echo ", stalled on the disk $(sed -n 's/^some.*total=//p' /proc/pressure/io) us"; }
+          run() { echo "PROBE WAY $1"; echo "PROBE before: $(disk)"; shift; SE2_OWN_CRASH=1 bash e2e/console/run.sh "$@" --forbid-only || true; echo "PROBE after: $(disk)"; }
+          run "the harness as proposed, another page's process crashes" forced-crash.spec --repeat-each=20
+          run "the harness as proposed, the test's own page crashes" own-crash.spec
+          cp e2e/signed-out/harness.sh proposed.sh
+          sed -i '/^  small_cores$/d' e2e/signed-out/harness.sh; diff proposed.sh e2e/signed-out/harness.sh || true
+          run "without the new line, another page's process crashes" forced-crash.spec --repeat-each=6
+          run "without the new line, the test's own page crashes" own-crash.spec
+          sudo ls -la /var/lib/systemd/coredump | awk '{print $5, $9}' | cut -c1-60
+
+      - name: The delete test when the party picked first is Seed participant 060
+        if: matrix.shard == 'delete'
+        run: |
+          export PROBE_FIRST='Seed participant 060'
+          cp e2e/console/delete_rows.py proposed.py
+          echo "PROBE WAY delete_rows.py as on main"; cp e2e/console/delete_rows.main.py e2e/console/delete_rows.py
+          bash e2e/console/run.sh delete.spec -g 'answers to the DELETE' --forbid-only || true
+          echo "PROBE WAY delete_rows.py as proposed"; cp proposed.py e2e/console/delete_rows.py
+          bash e2e/console/run.sh delete.spec -g 'answers to the DELETE' --repeat-each=5 --forbid-only
 
       # PUBLIC REPO: no artifact uploads (see SECURITY above).
