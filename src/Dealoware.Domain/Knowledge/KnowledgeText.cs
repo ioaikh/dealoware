@@ -219,13 +219,16 @@ public static partial class KnowledgeText
     /// it, or before an ending that is no word. Elsewhere it ends a sentence, and the next one may
     /// start with "US" or "iPhone", also after a size ("54 cm"), a whole address, a price or a name
     /// (<see cref="EndOfSentence"/>); or with "app" and what goes on with a sentence, unless an email
-    /// stands before it.
+    /// stands before it. After an address's own dot it is one only before a listed ending: before one that
+    /// is a word too, where nothing goes on with a sentence ("shop.example\u3002de"), before "xyz" always.
     /// </summary>
     private static string WithAddressDots(string copy) => copy.Contains('\u3002') ? AddressDot().Replace(copy, ".") : copy;
 
     [GeneratedRegex(
         "(?<=" + Latin + ")" + EndOfSentence + @"\u3002(?=[a-z])(?![a-z]+[A-Z])(?!(?:" + WordEndings + @")(?:[^\S\r\n]|[,\u3001\p{Ps}-]|[:/]?" + OtherScript + "))"
         + "|(?<=" + Latin + @"@(?!\p{N})[\p{L}\p{M}\p{N}.\u3002-]{1,253})" + EndOfSentence + @"\u3002(?=[a-z])(?![a-z]+[A-Z])"
+        + "|(?<=" + Latin + @")\u3002(?=(?:biz|xyz)" + EndOfEnding + ")"
+        + "|(?<=" + Latin + @")(?<!@[A-Za-z0-9._-]{1,253})\u3002(?=(?:" + WordEndings + @")(?![A-Za-z0-9-])(?![^\S\r\n]|[,\u3001\p{Ps}]|[:/]?" + OtherScript + "))"
         + @"|\u3002(?!Net)(?=(?i:com|net|org)" + EndOfEnding + ")",
         RegexOptions.CultureInvariant)]
     private static partial Regex AddressDot();
@@ -324,12 +327,12 @@ public static partial class KnowledgeText
     /// it (<c>rest</c>). Endings that are common English words (me, it, in, store) are left off, since a
     /// missing space after a full stop would refuse an ordinary text. So would <see cref="WordEndings"/>:
     /// beside a letter of another script they count in small letters only ("iPhone.US\u7248"), and after
-    /// a list's or a version's number not at all ("1.App", "12.AI"), nor does "net" ("1.Net weight"). The
+    /// a list's or a version's number not at all ("1.App", "12.AI"), nor does "Net" ("1.Net weight"). The
     /// look-behind lets a match start only where a word does, so a long run is read once.
     /// </summary>
     [GeneratedRegex(
         @"(?<![\p{L}\p{M}\p{N}.-])(?<host>[\p{L}\p{M}\p{N}.-]*[\p{L}\p{M}\p{N}-]\."
-        + "(?!(?=(?:" + WordEndings + @"|net)(?![A-Za-z0-9]))(?<=(?<![\p{L}\p{M}\p{N}.-])[0-9.]{1,253}))"
+        + "(?!(?=(?:" + WordEndings + @"|(?-i:N(?i:et)))(?![A-Za-z0-9]))(?<=(?<![\p{L}\p{M}\p{N}.-])[0-9.]{1,253}))"
         + "(?:(?:com|net|org|biz|xyz|(?-i:" + WordEndings + "))" + EndOfEnding + "|(?<=" + Latin + @"\.)(?:" + WordEndings + @")(?![\p{L}\p{N}])))"
         + "(?<rest>[:/?#]" + RestOfAddress + ")?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -346,17 +349,26 @@ public static partial class KnowledgeText
     /// <see cref="OfferTerms"/>' own has ASCII ones: <c>jos\u00E9@example.test</c>. It ends at the first
     /// Latin ending where no Latin letter goes on, since the next word may stand right after it. The next
     /// sentence may too, after a name on a network ("\u5FAE\u4FE1@\u5C0F\u738B.iPad"), so an ending is a
-    /// <see cref="LatinEnding"/>, or a word of <see cref="SpacedScript"/> after another one. A digit right after the @ makes a price: <c>@500\u5143</c>.
+    /// <see cref="LatinEnding"/>, or a word of <see cref="SpacedScript"/> after another one, which may end
+    /// in a number. An <see cref="Amount"/> after the @ makes a price: <c>@500\u5143</c>.
     /// </summary>
     [GeneratedRegex(
-        @"(?<![\p{L}\p{M}\p{N}._%+-])(?<name>[\p{L}\p{M}\p{N}._%+-]+@)(?!\p{N})(?:"
+        @"(?<![\p{L}\p{M}\p{N}._%+-])(?<name>[\p{L}\p{M}\p{N}._%+-]+@)(?!" + Amount + ")(?:"
         + @"(?:[\p{L}\p{M}\p{N}-]+\.)+?" + LatinEnding + @"(?![0-9-]|\.[A-Za-z0-9])"
-        + @"|(?:[\p{L}\p{M}\p{N}-]+\.)+(?:" + LatinEnding + "|(?<=" + SpacedScript + @"\.)" + SpacedScript + "{2,}))",
+        + @"|(?:[\p{L}\p{M}\p{N}-]+\.)+(?:" + LatinEnding + "|(?<=" + SpacedScript + @"[0-9-]{0,9}\.)" + SpacedScript + "{2,}))",
         RegexOptions.CultureInvariant)]
     internal static partial Regex Email();
 
-    /// <summary>An email's ending in Latin letters: small ones, or capitals after a capital, a digit or a dash.</summary>
-    private const string LatinEnding = @"(?:[a-z]{2,}|(?<=[A-Z0-9-]\.)[A-Z]{2,})(?![A-Za-z])";
+    /// <summary>
+    /// A price or a size after an @, not a domain that begins with a number, as "1und1" does: any number
+    /// after a word of <see cref="ScriptsWithoutBlanks"/>; elsewhere one alone, with one letter, or before
+    /// a letter of those scripts, and one whose word ends in a small letter before a capital, which starts
+    /// a sentence ("@500\u0440\u0443\u0431.\u0420\u0430\u043C\u0430").
+    /// </summary>
+    private const string Amount = "(?<=[" + ScriptsWithoutBlanks + @"]@)\p{N}|(?>\p{N}+(?:-\p{N}+)*)(?:[" + ScriptsWithoutBlanks + @"]|\p{L}?[^\p{L}\p{M}\p{N}-]|[\p{L}\p{M}\p{N}-]*\p{Ll}\.\p{Lu})";
+
+    /// <summary>An email's ending in Latin letters: small ones, or capitals after a capital of any Latin alphabet, a digit or a dash.</summary>
+    private const string LatinEnding = @"(?:[a-z]{2,}|(?<=(?:[0-9\p{Lu}-[\u0250-\uFFFF]]|-)\.)[A-Z]{2,})(?![A-Za-z])";
 
     /// <summary>
     /// The letters and marks of Thai, Lao, Burmese, Khmer, Hangul, kana and Han, also half of a pair: of

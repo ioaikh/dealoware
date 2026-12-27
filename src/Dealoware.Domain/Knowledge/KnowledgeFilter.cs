@@ -174,17 +174,20 @@ public static partial class KnowledgeFilter
 
         // Where an address ends: its rest goes up to a mark that no address has, which the copy may not
         // tell from an address's own; and, once the host has its ending or a path has begun, up to a
-        // word of a script that puts no blank before it.
+        // word of a script that puts no blank before it. A host that has its ending also ends at a
+        // bracket and at a full stop before such a word, and any other mark but a dash begins its path.
         int EndOf(Match match)
         {
             var (rest, end) = (match.Groups["rest"], match.Index + match.Length);
             var (inPath, ending) = (false, -1);
             for (var i = rest.Success ? rest.Index : end; i < end; i++)
             {
+                var hostEnds = !inPath && ending >= 2;
                 if (MarksOfNoAddress.Contains(text[pieces[i].Start], StringComparison.Ordinal)
-                    || ((inPath || ending >= 2) && IsOfAScriptWithoutBlanks(copy[i])))
+                    || ((inPath || hostEnds) && IsOfAScriptWithoutBlanks(copy[i]))
+                    || (hostEnds && (copy[i] == '(' || (copy[i] == '.' && i + 1 < end && IsOfAScriptWithoutBlanks(copy[i + 1])))))
                     return i;
-                inPath |= copy[i] is ':' or '/' or '?' or '#';
+                inPath |= copy[i] is ':' or '/' or '?' or '#' || (hostEnds && !char.IsLetterOrDigit(copy[i]) && copy[i] is not ('.' or '-'));
                 ending = copy[i] == '.' ? 0 : ending >= 0 && char.IsAsciiLetter(copy[i]) ? ending + 1 : -1;
             }
 

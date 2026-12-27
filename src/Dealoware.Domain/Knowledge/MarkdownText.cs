@@ -135,12 +135,13 @@ internal static partial class MarkdownText
     }
 
     /// <summary>
-    /// Where the first line starts that begins with a tag, after the marks of quotes and lists: Markdown
-    /// lets a block of HTML begin nowhere else. With no such line, the text's end.
+    /// Where the first line starts that begins with a tag, after the marks of quotes and lists, and after
+    /// a byte order mark, which some pages leave out: Markdown lets a block of HTML begin nowhere else.
+    /// With no such line, the text's end.
     /// </summary>
     private static int StartOfHtml(string text) => TagAtTheStart().Match(text) is { Success: true } line ? line.Index : text.Length;
 
-    [GeneratedRegex(@"(?<![^\r\n])" + StartOfLine + "</?[A-Za-z]", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![^\r\n\uFEFF])" + StartOfLine + "</?[A-Za-z]", RegexOptions.CultureInvariant)]
     private static partial Regex TagAtTheStart();
 
     /// <summary>
@@ -170,7 +171,7 @@ internal static partial class MarkdownText
                 if (endless.Contains(end))
                     continue;
                 // "<!" and "</" are comments in a block of HTML alone: a whole one inside them goes first.
-                if (start.Value is "<!" or "</" && text.AsSpan(from, text.IndexOf('>', from) - from).Contains("<!--", StringComparison.Ordinal))
+                if (start.Value is "<!" or "</" && text.AsSpan(from, (text.IndexOf('>', from) is >= 0 and var close ? close : text.Length) - from).Contains("<!--", StringComparison.Ordinal))
                 {
                     kept.Append(start.Value);
                     continue;
@@ -268,8 +269,8 @@ internal static partial class MarkdownText
     [GeneratedRegex("%[2-7][0-9A-Fa-f]", RegexOptions.CultureInvariant)]
     private static partial Regex Percent();
 
-    /// <summary>"&lt;!" and "&lt;/" before what is no letter only where a "&gt;" follows (and in HTML: <see cref="NextHidden"/>).</summary>
-    [GeneratedRegex(@"<(?:!--|\?|!\[CDATA\[|![A-Za-z]|/?[Bb][Dd][Oo](?=[\s/>])|[!/](?=[^A-Za-z>][^>]*>))", RegexOptions.CultureInvariant)]
+    /// <summary>"&lt;!" and "&lt;/" before what is no letter count in HTML alone: <see cref="NextHidden"/>. With no "&gt;" after one, a page hides all to its block's end.</summary>
+    [GeneratedRegex(@"<(?:!--|\?|!\[CDATA\[|![A-Za-z]|/?[Bb][Dd][Oo](?=[\s/>])|[!/](?=[^A-Za-z>]))", RegexOptions.CultureInvariant)]
     private static partial Regex HiddenPart();
 
     /// <summary>Of an attribute's character: a "&lt;" too, where the tag ends before any quote, so that a tag that never ends is read once.</summary>
@@ -286,8 +287,8 @@ internal static partial class MarkdownText
         RegexOptions.CultureInvariant)]
     private static partial Regex InHtmlMarkup();
 
-    /// <summary>The marks of quotes and lists at a line's start.</summary>
-    private const string StartOfLine = @"(?>[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*)";
+    /// <summary>The marks of quotes and lists at a line's start, in any order.</summary>
+    private const string StartOfLine = @"(?>[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+[ \t>]*)*)";
 
     /// <summary>A line's start up to its heading's marks.</summary>
     [GeneratedRegex(@"\G" + StartOfLine + @"(?=#{1,6}(?:\s|\z))", RegexOptions.CultureInvariant)]
