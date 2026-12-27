@@ -57,7 +57,7 @@ public sealed class KnowledgeFileResponse
             Audience = audience,
             Body = file?.Body ?? string.Empty,
             Version = file?.Version ?? 0,
-            Size = file?.Body.Length ?? 0,
+            Size = file?.Size ?? 0,
             UpdatedAt = file?.UpdatedAt
         };
 }

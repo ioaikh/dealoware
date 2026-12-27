@@ -78,7 +78,7 @@ public class KnowledgeMigrationTests
                 ["Id"] = (typeof(Guid), false, null), ["ParticipantId"] = (typeof(Guid), false, null),
                 ["SubjectKind"] = (typeof(string), false, 12), ["SubjectId"] = (typeof(Guid), false, null),
                 ["Audience"] = (typeof(string), false, 8), ["Body"] = (typeof(string), false, null),
-                ["Version"] = (typeof(uint), false, null), ["CreatedAt"] = (typeof(DateTimeOffset), false, null),
+                ["Size"] = (typeof(int), false, null), ["Version"] = (typeof(uint), false, null), ["CreatedAt"] = (typeof(DateTimeOffset), false, null),
                 ["UpdatedAt"] = (typeof(DateTimeOffset), false, null),
             });
             Assert.Equal(0u, files.Columns.Single(c => c.Name == "Version").DefaultValue);
@@ -270,6 +270,7 @@ public class KnowledgeMigrationTests
             Assert.Equal(
                 (seller, KnowledgeSubjectKind.Listing, listing, KnowledgeAudience.Public, markdown, 1u, Now, Now),
                 (read.ParticipantId, read.SubjectKind, read.SubjectId, read.Audience, read.Body, read.Version, read.CreatedAt, read.UpdatedAt));
+            Assert.Equal(KnowledgeText.MaxLength, read.Size);
         }
 
         // One file per kind, subject, audience and owner: each of the four sets another file apart.
@@ -298,7 +299,7 @@ public class KnowledgeMigrationTests
         {
             Task<int> RewriteAsync(uint readVersion) => db.KnowledgeFiles
                 .Where(f => f.Id == file.Id && f.Version == readVersion)
-                .ExecuteUpdateAsync(u => u.SetProperty(f => f.Body, "second").SetProperty(f => f.Version, f => f.Version + 1u));
+                .ExecuteUpdateAsync(u => u.SetProperty(f => f.Body, "second").SetProperty(f => f.Size, "second".Length).SetProperty(f => f.Version, f => f.Version + 1u));
             Assert.Equal(1, await RewriteAsync(1));
             Assert.Equal(0, await RewriteAsync(1));
             Assert.Equal(2u, (await db.KnowledgeFiles.AsNoTracking().SingleAsync(f => f.Id == file.Id)).Version);

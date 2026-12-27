@@ -61,26 +61,22 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own
-    /// rules), a bare domain or a link to another site (<see cref="LinkAddress"/>), in the normalised copy of
-    /// <paramref name="text"/> as it is sent, as it is with its character references and escapes
-    /// read, or as a page that shows Markdown gives it. A copy that equals the one before is not
-    /// judged again.
+    /// rules), an email with letters outside ASCII, a bare domain or a link to another site
+    /// (<see cref="LinkAddress"/>), in the normalised copy of <paramref name="text"/> as it is sent or
+    /// as one of its readings gives it (<see cref="MarkdownText.Readings"/>).
     /// </summary>
-    public static bool HasContactDetails(string text)
+    public static bool HasContactDetails(string text) => ReadingWithContactDetails(text) is not null;
+
+    /// <summary><paramref name="text"/> itself, or the first of its readings, that holds contact details; null when none does.</summary>
+    internal static string? ReadingWithContactDetails(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (Holds(text))
-            return true;
-        var decoded = MarkdownText.Decoded(text);
-        if (decoded != text && Holds(decoded))
-            return true;
-        var shown = MarkdownText.Shown(text);
-        return shown != decoded && Holds(shown);
+        return Holds(text) ? text : MarkdownText.Readings(text).Distinct(StringComparer.Ordinal).FirstOrDefault(reading => reading != text && Holds(reading));
 
         static bool Holds(string text)
         {
             var copy = Normalize(text);
-            return OfferTerms.HasContactDetails(copy) || BareDomain().IsMatch(copy) || LinkAddress().IsMatch(copy);
+            return OfferTerms.HasContactDetails(copy) || Email().IsMatch(copy) || BareDomain().IsMatch(copy) || LinkAddress().IsMatch(copy);
         }
     }
 
@@ -127,10 +123,12 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// The copy the checks and the filter judge, by code point, whatever the text: what is no
-    /// character and what a person does not see goes, every dash is <c>-</c> and the blank Braille
-    /// cell a space; then NFKC. Both twice, since NFKC can make such characters, and a mark can meet
-    /// its letter only once they are gone. Last, the ideographic full stops of an address are dots;
-    /// so a second pass changes nothing. Tabs and line breaks stay.
+    /// character and what a person does not see goes, every dash is <c>-</c>, the blank Braille
+    /// cell a space and a digit or a letter in a filled circle or square itself; then NFKC, and a
+    /// mark that then still follows a visible ASCII character goes, such as a line under a digit. All
+    /// twice, since NFKC can make such characters, and a mark can meet its letter only once they are
+    /// gone. Last, the ideographic full stops of an address are dots; so a second pass changes
+    /// nothing. Tabs and line breaks stay.
     /// </summary>
     public static string Normalize(string text)
     {
@@ -218,11 +216,15 @@ public static partial class KnowledgeText
     /// <paramref name="copy"/> with U+3002, the ideographic full stop, as the dot a browser reads it as,
     /// where it may stand in an address: after a Latin letter or a digit with a small Latin letter after
     /// it, or before an ending that is no word. Elsewhere it ends a sentence, and the next one may
-    /// start with "US" or "AI", also after a size ("54 cm").
+    /// start with "US" or "AI", also after a size ("54 cm"); or with "app", with a blank or the
+    /// sentence's own script after it, unless an email stands before it.
     /// </summary>
     private static string WithAddressDots(string copy) => copy.Contains('\u3002') ? AddressDot().Replace(copy, ".") : copy;
 
-    [GeneratedRegex(@"(?<=[0-9\p{L}-[^\u0000-\u024F]])\u3002(?=[a-z])|\u3002(?=(?i:com|net|org)(?![\p{L}\p{N}]))", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(
+        @"(?<=[0-9\p{L}-[^\u0000-\u024F]])\u3002(?=[a-z])(?!(?:info|io|co|app|dev|shop|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx)(?:[^\S\r\n]|[\p{L}-[\u0000-\u024F]]))"
+        + @"|(?<=@[\p{L}\p{M}\p{N}.\u3002-]{1,253})\u3002(?=[a-z])|\u3002(?=(?i:com|net|org)" + EndOfEnding + ")",
+        RegexOptions.CultureInvariant)]
     private static partial Regex AddressDot();
 
     /// <summary>
@@ -251,12 +253,35 @@ public static partial class KnowledgeText
                 seen.Append('-');
             else if (rune.Value == 0x2800)
                 seen.Append(' ');
+            else if (InFilledShape(rune.Value) is { } inside)
+                seen.Append(inside);
             else
                 seen.Append(text, at, rune.Utf16SequenceLength);
         }
 
-        return seen.ToString().Normalize(NormalizationForm.FormKC);
+        var folded = seen.ToString().Normalize(NormalizationForm.FormKC);
+        if (Ascii.IsValid(folded))
+            return folded;
+
+        var kept = new StringBuilder(folded.Length);
+        foreach (var rune in folded.EnumerateRunes())
+        {
+            if (!(kept.Length > 0 && kept[^1] is > ' ' and <= '~' && CheckingForm.IsMark(rune)))
+                kept.Append(rune.ToString());
+        }
+
+        return kept.ToString();
     }
+
+    /// <summary>The number or the letter in a filled circle or square, which NFKC leaves as it is; null for any other character.</summary>
+    private static string? InFilledShape(int value) => value switch
+    {
+        (>= 0x24EB and <= 0x24FF) or (>= 0x2776 and <= 0x2793) or 0x1F10B or 0x1F10C
+            => CharUnicodeInfo.GetNumericValue(char.ConvertFromUtf32(value), 0).ToString(CultureInfo.InvariantCulture),
+        >= 0x1F150 and <= 0x1F169 => ((char)('A' + value - 0x1F150)).ToString(),
+        >= 0x1F170 and <= 0x1F189 => ((char)('A' + value - 0x1F170)).ToString(),
+        _ => null,
+    };
 
     /// <summary>U+FDD0 to U+FDEF and the last two code points of each plane: never a character.</summary>
     private static bool IsNoncharacter(int value) => value is >= 0xFDD0 and <= 0xFDEF || (value & 0xFFFE) == 0xFFFE;
@@ -277,30 +302,47 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// A word that ends in a dot and one of the listed endings, with the port, path or query after
-    /// it. Endings that are common English words (me, it, in, store) are left off, since a missing
-    /// space after a full stop would refuse an ordinary text. The look-behind lets a match start
-    /// only where a word does, so a long run is read once.
+    /// it (<c>rest</c>). Endings that are common English words (me, it, in, store) are left off, since a
+    /// missing space after a full stop would refuse an ordinary text. The look-behind lets a match
+    /// start only where a word does, so a long run is read once.
     /// </summary>
     [GeneratedRegex(
-        @"(?<![\p{L}\p{N}.-])[\p{L}\p{N}.-]*[\p{L}\p{N}-]\.(?:com|net|org|info|biz|io|co|app|dev|shop|xyz|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx)(?![\p{L}\p{N}])(?:[:/?#]" + RestOfAddress + ")?",
+        @"(?<![\p{L}\p{M}\p{N}.-])(?<host>[\p{L}\p{M}\p{N}.-]*[\p{L}\p{M}\p{N}-]\.(?:com|net|org|info|biz|io|co|app|dev|shop|xyz|ai|us|uk|ca|de|fr|eu|au|nz|ie|mx))" + EndOfEnding
+        + "(?<rest>[:/?#]" + RestOfAddress + ")?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex BareDomain();
 
     /// <summary>
-    /// What follows the start of an address, up to a blank or to what ends the address in a link or a
-    /// tag, so that a removal takes no word after it.
+    /// No Latin letter and no digit goes on after an ending, as in "example.community". A letter of
+    /// another script may: Chinese, Japanese, Korean and Thai put no blank after an address.
     /// </summary>
-    internal const string RestOfAddress = @"(?>(?:[^\s""<>()]+|\([^\s""<>()]*\))*)";
+    private const string EndOfEnding = @"(?![\p{L}\p{N}-[^\u0000-\u024F]])";
+
+    /// <summary>
+    /// An email whose name or domain (<c>name</c>, before the @) may hold letters of any script, where
+    /// <see cref="OfferTerms"/>' own has ASCII ones: <c>jos\u00E9@example.test</c>. A Latin ending stops where another script starts.
+    /// </summary>
+    [GeneratedRegex(
+        @"(?<![\p{L}\p{M}\p{N}._%+-])(?<name>[\p{L}\p{M}\p{N}._%+-]+@)[\p{L}\p{M}\p{N}.-]+\.(?:[A-Za-z]{2,}|[\p{L}\p{M}]{2,})",
+        RegexOptions.CultureInvariant)]
+    internal static partial Regex Email();
+
+    /// <summary>
+    /// What follows the start of an address, up to a blank, to what ends the address in a link or a
+    /// tag, or to the comma, full stop or bracket of Chinese and Japanese, so that a removal takes no
+    /// word after it.
+    /// </summary>
+    internal const string RestOfAddress = @"(?>(?:[^\s""<>()\u3001\u3002\u3008-\u3011\u3014-\u301B]+|\([^\s""<>()]*\))*)";
 
     /// <summary>
     /// Where a link goes (<c>to</c>), when it leaves the page's own site and has no <c>://</c> to be
     /// known by: with no scheme, since a page adds its own, or as <c>http:shop</c>. In a link, a
     /// definition or a tag's attribute: <c>[our shop](//…)</c>, <c>[label]: //…</c>,
-    /// <c>href="//…"</c>. A browser reads a backslash there as a slash. A comment in a line of code
-    /// (<c>x = // the size</c>) is none.
+    /// <c>href="//…"</c>, <c>href= //…</c>. A browser reads a backslash there as a slash. A comment in a
+    /// line of code (<c>x = // the size</c>) is none.
     /// </summary>
     [GeneratedRegex(
-        @"(?:\]\(\s*<?|\]:\s*<?|=\s*[""']\s*|=)(?<to>(?:[/\\]{2}|https?:)(?=[^\s""'<>()])" + RestOfAddress + ")",
+        @"(?:\]\(\s*<?|\]:\s*<?|\b(?:href|src|srcset|action|formaction|poster)\s*=\s*|=\s*[""']\s*|=)(?<to>(?:[/\\]{2}|https?:)(?=[^\s""'<>()])(?<rest>" + RestOfAddress + "))",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex LinkAddress();
 }

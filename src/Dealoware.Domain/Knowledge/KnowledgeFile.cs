@@ -42,6 +42,13 @@ public sealed class KnowledgeFile
     public string Body { get; private set; } = string.Empty;
 
     /// <summary>
+    /// The body's length, counted as the limit is, in UTF-16 units, and written with the body. The
+    /// list of a person's files answers it without reading a body; neither database's own length()
+    /// counts so.
+    /// </summary>
+    public int Size { get; private set; }
+
+    /// <summary>
     /// 1 at the first write, moved by one at each change: the engine's concurrency token, and the
     /// version an owner's rewrite names.
     /// </summary>
@@ -67,6 +74,7 @@ public sealed class KnowledgeFile
             SubjectId = subjectId,
             Audience = audience,
             Body = body,
+            Size = body.Length,
             Version = 1,
             CreatedAt = now,
             UpdatedAt = now

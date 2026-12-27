@@ -12,9 +12,10 @@ namespace Dealoware.Api.Admin;
 public static class AdminFieldChecksCopy
 {
     public const string Lede =
-        "Every text of a listing, and the intent of a start, is checked before it is stored. "
+        "Every text of a listing, the intent of a start and the text of public notes are checked before they are stored. "
         + "Each kind of field has a chain: its steps are asked in order, and a text no step is sure of takes the end rule. "
-        + "A change acts on the next listing or start; listings already stored are not checked again until they are edited.";
+        + "Public notes pass the chain of Description and facts, and are refused where a listing would be held. "
+        + "A change acts on the next listing, start or change of public notes; what is already stored is not checked again until it is edited.";
 
     // ---- The outside services ----
 

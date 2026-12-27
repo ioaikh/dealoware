@@ -18,8 +18,10 @@ namespace Dealoware.Api.Doorway;
 /// is no negotiation move, so none of the guard's rules applies to it. In 3.4's order: what the call
 /// names, else 404 (the negotiation the caller is a party to; the file, always one of the caller's
 /// own side); T16's replay; the side's daily counter when a negotiation is named; the filter
-/// (<see cref="KnowledgeFilter"/>); the checks of a public text, with no transaction open. Then one
-/// transaction: the key's claim, the count of what already waits for the file, and
+/// (<see cref="KnowledgeFilter"/>); for a public text the count of what already waits for the file,
+/// so that nothing goes to an outside service for a call refused anyway (T61's task document 2.4),
+/// and its checks, with no transaction open. Then one transaction: the key's claim, that count for
+/// every text, and
 /// <list type="bullet">
 /// <item>a public suggestion waits for the owner, always;</item>
 /// <item>a private one waits while "private additions wait" is on, read there, and is added at once
@@ -165,12 +167,23 @@ public sealed class DoorwayKnowledgeSuggestions
             return await RefusedAsync(ToolRefusal.ByRule(NothingKeptReason, NothingKeptText));
         }
 
-        // Before any transaction: a registered check may ask another service.
-        if (sent.Audience == KnowledgeAudience.Public
-            && await _checks.RefusalAsync(kept.Text, sent.Audience, cancellationToken) is { } fault)
+        Task<ToolResponse> FullAsync()
         {
-            Log(caller, sent, kept, "refused " + PublicCheckReason);
-            return await RefusedAsync(ToolRefusal.ByRule(PublicCheckReason, fault));
+            Log(caller, sent, kept, "refused " + SuggestionsFullReason);
+            return RefusedAsync(ToolRefusal.ByRule(SuggestionsFullReason, SuggestionsFullText));
+        }
+
+        if (sent.Audience == KnowledgeAudience.Public)
+        {
+            // Before any transaction: a registered check may ask another service, and none is asked
+            // about a text that cannot be stored anyway.
+            if (await WaitingAsync(owner, subject, sent.Audience, cancellationToken) >= MaxWaiting)
+                return await FullAsync();
+            if (await _checks.RefusalAsync(kept.Text, sent.Audience, cancellationToken) is { } fault)
+            {
+                Log(caller, sent, kept, "refused " + PublicCheckReason);
+                return await RefusedAsync(ToolRefusal.ByRule(PublicCheckReason, fault));
+            }
         }
 
         KnowledgeSuggestion? suggestion = null;
@@ -204,10 +217,7 @@ public sealed class DoorwayKnowledgeSuggestions
         }
 
         if (suggestion is null || receipt is null)
-        {
-            Log(caller, sent, kept, "refused " + SuggestionsFullReason);
-            return await RefusedAsync(ToolRefusal.ByRule(SuggestionsFullReason, SuggestionsFullText));
-        }
+            return await FullAsync();
 
         Log(caller, sent, kept, receipt.Outcome);
         // 2.10: on its own, now that the suggestion stands; nothing it meets changes the answer.

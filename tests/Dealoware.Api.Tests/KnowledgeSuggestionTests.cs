@@ -226,7 +226,7 @@ public sealed class KnowledgeSuggestionTests : IClassFixture<KnowledgeHost>
     {
         var owner = await OwnerAsync();
         // Two a minute, so a page ends between two of one time; every third is decided.
-        var stored = Enumerable.Range(0, 151).Select(i => owner.ForOwn($"Line {i}.", minute: (i + 1) / 2)).ToArray();
+        var stored = Enumerable.Range(0, 151).Select(i => owner.ForOwn($"Line {i}.", minute: i / 2)).ToArray();
         await StoreAsync(_host, stored);
         var decided = stored.Where((_, i) => i % 3 == 0).Select(s => s.Id).ToList();
         await _host.ReadAsync(db => db.KnowledgeSuggestions.Where(s => decided.Contains(s.Id))

@@ -63,8 +63,9 @@ public sealed class PublicKnowledgeChecks
     }
 
     /// <summary>
-    /// Every check of a whole body, by an owner's rewrite and by an approval: null when it may be
-    /// stored in a file of <paramref name="audience"/>, otherwise the refusal's sentence. The
+    /// Every check of a text, by an approval and by a suggestion: null when it may be stored in a
+    /// file of <paramref name="audience"/>, otherwise the refusal's sentence. An owner's rewrite asks
+    /// the same two one by one, since the file's version is compared between them. The
     /// engine's own (<see cref="KnowledgeText.Refusal"/>) first; the registered ones only for a
     /// public body that passed them. No transaction is open here: a check may call another service.
     /// </summary>

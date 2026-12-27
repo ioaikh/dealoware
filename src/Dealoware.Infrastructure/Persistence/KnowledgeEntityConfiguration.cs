@@ -8,8 +8,9 @@ namespace Dealoware.Infrastructure.Persistence;
 /// T47 (E9.1, task document 2.2, 3.6): the knowledge files. One row per kind, subject, audience and
 /// owner (a unique index, which settles two first writes that meet); the owner's files by
 /// participant. The kind and the audience are checked by the database in the table's own create, so
-/// they narrow nothing. The body's length is checked in code. No foreign key. The API may change the
-/// table (a rewrite, an approval, an addition at once).
+/// they narrow nothing. The body's length is checked in code, and kept beside it for the list of a
+/// person's files. No foreign key. The API may change the table (a rewrite, an approval, an addition
+/// at once).
 /// </summary>
 public class KnowledgeFileEntityConfiguration : IEntityTypeConfiguration<KnowledgeFile>
 {
@@ -30,6 +31,7 @@ public class KnowledgeFileEntityConfiguration : IEntityTypeConfiguration<Knowled
         builder.Property(f => f.SubjectId).IsRequired();
         builder.Property(f => f.Audience).IsRequired().HasMaxLength(KnowledgeAudience.Max);
         builder.Property(f => f.Body).IsRequired();
+        builder.Property(f => f.Size).IsRequired();
         builder.Property(f => f.Version).IsConcurrencyToken().HasDefaultValue(0u);
         builder.Property(f => f.CreatedAt).IsRequired();
         builder.Property(f => f.UpdatedAt).IsRequired();

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -6,7 +8,9 @@ using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Persistence;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.KnowledgeTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
@@ -151,6 +155,53 @@ public sealed class KnowledgeFileTests : IClassFixture<KnowledgeHost>
         Assert.DoesNotContain("54 cm", text, StringComparison.Ordinal);
     }
 
+    /// <summary>The statements that read the files.</summary>
+    private sealed class FileReads : DbCommandInterceptor
+    {
+        public ConcurrentQueue<string> Texts { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("\"KnowledgeFiles\"", StringComparison.Ordinal))
+                Texts.Enqueue(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    // A page of the longest files would be megabytes: the size answered is the row's own, counted as the
+    // limit is, which is not how either database counts a text's length.
+    [Fact]
+    public async Task T47_01_TheList_AnswersEachSize_AndReadsNoBody()
+    {
+        var reads = new FileReads();
+        await using var host = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.ConfigureDbContext<DealowareDbContext>(options => options.AddInterceptors(reads))));
+        var owner = await OwnerAsync();
+        using var client = ListingTestHarness.ClientOf(host, owner.Person);
+        var texts = new[] { string.Concat(Enumerable.Repeat("\U0001F6B2", 8_000)), "\U0001F6B2 \u00E9\u4E2D e\u0301" };
+        await WriteOkAsync(client, $"{OwnFiles}/public", "First.");
+        await WriteOkAsync(client, $"{OwnFiles}/public", texts[0], 1);
+        await WriteOkAsync(client, $"{OwnFiles}/private", texts[1]);
+        // The other two ways a body is written: an approval, and an addition at once.
+        var id = await ParticipantIdAsync(_host, owner.Sub);
+        var suggestion = await StoreAsync(_host, KnowledgeSuggestion.Waits(id, KnowledgeSubjectKind.Bot, owner.BotId, Private, "\U0001F6B2.", owner.BotId, null, DateTimeOffset.UtcNow));
+        using (var approved = await client.PostAsync($"{SuggestionOf(suggestion.Id)}/approve", null))
+            Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        await DoorwayKnowledgeSupport.WithAdditionsAtOnceAsync(_host, () =>
+            DoorwayKnowledgeSupport.AddedAsync(DoorwayKnowledgeSupport.SuggestAsync(owner.Assistant, KnowledgeSubjectKind.Bot, Private, "\U0001F6B2\U0001F6B2.")));
+
+        reads.Texts.Clear();
+        var sizes = (await ReadJsonAsync(client, "/knowledge/files")).GetProperty("files").EnumerateArray()
+            .Select(f => (f.GetProperty("subject").GetProperty("kind").GetString(), f.GetProperty("audience").GetString(), f.GetProperty("size").GetInt32()))
+            .Order().ToArray();
+
+        Assert.Equal([("bot", "private", 9), ("participant", "private", texts[1].Length), ("participant", "public", 16_000)], sizes);
+        Assert.Contains("\"Size\"", Assert.Single(reads.Texts), StringComparison.Ordinal);
+        Assert.DoesNotContain("\"Body\"", Assert.Single(reads.Texts), StringComparison.Ordinal);
+        Assert.Equal(3, (await StoredFilesAsync(_host, id)).Count);
+    }
+
     [Fact]
     public async Task T47_01_TheList_Is100APage_AndItsCursorGoesOn_WithNoFileTwiceOrMissing()
     {
@@ -164,7 +215,7 @@ public sealed class KnowledgeFileTests : IClassFixture<KnowledgeHost>
             {
                 var bot = Bot.Create(id, PlatformTestSupport.NewRef("bot"), $"Bot {i}", Bot.ScopeFull, start);
                 db.Bots.Add(bot);
-                var at = start.AddMinutes((i + 1) / 2);
+                var at = start.AddMinutes(i / 2);
                 db.KnowledgeFiles.Add(KnowledgeFile.FirstWrite(id, KnowledgeSubjectKind.Bot, bot.Id, Public, $"File {i}.", at));
             }
 

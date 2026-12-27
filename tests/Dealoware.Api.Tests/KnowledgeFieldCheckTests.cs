@@ -222,4 +222,55 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
             [SpeedWindow.FieldCheckWhoSubject(owner.Sub)],
             await ReadAsync(_host, db => db.SpeedWindows.AsNoTracking().Where(w => w.Kind == SpeedWindow.FieldCheckWhoKind).Select(w => w.Subject).ToListAsync()));
     }
+
+    /// <summary>
+    /// T61's task document 2.4: no text goes out for a write that is refused anyway, so neither a loop
+    /// of an assistant nor one of stale rewrites uses up the share its owner's listings need.
+    /// </summary>
+    [Fact]
+    public async Task T47_09_AWriteThatIsRefusedAnyway_AsksNoOutsideService()
+    {
+        var services = new FakeServices();
+        await using var copy = WithKeys(_host, services, jev: false);
+        await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Hold, Step(FieldCheckAdapters.Model));
+        await SetAsync(_host, FieldCheckSetting.ModelKey, FieldCheckSetting.On);
+        var owner = await DoorwayTestSupport.PartyAsync(_host, "owner");
+        var id = await ParticipantIdAsync(_host, owner.Sub);
+        using var client = ClientOf(copy, owner.Person);
+        using var assistant = DoorwayKnowledgeSupport.AssistantOf(copy, owner);
+        const string file = $"{OwnFiles}/public";
+
+        // A rewrite from a version that is not the file's, before its first write and after it.
+        using (var early = await PutAsync(client, file, Text, 1))
+            await AssertChangedAsync(early, 0);
+        Assert.Empty(services.Sent);
+        await WriteOkAsync(client, file, Text);
+        Assert.Single(services.Sent);
+        foreach (var version in new[] { 0u, 2u })
+        {
+            using var stale = await PutAsync(client, file, "Collection on weekdays.", version);
+            await AssertChangedAsync(stale, 1);
+        }
+
+        // An approval of what makes the file too long.
+        await WriteOkAsync(client, $"{BotFiles(owner.BotId)}/public", new string('x', KnowledgeText.MaxLength));
+        Assert.Equal(2, services.Sent.Count);
+        var suggestion = await StoreAsync(_host, KnowledgeSuggestion.Waits(id, KnowledgeSubjectKind.Bot, owner.BotId, Public, "No room.", owner.BotId, null, DateTimeOffset.UtcNow));
+        using (var tooLong = await client.PostAsync($"{SuggestionOf(suggestion.Id)}/approve", null))
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, tooLong.StatusCode);
+
+        // A suggestion for a file where fifty wait already.
+        await StoreAsync(_host, [.. Enumerable.Range(0, 50).Select(i =>
+            KnowledgeSuggestion.Waits(id, KnowledgeSubjectKind.Participant, id, Public, $"Line {i}.", owner.BotId, null, DateTimeOffset.UtcNow))]);
+        await DoorwayMoveSupport.AssertRefusedAsync(
+            DoorwayKnowledgeSupport.SuggestAsync(assistant, KnowledgeSubjectKind.Participant, Public, "One more."),
+            "suggestionsFull", "Too many suggestions already wait for your owner on this file.");
+        Assert.Equal(2, services.Sent.Count);
+
+        // One that can be stored is asked about, and only what was sent is in the owner's share.
+        await DoorwayKnowledgeSupport.WaitsAsync(DoorwayKnowledgeSupport.SuggestAsync(assistant, KnowledgeSubjectKind.Bot, Public, "One more."));
+        Assert.Equal(3, services.Sent.Count);
+        Assert.Equal(3, await ReadAsync(_host, db => db.SpeedWindows.AsNoTracking()
+            .Where(w => w.Kind == SpeedWindow.FieldCheckWhoKind && w.Subject == SpeedWindow.FieldCheckWhoSubject(owner.Sub)).Select(w => w.Count).SingleAsync()));
+    }
 }

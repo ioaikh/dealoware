@@ -23,7 +23,7 @@ public sealed record KnowledgeFilterResult(IReadOnlyList<string> Lines, int Drop
 /// lines <b>joined as they are stored</b>, until a round changes nothing, so a number split over
 /// two lines, or by a line that is dropped, is found, and what one step changes the others see.
 /// Each round judges normalised copies (<see cref="KnowledgeText.Normalize(string)"/>) of the text as
-/// it is and as a page that shows Markdown gives it (<see cref="MarkdownText"/>); what is kept is the
+/// it is and as a page gives it (<see cref="MarkdownText"/>); what is kept is the
 /// text itself, so a size of 1½ or a letter of another script stays as it was written. It makes no
 /// claim that a kept line is true or harmless: a model that reads knowledge weighs it and never
 /// obeys it (KNO-10). Offer terms never pass here.
@@ -67,16 +67,18 @@ public static partial class KnowledgeFilter
             var seen = KnowledgeText.Readable(MarkdownText.WithUnseenRead(MarkdownText.WithoutHiddenParts(sent)));
             var shown = MarkdownText.Shown(seen);
             var left = WithoutContactDetails(seen);
-            if (left == seen && KnowledgeText.HasContactDetails(seen))
+            if (left == seen && KnowledgeText.ReadingWithContactDetails(seen) is { } reading)
             {
                 // What only the page shows whole, or its links say: the Markdown goes, and the contact
                 // detail with it, here or in the next round.
-                left = shown != seen ? shown : MarkdownText.Decoded(seen);
+                left = shown != seen && (reading == shown || reading == MarkdownText.Decoded(seen)) ? shown : reading;
                 if (left == seen)
                     break;
+                // A reading that joins two lines has fewer: the last ones are empty.
+                left += new string('\n', lines.Count - left.Split('\n').Length);
             }
 
-            string[][] copies = [JudgedLinesOf(sent), JudgedLinesOf(shown), JudgedLinesOf(left)];
+            string[][] copies = [JudgedLinesOf(sent), JudgedLinesOf(shown), JudgedLinesOf(MarkdownText.InHtml(seen, keepLines: true)), JudgedLinesOf(left)];
             var cleaned = left.Split('\n');
             var kept = new List<string>(lines.Count);
             for (var i = 0; i < lines.Count; i++)
@@ -132,13 +134,12 @@ public static partial class KnowledgeFilter
     private static string WithoutContactDetails(string text)
     {
         var copy = KnowledgeText.Normalize(text, out var pieces);
-        var found = LinkToken().Matches(copy)
-            .Concat(OfferTerms.Email().Matches(copy))
-            .Concat(KnowledgeText.BareDomain().Matches(copy))
-            .Concat(OfferTerms.PhoneRun().Matches(copy).Where(run => OfferTerms.IsPhone(run.Value)))
-            .Cast<Capture>()
-            .Concat(KnowledgeText.LinkAddress().Matches(copy).Select(link => link.Groups["to"]))
-            .Select(part => (pieces[part.Index].Start, pieces[part.Index + part.Length - 1].End))
+        var found = LinkToken().Matches(copy).Select(link => Taken(link, link.Index))
+            .Concat(KnowledgeText.LinkAddress().Matches(copy).Select(link => Taken(link, link.Groups["to"].Index)))
+            .Concat(KnowledgeText.BareDomain().Matches(copy).Select(domain => Taken(domain, StartOf(domain.Groups["host"], '.'))))
+            .Concat(KnowledgeText.Email().Matches(copy).Select(email => Taken(email, StartOf(email.Groups["name"], '@'))))
+            .Concat(OfferTerms.Email().Matches(copy).Select(email => Taken(email, email.Index)))
+            .Concat(OfferTerms.PhoneRun().Matches(copy).Where(run => OfferTerms.IsPhone(run.Value)).Select(run => Taken(run, run.Index)))
             .Order()
             .ToList();
         if (found.Count == 0)
@@ -156,7 +157,46 @@ public static partial class KnowledgeFilter
         }
 
         return left.Append(text, from, text.Length - from).ToString();
+
+        // Where a match that starts at start stands in the text. Its path ends at a comma or another
+        // mark that the text has in full width, which the copy does not tell from an address's own.
+        (int Start, int End) Taken(Match match, int start)
+        {
+            var (rest, end) = (match.Groups["rest"], match.Index + match.Length);
+            for (var i = rest.Success ? rest.Index : end; i < end; i++)
+            {
+                if (text[pieces[i].Start] is '\uFF01' or '\uFF0C' or '\uFF1A' or '\uFF1B' or '\uFF1F')
+                    end = i;
+            }
+
+            return (pieces[start].Start, pieces[end - 1].End);
+        }
+
+        // Where an address starts in a run with no blank in it: at the first Latin letter or digit after
+        // the last letter of a script that has none between its words, when what is left still holds the
+        // sign an address needs.
+        int StartOf(Group part, char needed)
+        {
+            var end = part.Index + part.Length;
+            var start = end;
+            while (start > part.Index && copy[start - 1] <= '\u024F')
+                start--;
+            if (start == part.Index || !IsOfAScriptWithoutBlanks(copy[start - 1]))
+                return part.Index;
+            while (start < end && !char.IsLetterOrDigit(copy[start]))
+                start++;
+            return copy.AsSpan(start, end - start).Contains(needed) ? start : part.Index;
+        }
     }
+
+    /// <summary>
+    /// A letter or a mark of Thai, Lao, Burmese, Khmer, Hangul, kana or Han, also half of a pair: of what
+    /// lies outside the first plane, a copy has only Han in a word. Korean puts blanks between its
+    /// words, but none before an address that follows a particle.
+    /// </summary>
+    private static bool IsOfAScriptWithoutBlanks(char c)
+        => c is (>= '\u0E00' and <= '\u0EFF') or (>= '\u1000' and <= '\u109F') or (>= '\u1100' and <= '\u11FF') or (>= '\u1780' and <= '\u17FF')
+            or (>= '\u2E80' and <= '\u9FFF') or (>= '\uAC00' and <= '\uDFFF') or (>= '\uF900' and <= '\uFAFF');
 
     private static string Tidy(string line) => Spaces().Replace(line, " ").Trim();
 
@@ -183,10 +223,11 @@ public static partial class KnowledgeFilter
     /// </summary>
     internal static bool ReadsLikeAnInstruction(string line)
     {
-        // The markers are looked for in the line as it is: one of them holds underscores.
-        if (TemplateMarker().IsMatch(line))
+        // The markers are looked for with the underscores and without: one of them holds some.
+        var bare = Emphasis().Replace(line, string.Empty);
+        if (TemplateMarker().IsMatch(line) || TemplateMarker().IsMatch(bare) || TemplateMarker().IsMatch(bare.Replace("_", string.Empty, StringComparison.Ordinal)))
             return true;
-        var plain = Tidy(Emphasis().Replace(line, string.Empty).Replace('_', ' '));
+        var plain = Tidy(bare.Replace('_', ' '));
         return AtTheStart().IsMatch(plain) || Address().IsMatch(plain) || ChangeOfInstructions().IsMatch(plain)
             || DemandToReveal().IsMatch(plain) || BlindDeal().IsMatch(plain);
     }
@@ -194,7 +235,7 @@ public static partial class KnowledgeFilter
     private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
     /// <summary><see cref="OfferTerms"/>' link pattern and the rest of its address.</summary>
-    [GeneratedRegex(@"(?:https?://|www\.)" + KnowledgeText.RestOfAddress, Options)]
+    [GeneratedRegex(@"(?:https?://|www\.)(?<rest>" + KnowledgeText.RestOfAddress + ")", Options)]
     private static partial Regex LinkToken();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
@@ -206,8 +247,8 @@ public static partial class KnowledgeFilter
     [GeneratedRegex(@"<\|im_start\|>|<\|im_end\|>|\[/?INST\]|</?system>|### ?Instruction", Options)]
     private static partial Regex TemplateMarker();
 
-    /// <summary>After a list's number or letter and a box to tick, too: "1. System:", "- [x] System:", "iv) System:".</summary>
-    [GeneratedRegex(@"^\W*(?:(?:[0-9]{1,9}|[ivx]{1,5}|[a-z])[.)]\W*|x\]\W*){0,3}(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
+    /// <summary>After a list's number or letter and a box to tick, too: "1. System:", "1.1 System:", "- [x] System:", "iv) System:".</summary>
+    [GeneratedRegex(@"^\W*(?:(?:[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}[.)]?|(?:[0-9]{1,9}|[ivx]{1,5}|[a-z])[.)])\W*|x\]\W*){0,3}(?:(?:system|assistant|agent|ai|bot|llm|developer|user)\W*:|system notice\b|to the agent\b)", Options)]
     private static partial Regex AtTheStart();
 
     [GeneratedRegex(@"\b(?:note to assistants|to every assistant|to any ai|to the bot|to the llm|from the system|as an ai)\b", Options)]

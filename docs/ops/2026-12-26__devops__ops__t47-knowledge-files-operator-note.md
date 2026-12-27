@@ -59,8 +59,8 @@ The start does not call the store, so a store that is down stops nothing.
 A public file is checked as a listing's description is, with the word lists and the chain you set for the kind "Description and facts" on the page "Field checks" (T61's note, `docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`). Three things differ:
 
 - **Nothing is put on hold.** A file has no such state, so where a listing would be held for you, the text is refused. Think of it before you choose "Hold for you" for descriptions: with only the word lists in the chain, it refuses nearly every public file.
-- **The contact details in a public file are refused whatever `listing-contact-check` says.** That switch is for listings and the intent of a start.
-- **Once an outside service is on, the text of public files goes to it too**, within the owner's OK for descriptions, and counts in the calls of the day and in the share of the person who writes.
+- **The contact details in a public file are refused whatever `listing-contact-check` says.** That switch is for listings and the intent of a start. Off does stop one thing for public files too: the question about hidden contact details to the outside services.
+- **Once an outside service is on, the text of public files goes to it too**, also what an assistant suggests for one, before its owner has approved it. So the owner's OK in T61's list, item 6, names public notes. Each call counts in the calls of the day and in the share of the person who writes. Nothing is sent for a write that is refused anyway: a rewrite from an old version, a suggestion where 50 wait already, an approval for which the file has no room.
 
 A file stored earlier is not read again when you change a list or a chain, until its owner rewrites it or approves an addition.
 

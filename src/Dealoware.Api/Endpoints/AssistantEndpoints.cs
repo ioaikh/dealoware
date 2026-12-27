@@ -6,6 +6,7 @@ using Dealoware.Application.Assistant.Dtos;
 using Dealoware.Application.Assistant.Mapping;
 using Dealoware.Domain.AgentGateway;
 using Dealoware.Domain.Assistant;
+using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
@@ -132,10 +133,14 @@ public static class AssistantEndpoints
             // T22e1 (2.2, step 1; 3.3): a move reads T16's key, route name InvokeAssistant, with
             // the listed tool name and the typed parameters as its body: input and strategyId are
             // not in its hash, nor the order or spelling of the members. T47: suggest_knowledge
-            // reads it too. A read ignores the key.
+            // reads it too; its target "bot" is the calling bot, so there the bot is part of what
+            // was sent: the same words from another bot of the owner's are another request. A read
+            // ignores the key.
             if (DoorwayTools.TakesRequestKey(tool.Name))
             {
-                var keyBody = new { toolName = tool.Name, toolParameters = (object)parameters };
+                object keyBody = parameters is KnowledgeSuggestionParameters { Target: KnowledgeSubjectKind.Bot }
+                    ? new { toolName = tool.Name, toolParameters = (object)parameters, bot = botId }
+                    : new { toolName = tool.Name, toolParameters = (object)parameters };
                 if (DealIdempotency.Begin(context, caller.Sub, keyBody, receipts, out var key) is { } keyRefused)
                 {
                     LogCall(logger, listedName, botId, parameters.TargetId, Status(StatusCodes.Status400BadRequest), started);

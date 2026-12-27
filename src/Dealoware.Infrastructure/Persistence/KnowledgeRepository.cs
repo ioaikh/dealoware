@@ -76,6 +76,7 @@ public sealed class KnowledgeRepository
                 .ExecuteUpdateAsync(
                     s => s
                         .SetProperty(f => f.Body, change.Body)
+                        .SetProperty(f => f.Size, change.Body.Length)
                         .SetProperty(f => f.UpdatedAt, change.Now)
                         .SetProperty(f => f.Version, f => f.Version + 1),
                     cancellationToken)

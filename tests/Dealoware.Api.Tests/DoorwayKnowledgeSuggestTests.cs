@@ -401,6 +401,17 @@ public sealed class DoorwayKnowledgeSuggestTests : IClassFixture<DoorwayKnowledg
             await DecideAsync(fiftieth.Id, KnowledgeSuggestion.Approved);
             await WaitsAsync(SuggestAsync(party.Assistant, "participant", audience, "Fifty again."));
         }
+
+        // Two files of one kind, audience and owner: the listing that is full does not fill the other.
+        var (full, free) = (await ListingTestHarness.CreateIdAsync(party.Client), await ListingTestHarness.CreateIdAsync(party.Client));
+        await ListingTestHarness.ReadAsync(_host, db =>
+        {
+            for (var i = 0; i < 50; i++)
+                db.KnowledgeSuggestions.Add(KnowledgeSuggestion.Waits(id, "listing", full, Private, $"Line {i}.", party.BotId, null, DateTimeOffset.UtcNow));
+            return db.SaveChangesAsync();
+        });
+        await AssertRefusedAsync(SuggestAsync(party.Assistant, "listing", Private, "One more.", full), "suggestionsFull", SuggestionsFull);
+        await WaitsAsync(SuggestAsync(party.Assistant, "listing", Private, "One more, here.", free));
     }
 
     /// <summary>The owner's decision, as stored: it leaves the ones that wait.</summary>
@@ -512,6 +523,28 @@ public sealed class DoorwayKnowledgeSuggestTests : IClassFixture<DoorwayKnowledg
         Assert.Equal(4, (await StoredSuggestionsAsync(_host, owner.Sub)).Count);
     }
 
+    // The target "bot" is the bot that calls, so the same words from another of the owner's are another request.
+    [Fact]
+    public Task T47_17_OneKey_FromTwoAssistantsOfOneOwner_EachForItsOwnFile_IsNoRepeat() => WithAdditionsAtOnceAsync(_host, async () =>
+    {
+        var party = await PartyAsync(_host, "owner");
+        var second = await PlatformTestSupport.CreateBotAsync(_host, party.Sub, "assistant", name: "Second helper");
+        using var other = PlatformTestSupport.KeyClient(_host, second.ApiKey);
+        var key = Guid.NewGuid().ToString("N");
+        var parameters = Suggestion("bot", "private", "Answers on weekdays.");
+        var first = await AddedAsync(KeyedAsync(party.Assistant, key, "suggest_knowledge", parameters));
+
+        await AssertMoveRefusedAsync(KeyedAsync(other, key, "suggest_knowledge", parameters), HttpStatusCode.Conflict, DealIdempotency.KeyReused);
+        AssertNeverWritten(await ReadJsonAsync(party.Client, $"{BotFiles(second.BotId)}/private"));
+        Assert.Equal(first.Id, Assert.Single(await StoredSuggestionsAsync(_host, party.Sub)).Id);
+
+        // The first one's repeat is one still; the second adds to its own file with a key of its own.
+        Assert.Equal(first, await AddedAsync(KeyedAsync(party.Assistant, key, "suggest_knowledge", parameters)));
+        await AddedAsync(KeyedAsync(other, Guid.NewGuid().ToString("N"), "suggest_knowledge", parameters));
+        foreach (var bot in new[] { party.BotId, second.BotId })
+            Assert.Equal("Answers on weekdays.", (await ReadJsonAsync(party.Client, $"{BotFiles(bot)}/private")).GetProperty("body").GetString());
+    });
+
     private static async Task<string> AnswerOkAsync(Task<HttpResponseMessage> sending)
     {
         using var response = await sending;
@@ -562,6 +595,10 @@ public sealed class DoorwayKnowledgeSuggestTests : IClassFixture<DoorwayKnowledg
         var stored = (await StoredSuggestionsAsync(_host, buyer.Sub)).Count;
         using (var limited = await InvokeAsync(buyer.Assistant, "suggest_knowledge", named))
             await AssertDailyLimitedAsync(_host, limited);
+        // Its owner is told that the assistant was stopped, as by a move's or a read's stop.
+        var stop = Assert.Single(await ListingTestHarness.ReadAsync(_host, db => db.EngineEvents.AsNoTracking()
+            .Where(e => e.NegotiationId == deal.Negotiation && e.Type == EngineEvent.DoorwayStopped).ToListAsync()));
+        Assert.Equal((EngineEvent.ReasonDailyLimit, buyer.Sub), (stop.Reason, stop.ActorSub));
         await WaitsAsync(KeyedAsync(buyer.Assistant, "once", "suggest_knowledge", named));
         Assert.Equal(stored, (await StoredSuggestionsAsync(_host, buyer.Sub)).Count);
         await WaitsAsync(SuggestAsync(buyer.Assistant, "participant", "private", "The shop opens at nine."));

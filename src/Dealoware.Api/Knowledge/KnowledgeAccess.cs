@@ -165,29 +165,16 @@ public sealed class KnowledgeAccess
                                      || (f.CreatedAt == place.CreatedAt && f.Id.CompareTo(place.Id) < 0));
         }
 
-        var rows = files
+        // The size is the row's own, so no body is read.
+        return await files
             .OrderByDescending(f => f.CreatedAt)
             .ThenByDescending(f => f.Id)
             .Take(take)
-            .Select(f => new
-            {
-                File = f,
-                Cancelled = f.SubjectKind == KnowledgeSubjectKind.Bot
-                            && _db.Bots.Any(b => b.Id == f.SubjectId && b.CancelledAt != null)
-            })
-            .AsAsyncEnumerable();
-
-        // The size is counted as the limit is, in UTF-16 units, which neither database's length()
-        // is; read a row at a time, so no more than one body is held.
-        var entries = new List<KnowledgeFileEntry>();
-        await foreach (var row in rows.WithCancellation(cancellationToken))
-        {
-            entries.Add(new KnowledgeFileEntry(
-                row.File.Id, row.File.SubjectKind, row.File.SubjectId, row.File.Audience, row.File.Version,
-                row.File.Body.Length, row.File.CreatedAt, row.File.UpdatedAt, row.Cancelled));
-        }
-
-        return entries;
+            .Select(f => new KnowledgeFileEntry(
+                f.Id, f.SubjectKind, f.SubjectId, f.Audience, f.Version, f.Size, f.CreatedAt, f.UpdatedAt,
+                f.SubjectKind == KnowledgeSubjectKind.Bot
+                && _db.Bots.Any(b => b.Id == f.SubjectId && b.CancelledAt != null)))
+            .ToListAsync(cancellationToken);
     }
 
     /// <summary>

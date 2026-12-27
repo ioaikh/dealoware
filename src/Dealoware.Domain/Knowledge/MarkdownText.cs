@@ -20,6 +20,22 @@ namespace Dealoware.Domain.Knowledge;
 internal static partial class MarkdownText
 {
     /// <summary>
+    /// What a page can make of <paramref name="text"/>, for a check to look at one after the other: with
+    /// its escapes and references read; as it is shown; the same with no line's end where a tag or a
+    /// link went over one, since the page shows none there; and as a browser reads it inside a block of
+    /// HTML.
+    /// </summary>
+    internal static IEnumerable<string> Readings(string text)
+    {
+        yield return Decoded(text);
+        yield return Shown(text);
+        if (text.Contains('\n'))
+            yield return Shown(text, keepLines: false);
+        if (text.Contains('<'))
+            yield return InHtml(text, keepLines: false);
+    }
+
+    /// <summary>
     /// <paramref name="text"/> with its backslash escapes and character references
     /// (<c>&amp;#64;</c>, <c>&amp;commat;</c>) read, then the percent signs of an address
     /// (<c>%40</c>), and everything else as it is: also what a page keeps out of sight, such as
@@ -45,12 +61,15 @@ internal static partial class MarkdownText
     /// <paramref name="text"/> as the page shows it: decoded, and without its tags, the marks of
     /// emphasis, code, quotes and headings, its links' brackets and addresses, and their definitions.
     /// A star with blanks around it stays, as in a list or between two sizes, which are not one
-    /// number; so does an underscore inside a word.
+    /// number; so do an underscore inside a word and a "#" that is no heading's. With
+    /// <paramref name="keepLines"/> the line feeds of what is taken out stay.
     /// </summary>
-    internal static string Shown(string text)
+    internal static string Shown(string text, bool keepLines = true)
     {
         // With no definition in the text ("[label]: address"), what looks like a label is text.
         var labels = text.Contains("]:", StringComparison.Ordinal);
+        // Of the line read last: where it starts, and where its heading's marks do, or -1.
+        var (line, heading) = (-1, -1);
         return Markup().Replace(text, m => m.ValueSpan[0] switch
         {
             _ when m.Groups["definitions"].Success => LineFeedsOf(m.Value),
@@ -58,20 +77,47 @@ internal static partial class MarkdownText
             // A line's start: the marks of a quote go.
             ' ' or '\t' or '>' => m.Value.Replace(">", string.Empty, StringComparison.Ordinal),
             '*' when m.Groups["item"].Success => m.Value,
-            '#' when !StandsAlone(text, m) => m.Value,
+            '#' when !StandsAlone(text, m) || !IsHeadings(m) => m.Value,
             '*' or '~' or '_' when StandsAlone(text, m) && !EndsLine(text, m) => m.Value,
             '_' when IsInWord(text, m.Index - 1) && IsInWord(text, m.Index + m.Length) => m.Value,
-            ']' when !labels && m.Groups["label"].Success => Shown(m.Groups["label"].Value),
-            // A tag that starts a new line does not join the words on its two sides.
-            '<' when LineTag().IsMatch(m.Value) => LineFeedsOf(m.Value) + " ",
-            _ => LineFeedsOf(m.Value),
+            ']' when !labels && m.Groups["label"].Success => Shown(m.Groups["label"].Value, keepLines),
+            '<' => InPlaceOfTag(m.Value, keepLines),
+            _ => keepLines ? LineFeedsOf(m.Value) : string.Empty,
         });
+
+        // The marks that start a heading, or the run that ends its line.
+        bool IsHeadings(Match run)
+        {
+            var start = run.Index == 0 ? 0 : text.LastIndexOf('\n', run.Index - 1) + 1;
+            if (start != line)
+                (line, heading) = (start, HeadingStart().Match(text, start) is { Success: true } marks ? marks.Index + marks.Length : -1);
+            var end = run.Index + run.Length;
+            return heading >= 0 && (run.Index == heading || text.AsSpan(end)[..(text.IndexOf('\n', end) is >= 0 and var next ? next - end : text.Length - end)].IsWhiteSpace());
+        }
     }
 
     /// <summary>
+    /// <paramref name="text"/> as a browser reads it inside a block of HTML, where Markdown has no say:
+    /// its character references read, and without everything that a browser takes for a tag or for a
+    /// comment, such as <c>&lt;/&gt;</c> or <c>&lt;a:b&gt;</c>, which Markdown shows.
+    /// </summary>
+    internal static string InHtml(string text, bool keepLines)
+    {
+        // After the last ">" no tag ends, so none is looked for there.
+        var end = text.LastIndexOf('>') + 1;
+        return InHtmlMarkup().Replace(text[..end], m => m.ValueSpan[0] == '&' ? Read(m.Value) : InPlaceOfTag(m.Value, keepLines))
+            + Coded().Replace(text[end..], m => m.ValueSpan[0] == '&' ? Read(m.Value) : m.Value);
+    }
+
+    /// <summary>A tag that starts a new line does not join the words on its two sides.</summary>
+    private static string InPlaceOfTag(string tag, bool keepLines)
+        => (keepLines ? LineFeedsOf(tag) : string.Empty) + (LineTag().IsMatch(tag) ? " " : string.Empty);
+
+    /// <summary>
     /// True when <paramref name="text"/> has a part that no page shows, or the start of one: an HTML
-    /// comment, and what a browser reads as one (<c>&lt;?…?&gt;</c>, <c>&lt;!x…&gt;</c>,
-    /// <c>&lt;![CDATA[…]]&gt;</c>); or the tag <c>bdo</c>, which shows the text after it turned round.
+    /// comment, and what a browser reads as one (<c>&lt;?…&gt;</c>, <c>&lt;!x…&gt;</c>,
+    /// <c>&lt;![CDATA[…]]&gt;</c>, and <c>&lt;! …&gt;</c> or <c>&lt;/ …&gt;</c> when it ends); or the tag
+    /// <c>bdo</c>, which shows the text after it turned round.
     /// </summary>
     internal static bool HasHiddenPart(string text) => text.Contains('<') && HiddenPart().IsMatch(text);
 
@@ -94,13 +140,19 @@ internal static partial class MarkdownText
                 var (end, at) = start.Value switch
                 {
                     "<!--" => ("-->", start.Index + 2),
-                    "<?" => ("?>", from),
                     "<![CDATA[" => ("]]>", from),
                     _ => (">", from),
                 };
                 // When one never ends, nor does any later one of its kind.
                 if (endless.Contains(end))
                     continue;
+                // "<!" and "</" are comments in a block of HTML alone: a whole one inside them goes first.
+                if (start.Value is "<!" or "</" && text.AsSpan(from, text.IndexOf('>', from) - from).Contains("<!--", StringComparison.Ordinal))
+                {
+                    kept.Append(start.Value);
+                    continue;
+                }
+
                 if (text.IndexOf(end, at, StringComparison.Ordinal) is >= 0 and var last)
                 {
                     from = last + end.Length;
@@ -182,7 +234,9 @@ internal static partial class MarkdownText
     /// character reference, as long as Markdown lets it be. A number may also have more zeros and no
     /// semicolon, and a blank no semicolon, as a browser reads them inside HTML.
     /// </summary>
-    private const string CodedPattern = @"\\(?:[!-/:-@\[-`{-~]|(?=[\r\n]))|&(?:#(?>0*)(?:[0-9]{1,7}|(?<=0));?|#[xX](?>0*)(?:[0-9A-Fa-f]{1,6}|(?<=0));?|[A-Za-z][A-Za-z0-9]{1,31};|nbsp|shy)";
+    private const string CodedPattern = @"\\(?:[!-/:-@\[-`{-~]|(?=[\r\n]))|" + ReferencePattern;
+
+    private const string ReferencePattern = @"&(?:#(?>0*)(?:[0-9]{1,7}|(?<=0));?|#[xX](?>0*)(?:[0-9A-Fa-f]{1,6}|(?<=0));?|[A-Za-z][A-Za-z0-9]{1,31};|nbsp|shy)";
 
     [GeneratedRegex(CodedPattern, RegexOptions.CultureInvariant)]
     private static partial Regex Coded();
@@ -191,14 +245,33 @@ internal static partial class MarkdownText
     [GeneratedRegex("%[2-7][0-9A-Fa-f]", RegexOptions.CultureInvariant)]
     private static partial Regex Percent();
 
-    [GeneratedRegex(@"<(?:!--|\?|!\[CDATA\[|![A-Za-z]|/?[Bb][Dd][Oo](?=[\s/>]))", RegexOptions.CultureInvariant)]
+    /// <summary>"&lt;!" and "&lt;/" before what is no letter only where a "&gt;" follows, as "Weight &lt;! 5 kg" hides nothing.</summary>
+    [GeneratedRegex(@"<(?:!--|\?|!\[CDATA\[|![A-Za-z]|/?[Bb][Dd][Oo](?=[\s/>])|[!/](?=[^A-Za-z>][^>]*>))", RegexOptions.CultureInvariant)]
     private static partial Regex HiddenPart();
+
+    /// <summary>Of an attribute's character: a "&lt;" too, where the tag ends before any quote, so that a tag that never ends is read once.</summary>
+    private const string InnerBracket = @"<(?=[^>""']*>)";
+
+    /// <summary>
+    /// A character reference, or what a browser takes for a tag, as HTML's own reading of one goes: a
+    /// name of any characters, then attributes, where a quote counts only right after a "=" that has a
+    /// name before it; and for a comment.
+    /// </summary>
+    [GeneratedRegex(
+        ReferencePattern + @"|<(?:[!?][^>]*|/(?![A-Za-z])[^>]*|/?[A-Za-z](?>(?:[^\s/<>]|" + InnerBracket + @")*)"
+        + @"(?>(?:[\s/]+|(?:[^\s/<>]|" + InnerBracket + @")(?:[^\s/<>=]|" + InnerBracket + @")*(?:\s*=\s*(?:""[^""]*""|'[^']*'|(?:[^\s<>""']|" + InnerBracket + @")(?:[^\s<>]|" + InnerBracket + ")*)?)?)*))>",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex InHtmlMarkup();
+
+    /// <summary>A line's start up to its heading's marks, after those of quotes and lists.</summary>
+    [GeneratedRegex(@"\G(?>[ \t>]*(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*)(?=#{1,6}(?:\s|\z))", RegexOptions.CultureInvariant)]
+    private static partial Regex HeadingStart();
 
     /// <summary>A link's title. Without the groups that are not tried again, one that never ends would run away.</summary>
     private const string TitlePattern = @"""(?>(?:\\[\s\S]|[^""\\]+)*)""|'(?>(?:\\[\s\S]|[^'\\]+)*)'|\((?>(?:\\[\s\S]|[^()\\]+)*)\)";
 
-    /// <summary>A line that says where a label goes, with its title: no page shows it.</summary>
-    private const string DefinitionPattern = @"[ ]{0,3}\[[^\[\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?>(?:[ \t]+(?:" + TitlePattern + @"))?)[ \t]*(?=[\r\n]|\z)";
+    /// <summary>A line that says where a label, not a blank one, goes, with its title: no page shows it.</summary>
+    private const string DefinitionPattern = @"[ ]{0,3}\[(?=[^\[\]\n]*[^\s\[\]])[^\[\]\n]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?>(?:[ \t]+(?:" + TitlePattern + @"))?)[ \t]*(?=[\r\n]|\z)";
 
     /// <summary>
     /// In this order: definitions at the start of the text or after an empty line, where Markdown

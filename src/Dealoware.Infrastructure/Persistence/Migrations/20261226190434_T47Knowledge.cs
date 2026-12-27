@@ -15,7 +15,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 /// (<c>IX_KnowledgeFiles_Subject</c>, unique), and an owner's files
 /// (<c>IX_KnowledgeFiles_Participant</c>). <c>CK_KnowledgeFiles_SubjectKind</c> and
 /// <c>CK_KnowledgeFiles_Audience</c> are in the table's own create, so they narrow
-/// nothing.</item>
+/// nothing. <c>Size</c> is the body's length, written with it.</item>
 /// <item><c>KnowledgeRevisions</c>: a file's history, one row per version of it
 /// (<c>IX_KnowledgeRevisions_File</c>, unique).</item>
 /// <item><c>KnowledgeSuggestions</c>: what assistants proposed, by owner, status and time
@@ -45,6 +45,7 @@ public partial class T47Knowledge : Migration
                 SubjectId = table.Column<Guid>(nullable: false),
                 Audience = table.Column<string>(maxLength: 8, nullable: false),
                 Body = table.Column<string>(nullable: false),
+                Size = table.Column<int>(nullable: false),
                 Version = table.Column<uint>(nullable: false, defaultValue: 0u),
                 CreatedAt = table.Column<DateTimeOffset>(nullable: false),
                 UpdatedAt = table.Column<DateTimeOffset>(nullable: false)

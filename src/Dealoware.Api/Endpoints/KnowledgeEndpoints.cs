@@ -209,10 +209,12 @@ public static class KnowledgeEndpoints
 
     /// <summary>
     /// The checks, in 3.4's order: sign-in (401); the audience (404); the two members (400, every
-    /// fault listed); the subject's owner and the rulebook's Write and Read (404); the checks of the text
-    /// (400), a public one's registered checks included, with no transaction open. Then one
-    /// transaction: the file written if its version is still the one named, its revision, the trim;
-    /// otherwise 409 with the version stored, and nothing written.
+    /// fault listed); the subject's owner and the rulebook's Write and Read (404); the engine's own
+    /// checks of the text (400); for a public one the version (409) and then the registered checks
+    /// (400), with no transaction open: one may ask an outside service, and none is asked about a
+    /// rewrite that is refused anyway (T61's task document 2.4). Then one transaction: the file
+    /// written if its version is still the one named, its revision, the trim; otherwise 409 with the
+    /// version stored, and nothing written.
     /// </summary>
     private static async Task<IResult> PutFileAsync(
         HttpContext context,
@@ -240,10 +242,20 @@ public static class KnowledgeEndpoints
             || !access.MayOwn(reader, audience, FieldAction.Read))
             return Results.NotFound();
 
+        Task<uint> StoredVersionAsync()
+            => services.Files.VersionAsync(reader.ParticipantId, subject.Kind, subject.Id, audience, cancellationToken);
+        static IResult Changed(uint stored) => Results.Conflict(new { error = FileChanged, version = stored });
+
         // Text that cannot be read as text (half of a surrogate pair) never became a string.
-        var refusal = sent.Body is null
-            ? KnowledgeText.NotValidText
-            : await services.Checks.RefusalAsync(sent.Body, audience, cancellationToken);
+        var refusal = sent.Body is null ? KnowledgeText.NotValidText : KnowledgeText.Refusal(sent.Body, audience);
+        if (refusal is null && audience == KnowledgeAudience.Public)
+        {
+            var stored = await StoredVersionAsync();
+            if (stored != sent.Version)
+                return Changed(stored);
+            refusal = (await services.Checks.CheckAsync(sent.Body!, cancellationToken)).Reason;
+        }
+
         var (via, fullBot) = WaitingAcceptEndpoints.DecidedBy(caller);
         if (refusal is not null)
         {
@@ -270,8 +282,7 @@ public static class KnowledgeEndpoints
         }
         catch (KnowledgeFileChangedException)
         {
-            var stored = await services.Files.VersionAsync(reader.ParticipantId, subject.Kind, subject.Id, audience, cancellationToken);
-            return Results.Conflict(new { error = FileChanged, version = stored });
+            return Changed(await StoredVersionAsync());
         }
 
         logger.LogInformation(

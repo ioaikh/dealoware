@@ -1,4 +1,5 @@
 using System.Net;
+using Dealoware.Api.Endpoints;
 using Dealoware.Domain.Knowledge;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,8 +11,9 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T47-21, the assistant's additions at once (task document 2.13): an addition that meets another
-/// write of the file is 503 with <c>Retry-After: 1</c>, stores nothing and is made by trying again;
-/// a rewrite that meets an addition is the stale file's 409; two calls with one request key are one
+/// write of the file, an approval among them, is 503 with <c>Retry-After: 1</c>, stores nothing and
+/// is made by trying again; a rewrite that meets an addition is the stale file's 409, an approval the
+/// engine's own, its suggestion waiting on; two calls with one request key are one
 /// addition and one answer. Never a 500, and the file and its history are those of the writes made.
 /// "Private additions wait" is turned off through the console, so these tests have a PostgreSQL
 /// database of their own.
@@ -118,6 +120,94 @@ public partial class KnowledgeRacePostgresTests : IClassFixture<DoorwayKnowledge
         Assert.Equal(("Rewritten.\nAdded.", 3u), (file.Body, file.Version));
         Assert.Equal(["Before.", "Rewritten.", "Rewritten.\nAdded."], (await StoredHistoryAsync(_additions, file.Id)).Select(r => r.Body));
     });
+
+    // An approval and an addition for one file, in both orders. As above: version 0 meets on the index, version 1 on the row.
+    [PostgresOnlyFact]
+    public Task T47_21_PostgresOrdered_AnApprovalFirstWritesTheFile_AnAdditionWaits_Then503() => AnApprovalThenAnAdditionAsync(0);
+
+    [PostgresOnlyFact]
+    public Task T47_21_PostgresOrdered_AnApprovalHoldsTheRow_AnAdditionWaits_Then503() => AnApprovalThenAnAdditionAsync(1);
+
+    private Task AnApprovalThenAnAdditionAsync(uint version) => WithAdditionsAtOnceAsync(_additions, async () =>
+    {
+        var (party, one, writes) = await SuggestedToAsync(version);
+        Task<HttpResponseMessage>? addition = null;
+        await using var host = Holding(NegotiationDealHelper.PostEndingWith("/approve"), async () =>
+        {
+            addition = AddAsync(party.Assistant, "Added.");
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_additions);
+            Assert.False(addition.IsCompleted);
+        });
+        using var owner = ListingTestHarness.ClientOf(host, party.Person);
+
+        using (var approved = await ApproveAsync(owner, one))
+            await StrategyTestSupport.JsonOfAsync(approved, HttpStatusCode.OK);
+
+        Assert.NotNull(addition);
+        using (var waited = await addition)
+            await AssertTryAgainAsync(waited);
+        writes.Add("The one.");
+        await AssertIsWhatWasMadeAsync(party, writes, one, KnowledgeSuggestion.Approved, additions: []);
+
+        await AddedAsync(AddAsync(party.Assistant, "Added."));
+        writes.Add("Added.");
+        await AssertIsWhatWasMadeAsync(party, writes, one, KnowledgeSuggestion.Approved, additions: ["Added."]);
+    });
+
+    [PostgresOnlyFact]
+    public Task T47_21_PostgresOrdered_AnAdditionFirstWritesTheFile_AnApprovalWaits_Then409_AndItsSuggestionStillWaits() => AnAdditionThenAnApprovalAsync(0);
+
+    [PostgresOnlyFact]
+    public Task T47_21_PostgresOrdered_AnAdditionHoldsTheRow_AnApprovalWaits_Then409_AndItsSuggestionStillWaits() => AnAdditionThenAnApprovalAsync(1);
+
+    private Task AnAdditionThenAnApprovalAsync(uint version) => WithAdditionsAtOnceAsync(_additions, async () =>
+    {
+        var (party, one, writes) = await SuggestedToAsync(version);
+        Task<HttpResponseMessage>? approval = null;
+        await using var host = Holding(AtTheDoorway, async () =>
+        {
+            approval = ApproveAsync(party.Client, one);
+            await ListingTestHarness.WaitUntilARequestWaitsOnARowLockAsync(_additions);
+            Assert.False(approval.IsCompleted);
+        });
+        using var assistant = AssistantOf(host, party);
+
+        await AddedAsync(AddAsync(assistant, "Added."));
+
+        Assert.NotNull(approval);
+        using (var waited = await approval)
+            await StrategyTestSupport.AssertErrorAsync(waited, HttpStatusCode.Conflict, EngineWriteConflictMiddleware.Message);
+        writes.Add("Added.");
+        await AssertIsWhatWasMadeAsync(party, writes, one, KnowledgeSuggestion.Waiting, additions: ["Added."]);
+
+        // Approved again its lines go after what was added.
+        using (var again = await ApproveAsync(party.Client, one))
+            await StrategyTestSupport.JsonOfAsync(again, HttpStatusCode.OK);
+        writes.Add("The one.");
+        await AssertIsWhatWasMadeAsync(party, writes, one, KnowledgeSuggestion.Approved, additions: ["Added."]);
+    });
+
+    /// <summary>A party with one suggestion that waits for its file, itself written once before when <paramref name="version"/> is 1; the texts written so far.</summary>
+    private async Task<(DoorwayParty Party, KnowledgeSuggestion One, List<string> Writes)> SuggestedToAsync(uint version)
+    {
+        var party = await DoorwayTestSupport.PartyAsync(_additions, "knowledge-race");
+        if (version == 1)
+            await WriteOkAsync(party.Client, File, "Before.");
+        var one = await StoreAsync(_additions, Waits(await ParticipantIdAsync(_additions, party.Sub), "The one."));
+        return (party, one, version == 1 ? ["Before."] : []);
+    }
+
+    /// <summary>The file as below, with <paramref name="one"/> beside the additions: its status, and one revision of it once it is approved.</summary>
+    private async Task AssertIsWhatWasMadeAsync(
+        DoorwayParty party, IReadOnlyList<string> lines, KnowledgeSuggestion one, string status, IReadOnlyList<string> additions)
+    {
+        var stored = await StoredSuggestionAsync(_additions, one.Id);
+        Assert.Equal((status, status == KnowledgeSuggestion.Waiting ? 0u : 1u), (stored.Status, stored.Version));
+        var file = await AssertIsWhatWasMadeAsync(party, lines, additions, but: one.Id);
+        Assert.Equal(
+            status == KnowledgeSuggestion.Waiting ? 0 : 1,
+            (await StoredHistoryAsync(_additions, file.Id)).Count(r => r.Source == KnowledgeRevision.SourceSuggestion && r.SuggestionId == one.Id));
+    }
 
     [PostgresOnlyFact]
     public Task T47_21_PostgresOrdered_TwoAdditionsWithOneKey_AreOne_AndBothAnswerIt() => WithAdditionsAtOnceAsync(_additions, async () =>
@@ -253,20 +343,22 @@ public partial class KnowledgeRacePostgresTests : IClassFixture<DoorwayKnowledge
 
     /// <summary>
     /// One file, whose versions are <paramref name="lines"/> put one after another, each its own
-    /// revision; and exactly the suggestions of <paramref name="additions"/>, each named by its revision.
+    /// revision; and exactly the suggestions of <paramref name="additions"/>, each named by its revision,
+    /// beside <paramref name="but"/>, one that was not added at once. The file.
     /// </summary>
-    private async Task AssertIsWhatWasMadeAsync(DoorwayParty party, IReadOnlyList<string> lines, IReadOnlyList<string> additions)
+    private async Task<KnowledgeFile> AssertIsWhatWasMadeAsync(DoorwayParty party, IReadOnlyList<string> lines, IReadOnlyList<string> additions, Guid? but = null)
     {
         var file = Assert.Single(await StoredFilesAsync(_additions, await ParticipantIdAsync(_additions, party.Sub)));
         Assert.Equal((string.Join('\n', lines), (uint)lines.Count), (file.Body, file.Version));
         var history = await StoredHistoryAsync(_additions, file.Id);
         Assert.Equal(Enumerable.Range(1, lines.Count).Select(n => string.Join('\n', lines.Take(n))), history.Select(r => r.Body));
 
-        var suggestions = await StoredSuggestionsAsync(_additions, party.Sub);
+        var suggestions = (await StoredSuggestionsAsync(_additions, party.Sub)).Where(s => s.Id != but).ToList();
         Assert.All(suggestions, s => Assert.Equal(KnowledgeSuggestion.Added, s.Status));
         Assert.Equal(additions.Order(StringComparer.Ordinal), suggestions.Select(s => s.Lines).Order(StringComparer.Ordinal));
         Assert.Equal(
             suggestions.Select(s => (Guid?)s.Id).Order(),
             history.Where(r => r.Source == KnowledgeRevision.SourceAssistant).Select(r => r.SuggestionId).Order());
+        return file;
     }
 }

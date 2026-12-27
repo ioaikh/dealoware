@@ -126,9 +126,13 @@ internal static class KnowledgeTestSupport
     public static Task<Guid> ParticipantIdAsync(WebApplicationFactory<Program> host, string sub)
         => ListingTestHarness.ReadAsync(host, db => db.Participants.Where(p => p.Sub == sub).Select(p => p.Id).SingleAsync());
 
-    /// <summary>Every file a participant owns, as stored.</summary>
-    public static Task<List<KnowledgeFile>> StoredFilesAsync(WebApplicationFactory<Program> host, Guid participantId)
-        => ListingTestHarness.ReadAsync(host, db => db.KnowledgeFiles.AsNoTracking().Where(f => f.ParticipantId == participantId).ToListAsync());
+    /// <summary>Every file a participant owns, as stored; whoever wrote the body last wrote its size with it (3.6).</summary>
+    public static async Task<List<KnowledgeFile>> StoredFilesAsync(WebApplicationFactory<Program> host, Guid participantId)
+    {
+        var files = await ListingTestHarness.ReadAsync(host, db => db.KnowledgeFiles.AsNoTracking().Where(f => f.ParticipantId == participantId).ToListAsync());
+        Assert.All(files, f => Assert.Equal(f.Body.Length, f.Size));
+        return files;
+    }
 
     /// <summary>A file's revisions as stored, the oldest first.</summary>
     public static Task<List<KnowledgeRevision>> StoredHistoryAsync(WebApplicationFactory<Program> host, Guid fileId)
