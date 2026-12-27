@@ -80,11 +80,11 @@ public class KnowledgeTextTests
         // An ending that is a word too, in small letters before another script and in any after Latin letters; and after a list's number.
         "\u8BF7\u8BBF\u95EEexample.app\u8D2D\u4E70", "EXAMPLE.APP", "\u5546\u5E97.app", "1.app-shop.example.com", "2.example\u3002app",
         // An email whose next word stands right after it, or in capitals; and one with ideographic full stops alone.
-        "info@m\u00FCller.test\uC785\uB2C8\uB2E4.\uC0AC\uC774\uC988 54", "jos\u00E9@example.test-shop", "JOS\u00C9@EXAMPLE.TEST", "\u0430\u043D\u043D\u0430@\u043F\u0440\u0438\u043C\u0435\u0440.\u0440\u0444", "anna1985@example\u3002test",
+        "info@m\u00FCller.test\uC785\uB2C8\uB2E4.\uC0AC\uC774\uC988 54", "jos\u00E9@example.test-shop", "JOS\u00C9@EXAMPLE.TEST", "\u0430\u043D\u043D\u0430@\u043F\u0440\u0438\u043C\u0435\u0440.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "anna1985@example\u3002test",
         // An email whose domain ends in a number or a dash before an ending of another script, or begins with a number; and in capitals after a letter with an accent.
-        "\u0430\u043D\u043D\u0430@\u043C\u0430\u0433\u0430\u0437\u0438\u043D24.\u0440\u0444", "\u0430\u043D\u043D\u0430@\u0432\u0435\u0431-2.\u0440\u0444", "info@\u043C\u0430\u0433\u0430\u0437\u0438\u043D24.\u0440\u0444", "\u03AC\u03BD\u03BD\u03B1@\u03C0\u03B1\u03C1\u03AC\u03B4\u03B5\u03B9\u03B3\u03BC\u03B11.\u03B5\u03BB",
-        "\u0430\u043D\u043D\u0430@24\u043C\u0430\u0433\u0430\u0437\u0438\u043D.\u0440\u0444", "\u0430\u043D\u043D\u0430@1und1.test", "anna@1und1.m\u00FCller.test", "info@100-\u043B\u0435\u0442.\u0440\u0444", "\u0410\u041D\u041D\u0410@24\u041C\u0410\u0413\u0410\u0417\u0418\u041D.\u0420\u0424",
-        "JOS\u00C9@CAF\u00C9.TEST", "ANNA@CAF\u00C9.CH",
+        "\u0430\u043D\u043D\u0430@\u043C\u0430\u0433\u0430\u0437\u0438\u043D24.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "\u0430\u043D\u043D\u0430@\u0432\u0435\u0431-2.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "info@\u043C\u0430\u0433\u0430\u0437\u0438\u043D24.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "\u03AC\u03BD\u03BD\u03B1@\u03C0\u03B1\u03C1\u03AC\u03B4\u03B5\u03B9\u03B3\u03BC\u03B11.\u03B4\u03BF\u03BA\u03B9\u03BC\u03AE",
+        "\u0430\u043D\u043D\u0430@24\u043C\u0430\u0433\u0430\u0437\u0438\u043D.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "\u0430\u043D\u043D\u0430@1\u0075nd1.test", "anna@1\u0075nd1.m\u00FCller.test", "info@100-\u043B\u0435\u0442.\u0438\u0441\u043F\u044B\u0442\u0430\u043D\u0438\u0435", "\u0410\u041D\u041D\u0410@24\u041C\u0410\u0413\u0410\u0417\u0418\u041D.\u0418\u0421\u041F\u042B\u0422\u0410\u041D\u0418\u0415",
+        "JOS\u00C9@CAF\u00C9.TEST", "ANNA@CAF\u00C9.INVALID",
         // A domain of digits alone, and an ideographic full stop after a dot, before a listed ending.
         "126.net", "\u8BF7\u8BBF\u95EE126.net\u8D2D\u4E70", "shop.example\u3002xyz", "\u8BF7\u8BBF\u95EEshop.example\u3002xyz \u8D2D\u4E70", "shop.example\u3002xyz\u8D2D\u4E70", "shop.example\u3002de", "shop.example\u3002app/a",
         // The offers' own rule finds this one in the text itself: the copy joins the mark to the last letter.
@@ -166,8 +166,8 @@ public class KnowledgeTextTests
         "\u041C\u043E\u0442\u043E\u0440@24\u0412.\u041D\u043E\u0432\u044B\u0439",
         "\u0420\u0430\u043C\u0430 3@500\u0440.\u0441\u0430\u043C\u043E\u0432\u044B\u0432\u043E\u0437",
         "\u73B0\u4EF7@500-600\u5143.size 54",
-        "\u73B0\u4EF7@500usd.size 54",
-        "\u4FA1\u683C@50kg.size 54",
+        "\u73B0\u4EF7@500\u0075sd.size 54",
+        "\u4FA1\u683C@50\u006Bg.size 54",
         "\u0420\u0430\u043C\u0430 3@500-600\u0440.\u0441\u0430\u043C\u043E\u0432\u044B\u0432\u043E\u0437",
         "Size 54, 3@500\u65E5\u5143.size 56",
         // A net weight in capitals, and an ideographic full stop after a word with a dot of its own.

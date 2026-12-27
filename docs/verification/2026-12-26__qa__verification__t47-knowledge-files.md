@@ -79,7 +79,7 @@ The new samples over the code before it: 94 of the two classes' 326 cases that n
 
 | Point | What passed, or was lost | Now |
 |-------|--------------------------|-----|
-| 1 | An email whose domain ends in a number or a dash and a number before an ending of another script (`анна@магазин24.рф`, `анна@веб-2.рф`), or begins with a number (`анна@1und1.test`), and one in capitals after a letter with an accent (`JOSÉ@CAFÉ.TEST`) | Found. A number after the `@` that reads as a price or a size is still none (`现价@500元。iPhone 13`, `цена@500руб.Самовывоз`) |
+| 1 | An email whose domain ends in a number or a dash and a number before an ending of another script (`анна@магазин24.испытание`, `анна@веб-2.испытание`), or begins with a number (`анна@1und1.test`), and one in capitals after a letter with an accent (`JOSÉ@CAFÉ.TEST`) | Found. A number after the `@` that reads as a price or a size is still none (`现价@500元。iPhone 13`, `цена@500руб.Самовывоз`) |
 | 2 | Hidden text in a quote inside a list (`- > <p><! hidden words ></p>`), after a byte order mark, and after a `<!` or `</` with no `>` behind it, which a page hides to the end of its block | Refused; the filter takes out what is whole, and judges the rest as text |
 | 3 | `126.net`; `shop.example。xyz`, `shop.example。de`, `shop.example。app/a` | Found. `1.Net weight: 5 kg` and `iOS。app，` stay accepted |
 | 4 | What stands in a bracket right after an address with no path: `官网www.example.com(尺寸54cm)颜色蓝` kept only "官网" | An address with no path ends at a bracket, and at a full stop before a word of a script without blanks |
