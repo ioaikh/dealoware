@@ -6,7 +6,7 @@
 | Task document | `docs/specs/2026-12-24__spec__spec__t47-knowledge-in-the-engine.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in the six parts of its section 7, on one branch, `claude/t47-knowledge-docs`, with one pull request. T47 closes when that pull request is reviewed and merged |
 | Built from | `main` at `701bcf8`; merged in since: T64, T49, T24 and T61, to `c2fbb09` (release 20), and the browser tests of #183, `6323db39`. T47's migration is the 33rd |
-| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, a review of its fix, a second look and the re-check of that, below. The pull request: fidelity, correctness, and security and privacy, on 26 December, below |
+| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, a review of its fix, a second look, the re-check of that and a second re-check on 27 December, below. The pull request: fidelity, correctness, and security and privacy, on 26 December, below |
 | The owner's answers | 26 December 2026, 13:55 ET: questions 4 and 17. 14:04 ET: question 7, with plan change D4. Each as recommended, (a) (task document 5.3). No question is open |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t47-knowledge-files-operator-note.md` |
 | Outside services | None. The store of platform knowledge is `none` by default, and nothing calls its reader |
@@ -22,7 +22,7 @@
 | 4. The doorway's two tools | `read_knowledge`, `suggest_knowledge`: thirteen tools | `abcc4d81`, `1419e372` |
 | 5. The owner's decisions and the event | The four suggestion routes; `knowledge-waiting`, the 26th event type, with its contract example | `27108498` |
 | The text rules after the early review | What only Markdown hides, HTML comments, long runs of marks | `2ca1ac41` |
-| The text rules after their review, after the second look and after the re-check | Thirteen points, fifteen and five, below | `287c1327`, merged in `b7fdcb04`; `25acb04a`; `eb6b6418` |
+| The text rules after their review, after the second look and after the two re-checks | Thirteen points, fifteen, five and four, below | `287c1327`, merged in `b7fdcb04`; `25acb04a`; `eb6b6418`; `1792a229` |
 | The reviews of the pull request | Seven findings of fidelity and security, three of correctness, below | `25acb04a` |
 | 6. The whole, and its papers | `suggest_knowledge` tells the owner; the marker walk, the safety set's two cases, the log, end to end; the contract's request 26; the README, the Postman folder, the operator's note and this record | `0fad67b7` and the commits after it |
 
@@ -74,6 +74,17 @@ Against the code before it, 34 of the new contact samples passed the check and 3
 | 5 (P11) | `官网https://example.org/a。iPhone 13 全新` lost "iPhone", `…/a（尺寸54cm）颜色蓝` its size and colour | An address ends at `。` once it is whole, at every mark that no address has, and at a word of a script without blanks |
 
 The new samples over the code before it: 94 of the two classes' 326 cases that need no engine fail. Each new rule was then taken out alone, in a copy: at least one test fails for each. Over 180,000 texts put together at random from ordinary phrases of ten languages, the check refuses 3,491, where it refused 6,903 before the second look; 67 of them it did not refuse then, all with a name after an `@` and a Latin word joined to it by a full stop (5.5, item 3). The filter's property test found one gap in the first form of the fix, on 120,000 more texts: an email that only the offers' own rule sees, in the text itself. It is closed and tested.
+
+**The second re-check**, at `28daa4ce` on 27 December 2026, found four places where those last fixes let a contact detail or hidden text through, or still cut facts. All four were real, and are answered in `1792a229`:
+
+| Point | What passed, or was lost | Now |
+|-------|--------------------------|-----|
+| 1 | An email whose domain ends in a number or a dash and a number before an ending of another script (`анна@магазин24.рф`, `анна@веб-2.рф`), or begins with a number (`анна@1und1.test`), and one in capitals after a letter with an accent (`JOSÉ@CAFÉ.TEST`) | Found. A number after the `@` that reads as a price or a size is still none (`现价@500元。iPhone 13`, `цена@500руб.Самовывоз`) |
+| 2 | Hidden text in a quote inside a list (`- > <p><! hidden words ></p>`), after a byte order mark, and after a `<!` or `</` with no `>` behind it, which a page hides to the end of its block | Refused; the filter takes out what is whole, and judges the rest as text |
+| 3 | `126.net`; `shop.example。xyz`, `shop.example。de`, `shop.example。app/a` | Found. `1.Net weight: 5 kg` and `iOS。app，` stay accepted |
+| 4 | What stands in a bracket right after an address with no path: `官网www.example.com(尺寸54cm)颜色蓝` kept only "官网" | An address with no path ends at a bracket, and at a full stop before a word of a script without blanks |
+
+Over the code before it, 11 of the two classes' 367 cases that need no engine fail. Each of the 24 changes in the rules was then taken out alone, in a copy: at least one test fails for each; three had none at first, and got a sample. On 120,000 blocks of Markdown and HTML put together at random, a CommonMark reader with an HTML 5 parser finds hidden text in 17,225, and the check refuses every one of them; before this round it missed 4,077. Over 180,000 texts put together at random from ordinary phrases of ten languages, the check refuses 5,866, where it refused 5,865 before this round and 19,498 at `7834b059`. In a second set of 180,000, made of phrases chosen to be near these rules, it refuses 156 that it accepted before, among them a price after an `@` joined to the next word by "1.", and `Node.js。xyz` (5.5, item 3). The slowest text made to be slow, at 16,000 characters, takes the check 121 ms (78 before) and the filter 525 ms (465 before).
 
 What a pattern check still misses is in the task document's 5.5, items 1, 3, 4 and 11.
 
@@ -139,6 +150,7 @@ Counts are from each run's results files (`.trx`), over every `UnitTestResult`. 
 | `58923bbd` (all six parts) | 52023613401 | 7,346 passed, 0 failed (414) | 4,140 passed, **1 failed** (3) |
 | `b7fdcb04` (the text rules after their review) | 52030297167 | 7,382 passed, 0 failed (414) | 4,140 passed, **the same 1 failed** (3) |
 | `7834b059` (the reviews' findings) | 52037905290 | 7,424 passed, 0 failed (418) | 4,148 passed, 0 failed (3) |
+| `28daa4ce` (the text rules after the re-check) | 52051928028 | 7,524 passed, 0 failed (418) | 4,148 passed, 0 failed (3) |
 
 One run failed on the way, in the PostgreSQL job: 52000441173, T20-01's call dated 62 seconds ahead. The host's own start had used up the margin; the test now starts the host first (`37013ff5`).
 
