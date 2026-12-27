@@ -76,10 +76,10 @@ for l in sampler:
     m = re.match(r"(\d+) io=avg10=([\d.]+)", l)
     if m and first <= int(m[1]) * 1000 <= last:
         io.append(float(m[2]))
-        disk.append([(int(a), int(b)) for a, b in re.findall(r":w(\d+),wms(\d+)", l)])
+        disk.append([(int(a), int(b)) for a, b in re.findall(r":w\d+,wms(\d+),sect(\d+)", l)])
 if io:
-    print(f"PROBE io pressure avg10: median {sorted(io)[len(io)//2]:.1f}, most {max(io):.1f}; samples with systemd-coredump running {sum('coredump' in l for l in sampler)}")
-    print("PROBE disk write wait over the repeats, ms per disk:", [b[1] - a[1] for a, b in zip(disk[0], disk[-1])], "seconds", round((last - first) / 1000))
+    print(f"PROBE io pressure avg10: median {sorted(io)[len(io)//2]:.1f}, most {max(io):.1f}; samples with systemd-coredump running {sum('coredum' in l for l in sampler)}")
+    print("PROBE disk over the repeats, (ms of write wait, MB written) per disk:", [(b[0] - a[0], (b[1] - a[1]) // 2048) for a, b in zip(disk[0], disk[-1])], "seconds", round((last - first) / 1000))
 
 for i, t in enumerate(slow[:5]):
     describe(f"SLOW {i}", t["start"], t["end"])

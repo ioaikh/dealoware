@@ -49,10 +49,8 @@ name: Admin UI CI
 on:
   workflow_dispatch:
     inputs:
-      engines:
-        default: '["webkit"]'
-      shards:
-        default: '[0,2,4,8]'
+      jobs:
+        default: '[{"engine":"chromium","shard":"stall"},{"engine":"firefox","shard":"stall"},{"engine":"webkit","shard":"stall"},{"engine":"webkit","shard":"ways"}]'
       repeat:
         default: '100'
       grep:
@@ -86,8 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: ${{ fromJSON(inputs.engines) }}
-        shard: ${{ fromJSON(inputs.shards) }}
+        include: ${{ fromJSON(inputs.jobs) }}
     env:
       # The one engine this job runs; e2e/signed-out/harness.sh reads it.
       E2E_ENGINES: ${{ matrix.engine }}
@@ -159,43 +156,20 @@ jobs:
         # "dotnet run" then finds it up to date.
         run: dotnet build src/Dealoware.Api/Dealoware.Api.csproj
 
-      - name: What Playwright reports for each place a test can wait in (these fail on purpose)
-        if: matrix.shard == 'shapes'
-        run: bash e2e/console/run.sh shapes.spec.ts || true
+      - name: The spec as on main and as proposed, under three forced faults (they fail on purpose)
+        if: matrix.shard == 'stall'
+        run: bash e2e/console/run.sh stall- --forbid-only || true
 
-      - name: Another page's web process crashes as each test starts
-        if: inputs.mode == 'forced'
-        env:
-          STRESS: ${{ matrix.shard }}
+      - name: A web process of another page crashes as each test starts, four ways
+        if: matrix.shard == 'ways'
         run: |
-          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern); soft $(ulimit -S -c) hard $(ulimit -H -c)"
-          if [[ "$STRESS" == line* ]]; then ulimit -c 0; fi
-          SE2_CRASH=1 bash e2e/console/run.sh platform-defaults.spec -g 'Add a service default' --repeat-each=20 --forbid-only || true
-          SE2_OWN_CRASH=1 bash e2e/console/run.sh own-crash.spec --forbid-only || true
-
-      - name: Run the browser suites
-        env:
-          GREP: ${{ inputs.grep }}
-          REPEAT: ${{ inputs.repeat }}
-          STRESS: ${{ matrix.shard }}
-          MODE: ${{ inputs.mode }}
-        run: |
-          nproc
-          echo "core_pattern: $(cat /proc/sys/kernel/core_pattern); soft $(ulimit -S -c) hard $(ulimit -H -c)"
-          # a shard named line... runs with the proposed line of the harness
-          if [[ "$STRESS" == line* ]]; then ulimit -c 0; fi
-          if ! [[ "$STRESS" =~ ^[0-9]+$ ]]; then STRESS=0; fi
-          for _ in $(seq 1 "$STRESS"); do (while :; do :; done) & done
-          if [ "$MODE" = context ] || [ "$MODE" = forced ]; then
-            # every spec that comes before platform-defaults in the whole suite, then the test PD_REPEAT times
-            PD_REPEAT="$REPEAT" bash e2e/console/run.sh audit console.spec delete edit engine-settings field-checks lists platform-defaults.spec --forbid-only
-          elif [ "$MODE" = stall ]; then
-            # the spec as it is on main and as proposed, with the same three forced faults; both fail on purpose
-            bash e2e/console/run.sh stall- --forbid-only || true
-          elif [ "$MODE" = loops ]; then
-            LOOP_MINUTES="$REPEAT" bash e2e/console/run.sh loops.spec --forbid-only
-          else
-            bash e2e/console/run.sh -g "$GREP" --repeat-each="$REPEAT" --forbid-only
-          fi
+          forced() { bash e2e/console/run.sh platform-defaults.spec -g 'Add a service default' --repeat-each="$1" --forbid-only || true; }
+          own() { SE2_OWN_CRASH=1 bash e2e/console/run.sh own-crash.spec --forbid-only || true; }
+          echo "PROBE WAY no crash"; forced 6
+          echo "PROBE WAY crash, as the runner is"; export SE2_CRASH=1; forced 6; own
+          echo "PROBE WAY crash, coredump_filter 0"
+          (echo 0 > "/proc/$BASHPID/coredump_filter"; echo "filter $(cat "/proc/$BASHPID/coredump_filter")"; forced 20; own)
+          echo "PROBE WAY crash, core limit of one byte"
+          (prlimit --core=1:1 --pid "$BASHPID"; prlimit --core --pid "$BASHPID"; forced 20; own; sudo dmesg | grep -i "core" | tail -5)
 
       # PUBLIC REPO: no artifact uploads (see SECURITY above).
