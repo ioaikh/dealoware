@@ -11,7 +11,9 @@ Called with one JSON object on standard input:
                     party would make one while the dialog is open
     addNegotiationFor
                     optional, an artifact id: a new open negotiation on it,
-                    between its owner and another participant
+                    between its owner and another participant, one who is
+                    in a negotiation already: this one then changes nothing
+                    about how a participant with none is deleted
 
 Nothing else is changed. It works on one kind of database only, as
 seed_owner.py does: the file e2e.db of a browser-test run, in the folder the
@@ -68,8 +70,14 @@ def main() -> None:
                 if row is None:
                     sys.exit("no such artifact")
                 other = con.execute(
-                    "SELECT Sub FROM Participants WHERE Sub <> ? AND DeletedAt IS NULL ORDER BY Sub LIMIT 1", (row[1],)
+                    """SELECT Sub FROM Participants WHERE Sub <> ? AND DeletedAt IS NULL AND EXISTS (
+                         SELECT 1 FROM Negotiations WHERE Negotiations.DeletedAt IS NULL
+                           AND Participants.Sub IN (PartyAParticipantId, PartyBParticipantId))
+                       ORDER BY Sub LIMIT 1""",
+                    (row[1],),
                 ).fetchone()
+                if other is None:
+                    sys.exit("no other participant in a negotiation")
                 con.execute(
                     """INSERT INTO Negotiations (Id, ArtifactId, PartyAParticipantId, PartyBParticipantId,
                          PartyAIntent, PartyBIntent, Status, StartsAt, EndsAt, CreatedAt, UpdatedAt, DeletedAt,
