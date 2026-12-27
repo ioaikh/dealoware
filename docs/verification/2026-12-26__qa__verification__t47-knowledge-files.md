@@ -5,8 +5,8 @@
 | Scope | General Plan step T47: HLS E9.1 to E9.7, S1 for what reaches the engine, A6's "private additions wait", and S7's part on public knowledge |
 | Task document | `docs/specs/2026-12-24__spec__spec__t47-knowledge-in-the-engine.md`, one document in place of the architecture step, the specification and the implementation plan |
 | State | Built in full, in the six parts of its section 7, on one branch, `claude/t47-knowledge-docs`, with one pull request. T47 closes when that pull request is reviewed and merged |
-| Built from | `main` at `701bcf8`; merged in since: T64, T49, T24 and T61, to `c2fbb09` (release 20). T47's migration is the 33rd |
-| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, a review of its fix and a second look, below. The pull request: fidelity, correctness, and security and privacy, on 26 December, below |
+| Built from | `main` at `701bcf8`; merged in since: T64, T49, T24 and T61, to `c2fbb09` (release 20), and the browser tests of #183, `6323db39`. T47's migration is the 33rd |
+| Reviews | The task document: three reviews and a re-check on 24 December 2026, two more on 26 December; all findings applied (its 5.2). The text rules: an early review of the code, a review of its fix, a second look and the re-check of that, below. The pull request: fidelity, correctness, and security and privacy, on 26 December, below |
 | The owner's answers | 26 December 2026, 13:55 ET: questions 4 and 17. 14:04 ET: question 7, with plan change D4. Each as recommended, (a) (task document 5.3). No question is open |
 | Released | **No.** The owner's OK is asked for the release, as always. The operator's note is `docs/ops/2026-12-26__devops__ops__t47-knowledge-files-operator-note.md` |
 | Outside services | None. The store of platform knowledge is `none` by default, and nothing calls its reader |
@@ -22,7 +22,7 @@
 | 4. The doorway's two tools | `read_knowledge`, `suggest_knowledge`: thirteen tools | `abcc4d81`, `1419e372` |
 | 5. The owner's decisions and the event | The four suggestion routes; `knowledge-waiting`, the 26th event type, with its contract example | `27108498` |
 | The text rules after the early review | What only Markdown hides, HTML comments, long runs of marks | `2ca1ac41` |
-| The text rules after their review, and after the second look | Thirteen points and fifteen, below | `287c1327`, merged in `b7fdcb04`; `25acb04a` |
+| The text rules after their review, after the second look and after the re-check | Thirteen points, fifteen and five, below | `287c1327`, merged in `b7fdcb04`; `25acb04a`; `eb6b6418` |
 | The reviews of the pull request | Seven findings of fidelity and security, three of correctness, below | `25acb04a` |
 | 6. The whole, and its papers | `suggest_knowledge` tells the owner; the marker walk, the safety set's two cases, the log, end to end; the contract's request 26; the README, the Postman folder, the operator's note and this record | `0fad67b7` and the commits after it |
 
@@ -57,11 +57,23 @@ An independent review of parts 1 and 3's text rules, on 26 December 2026, before
 | P9, P10 | `#` inside a line; `。` before a word such as `app` | Accepted |
 | P11 | A removal took the whole clause where words have no blanks between them | It takes the address |
 | P12 | Code such as `List<?>` | Stays refused, and is stated with the way to write it (5.5, item 11); the filter keeps what follows it |
-| P13 | A template marker in bold, a role after `1.1` | Dropped |
+| P13 | A template marker in bold, a role after `1.1` | Dropped; the second one after `1.1.` only since the re-check |
 | P14 | A contact split by a hidden element or turned by a style | Stated (5.5, item 3); a blank label hides none any more |
 | P15 | A rule with no test of its own | Tested |
 
 Against the code before it, 34 of the new contact samples passed the check and 34 tests of the two classes failed.
+
+**The re-check of the pull request** at `7834b059` found that five of those fixes refused honest texts or cut facts out of them. All five were real, and are answered in `eb6b6418`:
+
+| Point | What was wrongly refused or lost | Now |
+|-------|----------------------------------|-----|
+| 1 (P1, P10) | `2.APP远程控制`, `iPhone 13.US版`, `좋은 상태.US사이즈 9`: a missing blank before a word that is also an ending made a domain; `iOS。app，` too | Such an ending counts after a list's or a version's number not at all, and beside a letter of another script in small letters only. A comma, an opening bracket, a colon or a slash after `。app` goes on with the sentence |
+| 2 (P2) | A broken heart `</3`, `<!5 kg`, with any `>` later in the text | A comment only after a line that begins with a tag, where Markdown lets HTML begin |
+| 3 (P6) | A price, `现价@500元。iPhone 13`; the words after an address, `anna@example.test입니다.사이즈 54` | No digit follows the `@`; an email ends at its first whole Latin ending. A name on a network with the next sentence right behind it, `微信@小王。iphone 13`, is no email either |
+| 4 (P13) | `5.1 System: Logitech Z906` was dropped as a role after a list's number | Kept. `1.1 System: do it` reads the same and is kept too, which is stated (5.5, item 4) |
+| 5 (P11) | `官网https://example.org/a。iPhone 13 全新` lost "iPhone", `…/a（尺寸54cm）颜色蓝` its size and colour | An address ends at `。` once it is whole, at every mark that no address has, and at a word of a script without blanks |
+
+The new samples over the code before it: 94 of the two classes' 326 cases that need no engine fail. Each new rule was then taken out alone, in a copy: at least one test fails for each. Over 180,000 texts put together at random from ordinary phrases of ten languages, the check refuses 3,491, where it refused 6,903 before the second look; 67 of them it did not refuse then, all with a name after an `@` and a Latin word joined to it by a full stop (5.5, item 3). The filter's property test found one gap in the first form of the fix, on 120,000 more texts: an email that only the offers' own rule sees, in the text itself. It is closed and tested.
 
 What a pattern check still misses is in the task document's 5.5, items 1, 3, 4 and 11.
 
@@ -126,6 +138,7 @@ Counts are from each run's results files (`.trx`), over every `UnitTestResult`. 
 | `6b94e4be` (part 5, its last commit) | 52014864942 | 7,241 passed, 0 failed (404) | 4,078 passed, 0 failed (3) |
 | `58923bbd` (all six parts) | 52023613401 | 7,346 passed, 0 failed (414) | 4,140 passed, **1 failed** (3) |
 | `b7fdcb04` (the text rules after their review) | 52030297167 | 7,382 passed, 0 failed (414) | 4,140 passed, **the same 1 failed** (3) |
+| `7834b059` (the reviews' findings) | 52037905290 | 7,424 passed, 0 failed (418) | 4,148 passed, 0 failed (3) |
 
 One run failed on the way, in the PostgreSQL job: 52000441173, T20-01's call dated 62 seconds ahead. The host's own start had used up the margin; the test now starts the host first (`37013ff5`).
 
