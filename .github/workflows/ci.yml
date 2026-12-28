@@ -216,6 +216,19 @@ jobs:
           test "$(jq -r .version ready.json)" = "$expected"
           test "$(jq -r .status ready.json)" = "ok"
 
+      # T23 (T23-17, T23-18): the photos' decoder in this image, with the hosted memory: the largest
+      # file of each type, and decoders that crash, never end or fill the memory.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: The photo decoder within the hosted memory
+        run: |
+          set -euo pipefail
+          command -v jpegtran >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q libjpeg-turbo-progs; }
+          bash scripts/photo-proof.sh dealoware-engine:ci
+
       - name: Container state and log on failure
         if: failure()
         run: |
