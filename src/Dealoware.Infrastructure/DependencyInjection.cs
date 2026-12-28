@@ -146,6 +146,8 @@ public static class DependencyInjection
         // The runner and its settings are registered by the API project.
         services.AddScoped<IFieldCheckRepository, FieldCheckRepository>();
         services.AddScoped<IListingHoldRepository, ListingHoldRepository>();
+        // T23 (E1.5): the rows of listings' photos.
+        services.AddScoped<IListingPhotoRepository, ListingPhotoRepository>();
 
         // T47 (task document 2.6): the listing checks of a public knowledge text. The default one
         // passes; the field check is registered beside it by the API project, the prohibited list later.

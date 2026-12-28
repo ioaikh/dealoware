@@ -27,6 +27,18 @@ public sealed class ListingPhoto
     /// <summary>How long a slot keeps its place and takes "uploaded": longer than its address, so that a client can ask again.</summary>
     public static readonly TimeSpan SlotLifetime = TimeSpan.FromMinutes(20);
 
+    /// <summary>
+    /// How long a slot that was never shown counts for <see cref="MaxPerListing"/>: a minute longer
+    /// than it takes "uploaded", since one that is started in its last second is written after it.
+    /// </summary>
+    public static readonly TimeSpan SlotCounts = SlotLifetime + TimeSpan.FromMinutes(1);
+
+    /// <summary>A photo that was deleted, or whose listing was removed, this long ago has its files removed.</summary>
+    public static readonly TimeSpan SweepAfterDelete = TimeSpan.FromMinutes(10);
+
+    /// <summary>A slot this old that was never shown has its files removed.</summary>
+    public static readonly TimeSpan SweepAfterSlot = TimeSpan.FromHours(1);
+
     public const int MaxRequestedByLength = 256;
 
     /// <summary>Random and fixed at the slot; the files' names hold it.</summary>
@@ -82,8 +94,8 @@ public sealed class ListingPhoto
     /// <summary>Whether the slot still waits for its file: not deleted, not shown, and younger than <see cref="SlotLifetime"/>.</summary>
     public bool IsOpen(DateTimeOffset now) => DeletedAt is null && ShownAt is null && now < CreatedAt + SlotLifetime;
 
-    /// <summary>Whether the photo counts for <see cref="MaxPerListing"/>: shown and not deleted, or an open slot.</summary>
-    public bool Counts(DateTimeOffset now) => (DeletedAt is null && ShownAt is not null) || IsOpen(now);
+    /// <summary>Whether the photo counts for <see cref="MaxPerListing"/>: not deleted, and shown or a slot younger than <see cref="SlotCounts"/>.</summary>
+    public bool Counts(DateTimeOffset now) => DeletedAt is null && (ShownAt is not null || now < CreatedAt + SlotCounts);
 
     /// <summary>
     /// The two pictures are stored: the photo is shown from now on, with the large one's size. True
@@ -109,6 +121,17 @@ public sealed class ListingPhoto
         if (DeletedAt is not null)
             return false;
         DeletedAt = now.ToUniversalTime();
+        Touch(now);
+        return true;
+    }
+
+    /// <summary>The photo's files are gone: never shown again, so deleted too if it was not. True once.</summary>
+    public bool Sweep(DateTimeOffset now)
+    {
+        if (SweptAt is not null)
+            return false;
+        SweptAt = now.ToUniversalTime();
+        DeletedAt ??= SweptAt;
         Touch(now);
         return true;
     }

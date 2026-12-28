@@ -1,5 +1,6 @@
 using Dealoware.Api.Auth;
 using Dealoware.Api.Moves;
+using Dealoware.Api.Photos;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
@@ -159,6 +160,7 @@ public static class ArtifactEndpoints
         IEngineSettingRepository settings,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         FieldCheckRunner fieldCheck,
         FieldTermIntake proposals,
         IEngineUnitOfWork unitOfWork,
@@ -249,7 +251,7 @@ public static class ArtifactEndpoints
         context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Created(
             $"/artifacts/{artifact.Id}",
-            await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+            await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 
     /// <summary>The create's and the edit's 400: the validator's lines, or the field check's (T61, task document 3.2).</summary>
@@ -269,14 +271,16 @@ public static class ArtifactEndpoints
         string sub,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         CancellationToken cancellationToken)
-        => (await OwnerAnswersAsync([artifact], sub, holds, fieldPolicy, cancellationToken))[0];
+        => (await OwnerAnswersAsync([artifact], sub, holds, fieldPolicy, photos, cancellationToken))[0];
 
     private static async Task<List<ArtifactResponse>> OwnerAnswersAsync(
         IReadOnlyList<Artifact> artifacts,
         string sub,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         CancellationToken cancellationToken)
     {
         var mayRead = fieldPolicy.Evaluate(
@@ -284,7 +288,7 @@ public static class ArtifactEndpoints
         var openHolds = await holds.GetOpenOfAsync(
             mayRead ? artifacts.Select(a => a.Id).ToList() : [],
             cancellationToken);
-        return ArtifactMapper.ToResponseList(artifacts, openHolds);
+        return await photos.WithPhotosAsync(ArtifactMapper.ToResponseList(artifacts, openHolds), sub, cancellationToken);
     }
 
     /// <summary>
@@ -317,6 +321,7 @@ public static class ArtifactEndpoints
         IOfferRepository offerRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         FieldCheckRunner fieldCheck,
         FieldTermIntake proposals,
         IParticipantRepository participantRepository,
@@ -415,7 +420,7 @@ public static class ArtifactEndpoints
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 
     /// <summary>An edit prepared against another version: the engine's own 409 for a lost race.</summary>
@@ -428,6 +433,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -435,7 +441,7 @@ public static class ArtifactEndpoints
         CancellationToken cancellationToken)
         => MoveStatusAsync(
             context, id, (listing, now) => listing.Pause(now), NotPausable, (_, _, _, _) => Task.CompletedTask,
-            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, photos, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T10 (spec §6.2): the owner's resume, only from Paused, back to Active (<see cref="MoveStatusAsync"/>).
@@ -448,6 +454,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -461,7 +468,7 @@ public static class ArtifactEndpoints
                 await ListingClaims.ForOwnerResumeAsync(artifactRepository, id, listing.OwnerParticipantId, versionRead, ct);
                 await holds.HoldIfOpenAsync(listing, eventLog, now, ct);
             },
-            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, photos, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T10 (spec §6.1, §6.2, §11.3): the pause and the resume. The checks, in
@@ -488,6 +495,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -528,7 +536,7 @@ public static class ArtifactEndpoints
             cancellationToken);
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 
     /// <summary>
@@ -545,6 +553,7 @@ public static class ArtifactEndpoints
         IOfferRepository offerRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -567,7 +576,7 @@ public static class ArtifactEndpoints
                 eventLog.StageListing(EngineEvent.ListingCompleted, artifact.Id, now, owner);
                 return true;
             },
-            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, photos, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T13 (spec §7.3): the owner's reopen of a Reserved listing (<see cref="ReservedMoveAsync"/>).
@@ -588,6 +597,7 @@ public static class ArtifactEndpoints
         IEngineSettingRepository settings,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -614,7 +624,7 @@ public static class ArtifactEndpoints
                 await holds.HoldIfOpenAsync(artifact, eventLog, now, ct);
                 return true;
             },
-            artifactRepository, holds, fieldPolicy, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
+            artifactRepository, holds, fieldPolicy, photos, participantRepository, apiKeyRepository, jwtService, unitOfWork, cancellationToken);
 
     /// <summary>
     /// T13 (spec §7.1): the complete and the reopen. The checks, in this order: sign-in (401);
@@ -634,6 +644,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -675,7 +686,7 @@ public static class ArtifactEndpoints
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 
     /// <summary>
@@ -737,6 +748,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -767,7 +779,7 @@ public static class ArtifactEndpoints
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
-        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, cancellationToken));
+        return Results.Ok(await OwnerAnswerAsync(artifact, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 
     private static async Task<IResult> ListOwnArtifacts(
@@ -775,6 +787,7 @@ public static class ArtifactEndpoints
         IArtifactRepository artifactRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -789,6 +802,6 @@ public static class ArtifactEndpoints
         }
 
         var artifacts = await artifactRepository.GetByOwnerAsync(sub, cancellationToken);
-        return Results.Ok(await OwnerAnswersAsync(artifacts, sub, holds, fieldPolicy, cancellationToken));
+        return Results.Ok(await OwnerAnswersAsync(artifacts, sub, holds, fieldPolicy, photos, cancellationToken));
     }
 }
