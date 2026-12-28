@@ -50,7 +50,7 @@ public sealed record PhotoPicture(byte[] Jpeg, int Width, int Height);
 /// <summary>The reasons of task document 3.5 for which an uploaded file is refused.</summary>
 public static class PhotoFileRefusals
 {
-    /// <summary>Not a JPEG, PNG or WebP by its content, cut off, or a file that stopped its decoder.</summary>
+    /// <summary>Not a JPEG, PNG or WebP by its content, cut off, or a file its decoder crashed or ran out of memory on.</summary>
     public const string NotAnImage = "not-an-image";
 
     /// <summary>Too many bytes or pixels.</summary>
