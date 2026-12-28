@@ -147,13 +147,13 @@ public class DoorwayParityTests : IClassFixture<DoorwayParityHost>
 
         await Step("place", PlaceMove(deal.Buyer, deal, byDoorway, Key(), 400m, "TEST collected on a weekday"), true);
         await Step("second open offer", PlaceMove(deal.Buyer, deal, byDoorway, Key(), 410m), false);
-        await Step("terms with a link", PlaceMove(deal.Owner, deal, byDoorway, Key(), 410m, "TEST see www.example.org"), false);
         await Step("terms too long", PlaceMove(deal.Owner, deal, byDoorway, Key(), 410m, new string('t', 2001)), false);
         await Step("counter", CounterMove(deal.Owner, offers[0], byDoorway, Key(), 600m), true);
         await Step("counter of a superseded offer", CounterMove(deal.Owner, offers[0], byDoorway, Key(), 590m), false);
         await Step("decline", OfferMove(deal.Buyer, "decline_offer", "decline", offers[1], byDoorway, Key()), true);
         await Step("decline again", OfferMove(deal.Buyer, "decline_offer", "decline", offers[1], byDoorway, Key()), false);
-        await Step("place again", PlaceMove(deal.Owner, deal, byDoorway, Key(), 550m), true);
+        // T23: contact details are allowed in the terms, by the route and through the doorway alike.
+        await Step("place again, terms with a link", PlaceMove(deal.Owner, deal, byDoorway, Key(), 550m, "TEST see www.example.org"), true);
         await Step("withdraw", OfferMove(deal.Owner, "withdraw_offer", "withdraw", offers[2], byDoorway, Key()), true);
         await Step("withdraw again", OfferMove(deal.Owner, "withdraw_offer", "withdraw", offers[2], byDoorway, Key()), false);
         await Step("place a third", PlaceMove(deal.Buyer, deal, byDoorway, Key(), 450m), true);
