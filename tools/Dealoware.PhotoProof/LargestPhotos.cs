@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using Dealoware.Domain.Photos;
 using SkiaSharp;
 
@@ -33,6 +34,42 @@ internal static class LargestPhotos
         }
 
         Write(folder, "png-interlaced.png", InterlacedPng(OtherWidth, OtherHeight));
+        Write(folder, "jpeg-noise.jpg", NoisyJpeg());
+    }
+
+    /// <summary>
+    /// The largest JPEG in pixels and nearly in bytes too: noise, at the highest quality whose file an
+    /// upload may still have.
+    /// </summary>
+    private static byte[] NoisyJpeg()
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(JpegSide, JpegSide, SKColorType.Rgba8888, SKAlphaType.Opaque));
+        var pixels = new byte[bitmap.ByteCount];
+        new Random(23).NextBytes(pixels);
+        for (var i = 3; i < pixels.Length; i += 4)
+            pixels[i] = 255;
+        Marshal.Copy(pixels, 0, bitmap.GetPixels(), pixels.Length);
+
+        using var picture = bitmap.PeekPixels();
+        byte[]? largest = null;
+        for (int low = 1, high = 100; low <= high;)
+        {
+            var quality = (low + high) / 2;
+            using var data = picture.Encode(new SKJpegEncoderOptions(quality, SKJpegEncoderDownsample.Downsample444, SKJpegEncoderAlphaOption.Ignore));
+            if (data.Size <= PhotoLimits.MaxUploadBytes)
+            {
+                largest = data.ToArray();
+                low = quality + 1;
+            }
+            else
+            {
+                high = quality - 1;
+            }
+        }
+
+        return largest is { Length: > 9_000_000 }
+            ? largest
+            : throw new InvalidOperationException($"The noisy JPEG has {largest?.Length ?? 0} bytes, not nearly 10 MB.");
     }
 
     private static SKPixmap Drawn(int width, int height, SKAlphaType alpha)
