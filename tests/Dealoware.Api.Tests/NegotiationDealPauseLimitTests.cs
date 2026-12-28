@@ -704,7 +704,7 @@ public class NegotiationDealPauseLimitTests : IClassFixture<PauseLimitWebApplica
         for (var i = 0; i < offers; i++)
         {
             var (offer, offerErrors) = Offer.Create(
-                negotiation!.Id, negotiation.PartyBParticipantId, negotiation.PartyAParticipantId, 100m + i, "usd", "terms", checkContact: true);
+                negotiation!.Id, negotiation.PartyBParticipantId, negotiation.PartyAParticipantId, 100m + i, "usd", "terms");
             Assert.Empty(offerErrors);
             db.Offers.Add(offer!);
         }

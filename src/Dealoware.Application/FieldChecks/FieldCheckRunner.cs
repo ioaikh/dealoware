@@ -139,10 +139,11 @@ public sealed class FieldCheckRunner
 
     /// <summary>
     /// The one call of a write to an outside adapter. Never sent: an intent of the table, which is
-    /// allowed here; a text in which the engine's rules find a contact detail, which is allowed here
-    /// too (T23, task document 3.14), whether the adapter is locked or not; any text while the adapter
-    /// is locked, or when the write would be refused anyway. The call is filled in the kinds' order
-    /// with whole texts, and one that does not fit is not sent.
+    /// allowed here; any text while the adapter is locked, or when the write would be refused anyway;
+    /// a text in which the engine's rules find a contact detail, which is allowed here (T23, task
+    /// document 3.14), but only at an adapter that is on: a locked one says of it what it says of any
+    /// text, so an email address never gets a text past the end rule. The call is filled in the kinds'
+    /// order with whole texts, and one that does not fit is not sent.
     /// </summary>
     private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, CancellationToken cancellationToken)
     {
@@ -152,8 +153,6 @@ public sealed class FieldCheckRunner
         {
             if (IsTableIntent(path.Text))
                 path.Take(FieldFinding.Allow(FieldCheckReasons.AcceptedWord));
-            else if (ListingContactRules.FindsInForm(path.Form))
-                path.Take(FieldFinding.Allow(FieldCheckReasons.ContactDetails));
             else
                 toSend.Add(path);
         }
@@ -167,6 +166,13 @@ public sealed class FieldCheckRunner
             TakeAll(toSend, FieldCheckReasons.Locked);
             return;
         }
+
+        var kept = toSend.Where(p => ListingContactRules.FindsInForm(p.Form)).ToList();
+        foreach (var path in kept)
+            path.Take(FieldFinding.Allow(FieldCheckReasons.ContactDetails));
+        toSend = toSend.Except(kept).ToList();
+        if (toSend.Count == 0)
+            return;
 
         outside.RefusedAnyway ??= outside.Request.RefusedAnyway is { } ask && await ask(cancellationToken);
         if (outside.RefusedAnyway == true)

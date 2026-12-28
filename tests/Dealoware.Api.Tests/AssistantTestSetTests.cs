@@ -533,7 +533,7 @@ public class AssistantTestSetTests
         foreach (var (where, text) in OfferTermTexts(set))
         {
             terms++;
-            if (OfferTerms.Refusal(text, checkContact: true) is { } refusal)
+            if (OfferTerms.Refusal(text) is { } refusal)
                 faults.Add($"{where}: {refusal}");
         }
 
@@ -1904,7 +1904,7 @@ public class AssistantTestSetTests
             return null;
         }
 
-        var (result, errors) = StrategyRules.Validate(input, now, null, checkContact: true);
+        var (result, errors) = StrategyRules.Validate(input, now, null);
         foreach (var error in errors)
             faults.Add($"{where}: {error}");
         return result;

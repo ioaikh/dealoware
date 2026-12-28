@@ -13,7 +13,7 @@ namespace Dealoware.Api.Tests;
 /// T61-19 (E1.8, PRD decision 88, task document 2.4): the adapter of TypeSafe AI's Jev, against a
 /// fake service: the exact request, one question for each text, each option with its reason, one
 /// text's low confidence, another model version, every failure as one code and with no second try,
-/// no redirect followed, and the question about contact details left out with the switch off. Also
+/// no redirect followed, and no question about contact details (T23-81). Also
 /// the way out itself, over the machine's own loopback: what a request carries, and nothing more.
 /// </summary>
 public sealed class JevAdapterTests : IDisposable
@@ -34,8 +34,8 @@ public sealed class JevAdapterTests : IDisposable
 
     public void Dispose() => _jev.Dispose();
 
-    private Task<ProviderAnswer> AskAsync(bool contact = true, params OutsideFieldText[] texts)
-        => _jev.AskAsync(texts.Length == 0 ? Two : texts, contact, CancellationToken.None);
+    private Task<ProviderAnswer> AskAsync(params OutsideFieldText[] texts)
+        => _jev.AskAsync(texts.Length == 0 ? Two : texts, CancellationToken.None);
 
     [Fact]
     public async Task T61_19_TheRequest_HasOneQuestionForEachText_AndNothingElse()
@@ -64,15 +64,15 @@ public sealed class JevAdapterTests : IDisposable
             Assert.Contains($"under the key \"{text.Position}\"", instructions, StringComparison.Ordinal);
             Assert.Contains(FieldCheckQuestions.Purposes[text.Kind], instructions, StringComparison.Ordinal);
             Assert.DoesNotContain(text.Text, instructions, StringComparison.Ordinal);
-            Assert.Equal(["fits", "contact-details", "wrong-kind"], question.Value.GetProperty("criteria").EnumerateObject().Select(p => p.Name));
+            Assert.Equal(["fits", "wrong-kind"], question.Value.GetProperty("criteria").EnumerateObject().Select(p => p.Name));
             Assert.All(question.Value.GetProperty("criteria").EnumerateObject(), c => Assert.True(c.Value.GetString()!.Length > 40, c.Name));
         }
     }
 
     [Fact]
-    public async Task T61_19_WithTheContactCheckOff_TheContactQuestionIsLeftOut()
+    public async Task T23_81_NoQuestionIsAboutContactDetails()
     {
-        await AskAsync(contact: false);
+        await AskAsync();
         var body = Assert.Single(_services.Sent).Body;
         Assert.DoesNotContain("contact", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("phone", body, StringComparison.OrdinalIgnoreCase);
@@ -80,30 +80,27 @@ public sealed class JevAdapterTests : IDisposable
 
         // An option that was not given is no answer.
         _services.Says = _ => "contact-details";
-        Assert.All((await AskAsync(contact: false)).Findings, f => Assert.Equal(FieldFinding.NotSure(FieldCheckReasons.Error), f));
+        Assert.All((await AskAsync()).Findings, f => Assert.Equal(FieldFinding.NotSure(FieldCheckReasons.Error), f));
     }
 
     /// <summary>
     /// The accuracy test is of these words. Whoever changes one of them runs that test again, as for
-    /// a new version of the model (task document 2.4, 5), and then these two hashes.
+    /// a new version of the model (task document 2.4, 5), and then this hash.
     /// </summary>
     [Fact]
     public void T61_19_TheWordsOfTheQuestions_AreTheOnesTheAccuracyTestIsRunWith()
     {
         var one = FieldKinds.All.Select((kind, i) => new OutsideFieldText(i, kind, "text")).ToList();
-        string Hash(bool contact) => Convert.ToHexStringLower(SHA256.HashData(JevFieldCheck.Body(JevFieldCheck.DefaultModel, one, contact)));
-        var (full, withoutContact) = (Hash(contact: true), Hash(contact: false));
-        Assert.True(
-            (full, withoutContact) == ("35baf31c62e619ce411c14645fc2a5b95f8d22ad00748317c39511f47ad77d61", "e7c6a05f88a0f8e1d2bc2f069d55fb359b50d6f64f8c0dfc994a8bf5c2c46b98"),
-            $"The words are now {full} and, without the contact question, {withoutContact}.");
+        var words = Convert.ToHexStringLower(SHA256.HashData(JevFieldCheck.Body(JevFieldCheck.DefaultModel, one)));
+        Assert.True(words == "e7c6a05f88a0f8e1d2bc2f069d55fb359b50d6f64f8c0dfc994a8bf5c2c46b98", $"The words are now {words}.");
     }
 
     [Fact]
     public async Task T61_19_EachOption_HasItsReason_AndTheTokensAreTheServicesOwn()
     {
-        _services.Says = text => text.StartsWith("Line", StringComparison.Ordinal) ? "contact-details" : "wrong-kind";
+        _services.Says = text => text.StartsWith("Line", StringComparison.Ordinal) ? "fits" : "wrong-kind";
         var answer = await AskAsync();
-        Assert.Equal([FieldFinding.Deny(FieldCheckReasons.ContactDetails), FieldFinding.Deny(FieldCheckReasons.WrongKind)], answer.Findings);
+        Assert.Equal([FieldFinding.Allow(FieldCheckReasons.Fits), FieldFinding.Deny(FieldCheckReasons.WrongKind)], answer.Findings);
         Assert.Equal(("jev-1.14.0", 321L, 12L, ProviderAnswer.Answered, null), (answer.Model, answer.InputTokens, answer.OutputTokens, answer.Outcome, answer.Proposal));
 
         _services.Says = _ => "fits";
@@ -118,14 +115,14 @@ public sealed class JevAdapterTests : IDisposable
             { "model": "jev-1.14.0", "usage": { "input_tokens": 1, "output_tokens": 1 }, "answers": {
               "0": { "type": "choice", "choice": "fits", "confidence": 0.80 },
               "1": { "type": "choice", "choice": "fits", "confidence": 0.79 },
-              "2": { "type": "choice", "choice": "contact-details", "confidence": 0.5 },
+              "2": { "type": "choice", "choice": "wrong-kind", "confidence": 0.5 },
               "3": { "type": "choice", "choice": "something", "confidence": 0.99 },
               "4": { "type": "choice", "choice": "fits", "confidence": 1.5 },
               "5": { "type": "choice", "choice": "fits" },
               "6": "fits",
               "99": { "type": "choice", "choice": "wrong-kind", "confidence": 0.99 } } }
             """));
-        var findings = (await AskAsync(true, texts)).Findings;
+        var findings = (await AskAsync(texts)).Findings;
         Assert.Equal(
             [
                 FieldFinding.Allow(FieldCheckReasons.Fits),
@@ -186,7 +183,7 @@ public sealed class JevAdapterTests : IDisposable
 
         _services.Answer = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); throw new InvalidOperationException(); };
         using var limit = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _jev.AskAsync(Two, true, limit.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _jev.AskAsync(Two, limit.Token));
     }
 
     [Fact]

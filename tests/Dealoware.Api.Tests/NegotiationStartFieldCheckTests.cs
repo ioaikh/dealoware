@@ -54,17 +54,29 @@ public class NegotiationStartFieldCheckTests : IClassFixture<FieldCheckHost>, IA
     // ---- T61-13 --------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task T61_13_AContactDetail_IsRefused_UnderCallerIntent_NothingStored_UnlessTheSwitchIsOff()
+    public async Task T61_13_ARefusal_StoresNothing()
     {
-        // An intent outside the table pairs with any other word (E3.1), so with the switch off the start is stored.
         var (_, buyer, listing) = await SetUpAsync("juggle");
-        foreach (var intent in new[] { "me@example.com", "buy, call 202-555-0143", "www.example.org" })
-            await AssertRefusedAsync(await NegotiationStartHelper.StartAsync(buyer.Client, listing, intent), listing,
-                "callerIntent cannot contain contact details (an email address, a link or a phone number).");
+        await AddTermAsync(_host, FieldKinds.Intent, FieldTermLists.Refuse, "blue whale");
+        await AssertRefusedAsync(await NegotiationStartHelper.StartAsync(buyer.Client, listing, "a Blue-Whale"), listing,
+            "callerIntent cannot contain \"blue whale\".");
+    }
 
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
-        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing, "me@example.com");
-        Assert.Equal("me@example.com", await ReadAsync(_host, db => db.Negotiations.Where(n => n.Id == negotiation).Select(n => n.PartyAIntent).SingleAsync()));
+    /// <summary>T23-80: an intent may hold contact details. One outside the table pairs with any other word (E3.1), so the start is stored.</summary>
+    [Theory]
+    [InlineData("me@example.com")]
+    [InlineData("buy, call 202-555-0143")]
+    [InlineData("www.example.org")]
+    public async Task T23_80_AnIntentWithAContactDetail_IsStoredAndAnsweredAsWritten(string intent)
+    {
+        var (owner, buyer, listing) = await SetUpAsync("juggle");
+        var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing, intent);
+        Assert.Equal(intent, await ReadAsync(_host, db => db.Negotiations.Where(n => n.Id == negotiation).Select(n => n.PartyAIntent).SingleAsync()));
+        foreach (var party in new[] { owner, buyer })
+        {
+            using var read = await party.Client.GetAsync($"/negotiations/{negotiation}");
+            Assert.Contains($"\"{intent}\"", (await PlatformTestSupport.JsonOf(read, HttpStatusCode.OK)).GetRawText(), StringComparison.Ordinal);
+        }
     }
 
     /// <summary>An intent with U+FFFE, which Unicode's normal forms do not take, is checked like any other and stored as sent.</summary>
@@ -72,8 +84,9 @@ public class NegotiationStartFieldCheckTests : IClassFixture<FieldCheckHost>, IA
     public async Task T61_13_AnIntentWithANoncharacter_IsCheckedLikeAnyOther()
     {
         var (_, buyer, listing) = await SetUpAsync("juggle");
-        await AssertRefusedAsync(await NegotiationStartHelper.StartAsync(buyer.Client, listing, "buy 202-55\uFFFE5-0143"), listing,
-            "callerIntent cannot contain contact details (an email address, a link or a phone number).");
+        await AddTermAsync(_host, FieldKinds.Intent, FieldTermLists.Refuse, "blue whale");
+        await AssertRefusedAsync(await NegotiationStartHelper.StartAsync(buyer.Client, listing, "blue wh\uFFFEale"), listing,
+            "callerIntent cannot contain \"blue whale\".");
         var negotiation = await NegotiationStartHelper.StartIdAsync(buyer.Client, listing, "adopt\uFFFE");
         Assert.Equal("adopt\uFFFE", await ReadAsync(_host, db => db.Negotiations.Where(n => n.Id == negotiation).Select(n => n.PartyAIntent).SingleAsync()));
     }
@@ -104,9 +117,10 @@ public class NegotiationStartFieldCheckTests : IClassFixture<FieldCheckHost>, IA
     public async Task T61_13_TheBuiltRefusals_ComeFirst()
     {
         var (_, buyer, listing) = await SetUpAsync();
-        using (var tooLong = await NegotiationStartHelper.StartAsync(buyer.Client, listing, "me@example.com " + new string('x', 50)))
+        await AddTermAsync(_host, FieldKinds.Intent, FieldTermLists.Refuse, "blue whale");
+        using (var tooLong = await NegotiationStartHelper.StartAsync(buyer.Client, listing, "blue whale " + new string('x', 54)))
             await AssertInvalidAsync(tooLong, Field, NegotiationEndpoints.CallerIntentTooLong);
-        using (var none = await NegotiationStartHelper.StartAsync(buyer.Client, Guid.NewGuid(), "me@example.com"))
+        using (var none = await NegotiationStartHelper.StartAsync(buyer.Client, Guid.NewGuid(), "blue whale"))
             Assert.Equal(HttpStatusCode.NotFound, none.StatusCode);
         Assert.Equal(0, await NegotiationCountAsync(_host, listing));
     }

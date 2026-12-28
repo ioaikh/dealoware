@@ -326,7 +326,7 @@ public class CounterTableDropTests(ITestOutputHelper log)
                 [ArtifactValue.Create(100m, "USD")], ["Boston"]);
             var (negotiation, negotiationErrors) = Negotiation.Create(listing.Id, buyer.Sub, seller.Sub, "buy", "sell", endsAt: now.AddDays(7));
             Assert.Empty(negotiationErrors);
-            var (offer, offerErrors) = Offer.Create(negotiation!.Id, buyer.Sub, seller.Sub, 90.5m, "USD", "Cash", checkContact: true);
+            var (offer, offerErrors) = Offer.Create(negotiation!.Id, buyer.Sub, seller.Sub, 90.5m, "USD", "Cash");
             Assert.Empty(offerErrors);
             db.AddRange(seller, buyer, listing, negotiation, offer!);
             db.Add(OfferHistoryEntry.Of(offer!, OfferHistoryEntry.Placed, buyer.Sub, now));

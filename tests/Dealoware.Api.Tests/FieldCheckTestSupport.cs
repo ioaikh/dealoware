@@ -23,11 +23,15 @@ namespace Dealoware.Api.Tests;
 /// </summary>
 internal static class FieldCheckTestSupport
 {
-    public const string ContactInName =
-        "Entities[0]: Name cannot contain contact details (an email address, a link or a phone number).";
-
-    public const string ContactInDescription =
-        "Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).";
+    /// <summary>
+    /// The two settings an engine before T23 had, which refused contact details: each one's key and the
+    /// id of its row. A database may still hold the rows; this engine reads neither.
+    /// </summary>
+    public static readonly (string Key, Guid Id)[] OldContactSwitches =
+    [
+        ("offer-terms-contact-check", new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d101500")),
+        ("listing-contact-check", new("5e1d0c7a-4b2e-4f10-9a3d-7c1e0d101600")),
+    ];
 
     /// <summary>One step: the term list, stopping on allow and deny, as in the starting setup.</summary>
     public static readonly FieldCheckStep TermsStep = FieldCheckChain.StartingSteps[0];
@@ -52,10 +56,10 @@ internal static class FieldCheckTestSupport
     }
 
     /// <summary>Stores a setting's value, whatever it is: a bad one as a hand edit of the database would.</summary>
-    public static Task SetAsync(WebApplicationFactory<Program> host, string key, string value) => ReadAsync(host, async db =>
+    public static Task SetAsync(WebApplicationFactory<Program> host, string key, string value, Guid? rowId = null) => ReadAsync(host, async db =>
     {
         await db.EngineSettings.Where(s => s.Key == key).ExecuteDeleteAsync();
-        var row = EngineSetting.Unsaved(FieldCheckSetting.RowIds[key], key);
+        var row = EngineSetting.Unsaved(rowId ?? FieldCheckSetting.RowIds[key], key);
         row.Edit(value, DateTimeOffset.UtcNow);
         db.EngineSettings.Add(row);
         return await db.SaveChangesAsync();
@@ -100,7 +104,8 @@ internal static class FieldCheckTestSupport
         await db.FieldCheckChains.ExecuteDeleteAsync();
         await db.FieldCheckTerms.ExecuteDeleteAsync();
         await db.FieldTermProposals.ExecuteDeleteAsync();
-        await db.EngineSettings.Where(s => FieldCheckSetting.Keys.Contains(s.Key)).ExecuteDeleteAsync();
+        string[] keys = [.. FieldCheckSetting.Keys, .. OldContactSwitches.Select(s => s.Key)];
+        await db.EngineSettings.Where(s => keys.Contains(s.Key)).ExecuteDeleteAsync();
         return 0;
     });
 
@@ -187,7 +192,7 @@ internal static class FieldCheckTestSupport
             });
         });
 
-    /// <summary>One of the five settings as the console reads it, with its token.</summary>
+    /// <summary>One of the three settings as the console reads it, with its token.</summary>
     public static async Task<(JsonElement Body, string ETag)> SettingAsync(WebApplicationFactory<Program> host, Guid session, string key)
     {
         using var response = await AdminSendAsync(host, HttpMethod.Get, AdminEngineSettingsEndpoints.FieldCheckPaths[key], session);

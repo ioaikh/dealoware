@@ -322,11 +322,11 @@ public class FieldTermProposalTests : IClassFixture<FieldCheckHost>, IAsyncLifet
 
     /// <summary>
     /// Through the engine's own route and the model's own adapter: the word waits after a stored write
-    /// and after one refused for another reason, and none is kept from a text refused for a hidden
-    /// contact detail. It acts on nothing, and no log line holds it.
+    /// and after a refused one. T23-81: a text with a contact detail is not sent, so none comes from it.
+    /// It acts on nothing, and no log line holds it.
     /// </summary>
     [Fact]
-    public async Task T61_23_AWordTheModelProposes_WaitsAfterTheWrite_AndNoneFromATextWithHiddenContactDetails()
+    public async Task T61_23_AWordTheModelProposes_WaitsAfterTheWrite_AndNoneFromATextWithAContactDetail()
     {
         var services = new FakeServices { Proposes = sent => [new { key = sent.Texts.Keys.Single(), list = "refuse", word = "Zyxwword--Deal" }] };
         await using var copy = WithKeys(_host, services, jev: false);
@@ -335,12 +335,11 @@ public class FieldTermProposalTests : IClassFixture<FieldCheckHost>, IAsyncLifet
         var owner = ClientOf(copy, await RegisterAsync(_host, "owner"));
         _host.LogCollector.Clear();
 
-        services.Says = _ => "contact-details";
-        using (var refused = await PostJsonAsync(owner, "/artifacts", WithDescription("a zyxwword deal, ask me where")))
-            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        services.Says = _ => "wrong-kind";
+        Assert.Equal("Active", (await CreateAsync(owner, WithDescription("a zyxwword deal, write to me@example.com"))).GetProperty("status").GetString());
+        Assert.Empty(services.Sent);
         Assert.Empty(await WaitingAsync());
 
-        services.Says = _ => "wrong-kind";
         using (var refused = await PostJsonAsync(owner, "/artifacts", WithDescription("a zyxwword deal, only today")))
             Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Equal(["description refuse zyxwword deal model"], await WaitingAsync());

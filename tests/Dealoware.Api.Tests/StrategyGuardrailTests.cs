@@ -217,9 +217,6 @@ public class StrategyGuardrailTests
         { """{"acceptedTerms":["Fine","   "]}""", StrategyRules.TermEmpty(1) },
         { """{"acceptedTerms":[null]}""", StrategyRules.TermEmpty(0) },
         { $$"""{"acceptedTerms":["{{new string('x', 2001)}}"]}""", StrategyRules.TermRefused(0, OfferTerms.TooLong) },
-        { """{"acceptedTerms":["Write to seller@example.com"]}""", StrategyRules.TermRefused(0, OfferTerms.ContactDetails) },
-        { """{"acceptedTerms":["See www.example.org for terms"]}""", StrategyRules.TermRefused(0, OfferTerms.ContactDetails) },
-        { """{"acceptedTerms":["Call 555 123 4567 89"]}""", StrategyRules.TermRefused(0, OfferTerms.ContactDetails) },
         { """{"acceptedTerms":["Pick-up only","  pick-up\n ONLY "]}""", StrategyRules.TermRepeated(1, 0) },
         { $$"""{"acceptedTerms":[{{string.Join(",", Enumerable.Range(0, 21).Select(i => $"\"Term {i}\""))}}]}""", StrategyRules.TooManyAcceptedTerms },
     };
@@ -247,7 +244,7 @@ public class StrategyGuardrailTests
               "strategyBody": "{{new string('b', 10_001)}}",
               "guardrails": {
                 "lowestValue": -1, "highestValue": 5.555, "currency": "US", "maxRounds": 0,
-                "latestEndAt": "2020-01-01T00:00:00Z", "acceptedTerms": ["", "a@example.com", "Same", "same"]
+                "latestEndAt": "2020-01-01T00:00:00Z", "acceptedTerms": ["", "{{new string('x', 2001)}}", "Same", "same"]
               }
             }
             """;
@@ -260,7 +257,7 @@ public class StrategyGuardrailTests
                 StrategyRules.NameTooLong, StrategyRules.BodyTooLong,
                 StrategyRules.ValueNegative("lowestValue"), StrategyRules.ValueTooPrecise("highestValue"),
                 StrategyRules.CurrencyNotThreeLetters, StrategyRules.MaxRoundsOutOfRange, StrategyRules.LatestEndAtNotOnStrategy,
-                StrategyRules.TermEmpty(0), StrategyRules.TermRefused(1, OfferTerms.ContactDetails), StrategyRules.TermRepeated(3, 2),
+                StrategyRules.TermEmpty(0), StrategyRules.TermRefused(1, OfferTerms.TooLong), StrategyRules.TermRepeated(3, 2),
             }.Order(StringComparer.Ordinal),
             (await FaultsOfAsync(response)).Order(StringComparer.Ordinal));
         Assert.Equal(0, await KeptCountAsync(_factory, owner.Sub));

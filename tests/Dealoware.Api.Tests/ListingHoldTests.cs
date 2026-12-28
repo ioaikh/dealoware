@@ -178,8 +178,9 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         var mark = await MarkAsync(_host);
 
         // Refused text is refused.
-        using (var refused = await EditAsync(owner.Client, listing, Body("me@example.com"), Tag(version)))
-            await AssertInvalidAsync(refused, "errors", ContactInName);
+        await AddTermAsync(_host, FieldKinds.Subject, FieldTermLists.Refuse, "blue whale");
+        using (var refused = await EditAsync(owner.Client, listing, Body("a blue whale"), Tag(version)))
+            await AssertInvalidAsync(refused, "errors", "Entities[0]: Name cannot contain \"blue whale\".");
 
         // Text nobody doubts is stored, and the hold stays as it was.
         AssertAnswer(await EditOkAsync(owner.Client, listing, Body("TEST renamed"), version), "Held", first);

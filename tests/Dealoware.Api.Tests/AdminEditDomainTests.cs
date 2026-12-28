@@ -20,7 +20,7 @@ public class AdminEditDomainTests
 
     private static Offer NewOffer()
     {
-        var (offer, errors) = Offer.Create(Guid.NewGuid(), "participant:a", "participant:b", 12.50m, "USD", "as sent", checkContact: true);
+        var (offer, errors) = Offer.Create(Guid.NewGuid(), "participant:a", "participant:b", 12.50m, "USD", "as sent");
         Assert.Empty(errors);
         return offer!;
     }
