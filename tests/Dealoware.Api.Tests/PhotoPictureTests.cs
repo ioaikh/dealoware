@@ -211,11 +211,12 @@ public class PhotoPictureTests
     [InlineData("jpeg", 5_001, 5_000, PhotoFileRefusals.TooLarge)]
     [InlineData("png", 4_001, 3_000, PhotoFileRefusals.TooLarge)]
     [InlineData("webp", 4_001, 3_000, PhotoFileRefusals.TooLarge)]
-    // At the limit it is opened, and then found to be cut off.
-    [InlineData("jpeg", 5_000, 5_000, PhotoFileRefusals.NotAnImage)]
+    // At the limit it is opened. A JPEG that says it ends early is whole, with its rest in grey; the
+    // other two are found to be cut off.
+    [InlineData("jpeg", 5_000, 5_000, null)]
     [InlineData("png", 4_000, 3_000, PhotoFileRefusals.NotAnImage)]
     [InlineData("webp", 4_000, 3_000, PhotoFileRefusals.NotAnImage)]
-    public void T23_07_TheSizeIsReadFromTheHeader(string format, int width, int height, string refused)
+    public void T23_07_TheSizeIsReadFromTheHeader(string format, int width, int height, string? refused)
     {
         var file = format switch
         {

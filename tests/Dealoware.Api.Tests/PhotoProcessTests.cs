@@ -19,6 +19,9 @@ namespace Dealoware.Api.Tests;
 [Collection("AdminHostProcessTests")]
 public class PhotoProcessTests
 {
+    // By its whole path: the process has no PATH.
+    private const string WindowsWaits = @"%SystemRoot%\System32\ping.exe -n 600 127.0.0.1 >nul";
+
     private static readonly byte[] JpegStart = [0xFF, 0xD8, 0xFF, 0xE0];
 
     private static PhotoProcess Engine(ILogger<PhotoProcess>? logger = null)
@@ -85,7 +88,7 @@ public class PhotoProcessTests
         var clock = Stopwatch.StartNew();
 
         // It takes none of a file far larger than a pipe holds, and starts one more program itself.
-        var photo = await Instead("ping -n 600 127.0.0.1 >nul", "sleep 600; true", TimeSpan.FromSeconds(1))
+        var photo = await Instead(WindowsWaits, "sleep 600; true", TimeSpan.FromSeconds(1))
             .ReencodeAsync((byte[])[.. JpegStart, .. new byte[5_000_000]]);
 
         Assert.Equal(PhotoFileRefusals.NotAnImage, photo.Refused);
@@ -106,7 +109,7 @@ public class PhotoProcessTests
     {
         using var closing = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Instead("ping -n 600 127.0.0.1 >nul", "sleep 600").ReencodeAsync(JpegStart, closing.Token));
+            () => Instead(WindowsWaits, "sleep 600").ReencodeAsync(JpegStart, closing.Token));
     }
 
     [Fact]
@@ -125,7 +128,7 @@ public class PhotoProcessTests
         {
             // What the program itself sees.
             await Instead(
-                    $"set > \"{file}\"",
+                    $"set > {file}",
                     $"cat >/dev/null; {{ env; cat /proc/$$/oom_score_adj; ps -o ni= -p $$; }} > '{file}' 2>/dev/null")
                 .ReencodeAsync(JpegStart);
 

@@ -69,8 +69,7 @@ public class PhotoStoreTests
             """    {"x-amz-algorithm": "AWS4-HMAC-SHA256"},""",
             """    {"x-amz-date": "20151229T000000Z" }""",
             "  ]",
-            "}",
-            "");
+            "}");
 
         var signature = AwsSigV4Signer.SignPolicy(
             Convert.ToBase64String(Encoding.UTF8.GetBytes(policy)),
