@@ -7,12 +7,15 @@ using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Photos;
 using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Knowledge;
+using Dealoware.Infrastructure.Mail;
 using Dealoware.Infrastructure.Persistence;
+using Dealoware.Infrastructure.Photos;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -187,6 +190,42 @@ public static class DependencyInjection
         return options.Adapter == PlatformKnowledgeOptions.Https
             ? services.AddSingleton<IPlatformKnowledgeReader>(_ => new HttpsPlatformKnowledgeReader(options))
             : services.AddSingleton<IPlatformKnowledgeReader, NoPlatformKnowledge>();
+    }
+
+    /// <summary>
+    /// T23 (E1.5, E1.6, task document 3.5, 3.6): the photo store and the image check that the checked
+    /// settings name, and the process that opens an uploaded file. Without photos both are ones that
+    /// fail every call. Nothing is called at start.
+    /// </summary>
+    /// <param name="engineProgram">The path of Dealoware.Api.dll, which is started again to open one file.</param>
+    public static IServiceCollection AddPhotos(this IServiceCollection services, PhotoOptions options, string engineProgram)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        services.AddSingleton(options);
+        services.AddSingleton(PhotoProcessCommand.Of(engineProgram));
+        services.AddSingleton<IPhotoReencoder>(provider => new PhotoProcess(
+            provider.GetRequiredService<PhotoProcessCommand>(),
+            provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PhotoProcess>>()));
+        if (!options.On)
+        {
+            var off = new NoPhotoServices();
+            return services.AddSingleton<IPhotoStore>(off).AddSingleton<IImageCheck>(off);
+        }
+
+        // One set of the service's own role credentials for both, on a client that writes no log.
+        var client = new Lazy<HttpClient>(AwsCall.NewClient);
+        var credentials = new Lazy<IAwsCredentialSource>(() => new ContainerAwsCredentialSource(options.Credentials!, client.Value));
+
+        if (options.Bucket == PhotoOptions.Memory)
+            services.AddSingleton<IPhotoStore>(provider => new MemoryPhotoStore(provider.GetRequiredService<TimeProvider>()));
+        else
+            services.AddSingleton<IPhotoStore>(_ => new S3PhotoStore(options.Bucket!, options.Region!, client.Value, credentials.Value));
+
+        if (options.ImageCheck == PhotoOptions.SetAnswers)
+            services.AddSingleton<IImageCheck>(new SetAnswersImageCheck());
+        else
+            services.AddSingleton<IImageCheck>(_ => new RekognitionImageCheck(options.Region!, client.Value, credentials.Value));
+        return services;
     }
 
     /// <summary>
