@@ -35,7 +35,7 @@ The listing's own page shows, beside "Hold", every finding: which check, which k
 | Nothing | You wait for the owner to change it | The owner sees the words and can edit. The findings change with each edit; the hold stays until you release it |
 
 - **"Nothing matches any more"**: the owner has taken the words out. The listing still waits: release it.
-- **After a release** the same words do not hold the listing again while all of its checked text stays as it was, so the owner can change the price. Any change of the text is checked in full. A word you add or change after the release holds again.
+- **After a release** the same words do not hold the listing again while all of its checked text stays as it was, so the owner can change the price. Any change of the text is checked in full. A word you add or change after the release holds again. **The field checks can hold the listing again too**, after an edit of any kind, if you have set them to hold: a release does not count for them.
 - While a listing is on hold it is in no search and takes no new negotiation, no offer on it can be accepted, and the rest of its running negotiations goes on.
 - Its owner is sent `listing-held` once, when the hold opens, also for a paused listing. No message holds a word of the text or of the list; the owner reads the words on the listing.
 
@@ -63,7 +63,16 @@ A listing's page shows its photos, small, the cover first. "Remove photo" under 
 
 ### A picture that seems to show sexual abuse of a child
 
-**Suspend the account first**: nobody else sees its listings then, and nothing is deleted. **Do not press "Remove photo" or "Remove listing"**, since that deletes the picture. Do not download it and do not forward it. Report it, and only then remove it, as the procedure of T55 says; until T55 is there, ask the owner before you do anything after the suspension. An address already given out works for up to 10 minutes more.
+**Do not press "Remove photo" or "Remove listing"**: that deletes the picture. Do not download it and do not forward it. In this order:
+
+1. **Write down the listing's ID and which photo it is**, "the second photo" for example. You need both later, and a report about the listing leaves the open queue in the next step.
+2. **Suspend the account.** Open the person in "Participants", choose "Edit", then "Suspended", give the reason, press "Save" and confirm with "Suspend participant". On a report about the listing the button "Suspend participant" does the same. Nobody else finds the account's listings then, the person cannot delete anything any more, and the picture stays where it is. Suspending from a report also settles every open report about that listing: they are no longer among the open ones, only under the filter "Participant suspended".
+3. **The person reads the reason you give.** Write only: "This account breaks the rules for listings". Nothing about the picture, and nothing about a report.
+4. **Ask the owner what comes next**: where the picture is reported, and when it is removed. Do nothing more until you have the answer. T55's procedure will say it once it is there.
+
+For this case the rule of [T24's note](2026-12-26__devops__ops__t24-reports-suspension-operator-note.md) to remove the listing first does not hold.
+
+An address already given out can work up to 10 more minutes.
 
 ## Contact details
 
@@ -86,14 +95,18 @@ What stays private until an accept is what the account holds: the name, the logi
 |------|---------------|
 | `[Photos] On, store: s3` or `[Photos] Off` | At start: whether this copy has a store |
 | `[Photos] <photo ID>: <outcome>, <n> ms` | One for each "uploaded": `shown`; `not-an-image`, `too-large` or `took-too-long` (over 20 seconds), the file was refused; `not-arrived`, no file in the store; `expired`, the place was over 20 minutes old; `listing-status`, the listing takes no photo; `busy`, another photo had the turn |
-| Warning `[Photos] <photo ID>: unavailable (<code>), <n> ms` | The store or the decoder did not answer, or the 45 seconds were over (`time-over`). The person was asked to try again |
+| Warning `[Photos] <photo ID>: unavailable (<code>), <n> ms` | The store or the decoder did not answer, or the 45 seconds were over (`time-over`). The person was asked to try again. `changed-meanwhile`: the photo or its listing changed while the pictures were made; the next try gives the answer |
+| Error `[Photos] <photo ID>: failed, <kind of fault>, <n> ms` | A fault nobody expected. The person got a server error; the place stays open |
+| Warning `[Photos] The picture process <what happened> (exit code <n>, <n> ms); the photo is refused` | The process that opens a photo `failed`, `ran out of time` (20 seconds), `broke off`, `answered too much` or `answered something else`. One now and then is no concern; look into many in a row |
+| Warning `[Photos] The picture process could not be given its low priority and its mark ...` | The picture is still made, without that precaution |
+| Warning `[Photos] The picture process was stopped and is not gone after 2 seconds` | It may still hold memory |
 | Warning `[Photos] No address could be signed (<code>); the answer has no photos` | The engine had no working credentials of its role at that moment |
 | Warning `[Photos] The clean-up failed ...` | Some files were not deleted. The next pass, 10 minutes later, tries again |
 | `[Prohibited] <what>: <hold or block>, entries <IDs>, left out <n>` | A text that did not pass: `Listing <ID>`, `New listing` for one that was refused, or `Public knowledge` |
 
 Never a word that matched, a text, a file name or an address. The clean-up runs every 10 minutes on every copy and deletes the files of photos that were deleted, whose listing was removed, or that never came.
 
-There is no new alarm: a store that does not answer is a 503, which the alarm on server errors counts. The alarm on slow answers counts a 5-minute period only from 100 requests on, because "uploaded" takes seconds by design. So on a quiet site slow answers of any kind send no email.
+There is no new alarm: a store that does not answer is a 503, which the alarm on server errors counts. The alarm on slow answers was adjusted, because "uploaded" takes seconds by design; the private release note says how.
 
 ## The release
 
@@ -131,14 +144,16 @@ When the rollback goes past T47 or T61 too, the steps of their notes hold ([T47'
 
 **Forward again** needs nothing. A listing written meanwhile is checked at its next edit, and one released meanwhile is checked in full, since the previous release does not keep which text it released.
 
-**To stop photos alone**, take the store's two settings away: the photo routes answer 503, the owners' lists are empty, and everything else works. The clean-up stops with it.
+**To stop photos alone**, take away the store's two settings, `Photos__Bucket` and `Photos__Region`, both together: with only one of them the engine does not start. It is a release of the hosting part, with the owner's recorded OK, and no switch in the console. Then the photo routes answer 503, the owners' lists are empty, and everything else works. The clean-up stops with it. Addresses already given out can work up to 10 more minutes.
+
+**To slow new photos down at once**, set "New photos per participant in 24 hours" to 1 on the page "Engine settings". It cannot be 0. Photos already shown stay.
 
 ## Known limits
 
 - **A bad picture is seen until somebody reports it.** That is the owner's decision.
 - A person who negotiates sees the photos only while a search would show the listing: not while it is paused, on hold or reserved, nor after a deal. The signed deal does not list them.
 - Nobody can change the order of photos: the first one is the cover.
-- The list does not find look-alike letters of another alphabet, a word split or run together ("co caine", "cocaine5g"), or another spelling. In a public note a formatting mark inside a word can hide it.
+- Not every spelling or disguise is found.
 - Offers and the intent of a start are not compared with the list.
 - One copy of the engine writes one photo at a time. When many people add photos at once, some are asked to try again.
 - A deleted file stays in the store as an earlier copy for 7 days, an original for about a day. A file that somebody sends again with the same form after its photo is shown stays until the store's own rule deletes it, about two days, and is never served.

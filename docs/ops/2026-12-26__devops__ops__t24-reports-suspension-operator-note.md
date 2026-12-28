@@ -44,7 +44,7 @@ A deal signed while they were suspended keeps no email for them, since a signed 
 | Remove listing | The listing breaks a rule | Removes it for good, as when its owner removes it. The dialog first shows how many negotiations end, how many open offers are cancelled and how many deals stay. The owner reads the reason. Every open report about the listing is settled |
 | Suspend participant | The person should not go on | As above. For a listing's report it is the listing's owner; the dialog names them. Every open report about them is settled, and every open report about that listing |
 
-- **To do both, remove the listing first.** Then suspend its owner from the person's own page. A suspension from a listing's report settles all the reports about that listing, so the queue no longer offers its removal.
+- **To do both, remove the listing first.** Then suspend its owner from the person's own page. A suspension from a listing's report settles all the reports about that listing, so the queue no longer offers its removal. Not for a picture that seems to show the sexual abuse of a child: see [T23's note](2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md#a-picture-that-seems-to-show-sexual-abuse-of-a-child).
 - A listing removed from the queue cannot be put back.
 - The rules above for a suspension's reason hold for a removal's reason too: the owner reads it.
 - **"Changed after you opened it"**: the report, the listing or the person is not as it was when the page was loaded. Nothing was changed. Reload, look again and decide.
