@@ -46,14 +46,13 @@ public class PhotoProcessTests
     }
 
     [Fact]
-    public async Task T23_06_TheRealProcess_RefusesACutOffFile_AHugeOneAndANarrowOne()
+    public async Task T23_06_TheRealProcess_RefusesACutOffFile_AndAHugeOne()
     {
         var engine = Engine();
         var whole = Jpeg(800, 600, canvas => Fill(canvas, SKColors.Red, 100, 100, 300, 300));
 
         Assert.Equal(PhotoFileRefusals.NotAnImage, (await engine.ReencodeAsync(whole.AsMemory(0, whole.Length / 2))).Refused);
         Assert.Equal(PhotoFileRefusals.TooLarge, (await engine.ReencodeAsync(JpegClaiming(60_000, 60_000))).Refused);
-        Assert.Equal(PhotoFileRefusals.TooSmall, (await engine.ReencodeAsync(Jpeg(10_000, 100))).Refused);
     }
 
     [Fact]
@@ -94,7 +93,7 @@ public class PhotoProcessTests
         Assert.Equal(PhotoFileRefusals.NotAnImage, photo.Refused);
         Assert.InRange(clock.Elapsed.TotalSeconds, 2.9, 30);
         await trace.AssertGoneAsync();
-        Assert.Equal(TimeSpan.FromSeconds(60), PhotoProcess.TimeLimit);
+        Assert.Equal(TimeSpan.FromSeconds(20), PhotoProcess.TimeLimit);
     }
 
     /// <summary>
@@ -270,7 +269,6 @@ public class PhotoProcessTests
         await using var factory = plain.WithWebHostBuilder(builder =>
         {
             builder.UseSetting(PhotoOptions.BucketSetting, PhotoOptions.Memory);
-            builder.UseSetting(PhotoOptions.ImageCheckSetting, PhotoOptions.SetAnswers);
         });
         var command = factory.Services.GetRequiredService<PhotoProcessCommand>();
 

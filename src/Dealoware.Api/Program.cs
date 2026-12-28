@@ -270,9 +270,9 @@ catch (InvalidOperationException ex)
 
 builder.Services.AddPlatformKnowledge(platformKnowledge);
 
-// T23 (E1.5, E1.6, task document 3.12): the photo store and the image check. With no store photos are
-// off. A store without a working check, or outside Development one of the two test services, exits
-// with 1 when running as the real Dealoware.Api process, with one line saying why.
+// T23 (E1.5, task document 3.12): the photo store. With no store photos are off. A store with a wrong
+// or missing setting, or outside Development the one in memory, exits with 1 when running as the real
+// Dealoware.Api process, with one line saying why.
 Dealoware.Infrastructure.Photos.PhotoOptions photoOptions;
 try
 {

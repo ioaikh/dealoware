@@ -123,35 +123,10 @@ public sealed class MemoryPhotoStore(TimeProvider clock) : IPhotoStore
 }
 
 /// <summary>
-/// T23 (task document 3.6): the image check with set answers, for tests and local work. It never
-/// starts outside Development (<see cref="PhotoOptions.Read"/>). Until told otherwise it finds nothing.
+/// The store and the re-encoding of an engine without photos: every call fails, so nothing can be
+/// stored by mistake. Whether photos are on is asked of <see cref="PhotoOptions.On"/>.
 /// </summary>
-public sealed class SetAnswersImageCheck : IImageCheck
-{
-    public static readonly ImageCheckResult Nothing = new([], []);
-
-    /// <summary>What it answers for a picture; an exception it throws is the check's failure.</summary>
-    public Func<ReadOnlyMemory<byte>, ImageCheckResult> Answer { get; set; } = _ => Nothing;
-
-    public Task<ImageCheckResult> CheckAsync(ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        try
-        {
-            return Task.FromResult(Answer(jpeg));
-        }
-        catch (Exception ex)
-        {
-            return Task.FromException<ImageCheckResult>(ex);
-        }
-    }
-}
-
-/// <summary>
-/// The store, the image check and the re-encoding of an engine without photos: every call fails, so
-/// nothing can be stored or pass by mistake. Whether photos are on is asked of <see cref="PhotoOptions.On"/>.
-/// </summary>
-internal sealed class NoPhotoServices : IPhotoStore, IImageCheck, IPhotoReencoder
+internal sealed class NoPhotoServices : IPhotoStore, IPhotoReencoder
 {
     private const string Off = "photos-off";
 
@@ -169,9 +144,6 @@ internal sealed class NoPhotoServices : IPhotoStore, IImageCheck, IPhotoReencode
 
     public Task DeleteAsync(string name, CancellationToken cancellationToken = default)
         => Task.FromException(NoStore());
-
-    public Task<ImageCheckResult> CheckAsync(ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken = default)
-        => Task.FromException<ImageCheckResult>(new ImageCheckException(ImageCheckFault.Unavailable, Off));
 
     public Task<ReencodedPhoto> ReencodeAsync(ReadOnlyMemory<byte> original, CancellationToken cancellationToken = default)
         => Task.FromException<ReencodedPhoto>(new PhotoReencoderException(Off));

@@ -11,12 +11,15 @@ namespace Dealoware.Infrastructure.Photos;
 internal static class PhotoPipe
 {
     private const byte Pictures = 0;
-    private static readonly string[] Refusals = [PhotoFileRefusals.NotAnImage, PhotoFileRefusals.TooLarge, PhotoFileRefusals.TooSmall];
+    private static readonly string[] Refusals = [PhotoFileRefusals.NotAnImage, PhotoFileRefusals.TooLarge];
 
     private const int HeadBytes = 12;
 
+    /// <summary>More than a picture of the large size has at its quality, whatever is in it.</summary>
+    private const int MaxPictureBytes = 10_000_000;
+
     /// <summary>The most bytes an answer can have.</summary>
-    public const int MaxBytes = 1 + 2 * (HeadBytes + PhotoLimits.LargeBytesLimit);
+    public const int MaxBytes = 1 + 2 * (HeadBytes + MaxPictureBytes);
 
     public static void Write(ReencodedPhoto photo, Stream output)
     {
@@ -64,7 +67,7 @@ internal static class PhotoPipe
         var length = BinaryPrimitives.ReadInt32LittleEndian(rest[8..]);
         rest = rest[HeadBytes..];
         if (width < 1 || width > maxSide || height < 1 || height > maxSide
-            || length < 1 || length >= PhotoLimits.LargeBytesLimit || length > rest.Length)
+            || length < 1 || length > MaxPictureBytes || length > rest.Length)
         {
             return null;
         }

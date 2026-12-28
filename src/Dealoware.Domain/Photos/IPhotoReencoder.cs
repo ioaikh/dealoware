@@ -2,13 +2,12 @@ namespace Dealoware.Domain.Photos;
 
 /// <summary>
 /// T23 (E1.5, task document 3.5, steps 3 and 4): makes the two pictures people see out of the file
-/// that was uploaded, or says why it makes none. An answer is final, a refusal too: the same file is
-/// not tried again.
+/// that was uploaded, or says why it makes none. It looks at nothing the picture shows.
 /// </summary>
 public interface IPhotoReencoder
 {
     /// <exception cref="OperationCanceledException">
-    /// The caller stopped it, as the engine does when it closes down: that is no error of the picture.
+    /// The caller stopped it, at its own deadline or when the engine closes down: no error of the picture.
     /// </exception>
     /// <exception cref="PhotoReencoderException">The engine cannot re-encode anything now.</exception>
     Task<ReencodedPhoto> ReencodeAsync(ReadOnlyMemory<byte> original, CancellationToken cancellationToken = default);
@@ -48,7 +47,7 @@ public sealed class ReencodedPhoto
 /// <summary>A newly written JPEG and its size.</summary>
 public sealed record PhotoPicture(byte[] Jpeg, int Width, int Height);
 
-/// <summary>The reasons of task document 3.6 that the uploaded file itself gives.</summary>
+/// <summary>The two reasons of task document 3.5 that the uploaded file itself gives.</summary>
 public static class PhotoFileRefusals
 {
     /// <summary>Not a JPEG, PNG or WebP by its content, cut off, or a file that stopped its decoder.</summary>
@@ -56,9 +55,6 @@ public static class PhotoFileRefusals
 
     /// <summary>Too many bytes or pixels.</summary>
     public const string TooLarge = "too-large";
-
-    /// <summary>The large picture's short side would be under <see cref="PhotoLimits.MinLargeShortSide"/> pixels.</summary>
-    public const string TooSmall = "too-small";
 }
 
 /// <summary>Nothing can be re-encoded on this engine now, whatever the file: worth another try later.</summary>

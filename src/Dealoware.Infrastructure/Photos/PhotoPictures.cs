@@ -15,8 +15,6 @@ internal static class PhotoPictures
 {
     private const int LargeQuality = 85;
     private const int SmallQuality = 80;
-    private const int QualityStep = 10;
-    private const int LowestQuality = 15;
 
     /// <summary>Smooth at every reduction, the one from 10,000 pixels to 2,048 included.</summary>
     private static readonly SKSamplingOptions Smooth = new(SKFilterMode.Linear, SKMipmapMode.Linear);
@@ -44,8 +42,6 @@ internal static class PhotoPictures
             origin = PngOrigin(file);
         var onItsSide = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
         var largeSize = Fit(onItsSide ? new SKSizeI(source.Height, source.Width) : source.Size, PhotoLimits.LargeSide);
-        if (Math.Min(largeSize.Width, largeSize.Height) < PhotoLimits.MinLargeShortSide)
-            return ReencodedPhoto.Refuse(PhotoFileRefusals.TooSmall);
 
         using var large = NewPicture(largeSize);
         // The decoded pixels go before the pictures are written, to keep the most memory in use low.
@@ -60,21 +56,8 @@ internal static class PhotoPictures
         Draw(large, small, SKEncodedOrigin.TopLeft, onItsSide: false);
 
         return ReencodedPhoto.Of(
-            new PhotoPicture(EncodeUnder(large, LargeQuality, PhotoLimits.LargeBytesLimit), large.Width, large.Height),
+            new PhotoPicture(Encode(large, LargeQuality), large.Width, large.Height),
             new PhotoPicture(Encode(small, SmallQuality), small.Width, small.Height));
-    }
-
-    /// <summary>The JPEG at this quality, or at the first lower one that brings it under the limit.</summary>
-    internal static byte[] EncodeUnder(SKBitmap picture, int quality, int limit)
-    {
-        for (var q = quality; q >= LowestQuality; q -= QualityStep)
-        {
-            var jpeg = Encode(picture, q);
-            if (jpeg.Length < limit)
-                return jpeg;
-        }
-
-        throw new InvalidOperationException("The picture stays over its limit at the lowest quality.");
     }
 
     private static bool IsTooLarge(string type, long width, long height)

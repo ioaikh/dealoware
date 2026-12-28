@@ -3,43 +3,33 @@ using Dealoware.Infrastructure.Mail;
 namespace Dealoware.Infrastructure.Photos;
 
 /// <summary>
-/// T23 (task document 3.12): the photo store and the image check of this deployment, read and checked
-/// once at start. With no store the photos are off and the rest of the engine works. A store with no
-/// working check stops the start, so no photo is ever stored that nobody would check. No message holds
-/// a value, and the start calls neither service.
+/// T23 (task document 3.12): the photo store of this deployment, read and checked once at start. With
+/// no store the photos are off and the rest of the engine works. No message holds a value, and the
+/// start does not call the store.
 /// </summary>
 public sealed class PhotoOptions
 {
     /// <summary>The store's name; <see cref="Memory"/> for the one in memory, in Development only.</summary>
     public const string BucketSetting = "Photos:Bucket";
 
-    /// <summary>The region of the store and of the image check.</summary>
+    /// <summary>The region of the store.</summary>
     public const string RegionSetting = "Photos:Region";
-
-    /// <summary><see cref="Rekognition"/>; in Development also <see cref="SetAnswers"/>.</summary>
-    public const string ImageCheckSetting = "Photos:ImageCheck";
-
-    public const string Rekognition = "rekognition";
 
     /// <summary>The store in memory, for tests and local work.</summary>
     public const string Memory = "memory";
 
-    /// <summary>The image check with set answers, for tests and local work.</summary>
-    public const string SetAnswers = "set-answers";
-
-    private PhotoOptions(string? bucket, string? region, string? imageCheck, ContainerCredentialsEndpoint? credentials, string? problem)
+    private PhotoOptions(string? bucket, string? region, ContainerCredentialsEndpoint? credentials, string? problem)
     {
         Bucket = bucket;
         Region = region;
-        ImageCheck = imageCheck;
         Credentials = credentials;
         Problem = problem;
     }
 
     /// <summary>No photos on this engine.</summary>
-    public static readonly PhotoOptions NoPhotos = new(null, null, null, null, null);
+    public static readonly PhotoOptions NoPhotos = new(null, null, null, null);
 
-    /// <summary>Whether photos are on: there is a store, and a check for what it holds.</summary>
+    /// <summary>Whether photos are on: there is a store.</summary>
     public bool On => Bucket is not null;
 
     /// <summary>In Development only: why the photos are off although a store is named.</summary>
@@ -49,14 +39,12 @@ public sealed class PhotoOptions
 
     internal string? Region { get; }
 
-    internal string? ImageCheck { get; }
-
-    /// <summary>Where the role credentials come from; null when neither service is AWS's.</summary>
+    /// <summary>Where the role credentials come from; null for the store in memory.</summary>
     internal ContainerCredentialsEndpoint? Credentials { get; }
 
-    /// <summary>The line the engine writes at start: whether photos are on, and with which check. Never the store's name.</summary>
+    /// <summary>The line the engine writes at start: whether photos are on, and in which kind of store. Never its name.</summary>
     public string StartLine() => On
-        ? $"[Photos] On, store: {(Bucket == Memory ? Memory : "s3")}, image check: {ImageCheck}"
+        ? $"[Photos] On, store: {(Bucket == Memory ? Memory : "s3")}"
         : "[Photos] Off";
 
     public override string ToString() => nameof(PhotoOptions);
@@ -71,32 +59,18 @@ public sealed class PhotoOptions
         ArgumentNullException.ThrowIfNull(setting);
         var bucket = Value(setting, BucketSetting);
         var region = Value(setting, RegionSetting);
-        var check = Value(setting, ImageCheckSetting);
 
         if (!isDevelopment && bucket == Memory)
             throw new InvalidOperationException($"{BucketSetting} names the store in memory, which is only for tests and local work in Development.");
-        if (!isDevelopment && check == SetAnswers)
-            throw new InvalidOperationException($"{ImageCheckSetting} names the image check with set answers, which is only for tests and local work in Development.");
-        if (check is not (null or Rekognition or SetAnswers))
-            throw new InvalidOperationException($"{ImageCheckSetting} must be {Rekognition}.");
 
         if (bucket is null && region is null)
             return NoPhotos;
         if (bucket is null)
             throw new InvalidOperationException($"{BucketSetting} must be set when {RegionSetting} is.");
-        if (bucket != Memory && !IsBucketName(bucket))
+        if (bucket == Memory)
+            return new PhotoOptions(bucket, null, null, null);
+        if (!IsBucketName(bucket))
             throw new InvalidOperationException($"{BucketSetting} must be 3 to 63 lower-case letters, digits and hyphens.");
-        if (check is null)
-        {
-            return Without(
-                $"{BucketSetting} names a photo store, but {ImageCheckSetting} names no image check, and no photo may be shown unchecked. "
-                + $"Set {ImageCheckSetting} to {Rekognition}, or leave {BucketSetting} and {RegionSetting} empty.",
-                isDevelopment);
-        }
-
-        if (bucket == Memory && check == SetAnswers)
-            return new PhotoOptions(bucket, null, check, null, null);
-
         if (region is null)
             throw new InvalidOperationException($"{RegionSetting} must be set when {BucketSetting} is.");
         if (!IsToken(region))
@@ -104,17 +78,17 @@ public sealed class PhotoOptions
         if (ContainerCredentialsEndpoint.TryCreate(setting) is not { } credentials)
         {
             return Without(
-                $"{BucketSetting} names a photo store, but this service has no role credentials to use it and the image check with: neither "
+                $"{BucketSetting} names a photo store, but this service has no role credentials to use it with: neither "
                 + $"{ContainerCredentialsEndpoint.RelativeUriEnvironmentVariable} nor {ContainerCredentialsEndpoint.FullUriEnvironmentVariable} gives a usable address.",
                 isDevelopment);
         }
 
-        return new PhotoOptions(bucket, region, check, credentials, null);
+        return new PhotoOptions(bucket, region, credentials, null);
     }
 
     private static PhotoOptions Without(string problem, bool isDevelopment)
         => isDevelopment
-            ? new PhotoOptions(null, null, null, null, problem)
+            ? new PhotoOptions(null, null, null, problem)
             : throw new InvalidOperationException(problem);
 
     private static string? Value(Func<string, string?> setting, string name)

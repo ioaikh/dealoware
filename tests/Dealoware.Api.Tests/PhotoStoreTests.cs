@@ -180,10 +180,10 @@ public class PhotoStoreTests
     [Fact]
     public async Task T23_03_TheReadAddress_IsOfOneFile_ForTenMinutes()
     {
-        var address = await Store().MakeReadAddressAsync(PhotoFiles.Large(PhotoId, 3));
+        var address = await Store().MakeReadAddressAsync(PhotoFiles.Large(PhotoId));
 
         var uri = new Uri(address.Url);
-        Assert.Equal($"https://{Host}/photos/0b7e4a52-6f0c-4f7e-9d55-1c1f0a9be001/3/large.jpg", uri.GetLeftPart(UriPartial.Path));
+        Assert.Equal($"https://{Host}/photos/0b7e4a52-6f0c-4f7e-9d55-1c1f0a9be001/large.jpg", uri.GetLeftPart(UriPartial.Path));
         var query = HttpUtility.ParseQueryString(uri.Query);
         Assert.Equal("600", query["X-Amz-Expires"]);
         Assert.Equal("host", query["X-Amz-SignedHeaders"]);
@@ -199,7 +199,7 @@ public class PhotoStoreTests
         var store = Store(credentialsEnd: end);
 
         var upload = await store.MakeUploadAsync(PhotoFiles.Original(PhotoId), "image/jpeg");
-        var address = await store.MakeReadAddressAsync(PhotoFiles.Small(PhotoId, 1));
+        var address = await store.MakeReadAddressAsync(PhotoFiles.Small(PhotoId));
 
         Assert.Equal(Now.AddSeconds(200), upload.ExpiresAt);
         using var policy = JsonDocument.Parse(Convert.FromBase64String(upload.Fields["policy"]));
@@ -209,20 +209,19 @@ public class PhotoStoreTests
         Assert.True(upload.ExpiresAt <= end && address.ExpiresAt <= end);
 
         var over = await Assert.ThrowsAsync<PhotoStoreException>(
-            () => Store(credentialsEnd: Now.AddMilliseconds(500)).MakeReadAddressAsync(PhotoFiles.Small(PhotoId, 1)));
+            () => Store(credentialsEnd: Now.AddMilliseconds(500)).MakeReadAddressAsync(PhotoFiles.Small(PhotoId)));
         Assert.Equal(PhotoStoreFault.Unavailable, over.Fault);
     }
 
     [Fact]
-    public async Task T23_03_TheNames_HoldThePhotosIdAndTheAttemptOnly_AndNoAddressIsWrittenOut()
+    public async Task T23_03_TheNames_HoldThePhotosIdOnly_AndNoAddressIsWrittenOut()
     {
         Assert.Equal($"uploads/{PhotoId}", PhotoFiles.Original(PhotoId));
-        Assert.Equal($"photos/{PhotoId}/2/large.jpg", PhotoFiles.Large(PhotoId, 2));
-        Assert.Equal($"photos/{PhotoId}/2/small.jpg", PhotoFiles.Small(PhotoId, 2));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PhotoFiles.Large(PhotoId, 0));
+        Assert.Equal($"photos/{PhotoId}/large.jpg", PhotoFiles.Large(PhotoId));
+        Assert.Equal($"photos/{PhotoId}/small.jpg", PhotoFiles.Small(PhotoId));
 
         var upload = await Store().MakeUploadAsync(PhotoFiles.Original(PhotoId), "image/jpeg");
-        var address = await Store().MakeReadAddressAsync(PhotoFiles.Large(PhotoId, 1));
+        var address = await Store().MakeReadAddressAsync(PhotoFiles.Large(PhotoId));
         Assert.Equal(nameof(PhotoUpload), upload.ToString());
         Assert.Equal(nameof(PhotoAddress), address.ToString());
     }
@@ -237,7 +236,7 @@ public class PhotoStoreTests
             ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(picture) }
             : new HttpResponseMessage(request.Method == HttpMethod.Put ? HttpStatusCode.OK : HttpStatusCode.NoContent));
         var store = Store(handler);
-        var name = PhotoFiles.Large(PhotoId, 1);
+        var name = PhotoFiles.Large(PhotoId);
 
         await store.PutAsync(name, picture);
         Assert.Equal(picture, await store.GetAsync(name));
@@ -291,17 +290,17 @@ public class PhotoStoreTests
         var refusing = Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.Forbidden, "AccessDenied")));
         foreach (var call in new Func<Task>[]
                  {
-                     () => refusing.PutAsync(PhotoFiles.Small(PhotoId, 1), new byte[] { 1 }),
-                     () => refusing.DeleteAsync(PhotoFiles.Small(PhotoId, 1))
+                     () => refusing.PutAsync(PhotoFiles.Small(PhotoId), new byte[] { 1 }),
+                     () => refusing.DeleteAsync(PhotoFiles.Small(PhotoId))
                  })
         {
             Assert.Equal(PhotoStoreFault.Unavailable, (await Assert.ThrowsAsync<PhotoStoreException>(call)).Fault);
         }
 
-        await Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.NotFound, "NoSuchKey"))).DeleteAsync(PhotoFiles.Small(PhotoId, 1));
+        await Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.NotFound, "NoSuchKey"))).DeleteAsync(PhotoFiles.Small(PhotoId));
         // The store itself is not found: nothing was deleted.
         var gone = Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.NotFound, "NoSuchBucket")));
-        var failed = await Assert.ThrowsAsync<PhotoStoreException>(() => gone.DeleteAsync(PhotoFiles.Small(PhotoId, 1)));
+        var failed = await Assert.ThrowsAsync<PhotoStoreException>(() => gone.DeleteAsync(PhotoFiles.Small(PhotoId)));
         Assert.Equal((PhotoStoreFault.Unavailable, "http-404"), (failed.Fault, failed.Reason));
     }
 

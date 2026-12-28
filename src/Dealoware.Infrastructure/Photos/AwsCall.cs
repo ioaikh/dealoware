@@ -4,7 +4,7 @@ using Dealoware.Infrastructure.Mail;
 namespace Dealoware.Infrastructure.Photos;
 
 /// <summary>
-/// T23 (task document 3.5, 3.13): what the photo store and the image check share when they call AWS.
+/// T23 (task document 3.5, 3.13): how the photo store calls AWS.
 /// Each call has one deadline, from the credentials to the answer's last byte, and every way it can
 /// fail becomes a short code. No address, name, answer or credential is in a code, and the client
 /// writes no request log and no trace.

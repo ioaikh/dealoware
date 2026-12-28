@@ -7,9 +7,9 @@ using static Dealoware.Api.Tests.PhotoTestPictures;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T23-04 to T23-07, and the noise of T23-17 (task document 3.5, steps 3 and 4): what the picture
+/// T23-04 to T23-07, and the largest answer (task document 3.5, steps 2 and 3): what the picture
 /// process makes of a file: two upright JPEGs on white with nothing in them but the picture, or one
-/// of the three refusals. The work itself, in this process; the process of its own is
+/// of the two refusals. The work itself, in this process; the process of its own is
 /// <see cref="PhotoProcessTests"/>.
 /// </summary>
 public class PhotoPictureTests
@@ -354,19 +354,20 @@ public class PhotoPictureTests
     }
 
     [Theory]
-    [InlineData(10_000, 100, false)]
-    [InlineData(100, 10_000, false)]
-    [InlineData(79, 200, false)]
-    [InlineData(80, 200, true)]
-    [InlineData(100, 100, true)]
-    [InlineData(10_000, 400, true)]
-    public void T23_07_TheLargePicture_HasAShortSideOf80AtLeast(int width, int height, bool taken)
-        => Assert.Equal(taken ? null : PhotoFileRefusals.TooSmall, Make(Jpeg(width, height)).Refused);
+    [InlineData(10_000, 100, 2_048, 20, 480, 5)]
+    [InlineData(1, 10_000, 1, 2_048, 1, 480)]
+    [InlineData(1, 1, 1, 1, 1, 1)]
+    public void T23_07_ANarrowOrTinyPicture_IsTaken(int width, int height, int largeWidth, int largeHeight, int smallWidth, int smallHeight)
+    {
+        var (large, small) = Made(Jpeg(width, height));
 
-    // ---- The noise of T23-17 -------------------------------------------------------------------------
+        Assert.Equal((largeWidth, largeHeight, smallWidth, smallHeight), (large.Width, large.Height, small.Width, small.Height));
+    }
+
+    // ---- The largest answer --------------------------------------------------------------------------
 
     [Fact]
-    public void T23_17_NoiseGivesALargeFileUnderFiveMegabytes()
+    public void T23_17_NoiseOfTheLargeSize_FitsInTheProcesssAnswer()
     {
         using var noise = Drawn(2_048, 2_048);
         var random = new Random(23);
@@ -380,15 +381,7 @@ public class PhotoPictureTests
         var (large, _) = Made(png.ToArray());
 
         Assert.Equal((2_048, 2_048), (large.Width, large.Height));
-        Assert.InRange(large.Jpeg.Length, 1, PhotoLimits.LargeBytesLimit - 1);
-
-        // The quality goes down until the file fits, and no further.
-        var atFirst = PhotoPictures.EncodeUnder(noise, 85, int.MaxValue);
-        var lower = PhotoPictures.EncodeUnder(noise, 85, atFirst.Length);
-        var lowerStill = PhotoPictures.EncodeUnder(noise, 85, lower.Length);
-        Assert.True(lowerStill.Length < lower.Length && lower.Length < atFirst.Length);
-        Assert.Equal(lower, PhotoPictures.EncodeUnder(noise, 75, int.MaxValue));
-        Assert.Throws<InvalidOperationException>(() => PhotoPictures.EncodeUnder(noise, 85, 1_000));
+        Assert.NotNull(PhotoPipe.Read(Written(ReencodedPhoto.Of(large, large with { Width = 480, Height = 480 }))));
     }
 
     // ---- The pipe --------------------------------------------------------------------------------------
@@ -402,11 +395,11 @@ public class PhotoPictureTests
         var read = PhotoPipe.Read(whole)!;
         Assert.Equal((2_048, 100, 480, 23), (read.Large!.Width, read.Large.Height, read.Small!.Width, read.Small.Height));
         Assert.Equal(jpeg, read.Large.Jpeg);
-        foreach (var refusal in new[] { PhotoFileRefusals.NotAnImage, PhotoFileRefusals.TooLarge, PhotoFileRefusals.TooSmall })
+        foreach (var refusal in new[] { PhotoFileRefusals.NotAnImage, PhotoFileRefusals.TooLarge })
             Assert.Equal(refusal, PhotoPipe.Read(Written(ReencodedPhoto.Refuse(refusal)))!.Refused);
 
         Assert.Null(PhotoPipe.Read([]));
-        Assert.Null(PhotoPipe.Read([4]));
+        Assert.Null(PhotoPipe.Read([3]));
         Assert.Null(PhotoPipe.Read([1, 1]));
         Assert.Null(PhotoPipe.Read(whole[..^1]));
         Assert.Null(PhotoPipe.Read([.. whole, 0]));
@@ -414,12 +407,12 @@ public class PhotoPictureTests
         Assert.Null(PhotoPipe.Read(Written(ReencodedPhoto.Of(new PhotoPicture([1, 2, 3], 10, 10), new PhotoPicture(jpeg, 10, 10)))));
         Assert.Null(PhotoPipe.Read(Written(ReencodedPhoto.Of(new PhotoPicture(jpeg, 0, 10), new PhotoPicture(jpeg, 10, 10)))));
         Assert.Null(PhotoPipe.Read(Written(ReencodedPhoto.Of(new PhotoPicture(jpeg, 100, 100), new PhotoPicture(jpeg, 481, 10)))));
+    }
 
-        static byte[] Written(ReencodedPhoto photo)
-        {
-            using var output = new MemoryStream();
-            PhotoPipe.Write(photo, output);
-            return output.ToArray();
-        }
+    private static byte[] Written(ReencodedPhoto photo)
+    {
+        using var output = new MemoryStream();
+        PhotoPipe.Write(photo, output);
+        return output.ToArray();
     }
 }

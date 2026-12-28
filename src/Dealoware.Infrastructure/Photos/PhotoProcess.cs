@@ -30,11 +30,11 @@ public sealed record PhotoProcessCommand(string FileName, IReadOnlyList<string> 
 /// engine. The process gets none of the engine's settings or keys, a low priority, and the mark that
 /// makes Linux stop it first when memory runs out, all before it gets a byte of the file. It has
 /// <see cref="TimeLimit"/>. A process that is stopped, crashes or answers something else is an error of
-/// the picture: refused, and never to be tried again.
+/// the picture, which is refused. That only one photo is opened at a time is up to the caller.
 /// </summary>
 public sealed class PhotoProcess : IPhotoReencoder
 {
-    public static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(20);
 
     /// <summary>How long a stopped process is waited for: it has no say in its end, only the system has.</summary>
     private static readonly TimeSpan StopLimit = TimeSpan.FromSeconds(2);

@@ -193,9 +193,9 @@ public static class DependencyInjection
     }
 
     /// <summary>
-    /// T23 (E1.5, E1.6, task document 3.5, 3.6): the photo store and the image check that the checked
-    /// settings name, and the process that opens an uploaded file. Without photos all three are ones
-    /// that fail every call, and the program is not asked for. Nothing is called at start.
+    /// T23 (E1.5, task document 3.5, 3.6): the photo store that the checked settings name, and the
+    /// process that opens an uploaded file. Without photos both are ones that fail every call, and the
+    /// program is not asked for. Nothing is called at start.
     /// </summary>
     /// <param name="engineProgram">The path of Dealoware.Api.dll, which is started again to open one file.</param>
     public static IServiceCollection AddPhotos(this IServiceCollection services, PhotoOptions options, string engineProgram)
@@ -205,7 +205,7 @@ public static class DependencyInjection
         if (!options.On)
         {
             var off = new NoPhotoServices();
-            return services.AddSingleton<IPhotoStore>(off).AddSingleton<IImageCheck>(off).AddSingleton<IPhotoReencoder>(off);
+            return services.AddSingleton<IPhotoStore>(off).AddSingleton<IPhotoReencoder>(off);
         }
 
         services.AddSingleton(PhotoProcessCommand.Of(engineProgram));
@@ -213,20 +213,15 @@ public static class DependencyInjection
             provider.GetRequiredService<PhotoProcessCommand>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PhotoProcess>>()));
 
-        // One set of the service's own role credentials for both, on a client that writes no log.
-        var client = new Lazy<HttpClient>(AwsCall.NewClient);
-        var credentials = new Lazy<IAwsCredentialSource>(() => new ContainerAwsCredentialSource(options.Credentials!, client.Value));
-
         if (options.Bucket == PhotoOptions.Memory)
-            services.AddSingleton<IPhotoStore>(provider => new MemoryPhotoStore(provider.GetRequiredService<TimeProvider>()));
-        else
-            services.AddSingleton<IPhotoStore>(_ => new S3PhotoStore(options.Bucket!, options.Region!, client.Value, credentials.Value));
+            return services.AddSingleton<IPhotoStore>(provider => new MemoryPhotoStore(provider.GetRequiredService<TimeProvider>()));
 
-        if (options.ImageCheck == PhotoOptions.SetAnswers)
-            services.AddSingleton<IImageCheck>(new SetAnswersImageCheck());
-        else
-            services.AddSingleton<IImageCheck>(_ => new RekognitionImageCheck(options.Region!, client.Value, credentials.Value));
-        return services;
+        return services.AddSingleton<IPhotoStore>(_ =>
+        {
+            // With the service's own role credentials, on a client that writes no log.
+            var client = AwsCall.NewClient();
+            return new S3PhotoStore(options.Bucket!, options.Region!, client, new ContainerAwsCredentialSource(options.Credentials!, client));
+        });
     }
 
     /// <summary>

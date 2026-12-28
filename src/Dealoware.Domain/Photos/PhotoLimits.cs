@@ -26,13 +26,4 @@ public static class PhotoLimits
 
     /// <summary>The longest side of the small picture.</summary>
     public const int SmallSide = 480;
-
-    /// <summary>The shortest side the large picture may have; the image check reads nothing smaller.</summary>
-    public const int MinLargeShortSide = 80;
-
-    /// <summary>
-    /// The large picture's file stays under this: 5 MB, the most the image check takes, counted in
-    /// millions so that it holds for either meaning of "MB".
-    /// </summary>
-    public const int LargeBytesLimit = 5_000_000;
 }

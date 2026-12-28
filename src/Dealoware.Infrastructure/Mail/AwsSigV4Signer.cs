@@ -6,7 +6,7 @@ namespace Dealoware.Infrastructure.Mail;
 
 /// <summary>
 /// AWS Signature Version 4 for the adapters that talk to AWS over plain HTTP: the mail sender, and
-/// from T23 the photo store and the image check. Protocol only — no account or region defaults.
+/// from T23 the photo store. Protocol only — no account or region defaults.
 /// Temporary (role) credentials add their session token as <c>x-amz-security-token</c>, which is
 /// sent and signed.
 /// </summary>
