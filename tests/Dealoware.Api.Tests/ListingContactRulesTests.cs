@@ -11,8 +11,8 @@ namespace Dealoware.Api.Tests;
 /// alone. They find an email address, a link, a US number and a <c>+</c> number, in the checking form
 /// of the text, so full-width characters, other scripts' digits and zero-width characters hide
 /// nothing; they leave the numbers honest listings have. The forms given up for that, and the number
-/// lists that still read as a phone number, are pinned as the task document names them. That each
-/// checked field of a listing goes through them is <see cref="ListingFieldCheckTests"/>.
+/// lists that still read as a phone number, are pinned as the task document names them. T23: they refuse
+/// nothing; a text they find something in is sent to no outside service (<see cref="FieldCheckRunnerTests"/>).
 /// </summary>
 public class ListingContactRulesTests
 {

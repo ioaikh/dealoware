@@ -108,7 +108,7 @@ public sealed class OutsideFieldCheck : IOutsideFieldCheck
         var started = _clock.GetTimestamp();
         try
         {
-            var answer = await _provider.AskAsync(call.Texts, call.AskAboutContactDetails, limit.Token).WaitAsync(limit.Token);
+            var answer = await _provider.AskAsync(call.Texts, limit.Token).WaitAsync(limit.Token);
             Worked();
             Log(call, answer.Findings, answer.Outcome, started, answer.InputTokens, answer.OutputTokens);
             return new OutsideFieldAnswer(answer.Findings, answer.Proposal);

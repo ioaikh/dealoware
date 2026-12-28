@@ -7,7 +7,8 @@ namespace Dealoware.Api.Tests;
 /// T21-07 (task document 2.2, 3.3, question 5): the accepted terms. Normalising (trim, every run
 /// of white space made one space, case ignored); <see cref="AcceptedTerms.Lists"/> for T22; and
 /// the validator's refusals: a duplicate after normalising, an entry an offer could not carry
-/// (contact details, over 2,000 characters), an empty entry, more than 20 entries.
+/// (over 2,000 characters), an empty entry, more than 20 entries. T23-80: one with contact details is
+/// taken as any other.
 /// </summary>
 public class StrategyAcceptedTermsTests
 {
@@ -64,8 +65,12 @@ public class StrategyAcceptedTermsTests
     [InlineData("Terms at https://example.org/terms")]
     [InlineData("See www.example.net")]
     [InlineData("Phone +1 (555) 123-4567")]
-    public void T21_07_AnEntryWithContactDetails_IsRefused_WithTheOfferTermsMessage(string entry)
-        => Assert.Equal([StrategyRules.TermRefused(1, OfferTerms.ContactDetails)], Validate("Fine", entry).Errors);
+    public void T23_80_AnEntryWithContactDetails_IsTaken_AsWritten(string entry)
+    {
+        var (guardrails, errors) = Validate("Fine", entry);
+        Assert.Empty(errors);
+        Assert.Equal(["Fine", entry], guardrails!.AcceptedTerms.Entries);
+    }
 
     [Fact]
     public void T21_07_AnEntryOf2001Characters_IsRefused_2000Pass()
@@ -93,8 +98,8 @@ public class StrategyAcceptedTermsTests
         Assert.Equal(Terms(20), twenty!.AcceptedTerms.Entries);
     }
 
-    // Over the cap no entry is checked: a long list of faulty entries (empty, repeated, with
-    // contact details, over 2,000 characters) gets the one count fault, no per-entry message.
+    // Over the cap no entry is checked: a long list of faulty entries (empty, repeated,
+    // over 2,000 characters) gets the one count fault, no per-entry message.
     // The 2,000-character bound is on the trimmed text, and the trimmed text is what is stored:
     // a term padded with a great many spaces is stored without them.
     [Fact]
@@ -137,5 +142,5 @@ public class StrategyAcceptedTermsTests
     }
 
     private static (StrategyGuardrails? Guardrails, IReadOnlyList<string> Errors) Validate(params string?[] terms)
-        => StrategyRules.Validate(new StrategyGuardrailsInput(AcceptedTerms: terms), Now, stored: null, checkContact: true);
+        => StrategyRules.Validate(new StrategyGuardrailsInput(AcceptedTerms: terms), Now, stored: null);
 }

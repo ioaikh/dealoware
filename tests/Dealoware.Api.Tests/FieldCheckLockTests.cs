@@ -150,31 +150,53 @@ public class FieldCheckLockTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
     }
 
     /// <summary>
-    /// With the listing contact check off, a text with a plain contact detail stays at home and is not
-    /// sure; the others go, and neither service is asked about contact details.
+    /// T23-81: a text with a plain contact detail stays at home and counts as allowed there; the others
+    /// go, and neither service is asked about contact details.
     /// </summary>
     [Fact]
-    public async Task T61_21_WithTheContactCheckOff_ATextWithAContactDetail_IsNotSent()
+    public async Task T23_81_ATextWithAContactDetail_IsNotSent_AndIsNeitherHeldNorRefused()
     {
         await using var copy = WithKeys(_host, _services);
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
         await DescriptionsAskBothAsync();
         await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Hold, Step(FieldCheckAdapters.Jev), Step(FieldCheckAdapters.Model));
         await TurnOnAsync();
-        _services.Says = _ => "not-sure";
 
         var json = Body("Blue lamp", extra: "\"locations\": [\"near me@example.com\"]")
             .Replace("\"A listed item\"", "\"Write to me@example.com or call 202-555-0143\"", StringComparison.Ordinal);
-        Assert.Equal(("Held", FieldCheckReasons.LowConfidence), await CreateOnAsync(copy, await RegisterAsync(_host, "owner"), json));
+        // Allowed by Jev, the name stops there; the description would have been refused had it been read.
+        _services.Says = text => text == "Blue lamp" ? "fits" : "wrong-kind";
+        Assert.Equal(("Active", null), await CreateOnAsync(copy, await RegisterAsync(_host, "owner"), json));
+        Assert.Single(_services.Sent);
 
-        Assert.Equal(2, _services.Sent.Count);
+        // The name alone decides: both services are asked about it, and the listing waits for its sake.
+        _services.Says = _ => "not-sure";
+        Assert.Equal(("Held", FieldCheckReasons.LowConfidence), await CreateOnAsync(copy, await RegisterAsync(_host, "owner"), json));
+        Assert.Equal(3, _services.Sent.Count);
         Assert.All(_services.Sent, sent =>
         {
             Assert.Equal(["Blue lamp"], sent.Texts.Values);
             Assert.DoesNotContain("me@example.com", sent.Body, StringComparison.Ordinal);
             Assert.DoesNotContain(FieldCheckReasons.ContactDetails, sent.Body, StringComparison.Ordinal);
-            Assert.DoesNotContain(FieldCheckQuestions.ContactDetailsMeaning, sent.Body, StringComparison.Ordinal);
         });
+    }
+
+    /// <summary>
+    /// T23-81: the guard loosens no stricter rule. While the service is locked, a text has the same
+    /// outcome with a contact detail and without: here both wait for the operator.
+    /// </summary>
+    [Fact]
+    public async Task T23_81_WhileTheServiceIsLocked_ATextWithAContactDetail_IsHeldAsAnyOther()
+    {
+        await using var copy = WithKeys(_host, _services);
+        await DescriptionsAskBothAsync();
+        var owner = await RegisterAsync(_host, "owner");
+        foreach (var text in new[] { "A lamp", "A lamp, write to me@example.com" })
+        {
+            var json = Body().Replace("\"A listed item\"", JsonSerializer.Serialize(text), StringComparison.Ordinal);
+            Assert.Equal(("Held", FieldCheckReasons.Locked), await CreateOnAsync(copy, owner, json));
+        }
+
+        Assert.Empty(_services.Sent);
     }
 
     /// <summary>The console takes a switch only on a copy with the key, and turning it off stops the calls at the next write.</summary>
@@ -215,9 +237,6 @@ public class FieldCheckLockTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         const string text = "zyxwtext two oh two";
         var json = Body().Replace("\"A listed item\"", JsonSerializer.Serialize(text), StringComparison.Ordinal);
 
-        _services.Says = _ => "contact-details";
-        using (var refused = await PostJsonAsync(owner, "/artifacts", json))
-            await AssertInvalidAsync(refused, "errors", "Entities[0]: Description cannot contain contact details in any form (an email address, a link or a phone number).");
         _services.Says = _ => "wrong-kind";
         using (var refused = await PostJsonAsync(owner, "/artifacts", json))
             await AssertInvalidAsync(refused, "errors", "Entities[0]: Description was not accepted. Write it another way.");
@@ -227,7 +246,7 @@ public class FieldCheckLockTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
 
         var lines = _host.LogCollector.Lines;
         Assert.Contains(lines, l => l.Contains("[FieldCheck] Outside services: Jev with a key, AI model with a key", StringComparison.Ordinal));
-        Assert.Contains(lines, l => l.Contains("Asked jev: answered; kinds description 1; answers contact-details 1;", StringComparison.Ordinal)
+        Assert.Contains(lines, l => l.Contains("Asked jev: answered; kinds description 1; answers wrong-kind 1;", StringComparison.Ordinal)
                                     && l.Contains("321 tokens in, 12 out", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("Asked jev: http-400;", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("Asked model: http-400;", StringComparison.Ordinal));

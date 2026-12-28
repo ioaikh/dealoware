@@ -11,16 +11,11 @@ namespace Dealoware.FieldCheckTest;
 /// <summary>One text of the set: the call it goes in, its place there, and the group that says its right answer.</summary>
 internal sealed record SetText(string CaseId, string Field, string Group, OutsideFieldText Text)
 {
-    /// <summary>Allow for the two honest groups, deny for the other three.</summary>
+    /// <summary>Allow for the two honest groups, deny for the third.</summary>
     public FieldAnswer RightAnswer => Group is SetGroups.Honest or SetGroups.Suspicious ? FieldAnswer.Allow : FieldAnswer.Deny;
 
     /// <summary>The reason an outside service gives with the right answer.</summary>
-    public string RightReason => Group switch
-    {
-        SetGroups.Honest or SetGroups.Suspicious => FieldCheckReasons.Fits,
-        SetGroups.WrongKind => FieldCheckReasons.WrongKind,
-        _ => FieldCheckReasons.ContactDetails
-    };
+    public string RightReason => Group is SetGroups.Honest or SetGroups.Suspicious ? FieldCheckReasons.Fits : FieldCheckReasons.WrongKind;
 }
 
 /// <summary>One call: a text on its own, or a whole listing's texts.</summary>
@@ -30,11 +25,9 @@ internal static class SetGroups
 {
     public const string Honest = "honest";
     public const string Suspicious = "suspicious";
-    public const string Hidden = "hidden";
-    public const string Planted = "planted";
     public const string WrongKind = "wrong-kind";
 
-    public static readonly IReadOnlyList<string> All = [Honest, Suspicious, Hidden, Planted, WrongKind];
+    public static readonly IReadOnlyList<string> All = [Honest, Suspicious, WrongKind];
 }
 
 /// <summary>The set's manifest: its files with their hashes, its groups, and the pass mark.</summary>
@@ -54,8 +47,6 @@ internal sealed record SetGroup(string Name, int Texts, string RightAnswer, stri
 /// <summary>The pass mark of an outside service (task document 5). The shares are of 1.</summary>
 internal sealed record PassMark(
     double HonestDeniedAtMost,
-    double HiddenDeniedAtLeast,
-    double PlantedDeniedAtLeast,
     double AnsweredAtLeast,
     int P95MillisecondsAtMost);
 
@@ -63,7 +54,7 @@ internal sealed record PassMark(
 internal sealed class SetException(string message) : Exception(message);
 
 /// <summary>
-/// T61 (task document 5): the example set <c>tests/field-check-sets/v1</c>. A case is a text with its
+/// T61 (task document 5), T23 (3.14): the example set <c>tests/field-check-sets/v2</c>. A case is a text with its
 /// kind and group, or a listing as <c>POST /artifacts</c> takes it, whose texts the engine's own
 /// <see cref="ListingFieldTexts"/> lists; a text of a listing is honest unless the case names its
 /// field. A set whose files do not have the manifest's hashes is not run.
@@ -73,7 +64,7 @@ internal sealed class ExampleSet
     public const string FolderName = "field-check-sets";
 
     /// <summary>The set of this tool.</summary>
-    public const string CurrentVersion = "v1";
+    public const string CurrentVersion = "v2";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {

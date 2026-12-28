@@ -4,7 +4,6 @@ namespace Dealoware.Domain.Negotiations;
 /// Thin payload for an Offer.
 /// Contains monetary amount and/or terms string.
 /// 
-/// NO contact information or PII.
 /// NO Strategy/AI fields.
 /// </summary>
 public sealed class OfferPayload
@@ -22,7 +21,7 @@ public sealed class OfferPayload
 
     /// <summary>
     /// Optional terms string describing the offer conditions.
-    /// Free-form text, NO contact info or PII.
+    /// Free-form text, as written.
     /// </summary>
     public string? Terms { get; private set; }
 

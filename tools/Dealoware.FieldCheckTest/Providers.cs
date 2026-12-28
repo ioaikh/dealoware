@@ -10,8 +10,8 @@ using Dealoware.Infrastructure.FieldChecks;
 namespace Dealoware.FieldCheckTest;
 
 /// <summary>
-/// What the engine finds with no outside service: its contact rules, the intents table and the term
-/// lists as they start, empty. It has no pass mark; it shows what is left for a service to find.
+/// What the engine finds with no outside service: the intents table and the term lists as they
+/// start, empty. It has no pass mark; it shows what is left for a service to find.
 /// </summary>
 internal sealed class EngineRules : IFieldCheckProvider
 {
@@ -19,13 +19,11 @@ internal sealed class EngineRules : IFieldCheckProvider
 
     public string Name => FieldCheckAdapters.Terms;
 
-    public Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails, CancellationToken cancellationToken)
+    public Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, CancellationToken cancellationToken)
         => Task.FromResult(new ProviderAnswer(
-            texts.Select(t => askAboutContactDetails && ListingContactRules.Finds(t.Text)
-                ? FieldFinding.Deny(FieldCheckReasons.ContactDetails)
-                : t.Kind == FieldKinds.Intent && IntentComplement.IsInTable(t.Text)
-                    ? FieldFinding.Allow(FieldCheckReasons.AcceptedWord)
-                    : _matcher.Find(t.Kind, t.Text)).ToList(),
+            texts.Select(t => t.Kind == FieldKinds.Intent && IntentComplement.IsInTable(t.Text)
+                ? FieldFinding.Allow(FieldCheckReasons.AcceptedWord)
+                : _matcher.Find(t.Kind, t.Text)).ToList(),
             "none", 0, 0));
 }
 
@@ -125,9 +123,9 @@ internal static class Prices
         {
             var texts = call.Texts.Select(t => t.Text).ToList();
             input += adapter == FieldCheckAdapters.Jev
-                ? JevFieldCheck.Body(model, texts, askAboutContactDetails: true).Length
-                : Encoding.UTF8.GetByteCount(FieldCheckQuestions.ModelInstructions(true))
-                  + JsonSerializer.SerializeToUtf8Bytes(ModelFieldCheck.Schema(true)).Length
+                ? JevFieldCheck.Body(model, texts).Length
+                : Encoding.UTF8.GetByteCount(FieldCheckQuestions.ModelInstructions())
+                  + JsonSerializer.SerializeToUtf8Bytes(ModelFieldCheck.Schema()).Length
                   + Encoding.UTF8.GetByteCount(ModelFieldCheck.TextsAsJson(texts));
         }
 

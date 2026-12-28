@@ -106,7 +106,7 @@ public class StrategyCopyTests
                {
                    name = new string('n', 501),
                    strategyBody = new string('b', 10_001),
-                   guardrails = new { lowestValue = -1, currency = "US", maxRounds = 0, acceptedTerms = new[] { "", "a@example.com" } },
+                   guardrails = new { lowestValue = -1, currency = "US", maxRounds = 0, acceptedTerms = new[] { "", new string('x', 2001) } },
                    version = -1,
                })))
         {
@@ -115,7 +115,7 @@ public class StrategyCopyTests
                 {
                     StrategyRules.VersionNotAWholeNumber, StrategyRules.NameTooLong, StrategyRules.BodyTooLong,
                     StrategyRules.ValueNegative("lowestValue"), StrategyRules.CurrencyNotThreeLetters, StrategyRules.MaxRoundsOutOfRange,
-                    StrategyRules.TermEmpty(0), StrategyRules.TermRefused(1, OfferTerms.ContactDetails),
+                    StrategyRules.TermEmpty(0), StrategyRules.TermRefused(1, OfferTerms.TooLong),
                 }.Order(StringComparer.Ordinal),
                 (await FaultsOfAsync(all)).Order(StringComparer.Ordinal));
         }

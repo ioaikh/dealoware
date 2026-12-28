@@ -1,11 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Dealoware.Api.Admin;
 using Dealoware.Api.Doorway;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Settings;
-using Dealoware.Domain.Strategies;
+using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 using static Dealoware.Api.Tests.FieldCheckTestSupport;
@@ -14,26 +15,34 @@ using static Dealoware.Api.Tests.ListingTestHarness;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T61-01 to T61-04 (E3.12, the owner's answers of 25 December 2026, task document 2.2): the switch
-/// of the contact check of offer terms, <c>offer-terms-contact-check</c>. On for a missing row, for
-/// <c>on</c> and for any bad value, it is today's check, in today's words, at place and counter, by
-/// hand and at the doorway; off, the terms are stored and answered as written, and only the length
-/// limit and U+0000 are refused. Each write reads it. A strategy's accepted terms follow it, on the
-/// original and on the copy; a platform default strategy never does. The doorway's two rules about
-/// terms do not change with it, and no term list, chain or service ever reads offer terms. Runs on
-/// SQLite, and in the PostgreSQL CI job, which runs this class by its name.
+/// T23-80 (E1.8, E3.12, the owner's decision of 28 December 2026): what a user writes may hold contact
+/// details. The terms of an offer and of a counter, by hand and at the doorway, and a strategy's
+/// accepted terms, on the original and on the copy, are stored and answered as written; the two
+/// switches an engine before T23 had are read by nothing. A listing's texts are
+/// <see cref="ListingFieldCheckTests"/>', the intent of a start <see cref="NegotiationStartFieldCheckTests"/>',
+/// public knowledge <see cref="KnowledgePublicCheckTests"/>' and <see cref="KnowledgeSuggestionTests"/>'.
+/// <para>
+/// What stays of T61-02 to T61-04: only the length limit and U+0000 are refused in terms; a platform
+/// default strategy never holds a contact detail; the doorway's two rules about terms; no term list,
+/// chain or service ever reads offer terms. Runs on SQLite, and in the PostgreSQL CI job, which runs
+/// this class by its name.
+/// </para>
 /// </summary>
 [Collection("WebAppTests")]
-public class OfferTermsSwitchTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
+public class ContactDetailsAllowedTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
 {
-    private const string Key = FieldCheckSetting.OfferTermsContactCheckKey;
-
     /// <summary>Terms with an email, a link and a phone number, of more than ASCII.</summary>
     private const string WithContact = "Pick-up only \u2014 seller@example.com, www.example.org or 202-555-0143 \u2713";
 
+    /// <summary>An email address, a phone number, a link, and the three together.</summary>
+    public static TheoryData<string> Contacts => new()
+    {
+        "Write to seller@example.com", "call 202-555-0143", "https://example.org/item", WithContact,
+    };
+
     private readonly FieldCheckHost _host;
 
-    public OfferTermsSwitchTests(FieldCheckHost host)
+    public ContactDetailsAllowedTests(FieldCheckHost host)
     {
         _host = host;
     }
@@ -69,70 +78,43 @@ public class OfferTermsSwitchTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         }
     }
 
-    // ---- T61-01 --------------------------------------------------------------------------------------
+    // ---- T23-80: the terms of an offer and of a counter ----------------------------------------------
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("on")]
-    [InlineData("OFF")]
-    [InlineData("off ")]
-    [InlineData("false")]
-    [InlineData("")]
-    public async Task T61_01_Missing_On_OrABadValue_TermsWithAContactDetail_AreRefused_InTodaysWords(string? value)
+    [MemberData(nameof(Contacts))]
+    public async Task T23_80_TermsWithAContactDetail_AreStoredAndAnsweredAsWritten_ByHandAndAtTheDoorway(string terms)
     {
-        if (value is not null)
-            await SetAsync(_host, Key, value);
-        var deal = await DealAsync(_host);
-        var offer = await CreatedIdAsync(ListingTestHarness.PlaceAsync(deal.Owner.Client, deal.Negotiation, 500m));
-        var before = await RowsAsync(_host, deal.Negotiation);
-
-        foreach (var terms in new[] { WithContact, "seller@example.com", "https://example.org/item", "call 555 123 4567 8" })
-        {
-            await AssertRefusedAsync(await PlaceAsync(deal.Buyer.Client, deal.Negotiation, terms), "Terms cannot contain contact details.");
-            await AssertRefusedAsync(await CounterAsync(deal.Buyer.Client, offer, terms), "Terms cannot contain contact details.");
-            await AssertMoveRefusedAsync(
-                InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 100m, terms: terms)),
-                HttpStatusCode.BadRequest, "Terms cannot contain contact details.");
-            await AssertMoveRefusedAsync(
-                InvokeAsync(deal.Buyer.Assistant, "counter_offer", Counter(offer, 90m, terms: terms)),
-                HttpStatusCode.BadRequest, "Terms cannot contain contact details.");
-        }
-
-        Assert.Equal(before, await RowsAsync(_host, deal.Negotiation));
-        await StoredAsSentAsync(await PlaceAsync(deal.Buyer.Client, deal.Negotiation, TermsAsSent), TermsAsSent);
-    }
-
-    // ---- T61-02 --------------------------------------------------------------------------------------
-
-    [Fact]
-    public async Task T61_02_Off_TheSameTerms_AreStoredAndAnsweredAsWritten_ByHandAndAtTheDoorway()
-    {
-        await SetAsync(_host, Key, FieldCheckSetting.Off);
         var deal = await DealAsync(_host);
 
         // By hand: placed by the owner, countered by the buyer; each side reads them as written.
-        var placed = await StoredAsSentAsync(await PlaceAsync(deal.Owner.Client, deal.Negotiation, WithContact), WithContact);
-        var countered = await StoredAsSentAsync(await CounterAsync(deal.Buyer.Client, placed, WithContact), WithContact);
+        var placed = await StoredAsSentAsync(await PlaceAsync(deal.Owner.Client, deal.Negotiation, terms), terms);
+        var countered = await StoredAsSentAsync(await CounterAsync(deal.Buyer.Client, placed, terms), terms);
         foreach (var party in new[] { deal.Owner.Client, deal.Buyer.Client })
         {
             using var read = await party.GetAsync($"/offers/{countered}");
             var text = await read.Content.ReadAsStringAsync();
             Assert.True(read.IsSuccessStatusCode, $"{(int)read.StatusCode} {text}");
-            Assert.Equal(WithContact, JsonDocument.Parse(text).RootElement.GetProperty("terms").GetString());
+            Assert.Equal(terms, JsonDocument.Parse(text).RootElement.GetProperty("terms").GetString());
         }
 
-        // At the doorway, and read there by the other side's assistant.
-        var answer = await MoveOkAsync(deal.Owner.Assistant, "counter_offer", Counter(countered, 95m, terms: WithContact));
-        Assert.Equal(WithContact, ByName(answer)["terms"].Value.GetString());
-        Assert.Equal(WithContact, (await OfferAsync(_host, OfferIdOf(answer))).Terms);
-        var negotiation = await ReadOkAsync(deal.Buyer.Assistant, "get_negotiation", Target(deal.Negotiation));
-        Assert.Contains(FieldsOf(negotiation), f => f.Class == "OfferTerms" && f.Value.ValueKind == JsonValueKind.String && f.Value.GetString() == WithContact);
+        // At the doorway: a counter and a new offer, read there by the other side's assistant.
+        var answer = await MoveOkAsync(deal.Owner.Assistant, "counter_offer", Counter(countered, 95m, terms: terms));
+        await AssertAtTheDoorwayAsync(answer);
+        await MoveOkAsync(deal.Owner.Assistant, "withdraw_offer", DoorwayMoveSupport.Offer(OfferIdOf(answer)));
+        await AssertAtTheDoorwayAsync(await MoveOkAsync(deal.Owner.Assistant, "create_offer", Place(deal.Negotiation, 96m, terms: terms)));
+
+        async Task AssertAtTheDoorwayAsync(JsonElement moved)
+        {
+            Assert.Equal(terms, ByName(moved)["terms"].Value.GetString());
+            Assert.Equal(terms, (await OfferAsync(_host, OfferIdOf(moved))).Terms);
+            var negotiation = await ReadOkAsync(deal.Buyer.Assistant, "get_negotiation", Target(deal.Negotiation));
+            Assert.Contains(FieldsOf(negotiation), f => f.Class == "OfferTerms" && f.Value.ValueKind == JsonValueKind.String && f.Value.GetString() == terms);
+        }
     }
 
     [Fact]
-    public async Task T61_02_Off_TheLengthLimitAndTheNulCharacter_AreStillRefused()
+    public async Task T61_02_TheLengthLimitAndTheNulCharacter_AreStillRefused()
     {
-        await SetAsync(_host, Key, FieldCheckSetting.Off);
         var deal = await DealAsync(_host);
         var offer = await CreatedIdAsync(ListingTestHarness.PlaceAsync(deal.Owner.Client, deal.Negotiation, 500m));
 
@@ -147,77 +129,80 @@ public class OfferTermsSwitchTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         }
     }
 
-    [Fact]
-    public async Task T61_02_TheNextWriteAfterAChange_FollowsIt()
-    {
-        var deal = await DealAsync(_host);
-        const string terms = "write to seller@example.com";
-        foreach (var (value, refused) in new[] { ("off", false), ("on", true), ("off", false) })
-        {
-            await SetAsync(_host, Key, value);
-            var response = await PlaceAsync(deal.Buyer.Client, deal.Negotiation, terms);
-            if (refused)
-                await AssertRefusedAsync(response, OfferTerms.ContactDetails);
-            else
-                await OkAsync(deal.Buyer.Client.PostAsync($"/offers/{await StoredAsSentAsync(response, terms)}/withdraw", null));
-        }
-
-        await UnsetAsync(_host, Key);
-        await AssertRefusedAsync(await PlaceAsync(deal.Buyer.Client, deal.Negotiation, terms), OfferTerms.ContactDetails);
-    }
-
-    /// <summary>The listings' switch is another one: off, it does not loosen the offers' check.</summary>
-    [Fact]
-    public async Task T61_02_TheListingsSwitch_DoesNotTouchOffers()
-    {
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
-        var deal = await DealAsync(_host);
-        await AssertRefusedAsync(await PlaceAsync(deal.Buyer.Client, deal.Negotiation, "seller@example.com"), OfferTerms.ContactDetails);
-    }
-
-    // ---- T61-03 --------------------------------------------------------------------------------------
+    // ---- T23-80: a strategy's accepted terms ----------------------------------------------------------
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("off")]
-    public async Task T61_03_AStrategysAcceptedTerms_AndItsCopys_FollowTheSwitch(string? value)
+    [MemberData(nameof(Contacts))]
+    public async Task T23_80_AStrategysAcceptedTerms_AndItsCopys_MayHoldAContactDetail(string term)
     {
-        if (value is not null)
-            await SetAsync(_host, Key, value);
-        var on = value is null;
-        const string term = "Write to seller@example.com";
         var guardrails = JsonSerializer.Serialize(new { guardrails = new { acceptedTerms = new[] { term } } });
         var owner = await PartyAsync(_host, "owner");
         var listing = await CreateIdAsync(owner.Client);
         var plain = await StrategyTestSupport.CreateIdAsync(owner.Client, NeutralOriginal);
         await StrategyTestSupport.AttachOkAsync(owner.Client, StrategyTestSupport.OnListing(listing), plain);
 
-        async Task AssertAsync(Task<HttpResponseMessage> sending, HttpStatusCode ok)
+        async Task AssertStoredAsync(Task<HttpResponseMessage> sending, HttpStatusCode ok)
         {
             using var response = await sending;
-            if (on)
-            {
-                Assert.Equal([StrategyRules.TermRefused(0, OfferTerms.ContactDetails)], await StrategyTestSupport.FaultsOfAsync(response));
-                return;
-            }
-
             var text = await response.Content.ReadAsStringAsync();
             Assert.True(response.StatusCode == ok, $"{(int)response.StatusCode} {text}");
-            Assert.Contains(term, text, StringComparison.Ordinal);
+            using var answer = JsonDocument.Parse(text);
+            var strategy = answer.RootElement;
+            // The edit of a copy answers it with what it is attached to.
+            if (!strategy.TryGetProperty("guardrails", out _))
+                strategy = StrategyTestSupport.CopyIn(strategy);
+            Assert.Equal([term], strategy.GetProperty("guardrails").GetProperty("acceptedTerms").EnumerateArray().Select(t => t.GetString()));
         }
 
         // Create, full replace and patch of an original; the edit of a copy.
         var named = JsonSerializer.Serialize(new { name = "TEST terms", strategyBody = "Talk.", guardrails = new { acceptedTerms = new[] { term } } });
-        await AssertAsync(StrategyTestSupport.PostAsync(owner.Client, named), HttpStatusCode.Created);
-        await AssertAsync(StrategyTestSupport.PutAsync(owner.Client, plain, named), HttpStatusCode.OK);
-        await AssertAsync(StrategyTestSupport.PatchAsync(owner.Client, plain, guardrails), HttpStatusCode.OK);
-        await AssertAsync(StrategyTestSupport.EditCopyAsync(owner.Client, StrategyTestSupport.OnListing(listing), guardrails), HttpStatusCode.OK);
+        await AssertStoredAsync(StrategyTestSupport.PostAsync(owner.Client, named), HttpStatusCode.Created);
+        await AssertStoredAsync(StrategyTestSupport.PutAsync(owner.Client, plain, named), HttpStatusCode.OK);
+        await AssertStoredAsync(StrategyTestSupport.PatchAsync(owner.Client, plain, guardrails), HttpStatusCode.OK);
+        await AssertStoredAsync(StrategyTestSupport.EditCopyAsync(owner.Client, StrategyTestSupport.OnListing(listing), guardrails), HttpStatusCode.OK);
     }
+
+    // ---- T23-80: the two switches there were -----------------------------------------------------------
+
+    /// <summary>
+    /// The rows of the two switches, as an engine before T23 left them: whatever they say, no write is
+    /// refused, the console has neither of them, and the rows stay as they were for that engine.
+    /// </summary>
+    [Theory]
+    [InlineData("on")]
+    [InlineData("off")]
+    [InlineData("zyxwvalue")]
+    public async Task T23_80_ARowOfAnOldSwitch_IsReadByNothing_AndStaysAsItWas(string value)
+    {
+        foreach (var (key, id) in OldContactSwitches)
+            await SetAsync(_host, key, value, id);
+
+        var deal = await DealAsync(_host);
+        await StoredAsSentAsync(await PlaceAsync(deal.Buyer.Client, deal.Negotiation, WithContact), WithContact);
+        Assert.Equal("Active", (await CreateAsync(deal.Owner.Client, Body("Write to seller@example.com"))).GetProperty("status").GetString());
+
+        var session = await AdminSessionAsync(_host);
+        using var settings = await AdminSendAsync(_host, HttpMethod.Get, AdminSignedInPage.EngineSettings, session);
+        Assert.Equal(HttpStatusCode.OK, settings.StatusCode);
+        var page = await settings.Content.ReadAsStringAsync();
+        Assert.Contains(FieldCheckSetting.JevKey, page, StringComparison.Ordinal);
+        foreach (var (key, id) in OldContactSwitches)
+        {
+            Assert.DoesNotContain(key, FieldCheckSetting.Keys);
+            Assert.DoesNotContain(key, page, StringComparison.Ordinal);
+            var path = AdminEngineSettingsEndpoints.FieldCheckPaths[FieldCheckSetting.JevKey].Replace(FieldCheckSetting.JevKey, key, StringComparison.Ordinal);
+            using (var read = await AdminSendAsync(_host, HttpMethod.Get, path, session))
+                Assert.Equal(HttpStatusCode.NotFound, read.StatusCode);
+            var row = await ReadAsync(_host, db => db.EngineSettings.AsNoTracking().SingleAsync(s => s.Key == key));
+            Assert.Equal((id, value, 1u), (row.Id, row.Value, row.Version));
+        }
+    }
+
+    // ---- T61-03 --------------------------------------------------------------------------------------
 
     [Fact]
     public async Task T61_03_APlatformDefaultStrategy_IsAlwaysChecked()
     {
-        await SetAsync(_host, Key, FieldCheckSetting.Off);
         var session = await AdminSessionAsync(_host);
         foreach (var (body, field) in new[]
                  {
@@ -235,13 +220,9 @@ public class OfferTermsSwitchTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
 
     // ---- T61-04 --------------------------------------------------------------------------------------
 
-    [Theory]
-    [InlineData("on")]
-    [InlineData("off")]
-    public async Task T61_04_TheDoorwaysTwoRulesAboutTerms_DoNotChangeWithTheSwitch(string value)
+    [Fact]
+    public async Task T61_04_TheDoorwaysTwoRulesAboutTerms_AreAsTheyWere()
     {
-        await SetAsync(_host, Key, value);
-
         // limitsInTerms: the side's own lowest price named in its assistant's terms.
         var priced = await DealAsync(_host, buyersOriginal: WaitingAcceptSupport.PricedOriginal);
         await DoorwayMoveSupport.AssertRefusedAsync(

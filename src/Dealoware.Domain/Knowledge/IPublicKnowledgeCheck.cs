@@ -2,7 +2,7 @@ namespace Dealoware.Domain.Knowledge;
 
 /// <summary>
 /// T47 (E9.6, task document 2.6): one of the listing checks a public knowledge text passes, beside
-/// the engine's own contact check (<see cref="KnowledgeText.Refusal"/>). The prohibited list and
+/// the engine's own checks (<see cref="KnowledgeText.Refusal"/>). The prohibited list and
 /// the field check register theirs behind it. A file has no held state, so a check that would hold
 /// a listing refuses the text. It is asked before any transaction opens, since it may call out to
 /// another service.

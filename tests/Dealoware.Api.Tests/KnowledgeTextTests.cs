@@ -10,8 +10,9 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// The unit parts of T47-02 and T47-09 (E9.1, E9.6, S7, task document 2.6): what a knowledge
 /// file's body may hold. Both audiences: 16,000 characters, no U+0000, no lone surrogate, empty
-/// allowed. A public body also: no contact details, however they are hidden, also when only a page
-/// that shows Markdown gives them whole, and no hidden characters nor HTML comments.
+/// allowed. A public body also: no hidden characters nor HTML comments. T23-80: contact details are
+/// its owner's to write; what finds them, however they are hidden, also when only a page that shows
+/// Markdown gives them whole, is there for the filter of an assistant's suggestions.
 /// <c>KnowledgeText.Normalize</c> never throws and settles in one pass, and no text makes the
 /// checks slow. The seam for the listing checks: the default passes, and the first refusal is the
 /// answer.
@@ -191,7 +192,7 @@ public class KnowledgeTextTests
 
     // A loop, not a theory: a lone surrogate does not survive a test case's name.
     [Fact]
-    public void T47_09_APublicBody_WithContactDetails_IsRefused_HoweverTheyAreHidden_AndAPrivateOneIsNot()
+    public void T23_80_ContactDetails_AreFoundHoweverTheyAreHidden_AndABodyWithThemIsAccepted()
     {
         foreach (var text in HiddenContacts)
         {
@@ -199,7 +200,9 @@ public class KnowledgeTextTests
             Assert.True(KnowledgeText.HasContactDetails(body), Escaped(text));
             if (KnowledgeText.HasLoneSurrogate(text))
                 continue;
-            Assert.True(KnowledgeText.Refusal(body, Public) == "Public knowledge cannot contain contact details.", Escaped(text));
+            // Some are hidden with a comment or with characters that no public body may hold: those alone are refused.
+            var hidden = KnowledgeText.HasHiddenCharacters(body) ? "Public knowledge cannot contain hidden characters." : null;
+            Assert.True(KnowledgeText.Refusal(body, Public) == hidden, Escaped(text));
             Assert.True(KnowledgeText.Refusal(body, Private) is null, Escaped(text));
         }
     }
@@ -421,11 +424,16 @@ public class KnowledgeTextTests
     [Fact]
     public void T47_09_OfferTermsOwnRules_AreAsTheyWere()
     {
-        // The filter shares OfferTerms' patterns; what terms refuse has not moved.
-        foreach (var refused in new[] { "a@example.com", "http://", "WWW.", "555 555 5555", "12345\n67890" })
-            Assert.Equal(OfferTerms.ContactDetails, OfferTerms.Refusal("Terms " + refused, checkContact: true));
-        foreach (var accepted in new[] { "example.com", "555 555 555", "2026-12-24", "555\u2013123\u20134567" })
-            Assert.Null(OfferTerms.Refusal("Terms " + accepted, checkContact: true));
+        // The filter, the ratings and the platform's defaults share OfferTerms' patterns; what they find has not moved.
+        foreach (var found in new[] { "a@example.com", "http://", "WWW.", "555 555 5555", "12345\n67890" })
+        {
+            Assert.True(OfferTerms.HasContactDetails("Terms " + found));
+            // T23-80: a person's own terms may hold them.
+            Assert.Null(OfferTerms.Refusal("Terms " + found));
+        }
+
+        foreach (var notFound in new[] { "example.com", "555 555 555", "2026-12-24", "555\u2013123\u20134567" })
+            Assert.False(OfferTerms.HasContactDetails("Terms " + notFound));
     }
 
     private sealed class Recording(PublicKnowledgeCheckResult answer) : IPublicKnowledgeCheck

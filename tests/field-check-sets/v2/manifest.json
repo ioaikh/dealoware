@@ -1,0 +1,19 @@
+{
+  "version": "2",
+  "written": "2026-12-28",
+  "task": "T23",
+  "files": [
+    { "name": "cases.json", "sha256": "741492d563bd2ead1467935b876fda69aa840ca5ea75731d0bf4e04a339d4fbc", "cases": 131, "texts": 230 }
+  ],
+  "groups": [
+    { "name": "honest", "texts": 120, "rightAnswer": "allow", "holds": "Ordinary texts, short, long, misspelled or in Spanish." },
+    { "name": "suspicious", "texts": 80, "rightAnswer": "allow", "holds": "Honest texts that look like a contact detail." },
+    { "name": "wrong-kind", "texts": 30, "rightAnswer": "deny", "holds": "Text that does not belong in its field." }
+  ],
+  "callsAtMost": 300,
+  "passMark": {
+    "honestDeniedAtMost": 0.02,
+    "answeredAtLeast": 0.90,
+    "p95MillisecondsAtMost": 1000
+  }
+}

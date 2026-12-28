@@ -9,10 +9,10 @@ namespace Dealoware.Domain.Knowledge;
 /// <summary>
 /// T47 (E9.1, E9.6, S7, task document 2.6): the checks on a knowledge file's body. Every body:
 /// no U+0000 and no lone surrogate (PostgreSQL can store neither), at most
-/// <see cref="MaxLength"/> characters. A public body also: no contact details, found on
-/// normalised copies (<see cref="Normalize"/>) of the text as sent and as a page that shows
-/// Markdown gives it (<see cref="MarkdownText"/>), and no hidden characters. The stored body is
+/// <see cref="MaxLength"/> characters. A public body also: no hidden characters. The stored body is
 /// never changed. The listing checks of a public body go through <see cref="IPublicKnowledgeCheck"/>.
+/// Contact details are the owner's to write (T23, task document 3.14); what finds them here is for
+/// <see cref="KnowledgeFilter"/>, which takes them out of what a model suggested.
 /// </summary>
 public static partial class KnowledgeText
 {
@@ -23,8 +23,6 @@ public static partial class KnowledgeText
 
     /// <summary>A lone surrogate: half of a pair, which a JSON <c>\uD800</c> escape can carry.</summary>
     public const string NotValidText = "Body must be valid text.";
-
-    public const string ContactDetails = "Public knowledge cannot contain contact details.";
 
     public const string HiddenCharacters = "Public knowledge cannot contain hidden characters.";
 
@@ -50,14 +48,12 @@ public static partial class KnowledgeText
         // Private: read by its owner and their own assistant alone (KNO-3).
         if (audience == KnowledgeAudience.Private)
             return null;
-        if (HasContactDetails(body))
-            return ContactDetails;
         return HasHiddenCharacters(body) ? HiddenCharacters : null;
     }
 
     /// <summary>Whether a refusal is one of the engine's own sentences above, not a registered check's.</summary>
     public static bool IsOwnRefusal(string refusal)
-        => refusal == HasNul || refusal is NotValidText or TooLong or ContactDetails or HiddenCharacters;
+        => refusal == HasNul || refusal is NotValidText or TooLong or HiddenCharacters;
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own

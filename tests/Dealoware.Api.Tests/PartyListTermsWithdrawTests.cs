@@ -35,23 +35,14 @@ public class PartyListTermsWithdrawTests
     }
 
     [Fact]
-    public async Task Terms_OverTheLengthOrWithContact_AreRefused_AndOrdinaryTermsAreKept()
+    public async Task Terms_OverTheLength_AreRefused_AndOrdinaryTermsAreKept()
     {
         var deal = await DealAsync(_factory);
         var tooLong = new string('a', OfferTerms.MaxLength + 1);
 
-        foreach (var (terms, refusal) in new[]
-                 {
-                     (tooLong, OfferTerms.TooLong),
-                     ("write me at seller@contact.example", OfferTerms.ContactDetails),
-                     ("see https://example.com/deal", OfferTerms.ContactDetails),
-                     ("call 555-123-4567", OfferTerms.ContactDetails)
-                 })
-        {
-            using var refused = await deal.Buyer.Client.PostAsJsonAsync($"/negotiations/{deal.Negotiation}/offers",
-                new CreateOfferRequest { Amount = 10m, Currency = "USD", Terms = terms });
-            await AssertValidationAsync(refused, refusal);
-        }
+        using (var refused = await deal.Buyer.Client.PostAsJsonAsync($"/negotiations/{deal.Negotiation}/offers",
+                   new CreateOfferRequest { Amount = 10m, Currency = "USD", Terms = tooLong }))
+            await AssertValidationAsync(refused, OfferTerms.TooLong);
 
         using var kept = await deal.Buyer.Client.PostAsJsonAsync($"/negotiations/{deal.Negotiation}/offers",
             new CreateOfferRequest { Amount = 10m, Currency = "USD", Terms = "Net 30, inspection on delivery" });

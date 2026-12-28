@@ -47,7 +47,7 @@ public sealed class FakeServices : FieldCheckTransport
     /// <summary>The handlers made; 0 means no client of a service was ever made.</summary>
     public int Handlers => Volatile.Read(ref _handlers);
 
-    /// <summary>What a text is answered: <c>fits</c>, <c>contact-details</c>, <c>wrong-kind</c> or, for the AI model, <c>not-sure</c>.</summary>
+    /// <summary>What a text is answered: <c>fits</c>, <c>wrong-kind</c> or, for the AI model, <c>not-sure</c>.</summary>
     public Func<string, string> Says { get; set; } = _ => "fits";
 
     /// <summary>The words the AI model proposes, as its JSON has them.</summary>

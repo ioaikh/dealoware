@@ -29,7 +29,7 @@ public class OfferResponse
     public string? Currency { get; set; }
     
     /// <summary>
-    /// Optional terms text. Must NOT contain contact PII.
+    /// Optional terms text, as the sender wrote it.
     /// </summary>
     public string? Terms { get; set; }
     

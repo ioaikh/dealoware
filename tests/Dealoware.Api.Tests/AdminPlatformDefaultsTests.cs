@@ -211,7 +211,7 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         { "long guidance", NewBody(body: new string('a', 10_001)), "strategyBody", StrategyRules.BodyTooLong },
         { "guidance with an email", NewBody(body: "Write to trader@example.test for the rest."), "strategyBody", PlatformDefaultRules.BodyHasContactDetails },
         { "name with an email", NewBody(name: "Ask trader@example.test"), "name", PlatformDefaultRules.NameHasContactDetails },
-        { "term with an email", Guardrails(new() { ["acceptedTerms"] = new[] { "Mail trader@example.test" } }), "acceptedTerms", OfferTerms.ContactDetails },
+        { "term with an email", Guardrails(new() { ["acceptedTerms"] = new[] { "Mail trader@example.test" } }), "acceptedTerms", PlatformDefaultRules.TermHasContactDetails },
     };
 
     [Theory]
@@ -337,7 +337,7 @@ public class AdminPlatformDefaultsTests : IClassFixture<PlatformDefaultsWebAppli
         using (var contact = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { strategyBody = "Call trader@example.test." }, session, read.ETag))
             Assert.Equal(PlatformDefaultRules.BodyHasContactDetails, (await FieldsAsync(contact))["strategyBody"]);
         using (var term = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { guardrails = new { acceptedTerms = new[] { "Mail trader@example.test" } } }, session, read.ETag))
-            Assert.Contains(OfferTerms.ContactDetails, (await FieldsAsync(term))["acceptedTerms"], StringComparison.Ordinal);
+            Assert.Contains(PlatformDefaultRules.TermHasContactDetails, (await FieldsAsync(term))["acceptedTerms"], StringComparison.Ordinal);
         using (var same = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { name = PlatformDefaultBuiltIns.SaleName }, session, read.ETag))
             Assert.Equal(AdminEditCopy.NoChanges, (await FieldsAsync(same))[AdminEditCopy.FormKey]);
         using (var empty = await PatchAsync(PlatformDefaultBuiltIns.SaleId, new { }, session, read.ETag))

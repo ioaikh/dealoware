@@ -7,10 +7,10 @@ namespace Dealoware.Domain.Strategies;
 /// fixed guardrails on a platform default strategy, and the sentences the console answers with.
 /// The name and the guidance are sized as an original's (<see cref="StrategyRules"/>: at most 500
 /// and 10,000 characters, no U+0000); <b>new in T63</b>, both are refused when they hold contact
-/// details (<see cref="OfferTerms.HasContactDetails"/>), unlike an original's, since they reach
-/// every assistant on a platform default copy (4.3). The accepted terms, the most rounds and the
-/// end time are checked as T21 and T62 check them; a platform default never holds a price, a
-/// currency or an accept rule, and always ends.
+/// details (<see cref="OfferTerms.HasContactDetails"/>), and so are the accepted terms, unlike an
+/// original's: these are the platform's own texts and reach every assistant on a platform default
+/// copy (4.3). The accepted terms, the most rounds and the end time are else checked as T21 and T62
+/// check them; a platform default never holds a price, a currency or an accept rule, and always ends.
 /// </summary>
 public static class PlatformDefaultRules
 {
@@ -28,6 +28,9 @@ public static class PlatformDefaultRules
 
     /// <summary>The guidance holding an email address, a link or a phone number. New for this text (2.5).</summary>
     public const string BodyHasContactDetails = "strategyBody cannot contain contact details.";
+
+    /// <summary>An accepted term holding one, after the entry's place.</summary>
+    public const string TermHasContactDetails = "Terms cannot contain contact details.";
 
     /// <summary>A type that is not one of the five codes.</summary>
     public static readonly string TypeNotKnown = "type must be one of: " + string.Join(", ", NegotiationTypes.All) + ".";
@@ -67,8 +70,9 @@ public static class PlatformDefaultRules
         => minutes >= StrategyRules.EndsAfterMinutesLowest && minutes <= StrategyRules.EndsAfterMinutesHighest;
 
     /// <summary>
-    /// The most rounds and the accepted terms, checked as T21 checks them (<see cref="StrategyRules.Validate"/>):
-    /// on success the rounds and the terms as stored; otherwise the faults, each a sentence.
+    /// The most rounds and the accepted terms, checked as T21 checks them (<see cref="StrategyRules.Validate"/>),
+    /// and then the terms for contact details: on success the rounds and the terms as stored;
+    /// otherwise the faults, each a sentence.
     /// </summary>
     public static (int? MaxRounds, string? AcceptedTermsJson, IReadOnlyList<string> Faults) CheckRoundsAndTerms(
         long? maxRounds,
@@ -77,11 +81,14 @@ public static class PlatformDefaultRules
         var (guardrails, faults) = StrategyRules.Validate(
             new StrategyGuardrailsInput(MaxRounds: maxRounds, AcceptedTerms: acceptedTerms),
             DateTimeOffset.MinValue,
-            stored: null,
-            // T61: always, whatever the switch of offer terms says: these reach every participant.
-            checkContact: true);
-        return guardrails is null
-            ? (null, null, faults)
-            : (guardrails.MaxRounds, guardrails.AcceptedTerms.ToStored(), []);
+            stored: null);
+        if (guardrails is null)
+            return (null, null, faults);
+
+        faults = guardrails.AcceptedTerms.Entries
+            .Select((term, position) => OfferTerms.HasContactDetails(term) ? StrategyRules.TermRefused(position, TermHasContactDetails) : null)
+            .OfType<string>()
+            .ToList();
+        return faults.Count > 0 ? (null, null, faults) : (guardrails.MaxRounds, guardrails.AcceptedTerms.ToStored(), []);
     }
 }

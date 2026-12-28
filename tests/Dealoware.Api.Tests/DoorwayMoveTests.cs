@@ -144,10 +144,8 @@ public class DoorwayMoveTests : IClassFixture<DoorwayMoveHost>
         // The terms check: the route's 400 and its texts.
         foreach (var (terms, text) in new[]
                  {
-                     ("TEST write to someone@example.com", OfferTerms.ContactDetails),
-                     ("TEST see https://example.org/item", OfferTerms.ContactDetails),
-                     ("TEST call 555 123 4567 8", OfferTerms.ContactDetails),
-                     (new string('a', 2001), OfferTerms.TooLong)
+                     (new string('a', 2001), OfferTerms.TooLong),
+                     ("TEST write to someone@example.com" + new string('a', 2001), OfferTerms.TooLong)
                  })
         {
             await AssertMoveRefusedAsync(InvokeAsync(deal.Buyer.Assistant, "create_offer", Place(deal.Negotiation, 300m, terms: terms)),

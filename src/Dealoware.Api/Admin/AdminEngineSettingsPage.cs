@@ -18,7 +18,7 @@ namespace Dealoware.Api.Admin;
 /// stores it. T22 (task document 2.9) adds the assistant's under a heading of their own, "The
 /// assistant", each a record whose parts' ids end in <see cref="AssistantSuffix"/> of its key, built
 /// as the speed limits (a switch as two radio buttons, On and Off); T47 adds one switch more. T61
-/// (task document 3.3) adds the field checks' five under the heading "Field checks", each a record
+/// (task document 3.3) adds the field checks' three under the heading "Field checks", each a record
 /// whose parts' ids end in <see cref="FieldCheckSuffix"/> of its key; what each does, and for an
 /// outside service what is sent and to whom, stands beside it as text, in view before anyone edits.
 /// <para>
@@ -99,7 +99,7 @@ public static class AdminEngineSettingsPage
             speedHtml.Append(AssistantSettingBody(key, setting, settingPlan));
         }
 
-        // T61 (task document 3.3): the field checks' five, under theirs.
+        // T61 (task document 3.3): the field checks' three, under theirs.
         speedHtml.Append($"<h2 id=\"{FieldChecksHeadingId}\">{E(AdminConsoleCopy.FieldChecksHeading)}</h2>");
         foreach (var key in FieldCheckSetting.Keys)
         {
@@ -259,7 +259,7 @@ public static class AdminEngineSettingsPage
         {
             var sentence = calls
                 ? AdminConsoleCopy.SpeedLimitSettingMissing(FieldCheckSetting.DailyCallsDefault)
-                : AdminConsoleCopy.SwitchSettingMissing(on: FieldCheckSetting.IsContactCheckKey(key));
+                : AdminConsoleCopy.SwitchSettingMissing(on: false);
             html.Append($"<p id=\"field-check-missing{x}\" class=\"hint\">{E(sentence)}</p>");
         }
 

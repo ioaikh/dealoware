@@ -16,10 +16,10 @@ namespace Dealoware.Api.Tests;
 /// <summary>
 /// T61-09 and T61-10 (E1.8, PRD decisions 86 and 88, task document 2.2 to 2.5): the runner, on its
 /// own: each answer of a step with stop and next, the end rules, the steps run out, the starting
-/// setup; each text on its own and the worst result of the write; the reason codes; the contact
-/// rules first; one call for each outside adapter in a write, in the kinds' order, within its size,
+/// setup; each text on its own and the worst result of the write; the reason codes; one call for each outside adapter in a write, in the kinds' order, within its size,
 /// never with a text that has a plain contact detail, a word of the intents table, or anything at
-/// all while the adapter is locked or the write would be refused anyway. T61-20 and T61-22: which
+/// all while the adapter is locked or the write would be refused anyway. T23-80 and T23-81: a contact
+/// detail neither refuses nor holds, and gets no text past the end rule at a locked service. T61-20 and T61-22: which
 /// proposed words are kept, the texts of one call, and the time both adapters have together.
 /// </summary>
 public class FieldCheckRunnerTests
@@ -132,37 +132,25 @@ public class FieldCheckRunnerTests
         Assert.Equal(10, many.Refusals.Count);
     }
 
+    /// <summary>T23-80: a contact detail opens nothing: no refusal, no hold, whatever a row left of the old switch says. A refused word still refuses the same text.</summary>
     [Fact]
-    public async Task T61_09_TheContactRules_ComeFirst_AndRefuseAlone()
+    public async Task T23_80_AContactDetail_IsNeitherRefusedNorHeld_AndTheTermListStillReadsItsText()
     {
         var bench = new Bench();
-        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
-        bench.Outside(Jev);
-        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
-
-        var texts = new[] { Text(FieldKinds.Subject, "whatsapp"), Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Location, "202-555-0143") };
-        var result = await bench.CheckAsync(texts);
-
-        Assert.Equal(["description 1", "location 2"], result.Refusals.Select(r => r.Field));
-        Assert.All(result.Refusals, r => Assert.Equal(FieldCheckReasons.ContactDetails, r.Reason));
-        Assert.Equal(
-            "description 1 cannot contain contact details (an email address, a link or a phone number).",
-            result.Messages[0]);
-        Assert.Empty(bench.Calls);
-        // Only the settings were read.
-        Assert.Equal(1, bench.Reads);
-
-        // A bad value of the switch is on; only the exact text "off" is off.
-        foreach (var value in new[] { "OFF", "", "off ", "false", "on" })
+        var texts = new[] { Text(FieldKinds.Subject, "https://example.com"), Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Location, "202-555-0143") };
+        foreach (var value in new[] { null, "on", "off", "true" })
         {
-            bench.Settings[FieldCheckSetting.ListingContactCheckKey] = value;
-            Assert.Equal(2, (await bench.CheckAsync(texts)).Refusals.Count);
+            if (value is not null)
+                bench.Settings["listing-contact-check"] = value;
+            var result = await bench.CheckAsync(texts);
+            Assert.Equal((false, null), (result.IsRefused, result.Doubt));
         }
 
-        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
-        Assert.Equal(["subject 0"], (await bench.CheckAsync(texts)).Refusals.Select(r => r.Field));
-        // The four bad values were warned of once, in the same minute.
-        Assert.Single(bench.Warnings, w => w.Contains(FieldCheckSetting.ListingContactCheckKey, StringComparison.Ordinal));
+        Assert.Empty(bench.Warnings);
+
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
+        var refused = await bench.CheckAsync(Text(FieldKinds.Description, "WhatsApp 202-555-0143"), Text(FieldKinds.Description, "seller@example.com"));
+        Assert.Equal(("description 0", FieldCheckReasons.RefusedWord), (Assert.Single(refused.Refusals).Field, refused.Refusals[0].Reason));
     }
 
     // ---- The outside adapters ----------------------------------------------------------------------
@@ -193,7 +181,6 @@ public class FieldCheckRunnerTests
             Assert.Equal(
                 [(3, FieldKinds.Intent), (6, FieldKinds.Subject), (5, FieldKinds.Location), (4, FieldKinds.Value), (2, FieldKinds.Property), (1, FieldKinds.Description)],
                 call.Texts.Select(t => (t.Position, t.Kind)));
-            Assert.True(call.AskAboutContactDetails);
             Assert.Equal(("participant:x", FieldCheckSetting.DailyCallsDefault), (call.ParticipantId, call.DailyCalls));
         }
 
@@ -202,36 +189,121 @@ public class FieldCheckRunnerTests
     }
 
     [Fact]
-    public async Task T61_09_AHiddenContactDetail_HasItsOwnSentence_AndASureJevIsTheLast()
+    public async Task T61_09_ASureJev_IsTheLast()
     {
         var bench = new Bench();
-        bench.Outside(Jev, _ => FieldFinding.Deny(FieldCheckReasons.ContactDetails));
+        bench.Outside(Jev, _ => FieldFinding.Deny(FieldCheckReasons.WrongKind));
         bench.Outside(Model);
         bench.Chain(FieldKinds.Description, Hold, Step(Jev), Step(Model));
-        var result = await bench.CheckAsync(Text(FieldKinds.Description, "two oh two, five five five"));
-        Assert.Equal(
-            "description 0 cannot contain contact details in any form (an email address, a link or a phone number).",
-            Assert.Single(result.Refusals).Message);
+        Assert.Single((await bench.CheckAsync(Text(FieldKinds.Description, "asdf qwer"))).Refusals);
         Assert.Equal([Jev], bench.Calls.Select(c => c.Adapter));
     }
 
-    [Fact]
-    public async Task T61_09_WithTheContactCheckOff_ATextWithAContactDetail_IsNeverSent_AndTheQuestionIsLeftOut()
+    /// <summary>T23-81: with the service on, a text with a contact detail stays here and counts as allowed, under every end rule.</summary>
+    [Theory]
+    [InlineData(Allow)]
+    [InlineData(Hold)]
+    [InlineData(Refuse)]
+    public async Task T23_81_ATextWithAContactDetail_IsNeverSent_AndIsNeitherHeldNorRefused(string endRule)
     {
         var bench = new Bench();
-        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
+        bench.Outside(Jev, _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
+        bench.Outside(Model, _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
+        bench.Chain(FieldKinds.Description, endRule, TermsStep, Step(Jev), Step(Model));
+
+        // Also an address in full-width letters, and a number with a zero-width space in it.
+        foreach (var text in new[]
+                 {
+                     "seller@example.com", "202-555-0143", "see www.example.com",
+                     "\uFF53\uFF45\uFF4C\uFF4C\uFF45\uFF52\uFF20\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45\uFF0E\uFF43\uFF4F\uFF4D",
+                     "call 202-55\u200B5-0143"
+                 })
+        {
+            var result = await bench.CheckAsync(Text(FieldKinds.Description, text));
+            Assert.Equal((false, null), (result.IsRefused, result.Doubt));
+        }
+
+        Assert.Empty(bench.Calls);
+
+        // Beside an ordinary text, only that one goes.
+        await bench.CheckAsync(Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Description, "A steel frame"));
+        Assert.Equal([Jev, Model], bench.Calls.Select(c => c.Adapter));
+        Assert.All(bench.Calls, c => Assert.Equal(["A steel frame"], c.Call.Texts.Select(t => t.Text)));
+
+    }
+
+    /// <summary>T23-81: the word lists read a text with a contact detail wherever they stand in the chain, though the service's allow ends it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T23_81_ARefusedWordBesideAContactDetail_IsRefused_WithTheListsBeforeTheServiceAndAfterIt(bool listsFirst)
+    {
+        var bench = new Bench();
+        bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Refuse, "frame"));
         bench.Outside(Jev);
-        bench.Chain(FieldKinds.Description, Hold, Step(Jev));
+        bench.Chain(FieldKinds.Description, Hold, listsFirst ? [TermsStep, Step(Jev)] : [Step(Jev), TermsStep]);
 
-        var result = await bench.CheckAsync(Text(FieldKinds.Description, "seller@example.com"), Text(FieldKinds.Description, "A steel frame"));
+        var refused = await bench.CheckAsync(Text(FieldKinds.Description, "whatsapp 202-555-0143"));
+        var refusal = Assert.Single(refused.Refusals);
+        Assert.Equal((FieldCheckReasons.RefusedWord, "description 0 cannot contain \"whatsapp\"."), (refusal.Reason, refusal.Message));
 
-        var (_, call) = Assert.Single(bench.Calls);
-        Assert.Equal(["A steel frame"], call.Texts.Select(t => t.Text));
-        Assert.False(call.AskAboutContactDetails);
-        Assert.Equal(new FieldDoubt(FieldKinds.Description, FieldCheckReasons.ContactDetails), result.Doubt);
+        // A word refused for another kind of field refuses nothing here.
+        var fine = await bench.CheckAsync(Text(FieldKinds.Description, "A frame, 202-555-0143"));
+        Assert.Equal((false, null), (fine.IsRefused, fine.Doubt));
+        Assert.Empty(bench.Calls);
+    }
 
-        bench.Calls.Clear();
-        await bench.CheckAsync(Text(FieldKinds.Description, "202-555-0143"));
+    /// <summary>T23-81: a daily cap of 0 stops the service as its switch does: a text has the same outcome with an address and without.</summary>
+    [Theory]
+    [InlineData(Allow)]
+    [InlineData(Hold)]
+    [InlineData(Refuse)]
+    public async Task T23_81_WithADailyCapOf0_TheSameTextWithAndWithoutAContactDetail_HasOneOutcome(string endRule)
+    {
+        var bench = new Bench();
+        bench.Outside(Jev);
+        bench.Settings[FieldCheckSetting.DailyCallsKey] = "0";
+        bench.Chain(FieldKinds.Description, endRule, TermsStep, Step(Jev));
+
+        foreach (var text in new[] { "A steel frame", "A steel frame, seller@example.com" })
+        {
+            var result = await bench.CheckAsync(Text(FieldKinds.Description, text));
+            Assert.Equal(endRule == Hold ? new FieldDoubt(FieldKinds.Description, FieldCheckReasons.Capped) : null, result.Doubt);
+            Assert.Equal(endRule == Refuse ? [FieldCheckReasons.Capped] : [], result.Refusals.Select(r => r.Reason));
+        }
+
+        Assert.Empty(bench.Calls);
+    }
+
+    /// <summary>
+    /// T23-81: an email address gets no text past the end rule: at a service with no key, or turned
+    /// off, an ordinary text and the same text with an address have the same outcome.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "on", Hold)]
+    [InlineData(true, "off", Hold)]
+    [InlineData(true, null, Hold)]
+    [InlineData(false, "on", Refuse)]
+    [InlineData(true, "off", Refuse)]
+    [InlineData(true, "off", Allow)]
+    public async Task T23_81_AtALockedService_TheSameTextWithAndWithoutAContactDetail_HasOneOutcome(bool registered, string? value, string endRule)
+    {
+        var bench = new Bench();
+        if (registered)
+            bench.Outside(Jev);
+        bench.Settings.Remove(FieldCheckSetting.JevKey);
+        if (value is not null)
+            bench.Settings[FieldCheckSetting.JevKey] = value;
+        bench.Chain(FieldKinds.Description, endRule, TermsStep, Step(Jev));
+
+        var plain = await bench.CheckAsync(Text(FieldKinds.Description, "A steel frame"));
+        var with = await bench.CheckAsync(Text(FieldKinds.Description, "A steel frame, seller@example.com"));
+
+        Assert.Equal(endRule == Hold ? new FieldDoubt(FieldKinds.Description, FieldCheckReasons.Locked) : null, plain.Doubt);
+        Assert.Equal(plain.Doubt, with.Doubt);
+        Assert.Equal(endRule == Refuse, plain.IsRefused);
+        Assert.Equal(plain.Refusals, with.Refusals);
         Assert.Empty(bench.Calls);
     }
 
@@ -408,44 +480,26 @@ public class FieldCheckRunnerTests
         }
     }
 
+    /// <summary>
+    /// A word is kept by its own form alone (<see cref="ProposedWords"/>), whatever was answered of
+    /// its text: one that hides a contact detail too, but no digit, number in words or address.
+    /// </summary>
     [Fact]
-    public async Task T61_20_NoWordIsKept_FromATextDeniedForContactDetails_ByEitherAdapter()
-    {
-        foreach (var denies in new[] { Jev, Model })
-        {
-            var bench = new Bench();
-            bench.Outside(Jev, _ => denies == Jev ? FieldFinding.Deny(FieldCheckReasons.ContactDetails) : FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
-            bench.Outside(Model, _ => denies == Model ? FieldFinding.Deny(FieldCheckReasons.ContactDetails) : FieldFinding.Allow(FieldCheckReasons.Fits));
-            bench.Chain(FieldKinds.Description, Hold, Step(Jev, onDeny: "next"), Step(Model));
-            bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "ring me");
-            Assert.Empty((await bench.CheckAsync(Text(FieldKinds.Description, "ring me, jane at example dot com"))).Suggestions);
-        }
-
-        // From a text refused for another reason it is kept: that is where a refused word comes from.
-        var wrong = new Bench();
-        wrong.Outside(Model, _ => FieldFinding.Deny(FieldCheckReasons.WrongKind));
-        wrong.Chain(FieldKinds.Description, Hold, Step(Model));
-        wrong.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "ring me");
-        var refused = await wrong.CheckAsync(Text(FieldKinds.Description, "ring me"));
-        Assert.True(refused.IsRefused);
-        Assert.Equal("ring me", Assert.Single(refused.Suggestions).Word);
-    }
-
-    /// <summary>With the listing contact check off no service is asked about contact details, so nothing says which text hides one.</summary>
-    [Fact]
-    public async Task T61_20_NoWordIsKept_WhileTheListingContactCheckIsOff()
+    public async Task T61_20_AWordIsKept_FromADeniedText_AndFromOneThatHidesAContactDetail_ByItsOwnFormAlone()
     {
         var bench = new Bench();
-        bench.Outside(Model);
+        bench.Outside(Model, _ => FieldFinding.Deny(FieldCheckReasons.WrongKind));
         bench.Chain(FieldKinds.Description, Hold, Step(Model));
-        bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "janesbikes");
-        var text = Text(FieldKinds.Description, "find me as janesbikes on the usual app");
+        bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, "ring me");
+        var refused = await bench.CheckAsync(Text(FieldKinds.Description, "ring me, two oh two or jane at example dot com"));
+        Assert.True(refused.IsRefused);
+        Assert.Equal("ring me", Assert.Single(refused.Suggestions).Word);
 
-        // The word has the form of one that may wait: with the check on, and nothing found, it does.
-        Assert.Equal("janesbikes", Assert.Single((await bench.CheckAsync(text)).Suggestions).Word);
-        bench.Settings[FieldCheckSetting.ListingContactCheckKey] = FieldCheckSetting.Off;
-        Assert.Empty((await bench.CheckAsync(text)).Suggestions);
-        Assert.Equal([true, false], bench.Calls.Select(c => c.Call.AskAboutContactDetails));
+        foreach (var (word, text) in new[] { ("two oh two", "ring me, two oh two"), ("line 5", "ring line 5") })
+        {
+            bench.Proposal = new ProposedWord(0, FieldTermLists.Refuse, word);
+            Assert.Empty((await bench.CheckAsync(Text(FieldKinds.Description, text))).Suggestions);
+        }
     }
 
     [Theory]
@@ -525,7 +579,7 @@ public class FieldCheckRunnerTests
     /// <summary>
     /// The largest listing a request can hold, of the characters that cost the checking form the most:
     /// combining marks in the wrong order, and a character that form KC writes as 18. With a refused
-    /// word stored, so that the contact rules and the term list both read every text, it is allowed in
+    /// word stored, so that the term list reads every text, it is allowed in
     /// about the time that the same characters take in short texts.
     /// </summary>
     [Theory]
@@ -554,6 +608,28 @@ public class FieldCheckRunnerTests
                 var result = await bench.CheckAsync(texts.Select(t => Text(FieldKinds.Description, t)).ToArray());
                 Assert.False(result.IsRefused);
             });
+    }
+
+    /// <summary>T23: a setting's value that is not allowed is read as the default, and said once a minute however many writes meet it.</summary>
+    [Fact]
+    public async Task T23_80_ABadSettingValue_IsWarnedOfOnceAMinute()
+    {
+        var bench = new Bench();
+        bench.Settings[FieldCheckSetting.JevKey] = "zyxwvalue";
+        for (var i = 0; i < 3; i++)
+            await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        var warning = Assert.Single(bench.Warnings);
+        Assert.Contains(FieldCheckSetting.JevKey, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("zyxwvalue", warning, StringComparison.Ordinal);
+
+        bench.Time.Pass(TimeSpan.FromSeconds(59));
+        await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Single(bench.Warnings);
+
+        bench.Time.Pass(TimeSpan.FromSeconds(1));
+        for (var i = 0; i < 3; i++)
+            await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Equal([warning, warning], bench.Warnings);
     }
 
     // ---- The chain's own rules ----------------------------------------------------------------------
@@ -606,7 +682,7 @@ public class FieldCheckRunnerTests
 
         public Bench()
         {
-            _warnings = new FieldCheckWarnings(TimeProvider.System, this);
+            _warnings = new FieldCheckWarnings(Time, this);
         }
 
         public List<(string Kind, string List, string Term)> Entries { get; } = [];
@@ -620,7 +696,7 @@ public class FieldCheckRunnerTests
         /// <summary>The word the AI model's fake proposes.</summary>
         public ProposedWord? Proposal { get; set; }
 
-        /// <summary>The time the runner measures the calls by; it stands still unless a fake moves it.</summary>
+        /// <summary>The time the runner measures the calls by, and the warnings' minute; it stands still unless a fake moves it.</summary>
         public StillClock Time { get; } = new();
 
         public int Reads { get; private set; }
@@ -703,7 +779,7 @@ public class FieldCheckRunnerTests
             }
         }
 
-        /// <summary>A clock whose measured time moves only when told to.</summary>
+        /// <summary>A clock whose time moves only when told to.</summary>
         public sealed class StillClock : TimeProvider
         {
             private long _timestamp;
@@ -711,6 +787,8 @@ public class FieldCheckRunnerTests
             public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
             public override long GetTimestamp() => _timestamp;
+
+            public override DateTimeOffset GetUtcNow() => new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero).AddTicks(_timestamp);
 
             public void Pass(TimeSpan time) => _timestamp += time.Ticks;
         }

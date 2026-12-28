@@ -296,8 +296,8 @@ public static class NegotiationEndpoints
 
         var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
 
-        // T61 (E3.1, E3.12, task document 2.5): the caller's intent passes the contact rules and the
-        // chain of intents, before the transaction. A refusal and a doubt are both 400, nothing
+        // T61 (E3.1, task document 2.5): the caller's intent passes the chain of intents, before the
+        // transaction. A refusal and a doubt are both 400, nothing
         // stored: a negotiation is never held.
         var check = await fieldCheck.CheckAsync(
             new FieldCheckRequest([new CheckedText(FieldKinds.Intent, CallerIntentField, request.CallerIntent!)])

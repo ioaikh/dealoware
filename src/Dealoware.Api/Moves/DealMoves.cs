@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Platform;
-using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
 using Dealoware.Domain.Artifacts;
@@ -9,7 +8,6 @@ using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
-using Dealoware.Domain.Settings;
 using Dealoware.Infrastructure.Events;
 using Dealoware.Infrastructure.Persistence;
 
@@ -51,8 +49,6 @@ public sealed class DealMoves
     private readonly EventSigner _signer;
     private readonly PlatformSettings _platform;
     private readonly IListingHoldRepository _holds;
-    private readonly IEngineSettingRepository _settings;
-    private readonly FieldCheckSettings _fieldChecks;
 
     public DealMoves(
         INegotiationRepository negotiations,
@@ -68,9 +64,7 @@ public sealed class DealMoves
         IEngineEventLog eventLog,
         EventSigner signer,
         PlatformSettings platform,
-        IListingHoldRepository holds,
-        IEngineSettingRepository settings,
-        FieldCheckSettings fieldChecks)
+        IListingHoldRepository holds)
     {
         _negotiations = negotiations;
         _offers = offers;
@@ -86,8 +80,6 @@ public sealed class DealMoves
         _signer = signer;
         _platform = platform;
         _holds = holds;
-        _settings = settings;
-        _fieldChecks = fieldChecks;
     }
 
     /// <summary>The holding index's columns as SQLite's message names them (T13 spec §4.3).</summary>
@@ -95,13 +87,6 @@ public sealed class DealMoves
 
     /// <summary>T13 spec §12, row 5, as the accept answers a lost reservation.</summary>
     private static string AgreedElsewhere => OfferEndpoints.AgreedElsewhere;
-
-    /// <summary>
-    /// T61 (task document 2.2): whether the terms of a place or a counter are checked for contact
-    /// details: the operator's switch, read once for each offer that has terms.
-    /// </summary>
-    private async Task<bool> ChecksContactAsync(string? terms, CancellationToken cancellationToken)
-        => string.IsNullOrWhiteSpace(terms) || await _fieldChecks.OfferTermsContactCheckAsync(_settings, cancellationToken);
 
     // ---- place ----------------------------------------------------------------------------------
 
@@ -163,7 +148,6 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
-            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)
@@ -300,7 +284,6 @@ public sealed class DealMoves
             amount,
             currency,
             terms,
-            await ChecksContactAsync(terms, cancellationToken),
             contentVersion);
 
         if (errors.Count > 0)

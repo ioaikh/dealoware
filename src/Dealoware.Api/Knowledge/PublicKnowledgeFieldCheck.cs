@@ -9,7 +9,7 @@ namespace Dealoware.Api.Knowledge;
 /// <summary>
 /// T47 (E9.6, E1.8, task document 2.6, D3; T61's task document, section 1): T61's field check of a
 /// public knowledge text, behind <see cref="IPublicKnowledgeCheck"/>. The whole text passes the
-/// listing contact rules and the chain of descriptions, as a listing's description does. A file has
+/// chain of descriptions, as a listing's description does. A file has
 /// no held state, so a text the check would hold a listing for is refused, with the check's own
 /// fixed sentence. A blank text is not checked, as a listing's blank field is not.
 /// <para>
@@ -21,7 +21,7 @@ namespace Dealoware.Api.Knowledge;
 /// </summary>
 public sealed class PublicKnowledgeFieldCheck : IPublicKnowledgeCheck
 {
-    /// <summary>What the refusal's sentence calls the text, as <see cref="KnowledgeText.ContactDetails"/> does.</summary>
+    /// <summary>What the refusal's sentence calls the text, as <see cref="KnowledgeText.HiddenCharacters"/> does.</summary>
     public const string Field = "Public knowledge";
 
     private readonly FieldCheckRunner _fieldCheck;
