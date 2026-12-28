@@ -400,7 +400,7 @@ The sentences of 09:04 on paused listings, accepts, the release and the upload l
 | T23-52 | A2 | Removal without a reason or a token is refused; with both, negotiations end, offers are cancelled, the owner reads the reason, open reports are settled; a token made for a report is refused here and the other way round; T24's tests pass unchanged |
 | T23-53 | A2 | The listing edited after the page was opened: 409; without `If-Match` 428 |
 | T23-54 | A2 | One audit row for each action, in its transaction, with no text of the listing; a signed-out visitor and a participant reach no page, route or picture |
-| T23-55 | A2 | **New.** The operator removes one photo: gone for everybody at once, the next one is the cover, the listing keeps its status and its offers, one audit row, no event; repeated 204 |
+| T23-55 | A2 | **New.** The operator removes one photo: in no answer from then on, the next one is the cover, the listing keeps its status and its offers, one audit row, no event; repeated 204 |
 | T23-60 | A5 | Add, change, delete a word and a category; duplicates, empty words and deleting a category with words refused; every other category can be deleted; audit rows |
 | T23-61 | A5 | A new word counts for the next create and edit; a published listing nobody edits stays as it is |
 | T23-62 | A5 | The seeds are the 60 rows of Appendix A and the approved list, on a migrated and on a Development database; a restart does not bring back a deleted word |
@@ -478,3 +478,16 @@ A word without its own outcome takes its category's, `block`. The last row's wor
 | (none) | | stolen, counterfeit, 1:1 replica |
 
 Left out on purpose, because honest listings use them: "gun" alone (glue gun, nail gun; the plural "guns" does hold, so "glue guns" waits for the operator), "weed" alone (weed trimmer), "LSD" (a car part), "passport" alone (passport holder), "suppressor" (surge suppressor), "driver's license" alone (asked for by people who rent out cars).
+
+## Appendix B. Where the engine differs from this document
+
+The document is as it was accepted. What was built is a little more exact in these points; the README's "The Prohibited List (T23)" and "Photos of a Listing (T23)" describe the engine as it is.
+
+- **3.3**: a slot counts for the limit of 10 for 21 minutes, not 20, so that no "uploaded" at the end of its 20 minutes can add an eleventh photo.
+- **3.4**: each of `hold.findings` has `source`, `field`, `reason` and `word`.
+- **3.4**: the type of a photo is checked before the listing is looked up, so a wrong type is 400 also for a listing that is not the caller's.
+- **3.4**: "uploaded" answers 200 for a photo that is already shown, on a Reserved or a Completed listing too.
+- **3.4**: when no address can be signed, `photos` and `cover` are null, with `photoCount` above 0, and the list of photos is 503 `Try again shortly.`
+- **3.5**: when the file is not in the store, the engine gives the turn back, waits a second and looks once more. The clean-up takes at most 500 photos a pass and ends a pass after five failures in a row.
+- **3.7**: a trademark sign or a raised or circled number after a word does not hide it, and letters in filled shapes are read as letters.
+- **3.10**: "Remove photo" is 404 for a photo that was never shown. An address already given out can work up to 10 more minutes.

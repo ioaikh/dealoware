@@ -494,7 +494,7 @@ The list starts with 60 rows, 4 categories and 56 words, which migration 34 adds
 | `PATCH /admin/api/prohibited-list/{id}` | `If-Match`; changes the members sent |
 | `POST /admin/api/prohibited-list/{id}/delete-intent`, `DELETE /admin/api/prohibited-list/{id}` | The console's delete in two steps. A category that still has words is 409 |
 
-The Postman collection's `23-Prohibited-Words-and-Photos` shows a refused listing, one on hold and a refused public file. The operator's note is [docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md](docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md); the task document is [docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md](docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md).
+The Postman collection's `23-Prohibited-Words-and-Photos` shows a refused edit, one that puts the listing on hold, and a refused public file. The operator's note is [docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md](docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md); the task document is [docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md](docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md).
 
 #### Get Artifact
 
@@ -1745,7 +1745,7 @@ On a listing's own page in the console: remove one photo, or remove the listing 
 | Route (the admin session, `CoreOwner`) | What |
 |-------|------|
 | `GET /admin/api/photos/{photoId}` | The small picture, through the engine |
-| `POST /admin/api/photos/{photoId}/remove` | 204, also when repeated: gone for everybody at once. The listing and its offers stay as they are, and its owner is not told. One audit row |
+| `POST /admin/api/photos/{photoId}/remove` | 204, also when repeated: the photo is in no answer from then on; an address already given out can work up to 10 more minutes. 404 for a photo that was never shown. The listing and its offers stay as they are, and its owner is not told. One audit row |
 | `POST /admin/api/artifacts/{id}/removal-intent` | `If-Match`. What the removal will change, and a confirm token for five minutes and one use |
 | `POST /admin/api/artifacts/{id}/remove` | `If-Match`, `X-Admin-Confirm-Token`, `{"reason"}`. As the [reports queue](#the-operators-queue) removes a listing; open reports about it are settled |
 

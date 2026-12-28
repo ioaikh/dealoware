@@ -53,11 +53,12 @@ If the listing, or what would end with it, changed after you opened the page, no
 
 ## Remove one photo
 
-A listing's page shows its photos, small, the cover first. "Remove photo" under one asks once and removes it: gone for everybody at once, for good. The next one becomes the cover. The listing, its offers and its negotiations stay as they are.
+A listing's page shows its photos, small, the cover first. "Remove photo" under one asks once: "It disappears from the listing at once, for good. The listing stays as it is, and its owner is not told." The next photo becomes the cover, and the offers and negotiations stay as they are.
 
 - **The owner is not told and reads no reason.** When the reason matters, remove the listing instead, with a reason.
 - A person reports a listing, not a photo, and may name the photo in the report. Look for "the second photo" and the like.
-- An address of the picture that somebody already has works until its end, 10 minutes at most.
+- **An address already given out can work up to 10 more minutes.** Whoever has the listing open, or copied the picture's address, can still load it until then; no page or answer gives a new one. The same holds when you remove the whole listing.
+- The button is not there while you edit the listing, since it loads the page anew and what you typed would be lost.
 - "This photo could not be loaded" says that the store did not answer or that photos are off on this engine. "Remove photo" works all the same.
 
 ### A picture that seems to show sexual abuse of a child
@@ -77,7 +78,7 @@ What stays private until an accept is what the account holds: the name, the logi
 | "New photos per participant in 24 hours" (`photo-slots-per-day`), on the page "Engine settings" | 200 | Counts each place asked for, deleted and refused photos too. 1 to 1,000,000. A change counts at once |
 | `Photos__Bucket`, `Photos__Region`, in the engine's environment | none | The photo store, set by the hosting part. With both empty photos are off, and everything else works |
 
-`listing-contact-check` and `offer-terms-contact-check` are gone from the page. [T61's note](2026-12-26__devops__ops__t61-field-checks-operator-note.md) says what a stored row of either does after a rollback.
+`listing-contact-check` and `offer-terms-contact-check` are gone from the page, which has 17 settings now, the photo limit among them. [T61's note](2026-12-26__devops__ops__t61-field-checks-operator-note.md) says what a stored row of either does after a rollback.
 
 ## In the log
 
