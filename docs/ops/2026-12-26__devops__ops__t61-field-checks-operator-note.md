@@ -2,17 +2,19 @@
 
 For the operator of the engine. It follows the T61 task document (`docs/specs/2026-12-26__spec__spec__t61-field-checks.md`), sections 2.2 to 2.7, 3.3, 4 and 5. The README's section "Field Checks (T61)" describes what callers see. The last two parts are for the owner: what he does before any text goes to another company, and how the two services are run after that.
 
-**In short.** From this release a listing, and the intent given at a start, may not hold an email address, a link or a phone number. The console has a new page, "Field checks", and five new settings. Both outside services are built and off: there is no key, so the engine cannot call them. T61 costs nothing until the owner decides otherwise.
+**In short.** The console has a page, "Field checks", and settings for it. Both outside services are built and off: there is no key, so the engine cannot call them. T61 costs nothing until the owner decides otherwise.
+
+**Changed by T23 (the owner's decision of 28 December 2026).** T61 also refused contact details in listings, intents and offer terms. That is gone, with its two switches, `listing-contact-check` and `offer-terms-contact-check`: what a user writes may hold an email address, a link or a phone number. A stored row of either setting does nothing; leave it. A release before T23 reads it again after a rollback, and then refuses contact details unless it says `off`.
 
 ## What the release changes
 
 | For | Change |
 |-----|--------|
-| A listing's owner | A contact detail in any free text of a listing is refused with 400, at the create and at every edit. Listings already stored are not read again until their owner edits them; then every text is checked, old ones too |
+| A listing's owner | Every free text of a listing is read by the word lists and the chain of its kind, at the create and at every edit. Listings already stored are not read again until their owner edits them; then every text is checked, old ones too |
 | A buyer | The same for the intent sent at a start |
 | Both sides of a negotiation | No offer can be accepted while its listing is on hold: 409, by hand, at the assistant doorway and at the approval of a waiting accept. On a new engine nothing is on hold and nothing can be, until you give a kind the end rule "Hold for you" |
 | The Platform | Two new event types to a listing's owner, `listing-held` and `listing-released`, and `hold` in the owner's own answers |
-| Offer terms | Nothing, until you turn their contact check off |
+| Offer terms | Nothing: no list, chain or service ever reads them |
 
 ## The page "Field checks"
 
@@ -20,7 +22,7 @@ In the menu after "Default strategies" (`/admin/settings/field-checks`). Every c
 
 - **Word lists.** Both start empty, by the owner's answer of 26 December 2026. A refused word is found as whole words in any case, so "call me" also refuses "Call me, maybe" in the title of a song: add a word when you have seen a real problem, and choose the kind of field it is for. **Look at the lists before the beta starts.** At most 1,000 entries.
 - **Chains.** Each kind of field asks its checks in order; a text no check is sure about takes the end rule: allow, hold or refuse. At first every kind has the word lists and then "Allow". **With only the word lists in a chain, "Hold for you" holds nearly every listing and "Refuse" refuses it**, because an ordinary description is on no list. Those two end rules are of use for a kind with a complete accepted list, or once an outside service is on. Leave "When refused" of the word lists on Stop: with "Next step" a later check can accept a text with a refused word.
-- **Proposed words.** Words the AI model suggests for a list wait here, 200 at most. One does nothing until you approve it. Empty until the AI model is on, and no word is proposed while `listing-contact-check` is off.
+- **Proposed words.** Words the AI model suggests for a list wait here, 200 at most. One does nothing until you approve it. Empty until the AI model is on.
 
 ## Listings on hold
 
@@ -36,8 +38,6 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 
 | Setting | At first | What it does |
 |---------|----------|--------------|
-| `listing-contact-check` | on | Refuses contact details in listings and intents. Only `off` is off. Off also takes the question about hidden contact details out of what the outside services are asked, for public notes too, and no word is proposed for the lists meanwhile. Public notes themselves can never hold contact details, whatever this says |
-| `offer-terms-contact-check` | on | Refuses contact details in the terms of offers and counters, and in a strategy's accepted terms. Off: terms are stored as written, and nothing in the engine judges them. A platform default strategy, which you write, is checked whatever this says |
 | `field-check-jev` | off | Lets the engine ask Jev. Only `on` is on, and it cannot be turned on without its key |
 | `field-check-model` | off | The same for the AI model |
 | `field-check-daily-calls` | 1,000 | The most calls a day to each service, over all copies of the engine, in UTC days. 0 stops them. One participant can use a twentieth of it, and at least 10 |
@@ -47,13 +47,13 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 - **Migration 31** (`20261226165834_T61FieldChecks`) adds four tables and nothing else. The previous release runs on the new schema: CI's upgrade rehearsal proves it. The migrate step prints the same lines as before.
 - **It also carries T49 and T24** when they are in no release yet. Then T49's release rule holds: run it only while no outside user exists, or after the old copies have stopped. And suspend and reinstate nobody until they have (T24). The two notes are named in "A rollback past T61".
 - **If it also carries T64's second pull request**, which drops the September counter's table (migration 32), deploy it only while the live release has T64's first pull request (release 19), and follow [T64's note](2026-12-26__devops__ops__t64-assistant-mark-and-counter-operator-note.md), "From release N+1 only". Release 19 runs on the new schema; release 18 does not, once the table is gone.
-- **While it is rolling out**, the copy of the previous release still takes listings with contact details, and accepts an offer whatever the hold says. No clean-up is needed: nothing can be on hold yet.
+- **While it is rolling out**, the copy of the previous release accepts an offer whatever the hold says. No clean-up is needed: nothing can be on hold yet.
 - **After it**, look at the page "Field checks": six kinds with "Starting setup", empty lists, both services "Off. No key is set for this service."
 - **The restore test**: run it after the migrate step, never across it. The four tables are compared like any other.
 
 ## A rollback past T61
 
-The previous release does not know holds, lists or switches. It takes any text in a listing, checks offer terms again whatever the switch said, and has no Release button. So **before** the rollback:
+The previous release does not know holds or lists. It takes any text in a listing, refuses contact details in offer terms, and has no Release button. So **before** the rollback:
 
 1. Set the end rule of every kind to "Allow", so that nothing new is held.
 2. On the listings page choose the filter "has an open hold" and release every listing it shows. A listing left `Held` stays so under the previous release, where only an edit or a removal by its owner is possible; a paused one with an open hold can be resumed and its offers accepted.
@@ -74,18 +74,18 @@ Forward again (where the counter's table was made again, follow T64's note first
 
 **Until step 6 nothing of a user is sent anywhere.** Do Jev first; the AI model is the same with the names in brackets. The company's published terms, as read on 26 December 2026, are in section 5 of the task document, with what they leave open. Ask the company about those points before step 6.
 
-**What can be sent from step 8 on.** A text in which the engine's own rules find an email address, a link or a phone number is never sent. A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.
+**What can be sent from step 8 on.** A text in which the engine's own rules find an email address, a link or a phone number is never sent, and counts as allowed at that step. A contact detail written another way, such as a number in words or a handle, can be sent.
 
 1. Open the account with TypeSafe AI (Anthropic) and read its data agreement.
 2. In the company's console set a monthly spending limit and make two keys: one for the test, one for the engine. Never paste a key into a chat, a document or the repository.
 3. Approve the spend. At 1,000 calls a day with every call at its largest, it is about $0.70 a day for Jev and about $1.20 a day for the AI model. An ordinary listing costs a small part of that.
-4. Say OK to one live run of the accuracy test, over made-up texts only, and run it yourself with the test key ([the tool's README](../../tools/Dealoware.FieldCheckTest/README.md) has the commands). It takes about five minutes and costs at most $0.02 for Jev and $0.18 for the AI model. Then delete the test key in the company's console.
+4. Say OK to one live run of the accuracy test, over made-up texts only, and run it yourself with the test key ([the tool's README](../../tools/Dealoware.FieldCheckTest/README.md) has the commands). It takes about three minutes; the tool says first what it costs at most, a few cents. Then delete the test key in the company's console.
 5. Look at the result: it says "The run PASSED" or which line failed. A service that fails is not turned on, and the word lists stand.
 6. Say OK to sending that company the words of a listing, its locations included, the intent of a start and the text of public notes (T47), an assistant's suggestion for them before its owner approves it. This OK is recorded.
 7. Put the engine's key into the hosted service's secret store yourself, as `DEALOWARE_FIELD_CHECK_JEV_KEY` (`DEALOWARE_FIELD_CHECK_MODEL_KEY`), then approve the release that refers to it.
 8. In the engine's console turn the service on in "Engine settings", then add it to the chains on "Field checks": Jev as in "A first chain" below, the AI model only to Description and facts.
 
-**The Jev version.** The engine asks for `jev-1.14.0` unless `DEALOWARE_FIELD_CHECK_JEV_MODEL` names another. TypeSafe AI released `jev-1.16.0` on 16 December 2026 and says that it resists instructions hidden in a text better, which the set's `planted` group tests. Both can be run in step 4: set the variable for the second run. Use the better one, and name it in the hosted service's settings if it is not the default. Always name a fixed version and never an alias such as `jev-latest`: an answer that comes from another version than the one asked for counts as a failure.
+**The Jev version.** The engine asks for `jev-1.14.0` unless `DEALOWARE_FIELD_CHECK_JEV_MODEL` names another. TypeSafe AI released `jev-1.16.0` on 16 December 2026 and says that it resists instructions hidden in a text better. Both can be run in step 4: set the variable for the second run. Use the better one, and name it in the hosted service's settings if it is not the default. Always name a fixed version and never an alias such as `jev-latest`: an answer that comes from another version than the one asked for counts as a failure.
 
 ## Running the services
 
