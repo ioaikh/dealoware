@@ -653,8 +653,8 @@ test('keyboard only: skip link, the nav to Audit log, a filter and its chip, a p
   if (tabStopsAtLinks()) {
     await page.keyboard.press('Tab');
     await expect(skip).toBeFocused();
-    // Through the nav to Audit log: Stats, Participants, Artifacts, Negotiations, Offers, Reports, Audit log.
-    for (let i = 0; i < 7; i += 1) await page.keyboard.press('Tab');
+    // Through the nav to Audit log: Stats, Participants, Artifacts, Negotiations, Offers, Reports, Held listings, Audit log.
+    for (let i = 0; i < 8; i += 1) await page.keyboard.press('Tab');
     await expect(auditLink).toBeFocused();
   } else {
     await auditLink.focus();
