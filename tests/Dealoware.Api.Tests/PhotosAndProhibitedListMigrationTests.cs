@@ -320,7 +320,7 @@ public class PhotosAndProhibitedListMigrationTests
 
         // Its end of a hold, then a second hold of the same listing: the history index refuses nothing.
         Assert.Equal(1, await SqlAsync("UPDATE \"ListingHolds\" SET \"EndedAt\" = {0}, \"UpdatedAt\" = {0}, \"EndedBy\" = 'operator' WHERE \"ArtifactId\" = {1}", At, before));
-        await AddAsync(ListingHold.Open(before, new ListingDoubt(ListingHold.SourceProhibitedList, "text", "listed"), At));
+        await AddAsync(ListingHold.Open(before, ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourceProhibitedList, "text", "listed")), At));
 
         // A photo's row is stored whole.
         var photo = ListingPhoto.Slot(before, "participant:t23", At);
