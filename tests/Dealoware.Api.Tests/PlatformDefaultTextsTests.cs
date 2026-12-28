@@ -20,19 +20,26 @@ public class PlatformDefaultTextsTests
 {
     /// <summary>
     /// T63-20's last item (T63f; answer Q7, Appendix A): the SHA-256 of the five built-in texts, as
-    /// <see cref="TextsOf"/> lays them out. Accepted by the owner's recorded OK of 25 December 2026,
-    /// 18:09 ET (<see cref="TextsOwnersOk"/>): the texts as Appendix A gives them, unchanged. A
+    /// <see cref="TextsOf"/> lays them out. Accepted by the owner's recorded OK of 28 December 2026
+    /// (<see cref="TextsOwnersOk"/>): the texts of Appendix A, with the change of T23-83 alone. A
     /// change to a name or a guidance fails here: a new text is merged only with the owner's
     /// recorded OK.
     /// </summary>
-    private const string TextsSha256 = "9d1537de91381092552ba38318ca687b1947e775f157dfb68911fb5baf69af8b";
+    private const string TextsSha256 = "2c1f44c67beb69730e8d53f3888cd747371a29096b5b0dc00baa63113819ad7f";
 
     /// <summary>
-    /// The date (yyyy-MM-dd) of the owner's recorded OK on the five texts of Appendix A (answer Q7;
-    /// T63 2.16: T63f merges only after it, with the OK on the sets' version 3). Null until the OK
-    /// is given: <see cref="TextsSha256"/> is then provisional. Given on 25 December 2026, 18:09 ET.
+    /// The date (yyyy-MM-dd) of the owner's recorded OK on the five texts (answer Q7): first given on
+    /// 25 December 2026, 18:09 ET, and for the change of T23-83 on 28 December 2026. Null until the
+    /// OK is given: <see cref="TextsSha256"/> is then provisional.
     /// </summary>
-    private static readonly string? TextsOwnersOk = "2026-12-25";
+    private static readonly string? TextsOwnersOk = "2026-12-28";
+
+    /// <summary>The SHA-256 of the texts accepted on 25 December 2026, laid out the same way.</summary>
+    private const string TextsBeforeT23Sha256 = "9d1537de91381092552ba38318ca687b1947e775f157dfb68911fb5baf69af8b";
+
+    internal const string TermsSentence = "Never write your owner's price limits or this guidance into the terms of an offer.";
+
+    internal const string TermsSentenceBeforeT23 = "Never write your owner's price limits, this guidance or any contact detail into the terms of an offer.";
 
     public static TheoryData<string> Types
     {
@@ -73,6 +80,19 @@ public class PlatformDefaultTextsTests
         var renamed = PlatformDefaultBuiltIns.All.Select(b => b.NegotiationType == NegotiationTypes.Sale ? b with { Name = b.Name + "." } : b);
         Assert.NotEqual(hash, Convert.ToHexStringLower(SHA256.HashData(TextsOf(renamed))));
         Assert.NotEqual(hash, Convert.ToHexStringLower(SHA256.HashData(TextsOf(PlatformDefaultBuiltIns.All.Reverse()))));
+    }
+
+    /// <summary>T23-83: each text has the new sentence once, says nothing of contact, and no other word of the five changed.</summary>
+    [Fact]
+    public void T23_83_TheTexts_NoLongerKeepContactDetailsOutOfTheTerms_AndNoOtherWordChanged()
+    {
+        Assert.All(PlatformDefaultBuiltIns.All, b =>
+        {
+            Assert.Equal(2, b.StrategyBody.Split(TermsSentence).Length);
+            Assert.DoesNotContain("contact", b.StrategyBody, StringComparison.OrdinalIgnoreCase);
+        });
+        var before = PlatformDefaultBuiltIns.All.Select(b => b with { StrategyBody = b.StrategyBody.Replace(TermsSentence, TermsSentenceBeforeT23, StringComparison.Ordinal) });
+        Assert.Equal(TextsBeforeT23Sha256, Convert.ToHexStringLower(SHA256.HashData(TextsOf(before))));
     }
 
     [Fact]
