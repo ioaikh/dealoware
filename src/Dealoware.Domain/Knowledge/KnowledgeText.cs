@@ -295,8 +295,8 @@ public static partial class KnowledgeText
         return kept.ToString();
     }
 
-    /// <summary>The number or the letter in a filled circle or square, which NFKC leaves as it is; null for any other character.</summary>
-    private static string? InFilledShape(int value) => value switch
+    /// <summary>The number or the letter in a filled circle or square, which NFKC leaves as it is; null for any other character. The prohibited list reads them too (T23).</summary>
+    internal static string? InFilledShape(int value) => value switch
     {
         (>= 0x24EB and <= 0x24FF) or (>= 0x2776 and <= 0x2793) or 0x1F10B or 0x1F10C
             => CharUnicodeInfo.GetNumericValue(char.ConvertFromUtf32(value), 0).ToString(CultureInfo.InvariantCulture),
@@ -306,7 +306,7 @@ public static partial class KnowledgeText
     };
 
     /// <summary>U+FDD0 to U+FDEF and the last two code points of each plane: never a character.</summary>
-    private static bool IsNoncharacter(int value) => value is >= 0xFDD0 and <= 0xFDEF || (value & 0xFFFE) == 0xFFFE;
+    internal static bool IsNoncharacter(int value) => value is >= 0xFDD0 and <= 0xFDEF || (value & 0xFFFE) == 0xFFFE;
 
     /// <summary>
     /// Format characters (Cf), control characters that are no tab or line break, every other
