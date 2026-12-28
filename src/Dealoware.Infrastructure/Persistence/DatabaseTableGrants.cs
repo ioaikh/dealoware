@@ -132,7 +132,7 @@ public static class DatabaseTableGrants
         "KnowledgeFiles",
         "KnowledgeRevisions",
         "KnowledgeSuggestions",
-        // T23: a photo's row moves with its state, and a delete marks it; the operator changes the
+        // T23: a photo's row says when it was shown, deleted and swept; the operator changes the
         // prohibited list, whose delete is soft. The engine deletes neither.
         "ListingPhotos",
         "ProhibitedEntries",

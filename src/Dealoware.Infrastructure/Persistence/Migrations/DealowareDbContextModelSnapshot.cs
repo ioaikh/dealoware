@@ -788,12 +788,6 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ArtifactId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Attempts")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("CheckedAt")
-                        .HasColumnType("TEXT");
-
                     b.Property<string>("CreatedAt")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -801,39 +795,15 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("DeletedAt")
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("FilesAttempt")
-                        .HasColumnType("INTEGER");
-
                     b.Property<int?>("Height")
                         .HasColumnType("INTEGER");
-
-                    b.Property<string>("Labels")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Lapses")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<string>("LastTakenAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("LeaseUntil")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("NextTryAt")
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("RefusedReason")
-                        .HasMaxLength(40)
-                        .HasColumnType("TEXT");
 
                     b.Property<string>("RequestedBySub")
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("State")
-                        .IsRequired()
-                        .HasMaxLength(12)
+                    b.Property<string>("ShownAt")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SweptAt")
@@ -841,13 +811,6 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("UpdatedAt")
                         .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("UploadExpiresAt")
-                        .IsRequired()
-                        .HasColumnType("TEXT");
-
-                    b.Property<string>("UploadedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<uint>("Version")
@@ -865,20 +828,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_ListingPhotos_Unswept")
                         .HasFilter("\"SweptAt\" IS NULL");
 
-                    b.HasIndex("NextTryAt")
-                        .HasDatabaseName("IX_ListingPhotos_NextTryAt")
-                        .HasFilter("\"NextTryAt\" IS NOT NULL");
-
                     b.HasIndex("ArtifactId", "CreatedAt")
                         .HasDatabaseName("IX_ListingPhotos_ArtifactId_CreatedAt");
 
                     b.HasIndex("RequestedBySub", "CreatedAt")
                         .HasDatabaseName("IX_ListingPhotos_RequestedBySub_CreatedAt");
 
-                    b.ToTable("ListingPhotos", null, t =>
-                        {
-                            t.HasCheckConstraint("CK_ListingPhotos_State", "\"State\" IN ('uploading', 'checking', 'shown', 'held', 'refused')");
-                        });
+                    b.ToTable("ListingPhotos", (string)null);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Prohibited.ProhibitedEntry", b =>
@@ -981,17 +937,6 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                             Normalized = "controlled substances",
                             Outcome = "block",
                             Text = "Controlled substances",
-                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
-                            Version = 0u
-                        },
-                        new
-                        {
-                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000500"),
-                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
-                            Kind = "category",
-                            Normalized = "sexual gory or hateful pictures",
-                            Outcome = "block",
-                            Text = "Sexual, gory or hateful pictures",
                             UpdatedAt = "2026-12-28T00:00:00.0000000Z",
                             Version = 0u
                         },

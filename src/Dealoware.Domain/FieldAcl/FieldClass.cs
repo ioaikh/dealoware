@@ -251,9 +251,9 @@ public sealed class FieldClass
     public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
 
     /// <summary>
-    /// T23 (E1.5, task document 4): a listing's photo as its owner's side has it: its state, the reason
-    /// of a refusal and its addresses. User (the listing's owner) reads its own listing's; CoreOwner
-    /// reads; every other caller type denied. What a signed-in person sees of someone else's listing,
+    /// T23 (E1.5, task document 4): a listing's photo as its owner's side has it, with its addresses.
+    /// User (the listing's owner) reads its own listing's; CoreOwner reads, and removes one (Write);
+    /// every other caller type denied. What a signed-in person sees of someone else's listing,
     /// the photos that are shown, is part of the listing's shown fields and not of this class.
     /// </summary>
     public static readonly FieldClass ListingPhoto = new("ListingPhoto");

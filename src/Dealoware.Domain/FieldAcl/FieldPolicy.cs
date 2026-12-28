@@ -257,10 +257,10 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.KnowledgePublic)
             return action == FieldAction.Read;
 
-        // T23 (task document 4): the operator reads a listing's photos, and keeps the prohibited list.
-        // The choice about a held photo is made with the release, under ListingHold.
+        // T23 (task document 4): the operator reads a listing's photos and removes one, and keeps the
+        // prohibited list.
         if (fieldClass == FieldClass.ListingPhoto)
-            return action == FieldAction.Read;
+            return action is FieldAction.Read or FieldAction.Write;
 
         if (fieldClass == FieldClass.ProhibitedEntry)
             return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
