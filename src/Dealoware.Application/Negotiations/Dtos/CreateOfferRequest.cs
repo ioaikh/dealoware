@@ -17,7 +17,7 @@ public class CreateOfferRequest
     public string? Currency { get; set; }
 
     /// <summary>
-    /// Optional terms describing the offer. NO contact info or PII.
+    /// Optional terms describing the offer. Stored as written.
     /// </summary>
     public string? Terms { get; set; }
 }

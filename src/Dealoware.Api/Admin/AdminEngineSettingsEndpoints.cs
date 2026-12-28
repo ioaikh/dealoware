@@ -49,10 +49,10 @@ namespace Dealoware.Api.Admin;
 /// limit in force (the default for a missing or bad row).
 /// </para>
 /// <para>
-/// T61 (task document 2.2, 2.4, 3.3; A6): the five field check settings at <c>BasePath/{key}</c>
-/// (<see cref="FieldCheckPaths"/>), built the same way, none seeded: the two contact checks and the
-/// two outside services take the text <c>on</c> or <c>off</c> and read as the one in force; the daily
-/// cap takes a whole number from 0 to 100,000. An outside service is turned on only while the
+/// T61 (task document 2.4, 3.3; A6): the three field check settings at <c>BasePath/{key}</c>
+/// (<see cref="FieldCheckPaths"/>), built the same way, none seeded: the two outside services take
+/// the text <c>on</c> or <c>off</c> and read as the one in force; the daily cap takes a whole number
+/// from 0 to 100,000. An outside service is turned on only while the
 /// engine has its key: without one, 400 with a sentence, and nothing changes.
 /// </para>
 /// </summary>
@@ -161,7 +161,7 @@ public static class AdminEngineSettingsEndpoints
         StringComparer.Ordinal);
 
     /// <summary>
-    /// T61 (task document 2.2, 2.4, 3.3): the five field check settings, by key: four that take the
+    /// T61 (task document 2.4, 3.3): the three field check settings, by key: two that take the
     /// JSON text <c>on</c> or <c>off</c>, exactly, and the daily cap, a whole number in its range.
     /// </summary>
     private static readonly IReadOnlyDictionary<string, Kind> FieldCheckKinds = FieldCheckSetting.Keys.ToDictionary(
@@ -184,20 +184,12 @@ public static class AdminEngineSettingsEndpoints
                     : null,
                 AdminEditCopy.FieldCheckSwitchInvalid,
                 (setting, policy, principal, _) => AdminReadProjection.TextSetting(
-                    setting, SwitchFrom(key, setting.Value) ? FieldCheckSetting.On : FieldCheckSetting.Off, policy, principal),
+                    setting, FieldCheckSetting.ServiceFrom(setting.Value) ? FieldCheckSetting.On : FieldCheckSetting.Off, policy, principal),
                 FieldCheckSetting.RowIds[key],
-                (value, services) => FieldCheckSetting.IsServiceKey(key) && value == FieldCheckSetting.On
-                                     && !AdminFieldChecksEndpoints.HasKey(services, AdapterOf(key))
+                (value, services) => value == FieldCheckSetting.On && !AdminFieldChecksEndpoints.HasKey(services, AdapterOf(key))
                     ? AdminEditCopy.FieldCheckNoKey
                     : null),
         StringComparer.Ordinal);
-
-    /// <summary>
-    /// Whether a field check switch is on, as a write reads it: the contact checks unless "off", the
-    /// services only when "on". A row not stored yet has the empty value, which is the default of each.
-    /// </summary>
-    internal static bool SwitchFrom(string key, string value)
-        => FieldCheckSetting.IsServiceKey(key) ? FieldCheckSetting.ServiceFrom(value) : FieldCheckSetting.ContactCheckFrom(value);
 
     private static string AdapterOf(string key)
         => Dealoware.Domain.FieldChecks.FieldCheckAdapters.Outside.Single(adapter => AdminFieldChecksEndpoints.SwitchOf(adapter) == key);
@@ -214,7 +206,7 @@ public static class AdminEngineSettingsEndpoints
         api.MapPatch("/pause-limit", PatchPauseLimit).WithName("AdminPatchPauseLimit");
 
         // T18 (task document §2.12): the five speed limits; T22 and T47 (2.9): the assistant's; T61
-        // (task document 3.3): the field checks' five.
+        // (task document 3.3): the field checks' three.
         foreach (var kind in SpeedKinds.Values.Concat(AssistantKinds.Values).Concat(FieldCheckKinds.Values))
         {
             api.MapGet("/" + kind.Key, (HttpContext context, DealowareDbContext db, IFieldPolicy fieldPolicy, CancellationToken cancellationToken)

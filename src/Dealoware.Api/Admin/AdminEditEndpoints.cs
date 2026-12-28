@@ -605,7 +605,6 @@ public static partial class AdminEditEndpoints
     /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>
     private static string FieldCheckRefusal(FieldRefusal refusal) => refusal.Reason switch
     {
-        FieldCheckReasons.ContactDetails => AdminEditCopy.TextHasContactDetails,
         FieldCheckReasons.RefusedWord => AdminEditCopy.TextHasRefusedWord,
         _ => AdminEditCopy.TextNotAccepted
     };

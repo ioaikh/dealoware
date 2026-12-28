@@ -17,7 +17,7 @@ public class CounterOfferRequest
     public string? Currency { get; set; }
 
     /// <summary>
-    /// Optional terms for the counter-offer. NO contact info or PII.
+    /// Optional terms for the counter-offer. Stored as written.
     /// </summary>
     public string? Terms { get; set; }
 }

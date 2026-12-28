@@ -3,18 +3,16 @@ using System.Text.RegularExpressions;
 namespace Dealoware.Domain.Negotiations;
 
 /// <summary>
-/// T15 (E3.12): offer terms have a length limit and cannot carry contact details.
-/// Terms are stored exactly as sent, or the offer is refused. T61 (task document 2.2): the
-/// operator can switch the contact check off (<c>offer-terms-contact-check</c>, on by default);
-/// nothing else reads what offer terms say: no term list, no chain and no model.
+/// T15 (E3.12): offer terms have a length limit. They are stored exactly as sent, or the offer is
+/// refused. T23 (task document 3.14): nothing reads what they say, so a person can write contact
+/// details there. <see cref="HasContactDetails"/> is for the platform's own texts and for the
+/// cleaning of what a model wrote.
 /// </summary>
 public static partial class OfferTerms
 {
     public const int MaxLength = 2000;
 
     public const string TooLong = "Terms must be at most 2000 characters.";
-
-    public const string ContactDetails = "Terms cannot contain contact details.";
 
     /// <summary>
     /// An offer's terms holding U+0000, which PostgreSQL cannot hold in their text column
@@ -24,26 +22,14 @@ public static partial class OfferTerms
     public static readonly string HasNul = StoredText.NulFault("Terms");
 
     /// <summary>Null when the terms may be stored. The refusal sentence otherwise.</summary>
-    /// <param name="terms">The terms as sent.</param>
-    /// <param name="checkContact">
-    /// T61: whether contact details are refused: the operator's switch, read by the caller. No
-    /// default, so that each caller says it. The length limit holds either way.
-    /// </param>
-    public static string? Refusal(string? terms, bool checkContact)
-    {
-        if (string.IsNullOrWhiteSpace(terms))
-            return null;
+    public static string? Refusal(string? terms)
+        => !string.IsNullOrWhiteSpace(terms) && terms.Trim().Length > MaxLength ? TooLong : null;
 
-        var text = terms.Trim();
-        if (text.Length > MaxLength)
-            return TooLong;
-
-        if (checkContact && HasContactDetails(text))
-            return ContactDetails;
-
-        return null;
-    }
-
+    /// <summary>
+    /// An email address, the start of a link or a run of ten digits or more. No user's write is
+    /// refused for one: the reasons of a rating and the platform's default strategies are, which are
+    /// the platform's own texts, and the knowledge filter takes them out of what a model wrote.
+    /// </summary>
     public static bool HasContactDetails(string text)
         => Email().IsMatch(text) || Link().IsMatch(text) || Phone(text);
 
