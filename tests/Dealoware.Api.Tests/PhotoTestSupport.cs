@@ -9,6 +9,7 @@ using Dealoware.Infrastructure.Photos;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.ListingTestHarness;
 
@@ -47,6 +48,11 @@ public class PhotoHost : SpeedWebApplicationFactory
     internal bool WithTheRealDecoder { get; init; }
 
     internal HookedPhotoStore Store { get; }
+
+    /// <summary>The statements the engine sends to its database.</summary>
+    internal CommandLog Commands { get; } = new();
+
+    protected override IEnumerable<IInterceptor> ExtraDbInterceptors => [Commands];
 
     /// <summary>Awaited with the work's token before the pictures are written.</summary>
     internal Func<CancellationToken, Task>? BeforePictures { get; set; }

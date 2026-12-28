@@ -153,6 +153,50 @@ public class ListingPhotoCleanupTests
     }
 
     [Fact]
+    public async Task FiveFailuresInARow_EndAPass_AndFewerBetweenTwoThatWork_DoNot()
+    {
+        Assert.Equal(5, PhotoCleanupService.MostFailures);
+        await using var host = new PhotoHost();
+        var (owner, listing) = await ListingOfAsync(host);
+        // On PostgreSQL other tests' photos may be due too: they go first.
+        while (await CleanUpAsync(host) > 0)
+        {
+        }
+
+        await PastSlotsAsync(host, listing, owner.Sub, 10, DateTimeOffset.UtcNow.AddHours(-2), deleted: true);
+        var due = await DueAsync();
+        Assert.Equal(10, due.Count);
+        var works = new HashSet<Guid> { due[4], due[9] };
+        var asked = new HashSet<Guid>();
+        host.Store.Before = (_, name, _) =>
+        {
+            var photo = due.Single(id => name.Contains(id.ToString("D"), StringComparison.Ordinal));
+            asked.Add(photo);
+            return works.Contains(photo) ? Task.CompletedTask : Task.FromException(Down());
+        };
+
+        // Eight fail, never five in a row: the pass goes to its end.
+        host.LogCollector.Clear();
+        Assert.Equal(2, await CleanUpAsync(host));
+        Assert.Equal(10, asked.Count);
+        Assert.Contains(
+            host.LogCollector.Lines,
+            l => l.Contains("[Photos] The clean-up failed on 8 photos (test-down) and removed 2", StringComparison.Ordinal));
+
+        // All of the eight left fail: it ends at the fifth.
+        asked.Clear();
+        Assert.Equal(0, await CleanUpAsync(host));
+        Assert.Equal((await DueAsync()).Take(5).Order(), asked.Order());
+
+        async Task<IReadOnlyList<Guid>> DueAsync()
+        {
+            using var scope = host.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<IListingPhotoRepository>()
+                .GetDueForSweepAsync(host.Clock.GetUtcNow(), PhotoCleanupService.MostOfOnePass);
+        }
+    }
+
+    [Fact]
     public void TheCleanUp_RunsEveryTenMinutes_OnlyWhereThereIsAStore()
     {
         Assert.Equal(TimeSpan.FromMinutes(10), PhotoCleanupService.Interval);

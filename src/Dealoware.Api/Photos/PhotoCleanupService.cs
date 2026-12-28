@@ -21,7 +21,7 @@ public sealed class PhotoCleanupService(
     /// <summary>The most photos of one pass; the rest wait for the next.</summary>
     public const int MostOfOnePass = 500;
 
-    /// <summary>A pass ends after this many photos the store failed on: it is down.</summary>
+    /// <summary>A pass ends after this many photos in a row the store failed on: it is down.</summary>
     public const int MostFailures = 5;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,7 +49,7 @@ public sealed class PhotoCleanupService(
     {
         await using var scope = scopes.CreateAsyncScope();
         var photos = scope.ServiceProvider.GetRequiredService<IListingPhotoRepository>();
-        var (removed, failed) = (0, 0);
+        var (removed, failed, inARow) = (0, 0, 0);
         var reason = string.Empty;
         foreach (var photoId in await photos.GetDueForSweepAsync(clock.GetUtcNow(), MostOfOnePass, cancellationToken))
         {
@@ -62,11 +62,13 @@ public sealed class PhotoCleanupService(
             catch (PhotoStoreException ex)
             {
                 reason = ex.Reason;
-                if (++failed == MostFailures)
+                failed++;
+                if (++inARow == MostFailures)
                     break;
                 continue;
             }
 
+            inARow = 0;
             if (await photos.SweepAsync(photoId, clock.GetUtcNow(), cancellationToken))
                 removed++;
         }

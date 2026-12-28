@@ -307,6 +307,119 @@ public class ListingPhotoTests(PhotoHost host) : IClassFixture<PhotoHost>
     }
 
     [Fact]
+    public async Task T23_10_AnothersPhoto_UnderTheCallersOwnListing_Is404_AndStaysAsItWas()
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var other = await RegisterAsync(host, "other");
+        var listing = await CreateIdAsync(owner.Client);
+        var photo = await AddAsync(host, owner.Client, listing);
+        var waiting = await SentAsync(host, owner.Client, listing);
+        var own = await CreateIdAsync(other.Client);
+        var before = await StateAsync();
+
+        foreach (var one in new[] { photo, waiting.Photo })
+        {
+            await NotFoundAsync(await UploadedAsync(other.Client, waiting with { Listing = own, Photo = one }));
+            await NotFoundAsync(await DeleteAsync(other.Client, own, one));
+        }
+
+        Assert.Equal(before, await StateAsync());
+        Assert.Equal([photo], await ListedAsync(owner.Client, listing));
+        Assert.Empty(await ListAsync(other.Client, own));
+
+        async Task<string[]> StateAsync()
+        {
+            var state = new List<string>();
+            foreach (var one in new[] { photo, waiting.Photo })
+            {
+                var row = await RowAsync(host, one);
+                state.Add($"{row.ArtifactId} {row.Version} {row.UpdatedAt:O} {row.ShownAt:O} {row.DeletedAt:O} {string.Join(' ', FilesOf(host, one))}");
+            }
+
+            return [.. state];
+        }
+    }
+
+    [Fact]
+    public async Task T23_10_ASuspendedOwnersPhotos_Are404ForOthers_AndBackWithTheOwner()
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var other = await RegisterAsync(host, "other");
+        var listing = await CreateIdAsync(owner.Client);
+        var photo = await AddAsync(host, owner.Client, listing);
+        Assert.Equal([photo], await ListedAsync(other.Client, listing));
+
+        await DeliveryTestSupport.SuspendParticipantAsync(host, owner.Sub);
+        await NotFoundAsync(await other.Client.GetAsync(PhotosOf(listing)));
+
+        await host.ReadAsync(db => db.Participants.Where(p => p.Sub == owner.Sub).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsActive, true)));
+        Assert.Equal([photo], await ListedAsync(other.Client, listing));
+    }
+
+    [Fact]
+    public async Task T23_01_TheFirstSlotIsTheCover_WhicheverFileCameFirst()
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var other = await RegisterAsync(host, "other");
+        var word = "photo" + TestIds.Letters(12);
+        var listing = await CreateIdAsync(owner.Client, Body(word));
+        var first = await SentAsync(host, owner.Client, listing, Picture(400, 200));
+        var second = await SentAsync(host, owner.Client, listing, Picture(200, 400));
+
+        await ShownAsync(second);
+        await CoverIsAsync(second, second);
+        await ShownAsync(first);
+        await CoverIsAsync(first, first, second);
+
+        async Task ShownAsync(PhotoSlot slot)
+        {
+            using var response = await UploadedAsync(owner.Client, slot);
+            await AnswerAsync(HttpStatusCode.OK, response);
+        }
+
+        async Task CoverIsAsync(PhotoSlot cover, params PhotoSlot[] all)
+        {
+            var list = await ListAsync(other.Client, listing);
+            Assert.Equal(
+                all.Select(s => (s.Photo, s.Photo == cover.Photo)),
+                list.Select(p => (p.GetProperty("photoId").GetGuid(), p.GetProperty("cover").GetBoolean())));
+            var found = await FoundAsync(other.Client, word, listing);
+            Assert.Equal(all.Length, found.GetProperty("photoCount").GetInt32());
+            await AssertCoverAsync(cover.Photo, found);
+        }
+    }
+
+    /// <summary>The result's cover is the photo's small picture.</summary>
+    private async Task AssertCoverAsync(Guid photo, JsonElement found)
+        => Assert.Equal(await host.Store.Files.GetAsync(PhotoFiles.Small(photo)), host.Store.Files.Open(found.GetProperty("cover").GetString()!));
+
+    [Fact]
+    public async Task ASearchPage_ReadsItsPhotosByOneQuery_AndEachListingHasItsOwnCover()
+    {
+        var owner = await RegisterAsync(host, "owner");
+        var other = await RegisterAsync(host, "other");
+        var word = "photo" + TestIds.Letters(12);
+        var wide = await CreateIdAsync(owner.Client, Body(word));
+        var tall = await CreateIdAsync(owner.Client, Body(word));
+        var covers = new Dictionary<Guid, Guid>
+        {
+            [wide] = await AddAsync(host, owner.Client, wide, Picture(400, 200)),
+            [tall] = await AddAsync(host, owner.Client, tall, Picture(200, 400))
+        };
+        await AddAsync(host, owner.Client, tall, Picture(300, 300));
+
+        host.Commands.Start();
+        using var response = await other.Client.GetAsync($"/search/artifacts?q={word}");
+        var sent = host.Commands.Stop();
+
+        var results = (await AnswerAsync(HttpStatusCode.OK, response)).GetProperty("results").EnumerateArray().ToArray();
+        Assert.Equal([(tall, 2), (wide, 1)], results.Select(r => (r.GetProperty("id").GetGuid(), r.GetProperty("photoCount").GetInt32())));
+        foreach (var result in results)
+            await AssertCoverAsync(covers[result.GetProperty("id").GetGuid()], result);
+        Assert.Single(sent, text => text.Contains("\"ListingPhotos\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task T23_10_AListingMovedToAnother_TakesItsPhotosWithIt()
     {
         var before = await RegisterAsync(host, "before");
