@@ -79,12 +79,12 @@ public partial class AdminListPageTests
         var (deletedNegotiation, _) = Negotiation.Create(artifact.Id, alpha.Sub, beta.Sub, "sell", "buy");
         db.Negotiations.AddRange(open!, closed, deletedNegotiation!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", terms ?? $"{prefix}-terms", checkContact: true);
-        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", $"{prefix}-accepted", checkContact: true);
+        var (openOffer, _) = Offer.Create(open!.Id, alpha.Sub, beta.Sub, 1234.5m, "USD", terms ?? $"{prefix}-terms");
+        var (accepted, _) = Offer.Create(open.Id, beta.Sub, alpha.Sub, 20m, "EUR", $"{prefix}-accepted");
         accepted!.Accept(alpha.Sub);
-        var (superseded, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-superseded", checkContact: true);
+        var (superseded, _) = Offer.Create(closed.Id, alpha.Sub, beta.Sub, 30m, "USD", $"{prefix}-superseded");
         superseded!.Supersede();
-        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted", checkContact: true);
+        var (deletedOffer, _) = Offer.Create(open.Id, alpha.Sub, beta.Sub, 40m, "USD", $"{prefix}-deleted");
         db.Offers.AddRange(openOffer!, accepted, superseded, deletedOffer!);
 
         var (strategy, _) = Strategy.Create(alpha.Sub, $"{prefix}-strat", $"{prefix}-STRATEGY-TEXT");
@@ -628,7 +628,7 @@ public partial class AdminListPageTests
         var goneThing = Artifact.Create(gone.Sub, [SubjectEntity.Create($"{prefix}-GoneThing", "d")], "sell");
         var (live, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
         var (goneNegotiation, _) = Negotiation.Create(goneThing.Id, alpha.Sub, gone.Sub, "sell", "buy");
-        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t", checkContact: true);
+        var (orphanOffer, _) = Offer.Create(goneNegotiation!.Id, alpha.Sub, gone.Sub, 6m, "USD", "t");
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();

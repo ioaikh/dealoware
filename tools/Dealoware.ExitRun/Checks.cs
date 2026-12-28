@@ -496,6 +496,9 @@ internal sealed record ListingInput(
 /// <summary>T19 (C17): the signed deal's content.</summary>
 internal static class DealChecks
 {
+    /// <summary>The accepted offer's terms (C10, T23): they hold an email address, which an offer may.</summary>
+    public static string AcceptedTerms(string runId) => $"TEST terms B terms-{runId}@example.com";
+
     /// <summary>The failures of one deal text against what the run agreed and listed.</summary>
     public static List<string> Check(
         string dealText,
@@ -532,7 +535,7 @@ internal static class DealChecks
         Want(Guid.TryParse(Text(deal, "negotiationId"), out var n) && n == ids.N1, "the deal names another negotiation");
         Want(Guid.TryParse(Text(deal, "offerId"), out var o) && o == ids.O2, "the deal names another offer");
         Want(Number(deal, "amount") == 35m && Text(deal, "currency") == "USD", "the deal's amount is not 35 USD");
-        Want(Text(deal, "terms") == "TEST terms B", "the deal's terms are not the accepted offer's");
+        Want(Text(deal, "terms") == AcceptedTerms(runId), "the deal's terms are not the accepted offer's");
 
         var parties = new[] { Member(deal, "partyA"), Member(deal, "partyB") };
         var sellerParty = parties.FirstOrDefault(p => Text(p, "sub") == seller.Sub);

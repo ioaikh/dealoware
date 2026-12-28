@@ -578,7 +578,7 @@ public static class AdminEditPage
     }
 
     /// <summary>
-    /// T61 (task document 3.3): one of the four field check switches on S-E1, on or off. Its words
+    /// T61 (task document 3.3): one of the two field check switches on S-E1, on or off. Its words
     /// (<see cref="AdminConsoleCopy.FieldCheckSettingAbout"/>) stand on the page above it, in view
     /// before anyone edits, and the two buttons name them.
     /// </summary>

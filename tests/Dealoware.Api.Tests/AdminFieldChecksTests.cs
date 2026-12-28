@@ -19,14 +19,14 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T61-14 (task document 2.5, 3.3): the operator's edit of a listing's name or description. A text
-/// that the rules, a list or an end rule refuses is a field's error in the console's own fixed words,
+/// that a list or an end rule refuses is a field's error in the console's own fixed words,
 /// which repeat neither the text nor the word, with nothing stored; a text the check is not sure of
 /// passes, since a hold waits for the operator; a text sent as it is stored is not checked.
 /// <para>
 /// T61-17 (task document 2.4, 3.3): the operator's API of the field checks, through the real routes
 /// and the real session gate: the read of the setup; a chain replaced with its token, each rule's
 /// sentence, 428 and 409; an entry added in its matching form, listed in pages, deleted for good; the
-/// five settings, and the outside service that is not turned on without its key; every write's audit
+/// three settings, and the outside service that is not turned on without its key; every write's audit
 /// row. The queue is <see cref="FieldTermProposalTests"/>'; each route's refusal without a session, an
 /// origin or a token is <c>AdminRouteDenialTests</c>'; the release's own cases are
 /// <c>ListingHoldTests</c>'.
@@ -87,18 +87,37 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         var (session, listing) = await ListingAsync();
         await AddTermAsync(_host, FieldKinds.Every, FieldTermLists.Refuse, "zyxw");
 
-        await AssertRefusedAsync(session, listing, new { name = "call 202-555-0143" }, ("name", AdminEditCopy.TextHasContactDetails));
-        await AssertRefusedAsync(session, listing, new { description = "see www.example.org" }, ("description", AdminEditCopy.TextHasContactDetails));
         await AssertRefusedAsync(session, listing, new { name = "a zyxw" }, ("name", AdminEditCopy.TextHasRefusedWord));
+        await AssertRefusedAsync(session, listing, new { description = "see the ZYXW" }, ("description", AdminEditCopy.TextHasRefusedWord));
         await AssertRefusedAsync(
-            session, listing, new { name = "me@example.com", description = "me@example.com" },
-            ("name", AdminEditCopy.TextHasContactDetails), ("description", AdminEditCopy.TextHasContactDetails));
-        // The contact rules come first, and a write they refuse goes no further.
-        await AssertRefusedAsync(session, listing, new { name = "a zyxw", description = "me@example.com" }, ("description", AdminEditCopy.TextHasContactDetails));
+            session, listing, new { name = "a zyxw", description = "a zyxw" },
+            ("name", AdminEditCopy.TextHasRefusedWord), ("description", AdminEditCopy.TextHasRefusedWord));
+        // One refused field refuses the whole edit.
+        await AssertRefusedAsync(session, listing, new { name = "a zyxw", description = "A plain text" }, ("name", AdminEditCopy.TextHasRefusedWord));
         Assert.DoesNotContain("zyxw", AdminEditCopy.TextHasRefusedWord, StringComparison.Ordinal);
 
         await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Refuse);
         await AssertRefusedAsync(session, listing, new { description = "A plain text" }, ("description", AdminEditCopy.TextNotAccepted));
+    }
+
+    /// <summary>T23-80: the operator's text may hold contact details too, stored and answered as written.</summary>
+    [Theory]
+    [InlineData("Write to me@example.com")]
+    [InlineData("call 202-555-0143")]
+    [InlineData("see https://example.org/lamp")]
+    public async Task T23_80_TheOperatorsText_MayHoldAContactDetail(string text)
+    {
+        var (session, listing) = await ListingAsync();
+        using (var response = await PatchAsync(session, listing, new { name = text, description = text }))
+        {
+            var answer = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == HttpStatusCode.OK, answer);
+            Assert.Contains(text, answer, StringComparison.Ordinal);
+        }
+
+        var stored = await StoredAsync(listing);
+        Assert.Equal((text, text, ListingStatus.Active), (stored.Name, stored.Description, stored.Status));
+        Assert.Empty(await HoldsAsync(_host, listing));
     }
 
     /// <summary>With an end rule of hold the operator's text is stored and nothing is put on hold.</summary>
@@ -122,7 +141,8 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
     public async Task T61_14_ATextWithANoncharacter_IsCheckedLikeAnyOther()
     {
         var (session, listing) = await ListingAsync();
-        await AssertRefusedAsync(session, listing, new { name = "call 202-55\uFFFE5-0143" }, ("name", AdminEditCopy.TextHasContactDetails));
+        await AddTermAsync(_host, FieldKinds.Subject, FieldTermLists.Refuse, "zyxw");
+        await AssertRefusedAsync(session, listing, new { name = "a zy\uFFFExw" }, ("name", AdminEditCopy.TextHasRefusedWord));
         using (var response = await PatchAsync(session, listing, new { name = "TEST lamp\uFFFE two" }))
             Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         Assert.Equal("TEST lamp\uFFFE two", (await StoredAsync(listing)).Name);
@@ -132,13 +152,12 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
     [Fact]
     public async Task T61_14_OnlyAChangedText_IsChecked()
     {
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
-        var (session, listing) = await ListingAsync("write to me@example.com");
-        await UnsetAsync(_host, FieldCheckSetting.ListingContactCheckKey);
+        var (session, listing) = await ListingAsync("a zyxw lamp");
+        await AddTermAsync(_host, FieldKinds.Subject, FieldTermLists.Refuse, "zyxw");
 
-        using (var response = await PatchAsync(session, listing, new { name = "write to me@example.com", description = "A new text" }))
+        using (var response = await PatchAsync(session, listing, new { name = "a zyxw lamp", description = "A new text" }))
             Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-        Assert.Equal(("write to me@example.com", "A new text"), ((await StoredAsync(listing)).Name, (await StoredAsync(listing)).Description));
+        Assert.Equal(("a zyxw lamp", "A new text"), ((await StoredAsync(listing)).Name, (await StoredAsync(listing)).Description));
     }
 
     // ---- T61-17: the read ------------------------------------------------------------------------------
@@ -509,19 +528,17 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         Assert.Equal(2, (await AuditAsync(entry.Id)).Count);
     }
 
-    // ---- T61-17: the five settings ---------------------------------------------------------------------
+    // ---- T61-17: the three settings --------------------------------------------------------------------
 
     [Fact]
-    public async Task T61_17_TheFiveSettings_ReadTheirDefaults_ChangeWithTheirTokens_EachAudited()
+    public async Task T61_17_TheThreeSettings_ReadTheirDefaults_ChangeWithTheirTokens_EachAudited()
     {
         var session = await AdminSessionAsync(_host);
         Assert.Equal(
-            ["offer-terms-contact-check", "listing-contact-check", "field-check-jev", "field-check-model", "field-check-daily-calls"],
+            ["field-check-jev", "field-check-model", "field-check-daily-calls"],
             FieldCheckSetting.Keys);
         foreach (var (key, value, next) in new[]
                  {
-                     (FieldCheckSetting.OfferTermsContactCheckKey, "\"on\"", "\"off\""),
-                     (FieldCheckSetting.ListingContactCheckKey, "\"on\"", "\"off\""),
                      (FieldCheckSetting.JevKey, "\"off\"", "\"off\""),
                      (FieldCheckSetting.ModelKey, "\"off\"", "\"off\""),
                      (FieldCheckSetting.DailyCallsKey, "1000", "0"),
@@ -548,11 +565,10 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
     }
 
     [Theory]
-    [InlineData(FieldCheckSetting.OfferTermsContactCheckKey, "\"Off\"")]
-    [InlineData(FieldCheckSetting.OfferTermsContactCheckKey, "false")]
-    [InlineData(FieldCheckSetting.ListingContactCheckKey, "\"no\"")]
-    [InlineData(FieldCheckSetting.ListingContactCheckKey, "null")]
     [InlineData(FieldCheckSetting.JevKey, "\"ON\"")]
+    [InlineData(FieldCheckSetting.JevKey, "false")]
+    [InlineData(FieldCheckSetting.ModelKey, "\"no\"")]
+    [InlineData(FieldCheckSetting.ModelKey, "null")]
     [InlineData(FieldCheckSetting.ModelKey, "1")]
     [InlineData(FieldCheckSetting.DailyCallsKey, "-1")]
     [InlineData(FieldCheckSetting.DailyCallsKey, "100001")]

@@ -10,8 +10,8 @@ namespace Dealoware.Infrastructure.FieldChecks;
 /// <summary>
 /// T61 (E1.8, PRD decision 88, task document 2.4): TypeSafe AI's decision engine, Jev. One call with
 /// one Choice question for each text: the question's key is the text's position, and the state holds
-/// the texts under the same keys. The options are "fits", "contact-details" and "wrong-kind"; the
-/// last two are a deny. Each answer has its own confidence, and below <see cref="SureFrom"/> it is
+/// the texts under the same keys. The options are "fits" and "wrong-kind"; the
+/// second is a deny. Each answer has its own confidence, and below <see cref="SureFrom"/> it is
 /// not sure. An answer that says it comes from another version of Jev than the one asked is not used.
 /// </summary>
 public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
@@ -41,21 +41,21 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
 
     public string Name => FieldCheckAdapters.Jev;
 
-    public async Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails, CancellationToken cancellationToken)
+    public async Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         using var request = new HttpRequestMessage(HttpMethod.Post, Address)
         {
-            Content = FieldCheckGuard.JsonBody(Body(_model, texts, askAboutContactDetails))
+            Content = FieldCheckGuard.JsonBody(Body(_model, texts))
         };
         using var response = await _http.SendAsync(request, cancellationToken);
         if (response.StatusCode != HttpStatusCode.OK)
             throw FieldCheckProviderException.OfStatus((int)response.StatusCode);
-        return Read(await response.Content.ReadAsByteArrayAsync(cancellationToken), texts, askAboutContactDetails);
+        return Read(await response.Content.ReadAsByteArrayAsync(cancellationToken), texts);
     }
 
     /// <summary>The body of a call. The accuracy test measures it to say what a run can cost.</summary>
-    public static byte[] Body(string model, IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails)
+    public static byte[] Body(string model, IReadOnlyList<OutsideFieldText> texts)
     {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, Plain))
@@ -75,7 +75,7 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
                 json.WriteString("type", "choice");
                 json.WriteString("instructions", FieldCheckQuestions.JevInstructions(KeyOf(text), text.Kind));
                 json.WriteStartObject("criteria");
-                foreach (var (option, meaning) in FieldCheckQuestions.JevOptions(askAboutContactDetails))
+                foreach (var (option, meaning) in FieldCheckQuestions.JevOptions)
                     json.WriteString(option, meaning);
                 json.WriteEndObject();
                 json.WriteEndObject();
@@ -88,7 +88,7 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
         return buffer.ToArray();
     }
 
-    private ProviderAnswer Read(byte[] body, IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails)
+    private ProviderAnswer Read(byte[] body, IReadOnlyList<OutsideFieldText> texts)
     {
         try
         {
@@ -104,7 +104,7 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
 
             var usage = root.GetProperty("usage");
             return new ProviderAnswer(
-                texts.Select(t => Finding(answers, KeyOf(t), askAboutContactDetails)).ToList(),
+                texts.Select(t => Finding(answers, KeyOf(t))).ToList(),
                 _model,
                 usage.GetProperty("input_tokens").GetInt64(),
                 usage.GetProperty("output_tokens").GetInt64());
@@ -116,7 +116,7 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
     }
 
     /// <summary>One text's answer; a missing answer, or an option that was not given, makes that text not sure and no other.</summary>
-    private static FieldFinding Finding(JsonElement answers, string key, bool askAboutContactDetails)
+    private static FieldFinding Finding(JsonElement answers, string key)
     {
         if (!answers.TryGetProperty(key, out var answer)
             || answer.ValueKind != JsonValueKind.Object
@@ -130,7 +130,6 @@ public sealed class JevFieldCheck : IFieldCheckProvider, IDisposable
         FieldFinding? finding = choice.GetString() switch
         {
             FieldCheckQuestions.Fits => FieldFinding.Allow(FieldCheckReasons.Fits),
-            FieldCheckQuestions.ContactDetails when askAboutContactDetails => FieldFinding.Deny(FieldCheckReasons.ContactDetails),
             FieldCheckQuestions.WrongKind => FieldFinding.Deny(FieldCheckReasons.WrongKind),
             _ => null
         };

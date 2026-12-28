@@ -113,13 +113,14 @@ public class FieldCheckPrivacyTests : IClassFixture<FieldCheckHost>, IAsyncLifet
         var buyer = await RegisterAsync(_host, "buyer");
         const string entry = "zyxwentry", text = "zyxwtext", contact = "zyxwcontact@example.com", value = "zyxwvalue";
         await AddTermAsync(_host, FieldKinds.Every, FieldTermLists.Refuse, entry);
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, value);
-        await SetAsync(_host, FieldCheckSetting.OfferTermsContactCheckKey, value);
+        await SetAsync(_host, FieldCheckSetting.JevKey, value);
+        foreach (var (key, id) in OldContactSwitches)
+            await SetAsync(_host, key, value, id);
         _host.LogCollector.Clear();
 
-        // Refused by the list and by the rules.
+        // Refused by the list; with a contact detail, stored.
         await TextAsync(PostJsonAsync(owner.Client, "/artifacts", Body($"{text} {entry}")), HttpStatusCode.BadRequest);
-        await TextAsync(PostJsonAsync(owner.Client, "/artifacts", Body(contact)), HttpStatusCode.BadRequest);
+        await TextAsync(PostJsonAsync(owner.Client, "/artifacts", Body(contact)), HttpStatusCode.Created);
         // Held, released, and accepted.
         await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Hold);
         var listing = await CreateIdAsync(owner.Client, Body(text));
@@ -127,13 +128,13 @@ public class FieldCheckPrivacyTests : IClassFixture<FieldCheckHost>, IAsyncLifet
         await TextAsync(NegotiationStartHelper.StartAsync(buyer.Client, listing, entry), HttpStatusCode.BadRequest);
         var negotiation = await StartIdAsync(buyer.Client, listing);
         await TextAsync(PostJsonAsync(buyer.Client, $"/negotiations/{negotiation}/offers",
-            JsonSerializer.Serialize(new { amount = 1m, currency = "USD", terms = contact })), HttpStatusCode.BadRequest);
+            JsonSerializer.Serialize(new { amount = 1m, currency = "USD", terms = contact })), HttpStatusCode.Created);
 
         var lines = _host.LogCollector.Lines;
         Assert.NotEmpty(lines);
         foreach (var hidden in new[] { entry, text, contact, value })
             Assert.DoesNotContain(lines, l => l.Contains(hidden, StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(lines, l => l.Contains("|Warning|", StringComparison.Ordinal) && l.Contains(FieldCheckSetting.ListingContactCheckKey, StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("|Warning|", StringComparison.Ordinal) && l.Contains(FieldCheckSetting.JevKey, StringComparison.Ordinal));
     }
 
     // ---- The two field classes ------------------------------------------------------------------------

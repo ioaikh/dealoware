@@ -113,8 +113,8 @@ public class ListingPhotoRowTests
     {
         [(typeof(ListingPhoto), nameof(ListingPhoto.Show))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Show(2, 1, now)),
         [(typeof(ListingPhoto), nameof(ListingPhoto.Delete))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Delete(now)),
-        [(typeof(ListingHold), nameof(ListingHold.SetFindings))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => { h.SetFindings(Doubt, told: true, now); return true; }),
         [(typeof(ListingPhoto), nameof(ListingPhoto.Sweep))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Sweep(now)),
+        [(typeof(ListingHold), nameof(ListingHold.SetFindings))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => { h.SetFindings(Doubt, told: true, now); return true; }),
         [(typeof(ListingHold), nameof(ListingHold.End))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => h.End(ListingHold.EndedByOperator, now)),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Change))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => { e.Change("two", null, ProhibitedOutcome.Hold, now); return true; }),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Delete))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => e.Delete(now)),

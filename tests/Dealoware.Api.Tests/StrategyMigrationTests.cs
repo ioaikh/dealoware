@@ -191,8 +191,7 @@ public class StrategyMigrationTests
         var guardrails = StrategyRules.Validate(
             new StrategyGuardrailsInput(LowestValue: 80, HighestValue: 120.5m, Currency: "usd", AcceptNeedsOwner: false, AcceptedTerms: ["Pick-up only"], StricterAfterDeal: true),
             DateTimeOffset.UtcNow,
-            stored: null,
-            checkContact: true).Guardrails!;
+            stored: null).Guardrails!;
         var made = Strategy.Create(owner, "Made by T21", null, guardrails).Strategy!;
         await using (var db = new DealowareDbContext(options))
         {

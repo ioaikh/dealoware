@@ -121,13 +121,10 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         var values = await IdentityValuesAsync(owner, buyer);
 
         // Text the owner wrote, holding an email and a phone run of its own (not the run's): answered as written (point M).
-        // T61 (task document 6): stored with the listings' contact check switched off, as a listing
-        // stored before T61 is; what the doorway says of it does not change.
+        // T23-82: what the doorway says of the account does not change with it.
         var word = ListingSearchCalls.Word();
         var description = $"Write to desk.{word.ToLowerInvariant()}@example.org or call 555 0100 2233 for the {word} frame";
-        await FieldCheckTestSupport.SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
         var listing = await ListingTestHarness.CreateIdAsync(owner.Client, FullListingBody(word, description));
-        await FieldCheckTestSupport.ResetAsync(_host);
         var original = await StrategyTestSupport.CreateIdAsync(owner.Client,
             """{"name":"TEST hold","strategyBody":"Hold at the asking price.","guardrails":{"lowestValue":400,"currency":"USD"}}""");
         await StrategyTestSupport.AttachOkAsync(owner.Client, StrategyTestSupport.OnListing(listing), original);
@@ -163,6 +160,55 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         using var read = await buyer.Client.GetAsync($"/negotiations/{negotiation}");
         var negotiationRead = await PlatformTestSupport.JsonOf(read, HttpStatusCode.OK);
         Assert.Equal(owner.ContactEmail, negotiationRead.GetProperty("counterpartyContactEmail").GetString());
+    }
+
+    /// <summary>
+    /// T23-82: what a person writes about themselves is theirs to show, and it opens nothing else. The
+    /// listing and the terms hold an email address, a link and a phone number, read by the other side as
+    /// written; the account's own name, login email and contact email are in no read of the person, in
+    /// no doorway answer and in no event before an accept.
+    /// </summary>
+    [Fact]
+    public async Task T23_82_WithContactDetailsInAListingAndInTerms_TheAccountsOwnFieldsStillShowToNobodyBeforeAnAccept()
+    {
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var values = await IdentityValuesAsync(owner, buyer);
+        var word = ListingSearchCalls.Word();
+        const string contact = "Write to desk@example.org, see www.example.net or call 202-555-0143";
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client, FullListingBody(word, contact));
+        var negotiation = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
+        Guid offer;
+        using (var placed = await ListingTestHarness.PostJsonAsync(owner.Client, $"/negotiations/{negotiation}/offers",
+                   JsonSerializer.Serialize(new { amount = 500m, currency = "USD", terms = contact })))
+            offer = (await PlatformTestSupport.JsonOf(placed, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+
+        // The buyer's own reads. They name the parties' subs, as built, and nothing else of the owner's account.
+        var ownersAccount = values.Take(values.Count / 2).Where(v => v != owner.Sub).ToList();
+        Assert.Contains(owner.ContactEmail, ownersAccount);
+        Assert.Contains(owner.DisplayName, ownersAccount);
+        foreach (var path in new[] { $"/search/artifacts?q={word}", $"/negotiations/{negotiation}", "/negotiations", $"/negotiations/{negotiation}/history", $"/offers/{offer}", "/offers" })
+        {
+            using var read = await buyer.Client.GetAsync(path);
+            var text = await read.Content.ReadAsStringAsync();
+            Assert.True(read.StatusCode == HttpStatusCode.OK, $"{path}: {(int)read.StatusCode} {text}");
+            foreach (var value in ownersAccount)
+                Assert.False(text.Contains(value, StringComparison.OrdinalIgnoreCase), $"{path} holds a value of the owner's account.");
+            if (path.StartsWith("/search", StringComparison.Ordinal) || path == $"/offers/{offer}")
+                Assert.Contains(contact, text, StringComparison.Ordinal);
+        }
+
+        foreach (var party in new[] { owner, buyer })
+        {
+            var answers = await EveryReadAsync(party, negotiation, listing, word);
+            AssertNoIdentity(answers, values, "before the accept");
+            Assert.Contains(contact, answers.Single(a => a.Tool == "get_negotiation").Text, StringComparison.Ordinal);
+        }
+
+        var events = JsonSerializer.Serialize(await EventTestSupport.EventsOfNegotiationAsync(_host, negotiation));
+        Assert.Contains("offer-placed", events, StringComparison.Ordinal);
+        foreach (var hidden in ownersAccount.Append("desk@example.org"))
+            Assert.DoesNotContain(hidden, events, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

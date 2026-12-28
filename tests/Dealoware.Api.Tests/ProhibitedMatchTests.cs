@@ -64,6 +64,28 @@ public class ProhibitedMatchTests
     [InlineData("cocaine", "co\u115F\u1160caine", true)]
     [InlineData("cocaine", "co\uFFA0caine", true)]
     [InlineData("caf\u00E9 racer", "cafe racers", true)]
+    [InlineData("xanax", "Xanax\u2122 bars", true)]
+    [InlineData("adderall", "Adderall\u2122", true)]
+    [InlineData("oxycontin", "OxyContin\u2120", true)]
+    [InlineData("percocet", "Percocet\u00B9", true)]
+    [InlineData("rifle", "Rifle\u00B2", true)]
+    [InlineData("rifle", "rifle\u2460", true)]
+    [InlineData("rifle", "rifle\u2776", true)] // a number in a filled circle
+    [InlineData("rifle", "rifle\u2082", true)] // a lowered number
+    [InlineData("xanax", "Xanax\U0001F16A bars", true)] // the raised MC sign
+    [InlineData("vicodin", "Vicodin\u00AE", true)]
+    [InlineData("xanax", "Xanaxtm", false)]
+    [InlineData("1:1 replica", "a \u2460:\u2460 replica", true)]
+    [InlineData("1:1 replica", "a \u2776:\u2776 replica", true)]
+    [InlineData("fake driver's license", "fake driver\u02BCs license", true)]
+    [InlineData("fake driver's license", "fake driver\uA78Cs license", true)]
+    [InlineData("rifle", "the rifle\u02BCs case", true)]
+    [InlineData("cocaine", "co\uFDD0caine", true)] // never characters
+    [InlineData("cocaine", "co\uFDEFcaine", true)]
+    [InlineData("cocaine", "co\uFFFEcaine", true)]
+    [InlineData("cocaine", "co\uFFFFcaine", true)]
+    [InlineData("cocaine", "co\U0001FFFEcaine", true)]
+    [InlineData("cocaine", "co\U0010FFFFcaine", true)]
     public void T23_23_AWordMatches(string entry, string text, bool found)
         => Assert.Equal(found ? [entry] : [], WordsIn(ListOf((entry, ProhibitedOutcome.Block)), text));
 
@@ -90,6 +112,44 @@ public class ProhibitedMatchTests
         var form = ProhibitedForm.Of($"Fr\u00EAsh {hidden}, 5 g");
         Assert.Equal("Fresh cocaine, 5 g", form);
         Assert.Equal(form, ProhibitedForm.Of(form));
+    }
+
+    /// <summary>A word in letters in filled circles or squares is that word, in a text and as an entry.</summary>
+    [Theory]
+    [InlineData(0x1F150)]
+    [InlineData(0x1F170)]
+    public void T23_23_LettersInFilledShapes_AreRead(int a)
+    {
+        var filled = string.Concat("COCAINE".Select(c => char.ConvertFromUtf32(a + c - 'A')));
+        Assert.Equal(["cocaine"], WordsIn(ListOf(("cocaine", ProhibitedOutcome.Block)), $"Fresh {filled}, 5 g"));
+        Assert.Equal("cocaine", ProhibitedEntry.Term(filled, null, ProhibitedOutcome.Block, At).Normalized);
+        Assert.Equal("az", ProhibitedForm.WordsOf(char.ConvertFromUtf32(a) + char.ConvertFromUtf32(a + 25)));
+    }
+
+    /// <summary>What was made of a text stays so when it is made again: a stored entry and a text never drift apart.</summary>
+    [Theory]
+    [InlineData("Xanax\u2122 \u00BD, rifle\u2460 \u2776 Percocet\u00B9")]
+    [InlineData("\u0149ight, driver\u02BCs, rifle\uA78Cs")] // the first is an apostrophe and a letter in one
+    [InlineData("\U0001F150\U0001F171 \uFDFA \uFDFB \u33A5 \u337F")]
+    public void T23_23_TheFormOfTheForm_IsItself(string text)
+    {
+        var form = ProhibitedForm.Of(text);
+        Assert.Equal(form, ProhibitedForm.Of(form));
+        Assert.Equal(ProhibitedForm.WordsOf(text), ProhibitedForm.WordsOf(ProhibitedForm.WordsOf(text)));
+    }
+
+    /// <summary>The character that becomes eighteen: the first ten of a text are read, and the words around any are.</summary>
+    [Fact]
+    public void T23_26_TheLongestLigature_DoesNotMakeATextLong()
+    {
+        const string one = "\uFDFA";
+        var said = ProhibitedForm.WordsOf(one);
+        Assert.Equal(4, said.Split(' ').Length);
+        Assert.Equal(string.Join(' ', Enumerable.Repeat(said, 10)), ProhibitedForm.WordsOf(string.Join(' ', Enumerable.Repeat(one, 10))));
+
+        var many = string.Concat(Enumerable.Repeat(one, 340_000));
+        Assert.True(ProhibitedForm.Of(many).Length < 341_000);
+        Assert.Equal(["rifle", "rifle"], WordsIn(ListOf(("rifle", ProhibitedOutcome.Hold)), $"rifle {many}rifle"));
     }
 
     /// <summary>A tab and a line break are seen: they end a word.</summary>
@@ -370,6 +430,9 @@ public class ProhibitedMatchTests
     [InlineData("\"Lamp\"", "\" LAMP. \"")]
     [InlineData("{\"amount\":5,\"currency\":\"USD\"},{\"amount\":6,\"currency\":\"EUR\"}", "{\"amount\":6,\"currency\":\"EUR\"},{\"amount\":5,\"currency\":\"USD\"}")]
     [InlineData("{\"name\":\"color\",\"type\":\"string\",\"value\":\"green\"},{\"name\":\"size\",\"type\":\"string\",\"value\":\"big\"}", "{\"name\":\"size\",\"type\":\"string\",\"value\":\"big\"},{\"name\":\"color\",\"type\":\"string\",\"value\":\"green\"}")]
+    [InlineData(
+        "{\"name\":\"Lamp\",\"description\":\"Oak\",\"properties\":[{\"name\":\"color\",\"type\":\"string\",\"value\":\"green\"},{\"name\":\"size\",\"type\":\"string\",\"value\":\"big\"}],\"facts\":[\"one\",\"two\"]},{\"name\":\"Shade\",\"description\":\"Linen\"}",
+        "{\"name\":\"Shade\",\"description\":\"Linen\"},{\"name\":\"Lamp\",\"description\":\"Oak\",\"properties\":[{\"name\":\"size\",\"type\":\"string\",\"value\":\"big\"},{\"name\":\"color\",\"type\":\"string\",\"value\":\"green\"}],\"facts\":[\"one\",\"two\"]}")]
     public void T23_25_TheHash_StaysWithTheText(string was, string now)
     {
         Assert.Contains(was, Listing, StringComparison.Ordinal);

@@ -6,7 +6,7 @@ namespace Dealoware.Api.Photos;
 /// <summary>
 /// The times of one "uploaded" (task document 3.5): <paramref name="All"/> of it, the wait for the turn
 /// included, which stays under the load balancer's 60 seconds; the longest wait for the turn; and the
-/// wait before the row is read again when the file is not in the store.
+/// wait, without the turn, before everything is looked at once more when the file is not in the store.
 /// </summary>
 public sealed record PhotoUploadTimes(TimeSpan All, TimeSpan Turn, TimeSpan LookAgain)
 {
@@ -127,62 +127,74 @@ public sealed class PhotoUploads(
         await using var scope = scopes.CreateAsyncScope();
         var photos = scope.ServiceProvider.GetRequiredService<IListingPhotoRepository>();
 
-        if (await LookAsync() is { } known)
-            return known;
+        var first = await OnceAsync();
+        if (first.Outcome != PhotoUploadOutcome.NotArrived)
+            return first;
+        // The engine's other copy may have deleted the file a moment ago and be recording the same photo.
+        // The turn is given back for this wait: nobody waits for a person who sent no file.
+        await Task.Delay(times.LookAgain, clock, cancellationToken);
+        return await OnceAsync();
 
-        // The turn before the file: whoever waits holds nothing in memory.
-        using var turn = await turns.TakeAsync(sub, times.Turn, cancellationToken);
-        if (turn is null)
-            return new PhotoUploadResult(PhotoUploadOutcome.Busy);
-        if (await LookAsync() is { } meanwhile)
-            return meanwhile;
-
-        ReencodedPhoto pictures;
-        try
+        async Task<PhotoUploadResult> OnceAsync()
         {
-            var original = await store.GetAsync(PhotoFiles.Original(photoId), cancellationToken);
-            pictures = await reencoder.ReencodeAsync(original, cancellationToken);
-        }
-        catch (PhotoStoreException ex) when (ex.Fault == PhotoStoreFault.NotThere)
-        {
-            // The engine's other copy may have deleted it a moment ago and be recording the same photo.
-            await Task.Delay(times.LookAgain, clock, cancellationToken);
-            return await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.NotArrived);
-        }
-        catch (PhotoStoreException ex) when (ex.Fault == PhotoStoreFault.TooLarge)
-        {
-            pictures = ReencodedPhoto.Refuse(PhotoFileRefusals.TooLarge);
+            if (await LookAsync() is { } known)
+                return known;
+            // The turn before the file: whoever waits holds nothing in memory.
+            using var turn = await turns.TakeAsync(sub, times.Turn, cancellationToken);
+            if (turn is null)
+                return new PhotoUploadResult(PhotoUploadOutcome.Busy);
+            return await LookAsync() ?? await WriteAsync();
         }
 
-        if (pictures.Refused is { } reason)
+        // The file as the photo, while the turn is held.
+        async Task<PhotoUploadResult> WriteAsync()
         {
-            var refused = await photos.RefuseAsync(photoId, clock.GetUtcNow(), cancellationToken);
+            ReencodedPhoto pictures;
             try
             {
-                await store.DeleteAsync(PhotoFiles.Original(photoId), cancellationToken);
+                var original = await store.GetAsync(PhotoFiles.Original(photoId), cancellationToken);
+                pictures = await reencoder.ReencodeAsync(original, cancellationToken);
             }
-            catch (PhotoStoreException)
+            catch (PhotoStoreException ex) when (ex.Fault == PhotoStoreFault.NotThere)
             {
-                // The clean-up deletes it.
+                return await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.NotArrived);
+            }
+            catch (PhotoStoreException ex) when (ex.Fault == PhotoStoreFault.TooLarge)
+            {
+                pictures = ReencodedPhoto.Refuse(PhotoFileRefusals.TooLarge);
             }
 
-            // Shown by the other copy, from a file sent before this one, or deleted meanwhile.
-            return refused
-                ? new PhotoUploadResult(PhotoUploadOutcome.Refused, Reason: reason)
-                : await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.NotFound);
+            if (pictures.Refused is { } reason)
+            {
+                var refused = await photos.RefuseAsync(photoId, clock.GetUtcNow(), cancellationToken);
+                try
+                {
+                    await store.DeleteAsync(PhotoFiles.Original(photoId), cancellationToken);
+                }
+                catch (Exception ex) when (ex is PhotoStoreException || cancellationToken.IsCancellationRequested)
+                {
+                    // The clean-up deletes it. The refusal is recorded, so it is the answer, also when the
+                    // time ends here.
+                }
+
+                // Shown by the other copy, from a file sent before this one, or deleted meanwhile.
+                return refused
+                    ? new PhotoUploadResult(PhotoUploadOutcome.Refused, Reason: reason)
+                    : await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.NotFound);
+            }
+
+            await Task.WhenAll(
+                store.PutAsync(PhotoFiles.Large(photoId), pictures.Large!.Jpeg, cancellationToken),
+                store.PutAsync(PhotoFiles.Small(photoId), pictures.Small!.Jpeg, cancellationToken));
+            // Before the photo is shown: no shown photo has its original left.
+            await store.DeleteAsync(PhotoFiles.Original(photoId), cancellationToken);
+
+            if (await photos.ShowAsync(artifactId, photoId, sub, pictures.Large.Width, pictures.Large.Height, clock.GetUtcNow(), cancellationToken))
+                return new PhotoUploadResult(PhotoUploadOutcome.Shown);
+            // Shown by the other copy, deleted, or its listing removed, moved or reserved meanwhile. The
+            // files of one that is not shown are the clean-up's.
+            return await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.Unavailable, Reason: "changed-meanwhile");
         }
-
-        await Task.WhenAll(
-            store.PutAsync(PhotoFiles.Large(photoId), pictures.Large!.Jpeg, cancellationToken),
-            store.PutAsync(PhotoFiles.Small(photoId), pictures.Small!.Jpeg, cancellationToken));
-        // Before the photo is shown: no shown photo has its original left.
-        await store.DeleteAsync(PhotoFiles.Original(photoId), cancellationToken);
-
-        if (await photos.ShowAsync(artifactId, photoId, sub, pictures.Large.Width, pictures.Large.Height, clock.GetUtcNow(), cancellationToken))
-            return new PhotoUploadResult(PhotoUploadOutcome.Shown);
-        // Shown by the other copy, deleted, or its listing removed, moved or reserved meanwhile. The
-        // files of one that is not shown are the clean-up's.
-        return await LookAsync() ?? new PhotoUploadResult(PhotoUploadOutcome.Unavailable, Reason: "changed-meanwhile");
 
         // The answer the rows give now, or null while the photo waits for its file.
         async Task<PhotoUploadResult?> LookAsync()

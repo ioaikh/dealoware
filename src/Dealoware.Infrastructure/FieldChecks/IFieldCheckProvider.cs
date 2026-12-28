@@ -18,7 +18,7 @@ public interface IFieldCheckProvider
     /// when the service fails: an answer that is no success, or one that cannot be read. There is no
     /// second try.
     /// </summary>
-    Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails, CancellationToken cancellationToken);
+    Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, CancellationToken cancellationToken);
 }
 
 /// <summary>What a service answered to one call.</summary>

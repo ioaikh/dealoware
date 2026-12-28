@@ -76,7 +76,8 @@ public sealed record DiscoverableArtifactResponse
 
     /// <summary>
     /// T23 (E1.5): the address of the first photo's small picture, good for a short time; null when the
-    /// listing has no photo. All of them: <c>GET /artifacts/{id}/photos</c>.
+    /// listing has no photo, and also, with <c>photoCount</c> above 0, when no address could be signed
+    /// now. All of them: <c>GET /artifacts/{id}/photos</c>.
     /// </summary>
     [JsonPropertyName("cover")]
     public string? Cover { get; init; }

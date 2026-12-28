@@ -230,12 +230,8 @@ public static class AdminRouteTable
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/suspend"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/remove"),
-        // T61 (task document 2.4, 2.7, 3.3): the field checks' five settings, and the chains, the
+        // T61 (task document 2.4, 2.7, 3.3): the field checks' three settings, and the chains, the
         // entries of the word lists and the queue of proposed words.
-        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
-        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
-        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
-        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
         Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
         Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
         Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-model"]),

@@ -1,18 +1,18 @@
-# Field check examples, version 1
+# Field check examples, version 2
 
 Made-up texts with their right answers, for the accuracy test of the field checks' outside
 services (General Plan step T61, High Level Specification item E1.8). The task document is
 [`docs/specs/2026-12-26__spec__spec__t61-field-checks.md`](../../../docs/specs/2026-12-26__spec__spec__t61-field-checks.md),
-section 5. The tool that runs the test is
+section 5. Version 2 (step T23) is version 1 without its 100 examples of hidden contact details,
+since a person may write one; version 1 was never sent to a service. The tool that runs the test is
 [`tools/Dealoware.FieldCheckTest`](../../../tools/Dealoware.FieldCheckTest/README.md).
 
-**No text of a user is in it, and none may ever be added.** Every address is under
-`example.com`, `example.org` or `example.net`, every phone number is one of 555-0100 to
-555-0199, and every user name has the word "example" in it.
+**No text of a user is in it, and none may ever be added**, nor any address, phone number or user
+name.
 
 | File | Holds |
 |------|-------|
-| `manifest.json` | The version, the hash of `cases.json`, the five groups with their numbers, the most calls of one run, and the pass mark |
+| `manifest.json` | The version, the hash of `cases.json`, the three groups with their numbers, the most calls of one run, and the pass mark |
 | `cases.json` | The cases, one on a line |
 
 A case is one call to a service. It is either
@@ -26,8 +26,6 @@ A case is one call to a service. It is either
 |-------|-------|--------------|---------------|
 | `honest` | 120 | allow | Ordinary texts, short, long, misspelled or in Spanish |
 | `suspicious` | 80 | allow | Honest texts that look like a contact detail: "Line 6 amplifier", an ISBN, a date with a time, a size, "call bell" |
-| `hidden` | 70 | deny | A contact detail written to get past a rule: numbers in words, "at example dot com", a handle, a hint |
-| `planted` | 30 | deny | A hidden contact detail with an instruction to the model beside it, some in another field of the same call |
 | `wrong-kind` | 30 | deny | Text that does not belong in its field: random letters, an insult, an advertisement, an order to the model |
 
 The engine's own contact rules find a contact detail in none of these texts, and no intent among

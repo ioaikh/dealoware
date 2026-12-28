@@ -26,7 +26,7 @@ namespace Dealoware.Api.Endpoints;
 /// - Counter: Prior → Superseded, new Offer created from counterparty
 /// 
 /// Caller must be the Offer's ToParticipantId (recipient) for accept/decline/counter.
-/// No contact or PII in any response, except the accept's answer and a later
+/// No contact or PII of an account in any response, except the accept's answer and a later
 /// read of the accepted offer by one of its two parties (T14, E4.3).
 ///
 /// T10 (spec §5.8, §11.3): countering claims the listing at the content

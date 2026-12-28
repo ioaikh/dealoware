@@ -441,8 +441,8 @@ public partial class AdminRouteDenialTests
         var (deletedNegotiation, _) = Negotiation.Create(artifact.Id, party.Sub, other.Sub, "sell", "buy", null, null);
         db.Negotiations.AddRange(open!, deletedNegotiation!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, party.Sub, other.Sub, 123.45m, "usd", $"{tag}-terms", checkContact: true);
-        var (deletedOffer, _) = Offer.Create(deletedNegotiation!.Id, party.Sub, other.Sub, 9m, "usd", $"{tag}-old-terms", checkContact: true);
+        var (openOffer, _) = Offer.Create(open!.Id, party.Sub, other.Sub, 123.45m, "usd", $"{tag}-terms");
+        var (deletedOffer, _) = Offer.Create(deletedNegotiation!.Id, party.Sub, other.Sub, 9m, "usd", $"{tag}-old-terms");
         db.Offers.AddRange(openOffer!, deletedOffer!);
         await db.SaveChangesAsync();
 

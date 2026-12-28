@@ -97,6 +97,39 @@ public class ListingPhotoUploadTests
     }
 
     [Fact]
+    public async Task T23_12_WhoeverSentNoFile_HoldsNoTurnWhileItLooksAgain_AndTakesOneAnewForAFileThatCame()
+    {
+        await using var host = new PhotoHost(null, Quick with { LookAgain = TimeSpan.FromSeconds(10) });
+        var owner = await ListingTestHarness.RegisterAsync(host, "owner");
+        var other = await ListingTestHarness.RegisterAsync(host, "other");
+        var absent = await SlotAsync(owner.Client, await CreateIdAsync(owner.Client));
+        var second = await SentAsync(host, other.Client, await CreateIdAsync(other.Client));
+        var read = new List<string>();
+        var missed = new Stop();
+        missed.Open();
+        host.Store.Before = (call, name, ct) =>
+        {
+            if (call != HookedPhotoStore.Get)
+                return Task.CompletedTask;
+            lock (read)
+                read.Add(name);
+            return name == PhotoFiles.Original(absent.Photo) ? missed.WaitAsync(ct) : Task.CompletedTask;
+        };
+
+        var first = UploadedAsync(owner.Client, absent);
+        await missed.Reached;
+        // A turn held for those 10 seconds would not come within this one's second.
+        using (var shown = await UploadedAsync(other.Client, second))
+            await AnswerAsync(HttpStatusCode.OK, shown);
+        Assert.False(first.IsCompleted);
+
+        Assert.True(host.Store.Files.Upload(absent.Fields, Picture()));
+        using (var late = await first)
+            await AnswerAsync(HttpStatusCode.OK, late);
+        Assert.Equal(new[] { absent, second, absent }.Select(s => PhotoFiles.Original(s.Photo)), read);
+    }
+
+    [Fact]
     public async Task T23_12_InTwoCopies_BothAnswerThePhoto_OneRow_TwoFiles()
     {
         await using var host = new PhotoHost();
@@ -262,6 +295,28 @@ public class ListingPhotoUploadTests
         host.Store.Before = null;
         using var next = await UploadedAsync(owner.Client, slot);
         await AnswerAsync(HttpStatusCode.OK, next);
+    }
+
+    [Fact]
+    public async Task T23_13_TheTimeEndsAtTheDeleteOfARefusedFile_TheRefusalIsAnswered()
+    {
+        await using var host = new PhotoHost(null, PhotoUploadTimes.Default with { All = TimeSpan.FromSeconds(3) });
+        var owner = await ListingTestHarness.RegisterAsync(host, "owner");
+        var slot = await SentAsync(host, owner.Client, await CreateIdAsync(owner.Client), "no picture"u8.ToArray());
+        var hung = new Stop();
+        host.Store.Before = (call, _, ct) => call == HookedPhotoStore.Delete ? hung.WaitAsync(ct) : Task.CompletedTask;
+
+        using (var refused = await UploadedAsync(owner.Client, slot))
+            Assert.Equal("not-an-image", (await AnswerAsync(HttpStatusCode.BadRequest, refused)).GetProperty("reason").GetString());
+
+        await hung.Reached;
+        Assert.NotNull((await RowAsync(host, slot.Photo)).DeletedAt);
+        // The file is left to the clean-up.
+        Assert.Equal([PhotoFiles.Original(slot.Photo)], FilesOf(host, slot.Photo));
+        host.Store.Before = null;
+        host.Clock.Move(TimeSpan.FromMinutes(11));
+        await CleanUpAsync(host);
+        Assert.Empty(FilesOf(host, slot.Photo));
     }
 
     /// <summary>A database of its own on PostgreSQL, since the test writes the operator's setting.</summary>

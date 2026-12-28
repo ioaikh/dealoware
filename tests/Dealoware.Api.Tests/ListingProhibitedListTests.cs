@@ -136,6 +136,7 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
         var negotiation = await StartIdAsync(buyer.Client, listing);
         var offer = await CreatedIdAsync(PlaceAsync(buyer.Client, negotiation, 400m));
         var rows = await ContentRowIdsAsync(_host, listing);
+        var mark = await MarkAsync(_host);
 
         using (var refused = await EditAsync(client, listing, Listing("fact", "with crystal meth", amount: 3m), Tag(0)))
             await AssertInvalidAsync(refused, "errors", "Entities[0].Facts[1] cannot contain \"crystal meth\" (Controlled substances).");
@@ -146,7 +147,7 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
         Assert.Equal(rows, await ContentRowIdsAsync(_host, listing));
         Assert.Equal(OfferStatus.Open, (await OfferAsync(_host, offer)).Status);
         Assert.Empty(await HoldsAsync(_host, listing));
-        Assert.Empty(await EventsOfListingAsync(_host, listing, await MarkAsync(_host)));
+        Assert.Empty(await EventsOfListingAsync(_host, listing, mark));
     }
 
     // ---- T23-21, T23-24: a hold -----------------------------------------------------------------------------

@@ -372,5 +372,15 @@ public class DefaultStrategyFillTests : IClassFixture<DefaultStrategyFillHost>
 
         await service.RunOnceAsync(CancellationToken.None);
         Assert.Equal(5, await ReadAsync(_host, db => db.PlatformDefaultStrategies.CountAsync()));
+
+        // T23-83: a row stored with a text of an earlier release stays as it is.
+        const string stored = PlatformDefaultTextsTests.TermsSentenceBeforeT23;
+        await ReadAsync(_host, db => db.PlatformDefaultStrategies.ExecuteUpdateAsync(s => s.SetProperty(p => p.StrategyBody, stored)));
+        await service.RunOnceAsync(CancellationToken.None);
+        Assert.All(
+            await ReadAsync(_host, db => db.PlatformDefaultStrategies.AsNoTracking().ToListAsync()),
+            r => Assert.Equal((stored, 0u), (r.StrategyBody, r.Version)));
+        await DefaultStrategyStore.ResetPlatformAsync(_host);
+        await service.RunOnceAsync(CancellationToken.None);
     }
 }

@@ -42,8 +42,7 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
 
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private static readonly IReadOnlyDictionary<string, JsonElement> FullSchema = Schema(askAboutContactDetails: true);
-    private static readonly IReadOnlyDictionary<string, JsonElement> ShortSchema = Schema(askAboutContactDetails: false);
+    private static readonly IReadOnlyDictionary<string, JsonElement> AnswerSchema = Schema();
 
     private readonly HttpClient _http;
     private readonly AnthropicClient _client;
@@ -70,7 +69,7 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
 
     public string Name => FieldCheckAdapters.Model;
 
-    public async Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails, CancellationToken cancellationToken)
+    public async Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         try
@@ -80,17 +79,17 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
                 {
                     Model = _model,
                     MaxTokens = MaxTokens,
-                    System = FieldCheckQuestions.ModelInstructions(askAboutContactDetails),
+                    System = FieldCheckQuestions.ModelInstructions(),
                     Thinking = new ThinkingConfigDisabled(),
                     OutputConfig = new OutputConfig
                     {
                         Effort = Effort.Low,
-                        Format = new JsonOutputFormat { Schema = askAboutContactDetails ? FullSchema : ShortSchema }
+                        Format = new JsonOutputFormat { Schema = AnswerSchema }
                     },
                     Messages = [new UserMessageParam { Content = TextsAsJson(texts) }]
                 },
                 cancellationToken);
-            return Read(message, texts, askAboutContactDetails);
+            return Read(message, texts);
         }
         catch (AnthropicApiException ex)
         {
@@ -107,11 +106,9 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
         => JsonSerializer.Serialize(texts.Select(t => new { key = KeyOf(t), kind = t.Kind, text = t.Text }), Plain);
 
     /// <summary>The form the answer is held to.</summary>
-    public static IReadOnlyDictionary<string, JsonElement> Schema(bool askAboutContactDetails)
+    public static IReadOnlyDictionary<string, JsonElement> Schema()
     {
-        string[] reasons = askAboutContactDetails
-            ? [FieldCheckQuestions.Fits, FieldCheckQuestions.ContactDetails, FieldCheckQuestions.WrongKind, NotSure]
-            : [FieldCheckQuestions.Fits, FieldCheckQuestions.WrongKind, NotSure];
+        string[] reasons = [FieldCheckQuestions.Fits, FieldCheckQuestions.WrongKind, NotSure];
         return new Dictionary<string, JsonElement>(StringComparer.Ordinal)
         {
             ["type"] = JsonSerializer.SerializeToElement("object"),
@@ -155,7 +152,7 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
         };
     }
 
-    private static ProviderAnswer Read(Message message, IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails)
+    private static ProviderAnswer Read(Message message, IReadOnlyList<OutsideFieldText> texts)
     {
         var model = ServiceNames.Safe(message.Model.Raw());
         var (input, output) = (message.Usage.InputTokens, message.Usage.OutputTokens);
@@ -184,19 +181,18 @@ public sealed class ModelFieldCheck : IFieldCheckProvider, IDisposable
 
         var byKey = answers.EnumerateArray().ToLookup(a => StringOf(a, "key"), StringComparer.Ordinal);
         return new ProviderAnswer(
-            texts.Select(t => Finding(byKey[KeyOf(t)].ToList(), askAboutContactDetails)).ToList(),
+            texts.Select(t => Finding(byKey[KeyOf(t)].ToList())).ToList(),
             model, input, output,
             Proposal: ProposalOf(root, texts));
     }
 
     /// <summary>One text's answer from the list; not sure unless it stands there once with a pair of answer and reason there is.</summary>
-    private static FieldFinding Finding(List<JsonElement> answers, bool askAboutContactDetails)
+    private static FieldFinding Finding(List<JsonElement> answers)
         => answers.Count != 1
             ? FieldFinding.NotSure(FieldCheckReasons.Error)
             : (StringOf(answers[0], "answer"), StringOf(answers[0], "reason")) switch
             {
                 (Allow, FieldCheckQuestions.Fits) => FieldFinding.Allow(FieldCheckReasons.Fits),
-                (Deny, FieldCheckQuestions.ContactDetails) when askAboutContactDetails => FieldFinding.Deny(FieldCheckReasons.ContactDetails),
                 (Deny, FieldCheckQuestions.WrongKind) => FieldFinding.Deny(FieldCheckReasons.WrongKind),
                 (NotSure, _) => FieldFinding.NotSure(FieldCheckReasons.LowConfidence),
                 _ => FieldFinding.NotSure(FieldCheckReasons.Error)

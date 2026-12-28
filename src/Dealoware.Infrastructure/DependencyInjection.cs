@@ -146,10 +146,10 @@ public static class DependencyInjection
         // The runner and its settings are registered by the API project.
         services.AddScoped<IFieldCheckRepository, FieldCheckRepository>();
         services.AddScoped<IListingHoldRepository, ListingHoldRepository>();
-        // T23 (E1.6): the prohibited list, as the checks read it.
-        services.AddScoped<Dealoware.Domain.Prohibited.IProhibitedListRepository, ProhibitedListRepository>();
         // T23 (E1.5): the rows of listings' photos.
         services.AddScoped<IListingPhotoRepository, ListingPhotoRepository>();
+        // T23 (E1.6): the prohibited list, as the checks read it.
+        services.AddScoped<Dealoware.Domain.Prohibited.IProhibitedListRepository, ProhibitedListRepository>();
 
         // T47 (task document 2.6): the listing checks of a public knowledge text. The default one
         // passes; the prohibited list (T23) and the field check are registered beside it by the API project.
