@@ -5,6 +5,7 @@ using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Prohibited;
 using Dealoware.Domain.Ratings;
 using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
@@ -214,6 +215,12 @@ public class DealowareDbContext : DbContext
     /// <summary>T47 (E9.4): what assistants proposed for their owners' files.</summary>
     public DbSet<KnowledgeSuggestion> KnowledgeSuggestions => Set<KnowledgeSuggestion>();
 
+    /// <summary>T23 (E1.5): the photos of listings; their files are in the photo store.</summary>
+    public DbSet<ListingPhoto> ListingPhotos => Set<ListingPhoto>();
+
+    /// <summary>T23 (E1.6, A5): the prohibited list, categories and terms.</summary>
+    public DbSet<ProhibitedEntry> ProhibitedEntries => Set<ProhibitedEntry>();
+
     public DealowareDbContext(DbContextOptions<DealowareDbContext> options) : base(options)
     {
     }
@@ -349,6 +356,9 @@ public class DealowareDbContext : DbContext
         modelBuilder.ApplyConfiguration(new KnowledgeFileEntityConfiguration());
         modelBuilder.ApplyConfiguration(new KnowledgeRevisionEntityConfiguration());
         modelBuilder.ApplyConfiguration(new KnowledgeSuggestionEntityConfiguration());
+        // T23: the photos of listings and the prohibited list
+        modelBuilder.ApplyConfiguration(new ListingPhotoEntityConfiguration());
+        modelBuilder.ApplyConfiguration(new ProhibitedEntryEntityConfiguration());
     }
 
     private static bool HasNpgsqlExtension(DbContextOptionsBuilder optionsBuilder)

@@ -60,7 +60,8 @@ public class DatabaseMigrationBaselineTests
         T24ReportsSuspensionBlocking.MigrationId,
         T61FieldChecks.MigrationId,
         T64DropParticipantBudgets_Contract.MigrationId,
-        T47Knowledge.MigrationId
+        T47Knowledge.MigrationId,
+        T23PhotosAndProhibitedList.MigrationId
     ];
 
     [Fact]
@@ -794,7 +795,8 @@ public class DatabaseMigrationBaselineTests
         Assert.Equal(T61FieldChecks.MigrationId, migrations[30]);
         Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, migrations[31]);
         Assert.Equal(T47Knowledge.MigrationId, migrations[32]);
-        Assert.Equal(33, migrations.Count);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, migrations[33]);
+        Assert.Equal(34, migrations.Count);
     }
 
     [Fact]

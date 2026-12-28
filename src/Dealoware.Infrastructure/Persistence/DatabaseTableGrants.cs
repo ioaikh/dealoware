@@ -132,6 +132,10 @@ public static class DatabaseTableGrants
         "KnowledgeFiles",
         "KnowledgeRevisions",
         "KnowledgeSuggestions",
+        // T23: a photo's row moves with its state, and a delete marks it; the operator changes the
+        // prohibited list, whose delete is soft. The engine deletes neither.
+        "ListingPhotos",
+        "ProhibitedEntries",
     ];
 
     /// <summary>Tables the API may read and add to, and never change or remove from.</summary>
