@@ -19,6 +19,7 @@ public class AdminReturnPathTests
     [InlineData("/admin/settings/engine")]
     [InlineData("/admin/settings/default-strategies")]
     [InlineData("/admin/settings/field-checks")]
+    [InlineData("/admin/prohibited-list")]
     public void TdAdm023_C6_AllowsRemappedInventory(string input)
     {
         Assert.True(AdminReturnPath.TryValidate(input, out var path));
@@ -67,6 +68,16 @@ public class AdminReturnPathTests
     [InlineData("/admin/settings/field-checks/", "/admin/")]
     [InlineData("/admin/api/field-checks", "/admin/")]
     public void T61_18_TheFieldChecksPage_IsOnTheList_AsOneExactPath(string input, string expected)
+        => Assert.Equal(expected, AdminReturnPath.Resolve(input));
+
+    // T23, S-E4: the same for the prohibited list.
+    [Theory]
+    [InlineData("/admin/prohibited-list", "/admin/prohibited-list")]
+    [InlineData("/admin/prohibited-list?text=rifle", "/admin/prohibited-list")]
+    [InlineData("/admin/prohibited-list/rifle", "/admin/")]
+    [InlineData("/admin/prohibited-list/", "/admin/")]
+    [InlineData("/admin/api/prohibited-list", "/admin/")]
+    public void T23_63_TheProhibitedList_IsOnTheList_AsOneExactPath(string input, string expected)
         => Assert.Equal(expected, AdminReturnPath.Resolve(input));
 
     [Fact]

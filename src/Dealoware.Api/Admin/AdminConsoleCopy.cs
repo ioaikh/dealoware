@@ -41,6 +41,9 @@ public static class AdminConsoleCopy
     /// <summary>T61 (A6, task document 3.3): screen S-E3's nav entry, title and heading.</summary>
     public const string NavFieldChecks = "Field checks";
 
+    /// <summary>T23e (A5, task document 3.11): screen S-E4's nav entry, title and heading.</summary>
+    public const string NavProhibitedList = "Prohibited list";
+
     public const string SignOut = "Sign out";
 
     // ---- S-B1 Stats (Spec §6) ----
