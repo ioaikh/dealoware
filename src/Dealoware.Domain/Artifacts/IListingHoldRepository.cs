@@ -14,6 +14,12 @@ public interface IListingHoldRepository
         IReadOnlyList<Guid> artifactIds,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// T23 (task document 3.7): the hold of this listing that the operator released last, not tracked;
+    /// null when none was. A hold that ended with the listing's removal is not one.
+    /// </summary>
+    Task<ListingHold?> GetNewestReleasedAsync(Guid artifactId, CancellationToken cancellationToken = default);
+
     /// <summary>A new hold, written by the caller's save.</summary>
     void Add(ListingHold hold);
 

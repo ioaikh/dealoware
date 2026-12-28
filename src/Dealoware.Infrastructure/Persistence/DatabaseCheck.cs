@@ -84,6 +84,8 @@ public static class DatabaseCheck
             ["KnowledgeSuggestions"] = "CreatedAt",
             // T61: a hold is opened once, by the check in doubt.
             ["ListingHolds"] = "HeldAt",
+            // T23: a photo's row is made once, at its slot.
+            ["ListingPhotos"] = "CreatedAt",
             ["ListingReservations"] = "ReservedAt",
             // T63: a side's goal is written once by the start.
             ["NegotiationSideGoals"] = "CreatedAt",
@@ -103,6 +105,8 @@ public static class DatabaseCheck
             // T20: a pass record and a use of a power, each written once.
             ["PlatformPasses"] = "CreatedAt",
             ["PlatformUses"] = "At",
+            // T23: a row of the prohibited list, the starting ones with their fixed time.
+            ["ProhibitedEntries"] = "CreatedAt",
             // T49: a rating's first set stamps CreatedAt; UpdatedAt moves with every change.
             ["Ratings"] = "CreatedAt",
             // T24: a report is made once, by the reporter.
@@ -192,6 +196,9 @@ public static class DatabaseCheck
             // suggestion set DecidedAt with the status. A revision never changes.
             ["KnowledgeFiles"] = ["UpdatedAt"],
             ["KnowledgeSuggestions"] = ["DecidedAt"],
+            // T23: every write of a photo's row sets UpdatedAt, whichever other time it moves; its
+            // delete DeletedAt too.
+            ["ListingPhotos"] = ["UpdatedAt", "DeletedAt"],
             ["ListingReservations"] = ["ReleasedAt"],
             ["Negotiations"] = ["UpdatedAt", "DeletedAt"],
             ["OfferOpenSlots"] = ["ReleasedAt"],
@@ -206,6 +213,8 @@ public static class DatabaseCheck
             // T63: the console's change and in-use choice set UpdatedAt, its soft delete DeletedAt,
             // as on Artifacts.
             ["PlatformDefaultStrategies"] = ["UpdatedAt", "DeletedAt"],
+            // T23: every change of a row sets UpdatedAt, its soft delete DeletedAt too.
+            ["ProhibitedEntries"] = ["UpdatedAt", "DeletedAt"],
             // T49: every change of a rating, a bot's lowering with its participant's included.
             ["Ratings"] = ["UpdatedAt"],
             // T24: the operator's decision sets DecidedAt with the status.

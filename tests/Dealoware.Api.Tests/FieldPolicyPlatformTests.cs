@@ -47,6 +47,8 @@ public class FieldPolicyPlatformTests
         FieldClass.ReportReporter, FieldClass.ReportStatus, FieldClass.BlockedParticipant,
         // T47: nor a knowledge file, public or private.
         FieldClass.KnowledgePublic, FieldClass.KnowledgePrivate,
+        // T23: nor a listing's photo or the prohibited list.
+        FieldClass.ListingPhoto, FieldClass.ProhibitedEntry,
     ];
 
     private static readonly FieldClass[] PlatformWrites =

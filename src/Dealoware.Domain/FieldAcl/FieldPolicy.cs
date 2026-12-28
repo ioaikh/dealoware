@@ -28,6 +28,8 @@ namespace Dealoware.Domain.FieldAcl;
 /// | ListingHold (T61) | Read | Deny              | Deny                  | Deny     | Deny                       |
 /// | KnowledgePublic (T47)  | R/W | Read (owner) | Read                  | Read     | Deny                       |
 /// | KnowledgePrivate (T47) | R/W | Read (owner) | Deny                  | Deny     | Deny                       |
+/// | ListingPhoto (T23) | Read | Deny             | Deny                  | Deny     | Deny                       |
+/// | ProhibitedEntry (T23) | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -84,7 +86,9 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.FieldCheckSetup.Name,
         FieldClass.ListingHold.Name,
         FieldClass.KnowledgePublic.Name,
-        FieldClass.KnowledgePrivate.Name
+        FieldClass.KnowledgePrivate.Name,
+        FieldClass.ListingPhoto.Name,
+        FieldClass.ProhibitedEntry.Name
     };
 
     /// <summary>
@@ -253,6 +257,14 @@ public sealed class FieldPolicy : IFieldPolicy
         if (fieldClass == FieldClass.KnowledgePublic)
             return action == FieldAction.Read;
 
+        // T23 (task document 4): the operator reads a listing's photos and removes one, and keeps the
+        // prohibited list.
+        if (fieldClass == FieldClass.ListingPhoto)
+            return action is FieldAction.Read or FieldAction.Write;
+
+        if (fieldClass == FieldClass.ProhibitedEntry)
+            return action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
         return false;
     }
     
@@ -353,6 +365,11 @@ public sealed class FieldPolicy : IFieldPolicy
             return principalType == PrincipalType.User && action == FieldAction.Read;
         if (fieldClass == FieldClass.KnowledgePublic || fieldClass == FieldClass.KnowledgePrivate)
             return EvaluateKnowledge(principalType, fieldClass, action);
+
+        // T23 (task document 4): a listing's owner reads its photos and nobody else does under this
+        // class. ProhibitedEntry has no rule here at all.
+        if (fieldClass == FieldClass.ListingPhoto)
+            return principalType == PrincipalType.User && action == FieldAction.Read;
 
         // T22: OwnAgent reads the deal classes its tools declare, and only reads them.
         if (DealClassesOwnAgentReads.Contains(fieldClass))

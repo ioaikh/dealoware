@@ -4,6 +4,7 @@ using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Application.FieldChecks;
+using Dealoware.Application.Prohibited;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Domain.FieldAcl;
@@ -47,6 +48,9 @@ namespace Dealoware.Api.Endpoints;
 /// T61 (task document 2.5, 2.6): a create and an edit pass the field check before their
 /// transaction: a text refused is a 400, and a text the check is in doubt about stores the listing
 /// and puts it on hold for the operator. Every answer to the owner names an open hold in <c>hold</c>.
+///
+/// T23 (E1.6, task document 3.7): just before the field check the same texts pass the prohibited
+/// list: a word that blocks is a 400, and one that holds goes with the write into the same hold.
 /// </summary>
 public static class ArtifactEndpoints
 {
@@ -159,6 +163,7 @@ public static class ArtifactEndpoints
         IEngineSettingRepository settings,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ProhibitedListCheck prohibitedList,
         FieldCheckRunner fieldCheck,
         FieldTermIntake proposals,
         IEngineUnitOfWork unitOfWork,
@@ -183,9 +188,18 @@ public static class ArtifactEndpoints
             await participantRepository.GetListingLimitOverrideAsync(sub, ct),
             await settings.GetValueAsync(EngineSetting.ListingLimitKey, ct));
 
+        // T23 (task document 3.7): the prohibited list, before the field check and its outside calls.
+        var texts = ListingFieldTexts.Of(request);
+        var listed = await prohibitedList.CheckAsync(texts, cancellationToken);
+        if (listed.IsRefused)
+        {
+            prohibitedList.Log(NewListing, listed);
+            return Invalid(listed.Messages);
+        }
+
         // T61 (task document 2.5): the field check, before the transaction.
         var check = await fieldCheck.CheckAsync(
-            new FieldCheckRequest(ListingFieldTexts.Of(request))
+            new FieldCheckRequest(texts)
             {
                 ParticipantId = sub,
                 RefusedAnyway = async ct =>
@@ -229,9 +243,8 @@ public static class ArtifactEndpoints
                 }
 
                 await artifactRepository.AddAsync(artifact, ct);
-                // T61 (2.6): a doubt stores the listing Held, in the same transaction.
-                if (check.Doubt is { } doubt)
-                    await holds.DoubtAsync(artifact, FieldCheckDoubt(doubt), eventLog, DateTimeOffset.UtcNow, ct);
+                // T61 (2.6), T23 (3.7): a doubt stores the listing Held, in the same transaction.
+                await holds.TextCheckedAsync(artifact, DoubtsOf(listed, check), eventLog, DateTimeOffset.UtcNow, ct);
                 return true;
             },
             cancellationToken);
@@ -246,6 +259,7 @@ public static class ArtifactEndpoints
                 : Results.Conflict(new { error = changedMeanwhile ? EngineWriteConflictMiddleware.Message : ListingLimitReached(limit) });
         }
 
+        prohibitedList.Log(ListingName(artifact.Id), listed);
         context.Response.Headers.ETag = ETagOf(artifact);
         return Results.Created(
             $"/artifacts/{artifact.Id}",
@@ -256,8 +270,15 @@ public static class ArtifactEndpoints
     private static IResult Invalid(IEnumerable<string> errors)
         => Results.ValidationProblem(new Dictionary<string, string[]> { { "errors", errors.ToArray() } });
 
-    private static ListingDoubt FieldCheckDoubt(FieldDoubt doubt)
-        => new(ListingHold.SourceFieldCheck, doubt.Kind, doubt.Reason);
+    /// <summary>T23 (task document 3.2, 3.7): the doubts of both checks of a listing's texts, which go into its one hold: the listed words, then the field check's.</summary>
+    private static ListingHoldFindings DoubtsOf(ProhibitedCheckResult listed, FieldCheckResult check)
+        => listed.Doubts.With(check.Doubt is { } doubt ? new ListingDoubt(ListingHold.SourceFieldCheck, doubt.Kind, doubt.Reason) : null);
+
+    /// <summary>What the prohibited list's log line calls a create that stores nothing.</summary>
+    private const string NewListing = "New listing";
+
+    /// <summary>What the prohibited list's log line calls a stored listing.</summary>
+    internal static string ListingName(Guid id) => $"Listing {id:D}";
 
     /// <summary>
     /// T61 (task document 2.6, 2.8): the listing's answer to its owner, with its open hold as the
@@ -298,7 +319,9 @@ public static class ArtifactEndpoints
     /// as it was. T61 (task document 2.5): other content passes the field check,
     /// every text of it, before the transaction: refused is a 400, and a doubt puts
     /// the listing on hold with the edit (an Active one becomes Held, a Paused one
-    /// stays Paused until its owner's resume).
+    /// stays Paused until its owner's resume). T23 (task document 3.7, 3.8): the prohibited
+    /// list just before it, in the same way; an open hold's doubts about the text are replaced by
+    /// those of the new text, also when there are none, and only the operator ends the hold.
     /// <para>
     /// Otherwise one transaction (spec §11): its first statement claims the
     /// listing at that version, owner and status; a material change then
@@ -317,6 +340,7 @@ public static class ArtifactEndpoints
         IOfferRepository offerRepository,
         IListingHoldRepository holds,
         IFieldPolicy fieldPolicy,
+        ProhibitedListCheck prohibitedList,
         FieldCheckRunner fieldCheck,
         FieldTermIntake proposals,
         IParticipantRepository participantRepository,
@@ -367,8 +391,16 @@ public static class ArtifactEndpoints
         var change = artifact.CompareContent(content);
         if (change != ListingChange.None)
         {
+            var texts = ListingFieldTexts.Of(request);
+            var listed = await prohibitedList.CheckEditAsync(id, content, texts, cancellationToken);
+            if (listed.IsRefused)
+            {
+                prohibitedList.Log(ListingName(id), listed);
+                return Invalid(listed.Messages);
+            }
+
             var check = await fieldCheck.CheckAsync(
-                new FieldCheckRequest(ListingFieldTexts.Of(request)) { ParticipantId = sub },
+                new FieldCheckRequest(texts) { ParticipantId = sub },
                 cancellationToken);
             if (check.IsRefused)
             {
@@ -393,8 +425,7 @@ public static class ArtifactEndpoints
                         await offerRepository.CancelOpenOffersOfListingAsync(id, now, sub, EngineEvent.ReasonListingChanged, ct);
 
                     await artifactRepository.ReplaceContentAsync(artifact, content, now, ct);
-                    if (check.Doubt is { } doubt)
-                        await holds.DoubtAsync(artifact, FieldCheckDoubt(doubt), eventLog, now, ct);
+                    await holds.TextCheckedAsync(artifact, DoubtsOf(listed, check), eventLog, now, ct);
                     return true;
                 },
                 cancellationToken);
@@ -412,6 +443,8 @@ public static class ArtifactEndpoints
                     ? Results.Conflict(new { error = NotEditable(again.Status) })
                     : Stale();
             }
+
+            prohibitedList.Log(ListingName(id), listed);
         }
 
         context.Response.Headers.ETag = ETagOf(artifact);
@@ -440,7 +473,8 @@ public static class ArtifactEndpoints
     /// <summary>
     /// T10 (spec §6.2): the owner's resume, only from Paused, back to Active (<see cref="MoveStatusAsync"/>).
     /// T61 (task document 2.6): its transaction claims the listing first and then reads its open
-    /// hold; with one, the listing becomes Held at once, with the event, and the answer says so.
+    /// hold; with one, the listing becomes Held at once, and the answer says so. T23 (task document
+    /// 3.9): the event went when the hold opened, and goes here only for a hold opened before T23.
     /// </summary>
     private static Task<IResult> ResumeArtifact(
         HttpContext context,

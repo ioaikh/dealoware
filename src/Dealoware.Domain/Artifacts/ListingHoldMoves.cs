@@ -3,36 +3,53 @@ using Dealoware.Domain.Events;
 namespace Dealoware.Domain.Artifacts;
 
 /// <summary>
-/// T61 (E1.6, task document 2.6): the two ways into Held, for every check that can be in doubt (T23
-/// uses them too). Both run inside the write's transaction, after its claim on the listing's row.
+/// T61 (E1.6, task document 2.6), T23 (task document 3.2, 3.8, 3.9): what a check's doubts do to a
+/// listing's hold. Each runs inside the write's transaction, after its claim on the listing's row.
+/// <para>
+/// A doubt opens a hold, or joins the open one, and an Active listing becomes Held; a Paused listing
+/// stays Paused with the open hold. Its owner is sent <c>listing-held</c> once for each hold, at the
+/// opening, in every status. A hold opened before T23 on a Paused listing was not told: its event goes
+/// with the first doubt added here, or at the resume.
+/// </para>
 /// </summary>
 public static class ListingHoldMoves
 {
     /// <summary>
-    /// A doubt about a listing just written: the open hold names it, or a hold is opened; an Active
-    /// listing becomes Held, with the event to its owner. A Paused listing stays Paused with the open
-    /// hold, and a Held one stays Held.
+    /// A listing's text was just written and checked: its doubts take the place of the open hold's,
+    /// also when there are none now. Without an open hold, a doubt opens one. The write itself has moved
+    /// the listing's version.
     /// </summary>
-    public static async Task DoubtAsync(
+    public static async Task TextCheckedAsync(
         this IListingHoldRepository holds,
         Artifact listing,
-        ListingDoubt doubt,
+        ListingHoldFindings findings,
         IEngineEventLog eventLog,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(holds);
         ArgumentNullException.ThrowIfNull(listing);
-        if (await holds.GetOpenAsync(listing.Id, cancellationToken) is { } open)
-            open.Renew(doubt, now);
+        ArgumentNullException.ThrowIfNull(findings);
+        var open = await holds.GetOpenAsync(listing.Id, cancellationToken);
+        if (findings.IsEmpty && (open is null || open.ReadFindings().IsEmpty))
+            return;
+
+        var told = open?.IsTold(listing.Status) ?? false;
+        if (open is null)
+            holds.Add(open = ListingHold.Open(listing.Id, findings, now));
         else
-            holds.Add(ListingHold.Open(listing.Id, doubt, now));
-        MoveToHeld(listing, doubt.Source, eventLog, now);
+            open.SetFindings(findings, told || !findings.IsEmpty, now);
+        if (findings.IsEmpty)
+            return;
+        listing.Hold(now);
+        if (!told)
+            Tell(listing, open, eventLog, now);
     }
 
     /// <summary>
     /// The owner's resume or reopen has just made the listing Active: with an open hold it becomes
-    /// Held at once, with the event. Returns the open hold, or null when the listing stays Active.
+    /// Held at once. The event goes only when the owner was not told of the hold at its opening.
+    /// Returns the open hold, or null when the listing stays Active.
     /// </summary>
     public static async Task<ListingHold?> HoldIfOpenAsync(
         this IListingHoldRepository holds,
@@ -43,15 +60,15 @@ public static class ListingHoldMoves
     {
         ArgumentNullException.ThrowIfNull(holds);
         ArgumentNullException.ThrowIfNull(listing);
-        var open = await holds.GetOpenAsync(listing.Id, cancellationToken);
-        if (open is not null)
-            MoveToHeld(listing, open.Source, eventLog, now);
+        if (await holds.GetOpenAsync(listing.Id, cancellationToken) is not { } open)
+            return null;
+        var told = open.IsTold(listing.Status);
+        listing.Hold(now);
+        if (!told)
+            Tell(listing, open, eventLog, now);
         return open;
     }
 
-    private static void MoveToHeld(Artifact listing, string source, IEngineEventLog eventLog, DateTimeOffset now)
-    {
-        if (listing.Hold(now))
-            eventLog.StageListing(EngineEvent.ListingHeld, listing.Id, now, EngineEvent.ActorEngine, source);
-    }
+    private static void Tell(Artifact listing, ListingHold hold, IEngineEventLog eventLog, DateTimeOffset now)
+        => eventLog.StageListing(EngineEvent.ListingHeld, listing.Id, now, EngineEvent.ActorEngine, hold.Source);
 }

@@ -191,7 +191,8 @@ public class ListingHoldRacePostgresTests : IClassFixture<FieldCheckHost>, IAsyn
 
     /// <summary>
     /// The release holds the row: the resume waits, then finds another version: 409, still Paused
-    /// with no hold; sent again it makes the listing Active.
+    /// with no hold; sent again it makes the listing Active. T23 (task document 3.9): its owner was
+    /// told of the hold when it opened, and so is told of the release.
     /// </summary>
     [PostgresOnlyFact]
     public async Task T61_12_TheReleaseFirst_TheResumeWaits_Then409_ThenActive()
@@ -215,6 +216,8 @@ public class ListingHoldRacePostgresTests : IClassFixture<FieldCheckHost>, IAsyn
 
         await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/resume", null));
         Assert.Equal(ListingStatus.Active, (await ListingAsync(_host, listing)).Status);
-        Assert.Empty(await EventsOfListingAsync(_host, listing));
+        Assert.Equal(
+            [EngineEvent.ListingHeld, EngineEvent.ListingReleased],
+            (await EventsOfListingAsync(_host, listing)).Select(e => e.Type));
     }
 }

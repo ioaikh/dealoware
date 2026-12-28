@@ -60,7 +60,12 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
             return;
         }
 
-        Assert.Equal(["source", "field", "reason", "since"], shown.EnumerateObject().Select(p => p.Name));
+        // T23 (task document 3.4): and every doubt, here the field check's one, or none after an edit without a doubt.
+        Assert.Equal(["source", "field", "reason", "since", "findings", "findingsLeftOut"], shown.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(0, shown.GetProperty("findingsLeftOut").GetInt32());
+        Assert.Equal(
+            hold.ReadFindings().Entries.Select(e => $$"""{"source":"field-check","field":"{{e.Field}}","reason":"not-sure","word":null}"""),
+            shown.GetProperty("findings").EnumerateArray().Select(f => f.GetRawText()));
         Assert.Equal(
             ("field-check", hold.Field, "not-sure"),
             (shown.GetProperty("source").GetString(), shown.GetProperty("field").GetString(), shown.GetProperty("reason").GetString()));
@@ -151,7 +156,8 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         var edited = await HoldByEditAsync(_host, owner.Client, listing);
         var hold = await OpenHoldAsync(listing, FieldKinds.Location);
         AssertAnswer(edited, "Paused", hold);
-        Assert.Empty(await EventsOfListingAsync(_host, listing));
+        // T23 (task document 3.9): told when the hold opens, also on a listing that stays Paused; not again at the resume.
+        AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing));
 
         var before = (await ListingAsync(_host, listing)).Version;
         AssertAnswer(await MoveOkAsync(owner.Client, listing, "resume"), "Held", hold);
@@ -182,10 +188,14 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         using (var refused = await EditAsync(owner.Client, listing, Body("a blue whale"), Tag(version)))
             await AssertInvalidAsync(refused, "errors", "Entities[0]: Name cannot contain \"blue whale\".");
 
-        // Text nobody doubts is stored, and the hold stays as it was.
-        AssertAnswer(await EditOkAsync(owner.Client, listing, Body("TEST renamed"), version), "Held", first);
+        // Text nobody doubts is stored, and the hold stays open with its start. T23 (task document 3.2)
+        // changes what it names: the doubts about the old text are gone.
+        var edited = await EditOkAsync(owner.Client, listing, Body("TEST renamed"), version);
         var kept = await OpenHoldAsync(listing, FieldKinds.Location);
-        Assert.Equal((first.Id, first.HeldAt, first.UpdatedAt), (kept.Id, kept.HeldAt, kept.UpdatedAt));
+        AssertAnswer(edited, "Held", kept);
+        Assert.Equal((first.Id, first.HeldAt), (kept.Id, kept.HeldAt));
+        Assert.Single(first.ReadFindings().Entries);
+        Assert.Empty(kept.ReadFindings().Entries);
 
         // A new doubt is told by the same hold, which keeps its start.
         await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Hold);
@@ -236,12 +246,7 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
             events.Where(e => e.Type is EngineEvent.ListingReopened or EngineEvent.ListingHeld).Select(e => e.Type));
     }
 
-    private Task SeedHoldAsync(Guid listing) => ReadAsync(_host, db =>
-    {
-        db.ListingHolds.Add(ListingHold.Open(
-            listing, new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed), DateTimeOffset.UtcNow));
-        return db.SaveChangesAsync();
-    });
+    private Task SeedHoldAsync(Guid listing) => SeedOldHoldAsync(_host, listing);
 
     /// <summary>
     /// The release before T61 knows no holds: a Paused listing with an open one, resumed by it, comes
@@ -578,7 +583,8 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         Assert.Equal(ListingStatus.Paused, (await ListingAsync(_host, listing)).Status);
 
         AssertAnswer(await MoveOkAsync(owner.Client, listing, "resume"), "Active", null);
-        Assert.Empty(await EventsOfListingAsync(_host, listing));
+        // T23 (task document 3.9): the hold told its owner when it opened on the Paused listing, and so does its release.
+        AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing), Released(listing));
     }
 
     // ---- T61-12: the operator's release ---------------------------------------------------------------
@@ -586,7 +592,8 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
     /// <summary>
     /// A Held listing becomes Active, with its hold or without a row; a Paused or Reserved one with an
     /// open hold keeps its status and loses the hold. Each moves the version and the time, ends the
-    /// hold by the operator and writes one audit row; the event is sent when the status moves.
+    /// hold by the operator and writes one audit row; the event is sent when the status moves. The holds
+    /// here are as the release before T23 left them, of which a Paused listing's owner was not told.
     /// </summary>
     [Theory]
     [InlineData("Held", true, "Active")]

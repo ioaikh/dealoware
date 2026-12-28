@@ -128,8 +128,12 @@ builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>()
 // given its key. The second lock, its switch, is an engine setting and starts off.
 var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
 builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
-// T47 (E9.6, task document 2.6): the same check for a public knowledge text, behind T47's seam.
+// T23 (E1.6, task document 3.7): the prohibited list's check of a listing's texts, before the field check.
+builder.Services.AddScoped<Dealoware.Application.Prohibited.ProhibitedListCheck>();
+// T47 (E9.6, task document 2.6), T23 (task document 3.7): both checks for a public knowledge text,
+// behind T47's seam. They are asked in this order: the list first, which calls no outside service.
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeProhibitedCheck>();
 builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeFieldCheck>();
 
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
