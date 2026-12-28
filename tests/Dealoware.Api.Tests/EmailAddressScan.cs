@@ -63,8 +63,8 @@ public static class EmailAddressScan
     public static readonly IReadOnlyDictionary<string, string> AllowedFiles =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            // T23: SkiaSharp's licence and the notices of its native library, from its packages.
-            ["THIRD-PARTY-NOTICES.txt"] = "0b116b5d3cbbc6bd28c33e55639d44b4f5fb6a5942a5e42d45c8634eb0b85f0c"
+            // The licences and notices of the libraries in a copy of the engine, from their packages.
+            ["THIRD-PARTY-NOTICES.txt"] = "1c568b7ffb60d1d26def2534cbb60f1b1a905c7a3dc7657577596ba1ef90981e"
         };
 
     /// <summary>

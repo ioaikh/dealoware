@@ -39,8 +39,8 @@ COPY --chmod=0444 certs/rds-global-bundle.pem /app/certs/rds-global-bundle.pem
 RUN echo "fe45bbebf92ad3e27a583bbb2ddd1553c521ed4d49af5514dc0a40372ea5395c  /app/certs/rds-global-bundle.pem" | sha256sum -c - \
  && grep -q "BEGIN CERTIFICATE" /app/certs/rds-global-bundle.pem
 
-# T23: the licences of SkiaSharp and of the software inside its native library, which ask to
-# travel with every copy of it.
-COPY --chmod=0444 THIRD-PARTY-NOTICES.txt /app/THIRD-PARTY-NOTICES.txt
+# Dealoware's licence, and the licences and notices of the libraries in the image, which ask to
+# travel with every copy of them.
+COPY --chmod=0444 LICENSE THIRD-PARTY-NOTICES.txt /app/
 
 ENTRYPOINT ["dotnet", "Dealoware.Api.dll"]
