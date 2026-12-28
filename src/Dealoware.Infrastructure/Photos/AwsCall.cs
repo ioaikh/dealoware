@@ -12,8 +12,8 @@ namespace Dealoware.Infrastructure.Photos;
 internal static class AwsCall
 {
     /// <summary>
-    /// The most one call may take. An attempt reads the original, re-encodes it (60 seconds at most),
-    /// has both checks made at once and stores two files, and must end before its two-minute lease.
+    /// The most one call may take. Whoever makes several for one photo puts one deadline of its own
+    /// over them all, since they add up: every call here also ends with the caller's token.
     /// </summary>
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 

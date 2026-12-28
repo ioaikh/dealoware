@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using Dealoware.Domain.Photos;
 using Dealoware.Infrastructure.Photos;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -19,9 +21,6 @@ namespace Dealoware.Api.Tests;
 [Collection("AdminHostProcessTests")]
 public class PhotoProcessTests
 {
-    // By its whole path: the process has no PATH.
-    private const string WindowsWaits = @"%SystemRoot%\System32\ping.exe -n 600 127.0.0.1 >nul";
-
     private static readonly byte[] JpegStart = [0xFF, 0xD8, 0xFF, 0xE0];
 
     private static PhotoProcess Engine(ILogger<PhotoProcess>? logger = null)
@@ -83,17 +82,116 @@ public class PhotoProcessTests
     }
 
     [Fact]
-    public async Task T23_18_AProcessThatNeverEnds_IsStoppedAtItsLimit()
+    public async Task T23_18_AProcessThatNeverEnds_IsStoppedAtItsLimit_AndGone()
     {
+        using var trace = new Trace();
         var clock = Stopwatch.StartNew();
 
         // It takes none of a file far larger than a pipe holds, and starts one more program itself.
-        var photo = await Instead(WindowsWaits, "sleep 600; true", TimeSpan.FromSeconds(1))
+        var photo = await Instead(trace.Windows, trace.Others, TimeSpan.FromSeconds(3))
             .ReencodeAsync((byte[])[.. JpegStart, .. new byte[5_000_000]]);
 
         Assert.Equal(PhotoFileRefusals.NotAnImage, photo.Refused);
-        Assert.InRange(clock.Elapsed.TotalSeconds, 0.9, 30);
+        Assert.InRange(clock.Elapsed.TotalSeconds, 2.9, 30);
+        await trace.AssertGoneAsync();
         Assert.Equal(TimeSpan.FromSeconds(60), PhotoProcess.TimeLimit);
+    }
+
+    /// <summary>
+    /// Two programs that never end, one started by the other, and what tells whether they are there:
+    /// on Windows a file both hold open, elsewhere a file with both numbers.
+    /// </summary>
+    private sealed class Trace : IDisposable
+    {
+        private readonly string _file = Path.Combine(Path.GetTempPath(), "t23c-" + Guid.NewGuid().ToString("N"));
+
+        // By its whole path: the process has no PATH.
+        public string Windows => $@"%SystemRoot%\System32\ping.exe -n 600 127.0.0.1 > {_file}";
+
+        public string Others => $"sleep 600 & echo $$ $! > '{_file}'; wait";
+
+        public bool AreThere()
+        {
+            if (!File.Exists(_file))
+                return false;
+            if (OperatingSystem.IsWindows())
+                return IsHeld();
+            var numbers = Numbers();
+            return numbers.Length == 2 && numbers.All(IsRunning);
+        }
+
+        public async Task AssertGoneAsync()
+        {
+            Assert.True(File.Exists(_file), "The program never started.");
+            if (!OperatingSystem.IsWindows())
+            {
+                var numbers = Numbers();
+                Assert.Equal(2, numbers.Length);
+                // The engine waited for its own; the other one it only stopped.
+                Assert.False(IsRunning(numbers[0]), "The process is still there.");
+            }
+
+            for (var tries = 0; tries < 50 && AnyIsThere(); tries++)
+                await Task.Delay(100);
+            Assert.False(AnyIsThere(), "A program is still there.");
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                File.Delete(_file);
+            }
+            catch (IOException)
+            {
+                // Still held: the test has failed on it already.
+            }
+        }
+
+        private bool AnyIsThere() => OperatingSystem.IsWindows() ? IsHeld() : Numbers().Any(IsRunning);
+
+        private int[] Numbers()
+            => [.. File.ReadAllText(_file).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(n => int.Parse(n, CultureInfo.InvariantCulture))];
+
+        private bool IsHeld()
+        {
+            try
+            {
+                using var alone = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.None);
+                return false;
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+        }
+
+        private static bool IsRunning(int number)
+        {
+            // One that has ended and whose end nobody has asked for yet is gone too.
+            if (OperatingSystem.IsLinux())
+            {
+                try
+                {
+                    var status = File.ReadAllText($"/proc/{number}/stat");
+                    return status[status.LastIndexOf(')') + 2] != 'Z';
+                }
+                catch (IOException)
+                {
+                    return false;
+                }
+            }
+
+            try
+            {
+                using var process = Process.GetProcessById(number);
+                return !process.HasExited;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
     }
 
     [Theory]
@@ -105,11 +203,19 @@ public class PhotoProcessTests
         => Assert.Equal(PhotoFileRefusals.NotAnImage, (await Instead(windows, others).ReencodeAsync(JpegStart)).Refused);
 
     [Fact]
-    public async Task T23_18_TheEngineClosingDown_IsNoErrorOfThePicture()
+    public async Task T23_18_ACallersStop_IsNoErrorOfThePicture_AndLeavesNoProcess()
     {
-        using var closing = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Instead(WindowsWaits, "sleep 600").ReencodeAsync(JpegStart, closing.Token));
+        using var trace = new Trace();
+        using var closing = new CancellationTokenSource();
+        var photo = Instead(trace.Windows, trace.Others).ReencodeAsync(JpegStart, closing.Token);
+        for (var tries = 0; tries < 300 && !trace.AreThere(); tries++)
+            await Task.Delay(50);
+        Assert.True(trace.AreThere(), "The program never started.");
+
+        await closing.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => photo);
+        await trace.AssertGoneAsync();
     }
 
     [Fact]
@@ -160,7 +266,12 @@ public class PhotoProcessTests
     [Fact]
     public async Task TheEngine_UsesItsOwnProgram()
     {
-        await using var factory = new IsolatedWebApplicationFactory();
+        await using var plain = new IsolatedWebApplicationFactory();
+        await using var factory = plain.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting(PhotoOptions.BucketSetting, PhotoOptions.Memory);
+            builder.UseSetting(PhotoOptions.ImageCheckSetting, PhotoOptions.SetAnswers);
+        });
         var command = factory.Services.GetRequiredService<PhotoProcessCommand>();
 
         Assert.Equal(typeof(Program).Assembly.Location, command.Arguments[1]);

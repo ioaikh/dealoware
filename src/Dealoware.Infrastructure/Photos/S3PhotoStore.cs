@@ -124,7 +124,9 @@ public sealed class S3PhotoStore : IPhotoStore
             {
                 using var request = await RequestAsync(HttpMethod.Delete, name, default, limit).ConfigureAwait(false);
                 using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit).ConfigureAwait(false);
-                return response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK or HttpStatusCode.NotFound
+                // Of the answers "not found", only the one about the file itself means it is gone.
+                return response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.OK
+                       || (response.StatusCode == HttpStatusCode.NotFound && await SaysAsync(response, limit, "NoSuchKey").ConfigureAwait(false))
                     ? true
                     : throw Fault(response);
             },
@@ -200,14 +202,17 @@ public sealed class S3PhotoStore : IPhotoStore
     private static async Task<PhotoStoreException> MissingOrFaultAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         var fault = Fault(response);
-        if (response.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.NotFound))
-            return fault;
-
-        var answer = Encoding.UTF8.GetString(await AwsCall.ReadFaultAsync(response.Content, cancellationToken).ConfigureAwait(false));
-        return answer.Contains("<Code>AccessDenied</Code>", StringComparison.Ordinal)
-               || answer.Contains("<Code>NoSuchKey</Code>", StringComparison.Ordinal)
+        return response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound
+               && await SaysAsync(response, cancellationToken, "AccessDenied", "NoSuchKey").ConfigureAwait(false)
             ? new PhotoStoreException(PhotoStoreFault.NotThere, fault.Reason)
             : fault;
+    }
+
+    /// <summary>Whether the store's answer has one of these error codes.</summary>
+    private static async Task<bool> SaysAsync(HttpResponseMessage response, CancellationToken cancellationToken, params string[] codes)
+    {
+        var answer = Encoding.UTF8.GetString(await AwsCall.ReadFaultAsync(response.Content, cancellationToken).ConfigureAwait(false));
+        return codes.Any(code => answer.Contains("<Code>" + code + "</Code>", StringComparison.Ordinal));
     }
 
     private static PhotoStoreException Fault(HttpResponseMessage response)

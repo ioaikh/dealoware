@@ -36,13 +36,22 @@ public class PhotoPictureTests
 
     // ---- T23-04 ------------------------------------------------------------------------------------
 
-    [Fact]
-    public void T23_04_NothingHidden_ComesThrough_InEitherSize()
+    [Theory]
+    // The test's own file does hold it all: the camera, the name, the place, the thumbnail, the text
+    // about it, a comment where the type has one, and the appended bytes.
+    [InlineData("jpeg", 7)]
+    [InlineData("png", 7)]
+    [InlineData("webp", 6)]
+    public void T23_04_NothingHidden_ComesThrough_InEitherSize(string format, int hidden)
     {
-        var file = WithHiddenData(Jpeg(1_000, 600, canvas => Fill(canvas, SKColors.Red, 0, 0, 500, 600)));
-        // The test's own file does hold it all: the camera, the name, the place, the thumbnail, the
-        // text about it, the comment and the appended bytes.
-        Assert.Equal(7, Count(file));
+        Action<SKCanvas> draw = canvas => Fill(canvas, SKColors.Red, 0, 0, 500, 600);
+        var file = format switch
+        {
+            "jpeg" => WithHiddenData(Jpeg(1_000, 600, draw)),
+            "png" => PngWithHiddenData(Png(1_000, 600, draw)),
+            _ => WebPWithHiddenData(WebP(1_000, 600, draw), 1_000, 600)
+        };
+        Assert.Equal(hidden, Count(file));
 
         var (large, small) = Made(file);
 
@@ -52,15 +61,50 @@ public class PhotoPictureTests
             Assert.Equal(0, Count(picture.Jpeg));
             Assert.Equal(-1, picture.Jpeg.AsSpan().IndexOf("Exif"u8));
             Assert.Equal(-1, picture.Jpeg.AsSpan().IndexOf("2026:12:28"u8));
-            var (markers, endsAtItsEnd) = Parts(picture.Jpeg);
-            // The format's own mark, the tables, the size and the picture: no other part.
-            Assert.All(markers, marker => Assert.Contains(marker, new byte[] { 0xE0, 0xDB, 0xC0, 0xC4, 0xDA }));
-            Assert.True(endsAtItsEnd);
+            AssertOnlyAPicture(picture);
             AssertColor(SKColors.Red, picture, 0.25, 0.5);
             AssertColor(SKColors.White, picture, 0.75, 0.5);
         }
 
         static int Count(byte[] bytes) => Encoding.Latin1.GetString(bytes).Split(Hidden).Length - 1;
+    }
+
+    /// <summary>The format's own mark, the tables, the size and the picture: no other part, no profile, nothing after it.</summary>
+    private static void AssertOnlyAPicture(PhotoPicture picture)
+    {
+        var (markers, endsAtItsEnd) = Parts(picture.Jpeg);
+        Assert.All(markers, marker => Assert.Contains(marker, new byte[] { 0xE0, 0xDB, 0xC0, 0xC4, 0xDA }));
+        Assert.True(endsAtItsEnd);
+    }
+
+    [Theory]
+    [InlineData(SKEncodedImageFormat.Jpeg, "ICC_PROFILE")]
+    [InlineData(SKEncodedImageFormat.Png, "iCCP")]
+    [InlineData(SKEncodedImageFormat.Webp, "ICCP")]
+    public void T23_04_AProfileOfWiderColors_IsUsed_AndLeftOut(SKEncodedImageFormat format, string profile)
+    {
+        var green = new SKColor(0, 200, 0);
+        var file = WideColors(600, 400, format, canvas => Fill(canvas, green, 0, 0, 300, 400));
+        Assert.Contains(profile, Encoding.Latin1.GetString(file), StringComparison.Ordinal);
+        // Without its profile the file's own numbers are another colour.
+        using (var data = SKData.CreateCopy(file))
+        using (var codec = SKCodec.Create(data))
+        {
+            var own = new SKImageInfo(600, 400, SKColorType.Rgba8888, SKAlphaType.Opaque, codec.Info.ColorSpace);
+            using var raw = new SKBitmap(own);
+            Assert.Equal(SKCodecResult.Success, codec.GetPixels(own, raw.GetPixels()));
+            var red = raw.GetPixelSpan()[raw.RowBytes * 200 + 150 * raw.BytesPerPixel];
+            Assert.True(red > 60, $"The file says {red} of red.");
+        }
+
+        var (large, small) = Made(file);
+
+        foreach (var picture in new[] { large, small })
+        {
+            AssertOnlyAPicture(picture);
+            AssertColor(green, picture, 0.25, 0.5);
+            AssertColor(SKColors.White, picture, 0.75, 0.5);
+        }
     }
 
     // ---- T23-05 ------------------------------------------------------------------------------------
@@ -90,25 +134,43 @@ public class PhotoPictureTests
         }
     }
 
-    [Theory]
-    // The way it is turned, and where the file's top left and top right corners then are.
-    [InlineData(1, 0, 0, 1, 0)]
-    [InlineData(2, 1, 0, 0, 0)]
-    [InlineData(3, 1, 1, 0, 1)]
-    [InlineData(4, 0, 1, 1, 1)]
-    [InlineData(5, 0, 0, 0, 1)]
-    [InlineData(6, 1, 0, 1, 1)]
-    [InlineData(7, 1, 1, 1, 0)]
-    [InlineData(8, 0, 1, 0, 0)]
-    public void T23_05_ATurnedPhonePhoto_IsUpright(int orientation, int leftX, int leftY, int rightX, int rightY)
+    /// <summary>Each type, the way it is turned, and where the file's top left and top right corners then are.</summary>
+    public static TheoryData<string, int, int, int, int, int> Ways
     {
-        var file = Turned(
-            Jpeg(1_200, 600, canvas =>
+        get
+        {
+            var ways = new TheoryData<string, int, int, int, int, int>();
+            foreach (var format in new[] { "jpeg", "png", "webp" })
             {
-                Fill(canvas, SKColors.Red, 0, 0, 400, 200);
-                Fill(canvas, SKColors.Blue, 800, 0, 400, 200);
-            }),
-            orientation);
+                ways.Add(format, 1, 0, 0, 1, 0);
+                ways.Add(format, 2, 1, 0, 0, 0);
+                ways.Add(format, 3, 1, 1, 0, 1);
+                ways.Add(format, 4, 0, 1, 1, 1);
+                ways.Add(format, 5, 0, 0, 0, 1);
+                ways.Add(format, 6, 1, 0, 1, 1);
+                ways.Add(format, 7, 1, 1, 1, 0);
+                ways.Add(format, 8, 0, 1, 0, 0);
+            }
+
+            return ways;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Ways))]
+    public void T23_05_ATurnedPhoto_IsUpright(string format, int orientation, int leftX, int leftY, int rightX, int rightY)
+    {
+        Action<SKCanvas> draw = canvas =>
+        {
+            Fill(canvas, SKColors.Red, 0, 0, 400, 200);
+            Fill(canvas, SKColors.Blue, 800, 0, 400, 200);
+        };
+        var file = format switch
+        {
+            "jpeg" => Turned(Jpeg(1_200, 600, draw), orientation),
+            "png" => TurnedPng(Png(1_200, 600, draw), orientation),
+            _ => TurnedWebP(WebP(1_200, 600, draw), 1_200, 600, orientation)
+        };
 
         var (large, small) = Made(file);
 
@@ -122,6 +184,69 @@ public class PhotoPictureTests
         }
 
         static double At(int corner) => corner == 0 ? 0.1 : 0.9;
+    }
+
+    public static TheoryData<string, byte[], SKEncodedOrigin> PngMarks
+    {
+        get
+        {
+            byte[] low = [(byte)'I', (byte)'I', 42, 0, 8, 0, 0, 0];
+            byte[] high = [(byte)'M', (byte)'M', 0, 42, 0, 0, 0, 8];
+            byte[] turned = [0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0];
+            return new()
+            {
+                { "low byte first", [.. low, 1, 0, .. turned], SKEncodedOrigin.RightTop },
+                { "high byte first", [.. high, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0], SKEncodedOrigin.RightTop },
+                { "after another entry", [.. low, 2, 0, 0x0F, 0x01, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, .. turned], SKEncodedOrigin.RightTop },
+                { "more entries said than there are", [.. low, 0xFF, 0xFF, .. turned], SKEncodedOrigin.RightTop },
+                { "nothing", [], SKEncodedOrigin.TopLeft },
+                { "its head alone", low, SKEncodedOrigin.TopLeft },
+                { "half a number of entries", [.. low, 1], SKEncodedOrigin.TopLeft },
+                { "half an entry", [.. low, 1, 0, .. turned[..11]], SKEncodedOrigin.TopLeft },
+                { "no entries", [.. low, 0, 0, .. turned], SKEncodedOrigin.TopLeft },
+                { "a list far outside", [(byte)'I', (byte)'I', 42, 0, 0xFF, 0xFF, 0xFF, 0xFF, 1, 0, .. turned], SKEncodedOrigin.TopLeft },
+                { "a list just outside", [(byte)'I', (byte)'I', 42, 0, 21, 0, 0, 0, 1, 0, .. turned], SKEncodedOrigin.TopLeft },
+                { "a way that is none", [.. low, 1, 0, .. turned[..8], 9, 0, 0, 0], SKEncodedOrigin.TopLeft },
+                { "a way of nothing", [.. low, 1, 0, .. turned[..8], 0, 0, 0, 0], SKEncodedOrigin.TopLeft },
+                { "another kind of number", [.. low, 1, 0, 0x12, 0x01, 4, .. turned[3..]], SKEncodedOrigin.TopLeft },
+                { "many numbers", [.. low, 1, 0, .. turned[..4], 0xFF, 0xFF, 0xFF, 0xFF, 6, 0, 0, 0], SKEncodedOrigin.TopLeft },
+                { "neither byte order", [(byte)'I', (byte)'M', 42, 0, 8, 0, 0, 0, 1, 0, .. turned], SKEncodedOrigin.TopLeft }
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(PngMarks))]
+    public void T23_05_APngsMark_IsReadWithinItsBounds(string what, byte[] exif, SKEncodedOrigin origin)
+    {
+        Assert.NotEmpty(what);
+        var file = PngWith(Png(200, 100), ("eXIf", exif));
+
+        Assert.Equal(origin, PhotoPictures.PngOrigin(file));
+        // Whatever stands in it, the picture is made.
+        var (large, _) = Made(file);
+        Assert.Equal(origin == SKEncodedOrigin.RightTop ? (100, 200) : (200, 100), (large.Width, large.Height));
+    }
+
+    [Fact]
+    public void T23_05_APngThatEndsAnywhere_OrLiesAboutAPartsLength_IsReadWithinItsBounds()
+    {
+        var file = TurnedPng(Png(200, 100), 6);
+        Assert.Equal(SKEncodedOrigin.RightTop, PhotoPictures.PngOrigin(file));
+        const int markEnds = 33 + 12 + 26;
+        for (var length = 0; length < file.Length; length++)
+            Assert.Equal(length < markEnds ? SKEncodedOrigin.TopLeft : SKEncodedOrigin.RightTop, PhotoPictures.PngOrigin(file.AsSpan(0, length)));
+
+        foreach (var lie in new byte[][] { [0xFF, 0xFF, 0xFF, 0xFF], [0x7F, 0xFF, 0xFF, 0xFF], [0x80, 0, 0, 0] })
+        {
+            // The part before the mark, and the mark itself.
+            foreach (var at in new[] { 8, 33 })
+            {
+                var lying = file.ToArray();
+                lie.CopyTo(lying, at);
+                Assert.Equal(SKEncodedOrigin.TopLeft, PhotoPictures.PngOrigin(lying));
+            }
+        }
     }
 
     [Fact]

@@ -249,7 +249,12 @@ public class PhotoStoreTests
             Assert.Equal($"https://{Host}/{name}", request.Uri.AbsoluteUri);
             Assert.Equal(SessionToken, request.Headers["x-amz-security-token"]);
             Assert.Equal("20261228T093015Z", request.Headers["x-amz-date"]);
+            Assert.EndsWith(
+                ", Signature=" + RecomputedSignature.Of(request, SigningKey, Region, "s3"),
+                request.Headers["Authorization"], StringComparison.Ordinal);
         });
+        // A request without a body is signed with the hash of nothing.
+        Assert.All(handler.Requests.Skip(1), request => Assert.Equal(Convert.ToHexStringLower(SHA256.HashData([])), request.Headers["x-amz-content-sha256"]));
         var put = handler.Requests[0];
         Assert.Equal("image/jpeg", put.Headers["Content-Type"]);
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(picture)), put.Headers["x-amz-content-sha256"]);
@@ -294,6 +299,10 @@ public class PhotoStoreTests
         }
 
         await Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.NotFound, "NoSuchKey"))).DeleteAsync(PhotoFiles.Small(PhotoId, 1));
+        // The store itself is not found: nothing was deleted.
+        var gone = Store(new StubHttpHandler(_ => Refusal(HttpStatusCode.NotFound, "NoSuchBucket")));
+        var failed = await Assert.ThrowsAsync<PhotoStoreException>(() => gone.DeleteAsync(PhotoFiles.Small(PhotoId, 1)));
+        Assert.Equal((PhotoStoreFault.Unavailable, "http-404"), (failed.Fault, failed.Reason));
     }
 
     [Fact]

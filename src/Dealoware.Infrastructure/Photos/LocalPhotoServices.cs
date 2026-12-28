@@ -148,10 +148,10 @@ public sealed class SetAnswersImageCheck : IImageCheck
 }
 
 /// <summary>
-/// The store and the image check of an engine without photos: every call fails, so nothing can be
-/// stored or pass by mistake. Whether photos are on is asked of <see cref="PhotoOptions.On"/>.
+/// The store, the image check and the re-encoding of an engine without photos: every call fails, so
+/// nothing can be stored or pass by mistake. Whether photos are on is asked of <see cref="PhotoOptions.On"/>.
 /// </summary>
-internal sealed class NoPhotoServices : IPhotoStore, IImageCheck
+internal sealed class NoPhotoServices : IPhotoStore, IImageCheck, IPhotoReencoder
 {
     private const string Off = "photos-off";
 
@@ -172,6 +172,9 @@ internal sealed class NoPhotoServices : IPhotoStore, IImageCheck
 
     public Task<ImageCheckResult> CheckAsync(ReadOnlyMemory<byte> jpeg, CancellationToken cancellationToken = default)
         => Task.FromException<ImageCheckResult>(new ImageCheckException(ImageCheckFault.Unavailable, Off));
+
+    public Task<ReencodedPhoto> ReencodeAsync(ReadOnlyMemory<byte> original, CancellationToken cancellationToken = default)
+        => Task.FromException<ReencodedPhoto>(new PhotoReencoderException(Off));
 
     private static PhotoStoreException NoStore() => new(PhotoStoreFault.Unavailable, Off);
 }

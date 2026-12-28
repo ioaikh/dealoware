@@ -36,6 +36,9 @@ public sealed class PhotoProcess : IPhotoReencoder
 {
     public static readonly TimeSpan TimeLimit = TimeSpan.FromSeconds(60);
 
+    /// <summary>How long a stopped process is waited for: it has no say in its end, only the system has.</summary>
+    private static readonly TimeSpan StopLimit = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// Everything in the process's environment beside what Windows needs. They only keep .NET small
     /// and to itself: no diagnostic socket, one small heap, no language data.
@@ -114,7 +117,7 @@ public sealed class PhotoProcess : IPhotoReencoder
         }
         finally
         {
-            Stop(process);
+            await StopAsync(process).ConfigureAwait(false);
         }
     }
 
@@ -184,16 +187,31 @@ public sealed class PhotoProcess : IPhotoReencoder
         }
     }
 
-    private static void Stop(Process process)
+    /// <summary>
+    /// Ends the process and what it started, and waits until it is gone, so that its memory is free
+    /// before the next photo is opened.
+    /// </summary>
+    private async Task StopAsync(Process process)
     {
         try
         {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
+            if (process.HasExited)
+                return;
+            process.Kill(entireProcessTree: true);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException or AggregateException)
         {
-            // It ended meanwhile.
+            // It ended meanwhile, or the wait below says that it did not.
+        }
+
+        using var limit = new CancellationTokenSource(StopLimit);
+        try
+        {
+            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogWarning("[Photos] The picture process was stopped and is not gone after {Seconds} seconds", StopLimit.TotalSeconds);
         }
     }
 

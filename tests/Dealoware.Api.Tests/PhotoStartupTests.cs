@@ -33,11 +33,11 @@ public class PhotoStartupTests
             },
             development);
 
-    private static ServiceProvider Services(PhotoOptions options)
+    private static ServiceProvider Services(PhotoOptions options, string? engineProgram = null)
         => new ServiceCollection()
             .AddLogging()
             .AddSingleton(TimeProvider.System)
-            .AddPhotos(options, typeof(Program).Assembly.Location)
+            .AddPhotos(options, engineProgram ?? typeof(Program).Assembly.Location)
             .BuildServiceProvider();
 
     [Theory]
@@ -55,11 +55,13 @@ public class PhotoStartupTests
             Assert.Null(options.Problem);
             Assert.Equal("[Photos] Off", options.StartLine());
 
-            await using var services = Services(options);
+            // Not even where the engine's own program is has to be known.
+            await using var services = Services(options, engineProgram: "");
             var store = services.GetRequiredService<IPhotoStore>();
             await Assert.ThrowsAsync<PhotoStoreException>(() => store.MakeUploadAsync(PhotoFiles.Original(Guid.NewGuid()), "image/jpeg"));
             await Assert.ThrowsAsync<PhotoStoreException>(() => store.PutAsync("photos/a", new byte[] { 1 }));
             await Assert.ThrowsAsync<ImageCheckException>(() => services.GetRequiredService<IImageCheck>().CheckAsync(new byte[] { 1 }));
+            await Assert.ThrowsAsync<PhotoReencoderException>(() => services.GetRequiredService<IPhotoReencoder>().ReencodeAsync(new byte[] { 1 }));
         }
     }
 

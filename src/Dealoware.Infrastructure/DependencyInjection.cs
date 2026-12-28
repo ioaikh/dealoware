@@ -194,23 +194,24 @@ public static class DependencyInjection
 
     /// <summary>
     /// T23 (E1.5, E1.6, task document 3.5, 3.6): the photo store and the image check that the checked
-    /// settings name, and the process that opens an uploaded file. Without photos both are ones that
-    /// fail every call. Nothing is called at start.
+    /// settings name, and the process that opens an uploaded file. Without photos all three are ones
+    /// that fail every call, and the program is not asked for. Nothing is called at start.
     /// </summary>
     /// <param name="engineProgram">The path of Dealoware.Api.dll, which is started again to open one file.</param>
     public static IServiceCollection AddPhotos(this IServiceCollection services, PhotoOptions options, string engineProgram)
     {
         ArgumentNullException.ThrowIfNull(options);
         services.AddSingleton(options);
+        if (!options.On)
+        {
+            var off = new NoPhotoServices();
+            return services.AddSingleton<IPhotoStore>(off).AddSingleton<IImageCheck>(off).AddSingleton<IPhotoReencoder>(off);
+        }
+
         services.AddSingleton(PhotoProcessCommand.Of(engineProgram));
         services.AddSingleton<IPhotoReencoder>(provider => new PhotoProcess(
             provider.GetRequiredService<PhotoProcessCommand>(),
             provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<PhotoProcess>>()));
-        if (!options.On)
-        {
-            var off = new NoPhotoServices();
-            return services.AddSingleton<IPhotoStore>(off).AddSingleton<IImageCheck>(off);
-        }
 
         // One set of the service's own role credentials for both, on a client that writes no log.
         var client = new Lazy<HttpClient>(AwsCall.NewClient);

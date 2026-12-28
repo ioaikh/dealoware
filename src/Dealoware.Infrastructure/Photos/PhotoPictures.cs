@@ -39,6 +39,9 @@ internal static class PhotoPictures
             return ReencodedPhoto.Refuse(PhotoFileRefusals.TooLarge);
 
         var origin = codec.EncodedOrigin;
+        // The library reads how a JPEG or a WebP is turned, and not how a PNG is.
+        if (type == PhotoHeader.Png && origin == SKEncodedOrigin.TopLeft)
+            origin = PngOrigin(file);
         var onItsSide = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom;
         var largeSize = Fit(onItsSide ? new SKSizeI(source.Height, source.Width) : source.Size, PhotoLimits.LargeSide);
         if (Math.Min(largeSize.Width, largeSize.Height) < PhotoLimits.MinLargeShortSide)
@@ -82,6 +85,60 @@ internal static class PhotoPictures
         => file.Length >= 24 && file[12..].StartsWith("IHDR"u8)
             ? (BinaryPrimitives.ReadUInt32BigEndian(file[16..]), BinaryPrimitives.ReadUInt32BigEndian(file[20..]))
             : null;
+
+    /// <summary>
+    /// How a PNG says it is turned: the orientation in the first list of its <c>eXIf</c> part. A file
+    /// without one, or with one that is not as it should be, is upright. The file may be hostile, so
+    /// every place is checked against what is there before it is read.
+    /// </summary>
+    internal static SKEncodedOrigin PngOrigin(ReadOnlySpan<byte> file)
+    {
+        const int signature = 8;
+        const int aroundContent = 12; // length, name and checksum
+        for (var rest = file.Length > signature ? file[signature..] : default; rest.Length >= aroundContent;)
+        {
+            var length = BinaryPrimitives.ReadUInt32BigEndian(rest);
+            if (length > (uint)(rest.Length - aroundContent))
+                break;
+            if (rest[4..].StartsWith("eXIf"u8))
+                return ExifOrigin(rest.Slice(8, (int)length));
+            rest = rest[((int)length + aroundContent)..];
+        }
+
+        return SKEncodedOrigin.TopLeft;
+    }
+
+    private static SKEncodedOrigin ExifOrigin(ReadOnlySpan<byte> exif)
+    {
+        const int entrySize = 12;
+        const ushort orientation = 0x0112;
+        const ushort shortNumber = 3;
+        var lowFirst = exif.StartsWith("II*\0"u8);
+        if (exif.Length < 8 || (!lowFirst && !exif.StartsWith("MM\0*"u8)))
+            return SKEncodedOrigin.TopLeft;
+
+        var listAt = lowFirst ? BinaryPrimitives.ReadUInt32LittleEndian(exif[4..]) : BinaryPrimitives.ReadUInt32BigEndian(exif[4..]);
+        if (listAt > (uint)(exif.Length - 2))
+            return SKEncodedOrigin.TopLeft;
+
+        var list = exif[(int)listAt..];
+        var entries = list[2..];
+        for (var left = Short(list); left > 0 && entries.Length >= entrySize; left--, entries = entries[entrySize..])
+        {
+            if (Short(entries) != orientation)
+                continue;
+            var count = lowFirst ? BinaryPrimitives.ReadUInt32LittleEndian(entries[4..]) : BinaryPrimitives.ReadUInt32BigEndian(entries[4..]);
+            var value = Short(entries[8..]);
+            return Short(entries[2..]) == shortNumber && count == 1 && value is >= 1 and <= 8
+                ? (SKEncodedOrigin)value
+                : SKEncodedOrigin.TopLeft;
+        }
+
+        return SKEncodedOrigin.TopLeft;
+
+        ushort Short(ReadOnlySpan<byte> at)
+            => lowFirst ? BinaryPrimitives.ReadUInt16LittleEndian(at) : BinaryPrimitives.ReadUInt16BigEndian(at);
+    }
 
     /// <summary>The size whose longest side is at most <paramref name="side"/>; never enlarged.</summary>
     private static SKSizeI Fit(SKSizeI size, int side)

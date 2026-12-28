@@ -6,7 +6,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T23: the pictures of the photo tests, all drawn here, and the few bytes the picture library cannot
-/// write: hidden data in a JPEG, a header that claims another size, an animation. No picture of a
+/// write: hidden data in each type, a header that claims another size, an animation. No picture of a
 /// real person or place is in the repository.
 /// </summary>
 internal static class PhotoTestPictures
@@ -45,7 +45,21 @@ internal static class PhotoTestPictures
         canvas.DrawRect(SKRect.Create(left, top, width, height), paint);
     }
 
-    // ---- Hidden data in a JPEG -----------------------------------------------------------------
+    /// <summary>A picture whose colours are those of a wider screen than the standard one, with the profile that says so.</summary>
+    public static byte[] WideColors(int width, int height, SKEncodedImageFormat format, Action<SKCanvas> draw)
+    {
+        using var wide = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3);
+        var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque, wide));
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.White);
+            draw(canvas);
+        }
+
+        return Encoded(bitmap, format);
+    }
+
+    // ---- Hidden data ---------------------------------------------------------------------------
 
     /// <summary>
     /// The JPEG with what a phone and an editor leave in one: the camera, the time, a name, the place
@@ -65,6 +79,56 @@ internal static class PhotoTestPictures
     /// <summary>The JPEG marked as turned, one of Exif's eight ways.</summary>
     public static byte[] Turned(byte[] jpeg, int orientation)
         => [.. jpeg.AsSpan(0, 2), .. Segment(0xE1, [.. "Exif\0\0"u8, .. Exif(orientation, withAll: false)]), .. jpeg.AsSpan(2)];
+
+    /// <summary>The same in a PNG: Exif, a text, a text about it (XMP), and bytes after its end.</summary>
+    public static byte[] PngWithHiddenData(byte[] png)
+        =>
+        [
+            .. PngWith(
+                png,
+                ("eXIf", Exif(orientation: 1, withAll: true)),
+                ("tEXt", Encoding.ASCII.GetBytes("Author\0" + Hidden + "-text")),
+                ("iTXt", Encoding.ASCII.GetBytes("XML:com.adobe.xmp\0\0\0\0\0<x:xmpmeta>" + Hidden + "-xmp</x:xmpmeta>"))),
+            .. Encoding.ASCII.GetBytes(Hidden + "-appended")
+        ];
+
+    /// <summary>The same in a WebP: Exif, a text about it (XMP), and bytes after its end.</summary>
+    public static byte[] WebPWithHiddenData(byte[] webp, int width, int height)
+        =>
+        [
+            .. WebPWith(
+                webp, width, height, flags: 0x08 | 0x04,
+                ("EXIF", Exif(orientation: 1, withAll: true)),
+                ("XMP ", Encoding.ASCII.GetBytes("<x:xmpmeta>" + Hidden + "-xmp</x:xmpmeta>"))),
+            .. Encoding.ASCII.GetBytes(Hidden + "-appended")
+        ];
+
+    /// <summary>The PNG marked as turned.</summary>
+    public static byte[] TurnedPng(byte[] png, int orientation) => PngWith(png, ("eXIf", Exif(orientation, withAll: false)));
+
+    /// <summary>The WebP marked as turned.</summary>
+    public static byte[] TurnedWebP(byte[] webp, int width, int height, int orientation)
+        => WebPWith(webp, width, height, flags: 0x08, ("EXIF", Exif(orientation, withAll: false)));
+
+    /// <summary>The PNG with more parts, right after its head.</summary>
+    public static byte[] PngWith(byte[] png, params (string Name, byte[] Content)[] parts)
+    {
+        const int afterHead = 33;
+        return [.. png.AsSpan(0, afterHead), .. parts.SelectMany(p => PngPart(p.Name, p.Content)), .. png.AsSpan(afterHead)];
+    }
+
+    private static byte[] PngPart(string name, byte[] content)
+    {
+        byte[] named = [.. Encoding.ASCII.GetBytes(name), .. content];
+        var length = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(length, content.Length);
+        var checksum = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(checksum, Crc(named));
+        return [.. length, .. named, .. checksum];
+    }
+
+    private static byte[] WebPWith(byte[] webp, int width, int height, byte flags, params (string Name, byte[] Content)[] parts)
+        => WebPFile([Chunk("VP8X", ExtendedHead(width, height, flags)), Chunk("VP8 ", LossyData(webp)), .. parts.Select(p => Chunk(p.Name, p.Content))]);
 
     /// <summary>The markers of a JPEG up to its picture data, and whether anything follows its end.</summary>
     public static (IReadOnlyList<byte> Markers, bool EndsAtItsEnd) Parts(byte[] jpeg)
@@ -225,13 +289,16 @@ internal static class PhotoTestPictures
     /// <summary>The picture data of a lossy WebP of one colour, with the size it claims written into it.</summary>
     private static byte[] LossyPicture(int width, int height, SKColor color, int claimedWidth, int claimedHeight)
     {
-        var file = WebP(width, height, canvas => canvas.Clear(color));
-        var at = file.AsSpan().IndexOf("VP8 "u8);
-        var length = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(at + 4));
-        var picture = file.AsSpan(at + 8, length).ToArray();
+        var picture = LossyData(WebP(width, height, canvas => canvas.Clear(color)));
         BinaryPrimitives.WriteUInt16LittleEndian(picture.AsSpan(6), (ushort)claimedWidth);
         BinaryPrimitives.WriteUInt16LittleEndian(picture.AsSpan(8), (ushort)claimedHeight);
         return picture;
+    }
+
+    private static byte[] LossyData(byte[] webp)
+    {
+        var at = webp.AsSpan().IndexOf("VP8 "u8);
+        return webp.AsSpan(at + 8, BinaryPrimitives.ReadInt32LittleEndian(webp.AsSpan(at + 4))).ToArray();
     }
 
     private static byte[] ExtendedHead(int width, int height, byte flags) => [flags, 0, 0, 0, .. Three(width - 1), .. Three(height - 1)];
