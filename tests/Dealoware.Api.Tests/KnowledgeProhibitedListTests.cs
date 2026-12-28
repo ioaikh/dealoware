@@ -107,7 +107,7 @@ public class KnowledgeProhibitedListTests : IClassFixture<ProhibitedListHost>, I
     [Fact]
     public async Task T23_27_ATextTheListRefuses_MakesNoOutsideCall_AndTheFieldCheckStillRunsAfterTheList()
     {
-        var services = new FakeServices { Says = _ => "contact-details" };
+        var services = new FakeServices { Says = _ => "wrong-kind" };
         await using var copy = WithKeys(_host, services, jev: false);
         await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Hold, Step(FieldCheckAdapters.Model));
         await SetAsync(_host, FieldCheckSetting.ModelKey, FieldCheckSetting.On);
@@ -123,7 +123,7 @@ public class KnowledgeProhibitedListTests : IClassFixture<ProhibitedListHost>, I
         Assert.Empty(services.Sent);
         using var asked = await PutAsync(client, File, "Find me where the bird sings.", 0);
         Assert.Equal(
-            ["Public knowledge cannot contain contact details in any form (an email address, a link or a phone number)."],
+            ["Public knowledge was not accepted. Write it another way."],
             await StrategyTestSupport.FaultsOfAsync(asked));
         Assert.Single(services.Sent);
     }

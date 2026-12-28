@@ -64,7 +64,7 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         Assert.Equal(["source", "field", "reason", "since", "findings", "findingsLeftOut"], shown.EnumerateObject().Select(p => p.Name));
         Assert.Equal(0, shown.GetProperty("findingsLeftOut").GetInt32());
         Assert.Equal(
-            hold.ReadFindings().Entries.Select(e => $$"""{"source":"field-check","field":"{{e.Field}}","reason":"not-sure","word":null,"photoId":null}"""),
+            hold.ReadFindings().Entries.Select(e => $$"""{"source":"field-check","field":"{{e.Field}}","reason":"not-sure","word":null}"""),
             shown.GetProperty("findings").EnumerateArray().Select(f => f.GetRawText()));
         Assert.Equal(
             ("field-check", hold.Field, "not-sure"),

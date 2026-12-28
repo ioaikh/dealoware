@@ -120,7 +120,7 @@ public class ListingPhotoRowTests
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Delete))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => e.Delete(now)),
     };
 
-    private static readonly ListingHoldFindings Doubt = ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourcePhotoCheck, "photo", "text"));
+    private static readonly ListingHoldFindings Doubt = ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourceProhibitedList, "description", ListingDoubt.ListedWord));
 
     /// <summary>The methods that only read.</summary>
     private static readonly string[] Reads = [nameof(ListingPhoto.Counts), nameof(ListingHold.ReadFindings), nameof(ListingHold.IsTold)];

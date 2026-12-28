@@ -321,14 +321,13 @@ public class ProhibitedMatchTests
         // A text that cannot be read is no reason to lose the hold.
         Assert.Equal([Unsure], Row("{", Unsure).ReadFindings().Entries);
 
-        var photo = Guid.NewGuid();
-        var hold = ListingHold.Open(Guid.NewGuid(), ListingHoldFindings.None.WithText(new ListingTextDoubts([Word, Unsure], 3)).WithPhoto(photo, "drugs"), At);
-        Assert.Equal((ListingHold.SourcePhotoCheck, ListingDoubt.PhotoField, "drugs"), (hold.Source, hold.Field, hold.Reason));
+        var hold = ListingHold.Open(Guid.NewGuid(), new ListingHoldFindings([Word, Unsure], 3), At);
+        Assert.Equal((ListingHold.SourceProhibitedList, FieldKinds.Description, ListingDoubt.ListedWord), (hold.Source, hold.Field, hold.Reason));
         Assert.True(hold.IsTold(ListingStatus.Paused));
         var findings = hold.ReadFindings();
-        Assert.Equal([ListingDoubt.OfPhoto(photo, "drugs"), Word, Unsure], findings.Entries);
+        Assert.Equal([Word, Unsure], findings.Entries);
         Assert.Equal(3, findings.LeftOut);
-        Assert.Equal([ListingHold.SourcePhotoCheck, ListingHold.SourceProhibitedList, ListingHold.SourceFieldCheck], findings.Sources);
+        Assert.Equal([ListingHold.SourceProhibitedList, ListingHold.SourceFieldCheck], findings.Sources);
 
         // The release before T23 writes the three columns only.
         var renewed = Unsure with { Field = FieldKinds.Location };
@@ -338,23 +337,13 @@ public class ProhibitedMatchTests
     }
 
     [Fact]
-    public void T23_29_AnEditReplacesTheDoubtsAboutTheText_KeepsThePhotos_AndAnEmptyHoldStaysOpen()
+    public void T23_29_AHoldWithoutADoubt_StaysOpen_AndKeepsItsLastColumns()
     {
-        var photo = Guid.NewGuid();
-        var hold = ListingHold.Open(Guid.NewGuid(), ListingHoldFindings.None.WithText(new ListingTextDoubts([Word], 9)).WithPhoto(photo, "drugs"), At);
-
-        hold.SetFindings(hold.ReadFindings().WithText(ListingTextDoubts.None), told: true, At.AddMinutes(1));
-        Assert.Equal([ListingDoubt.OfPhoto(photo, "drugs")], hold.ReadFindings().Entries);
+        var hold = ListingHold.Open(Guid.NewGuid(), new ListingHoldFindings([Word], 9), At);
+        hold.SetFindings(ListingHoldFindings.None, told: true, At.AddMinutes(1));
+        Assert.True(hold.ReadFindings().IsEmpty);
         Assert.Equal(0, hold.ReadFindings().LeftOut);
-        Assert.False(hold.ReadFindings().HasText);
-
-        // A photo's newer doubt takes the place of its earlier one.
-        hold.SetFindings(hold.ReadFindings().WithPhoto(photo, "weapons"), told: true, At.AddMinutes(2));
-        Assert.Equal([ListingDoubt.OfPhoto(photo, "weapons")], hold.ReadFindings().Entries);
-
-        hold.SetFindings(hold.ReadFindings().WithoutPhoto(photo), told: true, At.AddMinutes(3));
-        Assert.Empty(hold.ReadFindings().Entries);
-        Assert.Equal((ListingHold.SourcePhotoCheck, "weapons", null), (hold.Source, hold.Reason, hold.EndedAt));
+        Assert.Equal((ListingHold.SourceProhibitedList, ListingDoubt.ListedWord, null), (hold.Source, hold.Reason, hold.EndedAt));
         Assert.True(hold.IsTold(ListingStatus.Paused));
 
         // Renewed by the release before T23 after that: one entry again.

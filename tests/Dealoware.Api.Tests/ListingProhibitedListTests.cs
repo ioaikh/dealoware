@@ -20,9 +20,9 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T23-20 to T23-25, T23-29, T23-32, T23-36, T23-41, T23-42, T23-44, T23-45 and T23-61 (E1.6, task
-/// document 3.2, 3.7 to 3.9), as far as they need no photo of a real check: the prohibited list on a
+/// document 3.2, 3.7 to 3.9): the prohibited list on a
 /// listing's create and edit and on the operator's edit, through the real routes; every doubt on the
-/// one hold, a photo's by the call the photo worker makes; what a release covers; and the two events,
+/// one hold; what a release covers; and the two events,
 /// also on a listing that stays Paused. Runs on SQLite, and in the PostgreSQL CI job, which runs this
 /// class by its name.
 /// </summary>
@@ -255,19 +255,6 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
         await AssertInvalidAsync(refused, "errors", "Entities[0]: Description cannot contain \"zyxwword\" (Kept things).");
     }
 
-    /// <summary>The last release was of a hold for a photo only: the operator saw every listed word in the text then too.</summary>
-    [Fact]
-    public async Task T23_25_AReleaseOfAPhotosHold_CoversTheTextToo()
-    {
-        var (owner, listing) = await ReleasedAsync();
-        await PhotoInDoubtAsync(_host, listing, Guid.NewGuid());
-        Assert.Equal(ListingStatus.Held, (await ListingAsync(_host, listing)).Status);
-        // While the photo waits, an edit of the price adds nothing about the text.
-        Assert.Single(FindingsOf(await EditNowAsync(owner.Client, listing, Listing("description", "A rifle", amount: 5m))));
-        await ReleaseOkAsync(_host, listing);
-        Assert.Equal(("Active", false), StateOf(await EditNowAsync(owner.Client, listing, Listing("description", "A rifle", amount: 6m))));
-    }
-
     /// <summary>The field check looks at every edit: the rule after a release is the list's alone (3.7).</summary>
     [Fact]
     public async Task T23_25_TheFieldChecksOwnDoubt_HoldsAgainAfterARelease()
@@ -289,44 +276,33 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
     // ---- T23-29, T23-36: every doubt on the one hold -------------------------------------------------------------
 
     [Fact]
-    public async Task T23_29_ThreeSources_OnOneHold_AnEditClearsTheTexts_AndADecidedPhotoItsOwn()
+    public async Task T23_29_TwoSources_OnOneHold_AnEditThatClearsTheWord_KeepsTheHold()
     {
         await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Hold);
         var owner = await RegisterAsync(_host, "owner");
-        var listing = await CreateIdAsync(owner.Client, Listing("description", "A rifle"));
-        var photo = Guid.NewGuid();
-        var version = (await ListingAsync(_host, listing)).Version;
-        await PhotoInDoubtAsync(_host, listing, photo);
+        var listing = await CreateIdAsync(owner.Client, Listing());
+        Assert.Equal(["field-check subject not-sure"], FindingsOf(await ReadListingAsync(owner.Client, listing)));
 
-        // The photo's doubt moves the listing's version, so what the operator read before it is stale.
-        Assert.Equal(version + 1, (await ListingAsync(_host, listing)).Version);
-        var answer = await ReadListingAsync(owner.Client, listing);
-        Assert.Equal(
-            [PhotoLine(photo), WordLine(FieldKinds.Description, "rifle"), "field-check subject not-sure"],
-            FindingsOf(answer));
-        Assert.Equal("photo-check", answer.GetProperty("hold").GetProperty("source").GetString());
-        Assert.Equal(FieldCheckReasons.NotListed, (await OnlyHoldAsync(listing)).ReadFindings().Entries[2].Reason);
+        // The field check's hold gains a word: one hold with two sources, the list's named first.
+        var answer = await EditNowAsync(owner.Client, listing, Listing("description", "A rifle"));
+        Assert.Equal([WordLine(FieldKinds.Description, "rifle"), "field-check subject not-sure"], FindingsOf(answer));
+        Assert.Equal("prohibited-list", answer.GetProperty("hold").GetProperty("source").GetString());
+        var findings = (await OnlyHoldAsync(listing)).ReadFindings();
+        Assert.Equal([ListingHold.SourceProhibitedList, ListingHold.SourceFieldCheck], findings.Sources);
+        Assert.Equal(FieldCheckReasons.NotListed, findings.Entries[1].Reason);
 
-        // An edit that clears the word keeps the other two.
-        var cleared = await EditNowAsync(owner.Client, listing, Listing());
-        Assert.Equal(["field-check subject not-sure", PhotoLine(photo)], FindingsOf(cleared));
+        // An edit that clears the word keeps the other.
+        Assert.Equal(["field-check subject not-sure"], FindingsOf(await EditNowAsync(owner.Client, listing, Listing())));
+
+        // Nothing matches any more, and the listing still waits for the operator.
         await SetChainAsync(_host, FieldKinds.Subject, FieldCheckEndRules.Allow);
-        Assert.Equal([PhotoLine(photo)], FindingsOf(await EditNowAsync(owner.Client, listing, Listing(amount: 5m))));
+        var cleared = await EditNowAsync(owner.Client, listing, Listing(amount: 5m));
+        Assert.Equal(("Held", true), StateOf(cleared));
+        Assert.Empty(FindingsOf(cleared));
 
-        // The photo decided: nothing matches any more, and the listing still waits for the operator.
-        version = (await ListingAsync(_host, listing)).Version;
-        Assert.False(await PhotoSettledAsync(_host, listing, Guid.NewGuid()));
-        Assert.Equal(version, (await ListingAsync(_host, listing)).Version);
-        Assert.True(await PhotoSettledAsync(_host, listing, photo));
-        Assert.Equal(version + 1, (await ListingAsync(_host, listing)).Version);
-        answer = await ReadListingAsync(owner.Client, listing);
-        Assert.Equal(("Held", true), StateOf(answer));
-        Assert.Empty(FindingsOf(answer));
-
-        AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing));
+        AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing, ListingHold.SourceFieldCheck));
         await ReleaseOkAsync(_host, listing);
         Assert.Equal(("Active", false), StateOf(await ReadListingAsync(owner.Client, listing)));
-        Assert.False(await PhotoSettledAsync(_host, listing, photo));
     }
 
     /// <summary>A hold made before T23 reads as one entry, and one that release renewed as one more, for the owner too.</summary>
@@ -357,15 +333,13 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
 
         var created = await CreateAsync(owner.Client, Listing("description", words));
         var listing = created.GetProperty("id").GetGuid();
-        var photo = Guid.NewGuid();
-        await PhotoInDoubtAsync(_host, listing, photo);
 
-        string[] expected = [PhotoLine(photo), .. Enumerable.Range(0, 50).Select(i => WordLine(FieldKinds.Description, $"zyxw{i}")), "field-check subject not-sure"];
+        string[] expected = [.. Enumerable.Range(0, 50).Select(i => WordLine(FieldKinds.Description, $"zyxw{i}")), "field-check subject not-sure"];
         var answer = await ReadListingAsync(owner.Client, listing);
         Assert.Equal(expected, FindingsOf(answer));
         Assert.Equal(10, answer.GetProperty("hold").GetProperty("findingsLeftOut").GetInt32());
         var findings = (await OnlyHoldAsync(listing)).ReadFindings();
-        Assert.Equal((52, 10), (findings.Entries.Count, findings.LeftOut));
+        Assert.Equal((51, 10), (findings.Entries.Count, findings.LeftOut));
 
         // 3.13: the listing, the outcome and at most fifty rows, with the number left out, and no word.
         var line = Assert.Single(_host.LogCollector.Lines, l => l.Contains("[Prohibited]", StringComparison.Ordinal));
@@ -384,39 +358,33 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
 
     // ---- T23-32, T23-44: the events, also on a Paused listing ------------------------------------------------------
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task T23_32_AHoldOnAPausedListing_IsToldAtOnce_NotAgainAtTheResume_AndItsReleaseToo(bool byAPhoto)
+    [Fact]
+    public async Task T23_32_AHoldOnAPausedListing_IsToldAtOnce_NotAgainAtTheResume_AndItsReleaseToo()
     {
-        var source = byAPhoto ? ListingHold.SourcePhotoCheck : ListingHold.SourceProhibitedList;
         var owner = await RegisterAsync(_host, "owner");
 
         async Task<Guid> PausedOnHoldAsync()
         {
             var listing = await CreateIdAsync(owner.Client, Listing());
             await PauseOkAsync(owner.Client, listing);
-            if (byAPhoto)
-                await PhotoInDoubtAsync(_host, listing, Guid.NewGuid());
-            else
-                await EditNowAsync(owner.Client, listing, Listing("description", "A rifle"));
+            await EditNowAsync(owner.Client, listing, Listing("description", "A rifle"));
             Assert.Equal(("Paused", true), StateOf(await ReadListingAsync(owner.Client, listing)));
-            AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing, source));
+            AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing));
             return listing;
         }
 
         // Resumed: Held at once, and no second event.
         var resumed = await PausedOnHoldAsync();
         Assert.Equal(("Held", true), StateOf(await ResumeOkAsync(owner.Client, resumed)));
-        AssertEvents(await EventsOfListingAsync(_host, resumed), Held(resumed, source));
+        AssertEvents(await EventsOfListingAsync(_host, resumed), Held(resumed));
         await ReleaseOkAsync(_host, resumed);
-        AssertEvents(await EventsOfListingAsync(_host, resumed), Held(resumed, source), Released(resumed));
+        AssertEvents(await EventsOfListingAsync(_host, resumed), Held(resumed), Released(resumed));
 
         // Released: it stays Paused, and its owner is told.
         var released = await PausedOnHoldAsync();
         await ReleaseOkAsync(_host, released);
         Assert.Equal(("Paused", false), StateOf(await ReadListingAsync(owner.Client, released)));
-        AssertEvents(await EventsOfListingAsync(_host, released), Held(released, source), Released(released));
+        AssertEvents(await EventsOfListingAsync(_host, released), Held(released), Released(released));
     }
 
     /// <summary>
@@ -428,7 +396,6 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
     [InlineData("resume")]
     [InlineData("edit-then-resume")]
     [InlineData("word")]
-    [InlineData("photo")]
     [InlineData("release")]
     [InlineData("edit-then-release")]
     public async Task T23_32_AHoldOpenedBeforeT23_OnAPausedListing_IsToldOnce(string how)
@@ -451,15 +418,10 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
                 AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing, ListingHold.SourceFieldCheck), Released(listing));
                 break;
             case "word":
-            case "photo":
-                var source = how == "word" ? ListingHold.SourceProhibitedList : ListingHold.SourcePhotoCheck;
-                if (how == "word")
-                    await EditNowAsync(owner.Client, listing, Listing("description", "A rifle"));
-                else
-                    await PhotoInDoubtAsync(_host, listing, Guid.NewGuid());
-                AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing, source));
+                await EditNowAsync(owner.Client, listing, Listing("description", "A rifle"));
+                AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing));
                 Assert.Equal(("Held", true), StateOf(await ResumeOkAsync(owner.Client, listing)));
-                AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing, source));
+                AssertEvents(await EventsOfListingAsync(_host, listing), Held(listing));
                 break;
             default:
                 if (how != "release")
@@ -469,18 +431,6 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
                 Assert.Empty(await EventsOfListingAsync(_host, listing));
                 break;
         }
-    }
-
-    [Theory]
-    [InlineData(ListingStatus.Reserved)]
-    [InlineData(ListingStatus.Completed)]
-    public async Task T23_32_AReservedOrCompletedListing_TakesNoHold(ListingStatus status)
-    {
-        var owner = await RegisterAsync(_host, "owner");
-        var listing = await CreateIdAsync(owner.Client, Listing());
-        await SetStatusAsync(_host, listing, status);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => PhotoInDoubtAsync(_host, listing, Guid.NewGuid()));
-        Assert.Empty(await HoldsAsync(_host, listing));
     }
 
     // ---- T23-41, T23-42: while the hold is open ------------------------------------------------------------------------
@@ -515,15 +465,11 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
     }
 
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(false, false, true)]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, true)]
-    public async Task T23_42_NoAccept_WhileAHoldOfTheTwoSourcesIsOpen_AndAcceptedAfterTheRelease(bool repeatable, bool paused, bool byAPhoto)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task T23_42_NoAccept_WhileAHoldOfTheListIsOpen_AndAcceptedAfterTheRelease(bool repeatable, bool paused)
     {
         var owner = await DoorwayTestSupport.PartyAsync(_host, "owner");
         var buyer = await DoorwayTestSupport.PartyAsync(_host, "buyer");
@@ -533,10 +479,7 @@ public class ListingProhibitedListTests : IClassFixture<ProhibitedListHost>, IAs
         var offer = await Accepts.OfferByHandAsync(owner, negotiation, 100m);
         if (paused)
             await PauseOkAsync(owner.Client, listing);
-        if (byAPhoto)
-            await PhotoInDoubtAsync(_host, listing, Guid.NewGuid());
-        else
-            await EditNowAsync(owner.Client, listing, WithLocation("a rifle range", repeatable));
+        await EditNowAsync(owner.Client, listing, WithLocation("a rifle range", repeatable));
         Assert.Equal(paused ? ListingStatus.Paused : ListingStatus.Held, (await ListingAsync(_host, listing)).Status);
 
         using (var refused = await AcceptAsync(buyer.Client, offer))

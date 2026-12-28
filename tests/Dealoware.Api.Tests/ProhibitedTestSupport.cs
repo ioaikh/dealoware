@@ -16,7 +16,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T23: the prohibited list as a test changes it, written to the host's store as the console writes
-/// it, so the next write reads it; and a photo's doubt, by the call the photo worker makes. The
+/// it, so the next write reads it. The
 /// starting rows stay as they are, and <see cref="ResetAsync"/> takes the rest away.
 /// </summary>
 internal static class ProhibitedTestSupport
@@ -65,42 +65,13 @@ internal static class ProhibitedTestSupport
         return await db.ProhibitedEntries.Where(e => !StartingIds.Contains(e.Id)).ExecuteDeleteAsync();
     });
 
-    /// <summary>A photo's check is in doubt, as the photo worker records it: in one transaction, by the one call for it.</summary>
-    public static Task PhotoInDoubtAsync(WebApplicationFactory<Program> host, Guid listing, Guid photo, string reason = "listed-word")
-        => InTransactionAsync(host, listing, async (holds, stored, events, ct) =>
-        {
-            await holds.PhotoInDoubtAsync(stored, photo, reason, events, DateTimeOffset.UtcNow, ct);
-            return true;
-        });
-
-    /// <summary>A photo is decided or deleted: whether a hold named it.</summary>
-    public static Task<bool> PhotoSettledAsync(WebApplicationFactory<Program> host, Guid listing, Guid photo)
-        => InTransactionAsync(host, listing, (holds, stored, _, ct) => holds.PhotoSettledAsync(stored, photo, DateTimeOffset.UtcNow, ct));
-
-    private static async Task<bool> InTransactionAsync(
-        WebApplicationFactory<Program> host, Guid listing, Func<IListingHoldRepository, Artifact, IEngineEventLog, CancellationToken, Task<bool>> write)
-    {
-        using var scope = host.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
-        var answer = false;
-        await scope.ServiceProvider.GetRequiredService<IEngineUnitOfWork>().ExecuteAsync(async ct =>
-        {
-            var stored = await db.Artifacts.SingleAsync(a => a.Id == listing, ct);
-            answer = await write(
-                scope.ServiceProvider.GetRequiredService<IListingHoldRepository>(), stored, scope.ServiceProvider.GetRequiredService<IEngineEventLog>(), ct);
-            await db.SaveChangesAsync(ct);
-            return true;
-        });
-        return answer;
-    }
-
     // ---- The owner's answer ----
 
-    /// <summary>One finding as the owner reads it, in one line: source, kind of field, reason, and the word or the photo.</summary>
+    /// <summary>One finding as the owner reads it, in one line: source, kind of field, reason, and the word.</summary>
     public static string Line(JsonElement finding)
     {
-        Assert.Equal(["source", "field", "reason", "word", "photoId"], finding.EnumerateObject().Select(p => p.Name));
-        return string.Join(' ', new[] { "source", "field", "reason", "word", "photoId" }
+        Assert.Equal(["source", "field", "reason", "word"], finding.EnumerateObject().Select(p => p.Name));
+        return string.Join(' ', new[] { "source", "field", "reason", "word" }
             .Select(name => finding.GetProperty(name).GetString()).Where(value => value is not null));
     }
 
@@ -109,8 +80,6 @@ internal static class ProhibitedTestSupport
         => listing.GetProperty("hold").GetProperty("findings").EnumerateArray().Select(Line).ToArray();
 
     public static string WordLine(string kind, string word) => $"prohibited-list {kind} listed-word {word}";
-
-    public static string PhotoLine(Guid photo, string reason = "listed-word") => $"photo-check photo {reason} {photo}";
 
     public static async Task<JsonElement> ReadListingAsync(HttpClient owner, Guid listing)
     {
