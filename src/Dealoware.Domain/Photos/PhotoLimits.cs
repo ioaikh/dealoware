@@ -26,4 +26,13 @@ public static class PhotoLimits
 
     /// <summary>The longest side of the small picture.</summary>
     public const int SmallSide = 480;
+
+    /// <summary>A picture's size once its longest side is at most <paramref name="side"/>: never enlarged, and no side below one pixel.</summary>
+    public static (int Width, int Height) Fit(int width, int height, int side)
+    {
+        var longest = Math.Max(width, height);
+        return longest <= side ? (width, height) : (Scaled(width), Scaled(height));
+
+        int Scaled(int length) => Math.Max(1, (int)Math.Round((double)length * side / longest));
+    }
 }

@@ -126,12 +126,8 @@ internal static class PhotoPictures
     /// <summary>The size whose longest side is at most <paramref name="side"/>; never enlarged.</summary>
     private static SKSizeI Fit(SKSizeI size, int side)
     {
-        var longest = Math.Max(size.Width, size.Height);
-        return longest <= side
-            ? size
-            : new SKSizeI(Scaled(size.Width), Scaled(size.Height));
-
-        int Scaled(int length) => Math.Max(1, (int)Math.Round((double)length * side / longest));
+        var (width, height) = PhotoLimits.Fit(size.Width, size.Height, side);
+        return new SKSizeI(width, height);
     }
 
     /// <summary>

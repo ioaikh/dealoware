@@ -296,7 +296,7 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
         Assert.Equal(new[] { "query", "results", "totalCount", "nextCursor" }, page.EnumerateObject().Select(p => p.Name));
         foreach (var result in page.GetProperty("results").EnumerateArray())
         {
-            Assert.Equal(new[] { "id", "entities", "intent", "values", "locations", "timePeriods", "createdAt" }, result.EnumerateObject().Select(p => p.Name));
+            Assert.Equal(new[] { "id", "entities", "intent", "values", "locations", "timePeriods", "createdAt", "cover", "photoCount" }, result.EnumerateObject().Select(p => p.Name));
             Assert.All(result.GetProperty("entities").EnumerateArray(), e =>
                 Assert.Equal(new[] { "name", "description", "properties", "facts" }, e.EnumerateObject().Select(p => p.Name)));
         }

@@ -302,6 +302,9 @@ public static class SpeedLimited
         return count.Count > limits.KeyPerMinute ? RateLimited(count.SecondsLeft) : null;
     }
 
+    /// <summary>503 as a result, for an endpoint that waits on something that does not answer now.</summary>
+    public static IResult Unavailable() => new UnavailableResult();
+
     private sealed class UnavailableResult : IResult
     {
         public Task ExecuteAsync(HttpContext httpContext) => WriteUnavailableAsync(httpContext);
