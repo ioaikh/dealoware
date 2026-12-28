@@ -65,8 +65,8 @@ A listing's page shows its photos, small, the cover first. "Remove photo" under 
 
 **Do not press "Remove photo" or "Remove listing"**: that deletes the picture. Do not download it and do not forward it. In this order:
 
-1. **Write down the listing's ID and which photo it is**, "the second photo" for example. You need both later, and a report about the listing leaves the open queue in the next step.
-2. **Suspend the account.** Open the person in "Participants", choose "Edit", then "Suspended", write the reason as step 3 says, press "Save" and confirm with "Suspend participant". On a report about the listing the button "Suspend participant" does the same. Nobody else finds the account's listings then, the person cannot delete anything any more, and the picture stays where it is. Suspending from a report also settles every open report about that listing: they are no longer among the open ones, only under the filter "Participant suspended".
+1. **Write down the listing's ID and which photo it is**, "the second photo" for example. You need both later, and a report about the listing can leave the open queue in the next step.
+2. **Suspend the account.** Open the person in "Participants", choose "Edit", then "Suspended", write the reason as step 3 says, press "Save" and confirm with "Suspend participant". On a report about the listing the button "Suspend participant" does the same. Nobody else finds the account's listings then, within a minute the person cannot delete anything any more, and the picture stays where it is. Suspending from a report also settles every open report about that listing: they are no longer among the open ones, only under the filter "Participant suspended". Suspended from "Participants", a report about the listing stays open: do not press "Remove listing" there.
 3. **The person reads the reason you give.** Write only: "This account breaks the rules for listings". Nothing about the picture, and nothing about a report.
 4. **Ask the owner what comes next**: where the picture is reported, and when it is removed. Do nothing more until you have the answer. T55's procedure will say it once it is there.
 

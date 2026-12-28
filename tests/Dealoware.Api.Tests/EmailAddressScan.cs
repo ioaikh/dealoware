@@ -64,7 +64,7 @@ public static class EmailAddressScan
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             // T23: SkiaSharp's licence and the notices of its native library, from its packages.
-            ["THIRD-PARTY-NOTICES.txt"] = "25f0d75e3932f4c75de2cba23ca228898176f796b472b766d54ab94238b3a74b"
+            ["THIRD-PARTY-NOTICES.txt"] = "0b116b5d3cbbc6bd28c33e55639d44b4f5fb6a5942a5e42d45c8634eb0b85f0c"
         };
 
     /// <summary>
