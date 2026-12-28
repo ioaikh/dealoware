@@ -204,6 +204,9 @@ public static class AdminRouteTable
         Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
         Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["speed-platform-per-minute"]),
         Api(Get, "/admin/api/platform-uses"),
+        // T23 (task document 3.12): the photos a participant may begin to add in 24 hours.
+        Api(Get, AdminEngineSettingsEndpoints.SpeedPaths["photo-slots-per-day"]),
+        Api(Patch, AdminEngineSettingsEndpoints.SpeedPaths["photo-slots-per-day"]),
         // T22 (task document 2.9): the assistant's four settings.
         Api(Get, AdminEngineSettingsEndpoints.AssistantPaths["assistant-every-accept-waits"]),
         Api(Patch, AdminEngineSettingsEndpoints.AssistantPaths["assistant-every-accept-waits"]),

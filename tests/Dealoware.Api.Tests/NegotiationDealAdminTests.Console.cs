@@ -245,10 +245,11 @@ public partial class NegotiationDealAdminTests
         // The two records of T10 and T13, since T18 the five speed limits (AdminSpeedSettingsTests),
         // since T20 the Platform's speed limit (PlatformSpeedTests), since T22 the assistant's four
         // settings (AdminAssistantSettingsTests; T22 task document 2.9), since T47 its fifth,
-        // "private additions wait" (AdminKnowledgeSettingTests), and since T61 the five of the field
-        // checks (AdminFieldChecksPageTests; T61 task document 3.3).
+        // "private additions wait" (AdminKnowledgeSettingTests), since T61 the three of the field
+        // checks (AdminFieldChecksPageTests; T61 task document 3.3; two went with T23's D1), and since
+        // T23 the new photos in 24 hours (AdminSpeedSettingsTests).
         var records = 2 + Dealoware.Domain.Speed.SpeedLimit.Keys.Count + AssistantSetting.Keys.Count + FieldCheckSetting.Keys.Count;
-        Assert.Equal(19, records);
+        Assert.Equal(17, records);
         Assert.Equal(records, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
         Assert.Equal(Enumerable.Repeat("value", records).ToArray(), Regex.Matches(html, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
 

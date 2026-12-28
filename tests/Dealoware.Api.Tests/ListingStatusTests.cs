@@ -299,7 +299,8 @@ public class ListingStatusTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = Assert.Single((await JsonAsync(response)).GetProperty("results").EnumerateArray());
         Assert.Equal(
-            new[] { "createdAt", "entities", "id", "intent", "locations", "timePeriods", "values" },
+            // T23: cover and photoCount.
+            new[] { "cover", "createdAt", "entities", "id", "intent", "locations", "photoCount", "timePeriods", "values" },
             result.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
     }
 
