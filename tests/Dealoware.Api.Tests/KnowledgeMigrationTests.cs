@@ -13,8 +13,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T47-23 (E9.1, task document 2.2, 3.6, 3.7): migration 33, <c>T47Knowledge</c>, is the last and
-/// sorts after T64's drop; it only adds, with no raw SQL, the three tables <c>KnowledgeFiles</c>,
+/// T47-23 (E9.1, task document 2.2, 3.6, 3.7): migration 33, <c>T47Knowledge</c>, is
+/// followed only by T23's and sorts after T64's drop; it only adds, with no raw SQL, the three tables <c>KnowledgeFiles</c>,
 /// <c>KnowledgeRevisions</c> and <c>KnowledgeSuggestions</c> with their keys, indexes and checks,
 /// and passes the release check; the grants, the database check's lists and the SQLite time columns
 /// hold them. On both databases: the unique index refuses a second file for one kind, subject,
@@ -33,13 +33,14 @@ public class KnowledgeMigrationTests
     private static readonly string[] NewTables = [KnowledgeFile.TableName, KnowledgeRevision.TableName, KnowledgeSuggestion.TableName];
 
     [Fact]
-    public void T47_23_TheMigration_Is33rdAndLast_SortsAfterT64sDrop_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
+    public void T47_23_TheMigration_Is33rd_FollowedOnlyByT23s_SortsAfterT64sDrop_OnlyAdds_WithNoRawSql_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(33, ordered.Count);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
+        Assert.Equal(34, ordered.Count);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^1]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^2]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^3]);
         Assert.EndsWith("_T47Knowledge", T47Knowledge.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();

@@ -355,6 +355,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "FieldCheckSetup", "ListingHold",
                 // T47 (task document 3.6): a public and a private knowledge file's text.
                 "KnowledgePublic", "KnowledgePrivate",
+                // T23 (task document 4): a listing's photo as its owner has it, and a row of the prohibited list.
+                "ListingPhoto", "ProhibitedEntry",
             },
             classes);
     }

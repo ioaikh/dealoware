@@ -744,12 +744,19 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Findings")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("HeldAt")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReleasedTextHash")
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Source")
@@ -767,7 +774,822 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("IX_ListingHolds_Open")
                         .HasFilter("\"EndedAt\" IS NULL");
 
+                    b.HasIndex("ArtifactId", "HeldAt")
+                        .HasDatabaseName("IX_ListingHolds_ArtifactId_HeldAt");
+
                     b.ToTable("ListingHolds", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ListingPhoto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArtifactId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RequestedBySub")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ShownAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SweptAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Id")
+                        .HasDatabaseName("IX_ListingPhotos_Unswept")
+                        .HasFilter("\"SweptAt\" IS NULL");
+
+                    b.HasIndex("ArtifactId", "CreatedAt")
+                        .HasDatabaseName("IX_ListingPhotos_ArtifactId_CreatedAt");
+
+                    b.HasIndex("RequestedBySub", "CreatedAt")
+                        .HasDatabaseName("IX_ListingPhotos_RequestedBySub_CreatedAt");
+
+                    b.ToTable("ListingPhotos", (string)null);
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Prohibited.ProhibitedEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DeletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Normalized")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(10)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UpdatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0u);
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("Kind", "Normalized")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ProhibitedEntries_Kind_Normalized")
+                        .HasFilter("\"DeletedAt\" IS NULL");
+
+                    b.ToTable("ProhibitedEntries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ProhibitedEntries_Shape", "(\"Outcome\" IS NULL OR \"Outcome\" IN ('hold', 'block')) AND ((\"Kind\" = 'category' AND \"CategoryId\" IS NULL AND \"Outcome\" IS NOT NULL) OR (\"Kind\" = 'term' AND (\"CategoryId\" IS NOT NULL OR \"Outcome\" IS NOT NULL)))");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "category",
+                            Normalized = "stolen property",
+                            Outcome = "block",
+                            Text = "Stolen property",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "category",
+                            Normalized = "weapons",
+                            Outcome = "block",
+                            Text = "Weapons",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "category",
+                            Normalized = "another person s identity documents",
+                            Outcome = "block",
+                            Text = "Another person's identity documents",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "category",
+                            Normalized = "controlled substances",
+                            Outcome = "block",
+                            Text = "Controlled substances",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000101"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "stolen property",
+                            Text = "stolen property",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000102"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "stolen goods",
+                            Text = "stolen goods",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000103"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "serial number removed",
+                            Outcome = "hold",
+                            Text = "serial number removed",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000104"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "vin removed",
+                            Outcome = "hold",
+                            Text = "vin removed",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000105"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000100"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "icloud locked",
+                            Outcome = "hold",
+                            Text = "icloud locked",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000201"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "assault rifle",
+                            Text = "assault rifle",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000202"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "ghost gun",
+                            Text = "ghost gun",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000203"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "live grenade",
+                            Text = "live grenade",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000204"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "pipe bomb",
+                            Text = "pipe bomb",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000205"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "live ammunition",
+                            Text = "live ammunition",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000206"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "bump stock",
+                            Text = "bump stock",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000207"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "guns",
+                            Outcome = "hold",
+                            Text = "guns",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000208"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "firearm",
+                            Outcome = "hold",
+                            Text = "firearm",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000209"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "handgun",
+                            Outcome = "hold",
+                            Text = "handgun",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000210"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "pistol",
+                            Outcome = "hold",
+                            Text = "pistol",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000211"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "revolver",
+                            Outcome = "hold",
+                            Text = "revolver",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000212"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "rifle",
+                            Outcome = "hold",
+                            Text = "rifle",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000213"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "shotgun",
+                            Outcome = "hold",
+                            Text = "shotgun",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000214"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "ammo",
+                            Outcome = "hold",
+                            Text = "ammo",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000215"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "ammunition",
+                            Outcome = "hold",
+                            Text = "ammunition",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000216"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "silencer",
+                            Outcome = "hold",
+                            Text = "silencer",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000217"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "grenade",
+                            Outcome = "hold",
+                            Text = "grenade",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000218"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "explosives",
+                            Outcome = "hold",
+                            Text = "explosives",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000219"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "switchblade",
+                            Outcome = "hold",
+                            Text = "switchblade",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000220"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000200"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "brass knuckles",
+                            Outcome = "hold",
+                            Text = "brass knuckles",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000301"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "fake id",
+                            Text = "fake id",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000302"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "fake passport",
+                            Text = "fake passport",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000303"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "fake driver s license",
+                            Text = "fake driver's license",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000304"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "passport for sale",
+                            Text = "passport for sale",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000305"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "social security card",
+                            Outcome = "hold",
+                            Text = "social security card",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000306"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "birth certificate",
+                            Outcome = "hold",
+                            Text = "birth certificate",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000307"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000300"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "green card",
+                            Outcome = "hold",
+                            Text = "green card",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000401"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "cocaine",
+                            Text = "cocaine",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000402"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "heroin",
+                            Text = "heroin",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000403"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "fentanyl",
+                            Text = "fentanyl",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000404"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "methamphetamine",
+                            Text = "methamphetamine",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000405"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "crystal meth",
+                            Text = "crystal meth",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000406"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "mdma",
+                            Text = "mdma",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000407"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "magic mushrooms",
+                            Text = "magic mushrooms",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000408"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "oxycodone",
+                            Outcome = "hold",
+                            Text = "oxycodone",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000409"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "oxycontin",
+                            Outcome = "hold",
+                            Text = "oxycontin",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000410"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "xanax",
+                            Outcome = "hold",
+                            Text = "xanax",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000411"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "adderall",
+                            Outcome = "hold",
+                            Text = "adderall",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000412"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "vicodin",
+                            Outcome = "hold",
+                            Text = "vicodin",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000413"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "percocet",
+                            Outcome = "hold",
+                            Text = "percocet",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000414"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "ketamine",
+                            Outcome = "hold",
+                            Text = "ketamine",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000415"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "marijuana",
+                            Outcome = "hold",
+                            Text = "marijuana",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000416"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "cannabis",
+                            Outcome = "hold",
+                            Text = "cannabis",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000417"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "thc",
+                            Outcome = "hold",
+                            Text = "thc",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000418"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "meth",
+                            Outcome = "hold",
+                            Text = "meth",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000419"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "steroids",
+                            Outcome = "hold",
+                            Text = "steroids",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000420"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "prescription pills",
+                            Outcome = "hold",
+                            Text = "prescription pills",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000421"),
+                            CategoryId = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000400"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "weed for sale",
+                            Outcome = "hold",
+                            Text = "weed for sale",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000901"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "stolen",
+                            Outcome = "hold",
+                            Text = "stolen",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000902"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "counterfeit",
+                            Outcome = "hold",
+                            Text = "counterfeit",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        },
+                        new
+                        {
+                            Id = new Guid("b7d2c0e4-3a51-4f86-9c1e-23a000000903"),
+                            CreatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Kind = "term",
+                            Normalized = "1 1 replica",
+                            Outcome = "hold",
+                            Text = "1:1 replica",
+                            UpdatedAt = "2026-12-28T00:00:00.0000000Z",
+                            Version = 0u
+                        });
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Artifacts.SubjectEntity", b =>
@@ -2979,6 +3801,23 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ArtifactId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Artifacts.ListingPhoto", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Artifacts.Artifact", null)
+                        .WithMany()
+                        .HasForeignKey("ArtifactId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Dealoware.Domain.Prohibited.ProhibitedEntry", b =>
+                {
+                    b.HasOne("Dealoware.Domain.Prohibited.ProhibitedEntry", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Dealoware.Domain.Artifacts.SubjectEntity", b =>

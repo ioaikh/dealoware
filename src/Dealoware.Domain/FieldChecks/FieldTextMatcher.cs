@@ -97,7 +97,17 @@ public sealed class FieldTextMatcher
     public static string MatchingForm(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var form = CheckingForm.Of(text).ToLowerInvariant();
+        return WordsOfForm(CheckingForm.Of(text));
+    }
+
+    /// <summary>
+    /// The words of a text already in the form its caller compares, in lower case with one space
+    /// between them. T23's prohibited list has a form of its own (<see cref="Prohibited.ProhibitedForm"/>).
+    /// </summary>
+    public static string WordsOfForm(string form)
+    {
+        ArgumentNullException.ThrowIfNull(form);
+        form = form.ToLowerInvariant();
         return string.Join(' ', WordsOf(form).Select(w => form.Substring(w.Start, w.Length)));
     }
 

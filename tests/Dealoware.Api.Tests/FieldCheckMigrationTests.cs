@@ -12,7 +12,7 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T61-24 (task document 3.1): migration 31, <c>T61FieldChecks</c>, is followed only by the counter's drop (migration 32) and T47's (migration 33). It makes the four
+/// T61-24 (task document 3.1): migration 31, <c>T61FieldChecks</c>, is followed only by the counter's drop (migration 32), T47's (migration 33) and T23's (migration 34). It makes the four
 /// tables <c>FieldCheckChains</c>, <c>FieldCheckTerms</c>, <c>FieldTermProposals</c> and
 /// <c>ListingHolds</c> with their keys and indexes and does nothing else: no change to an existing
 /// table, no raw SQL, no data; it passes the release check. The grants, the database check's lists and
@@ -31,16 +31,17 @@ public class FieldCheckMigrationTests
     private static readonly string[] NewTables = [FieldCheckChain.TableName, FieldCheckTerm.TableName, FieldTermProposal.TableName, ListingHold.TableName];
 
     [Fact]
-    public void T61_24_TheMigration_IsFollowedOnlyByTheCountersDropAndT47s_OnlyMakesTheFourTables_AndPassesTheReleaseCheck()
+    public void T61_24_TheMigration_IsFollowedOnlyByTheCountersDropT47sAndT23s_OnlyMakesTheFourTables_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(33, ordered.Count);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^3]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^4]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^5]);
+        Assert.Equal(34, ordered.Count);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^1]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^2]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^3]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^4]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^5]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^6]);
         Assert.EndsWith("_T61FieldChecks", T61FieldChecks.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
@@ -48,7 +49,7 @@ public class FieldCheckMigrationTests
             ? string.Empty
             : File.ReadAllText(Path.Combine(root, ReleaseMigrationRules.MigrationsFolder, T61FieldChecks.MigrationId + ".cs"));
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
-            ordered.SkipLast(3).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+            ordered.SkipLast(4).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         var migration = ReleaseMigrationRules.Read(T61FieldChecks.MigrationId, source, migrations[T61FieldChecks.MigrationId]);
 
         Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
@@ -199,6 +200,10 @@ public class FieldCheckMigrationTests
             Assert.StartsWith("CREATE UNIQUE INDEX", open, StringComparison.Ordinal);
             Assert.Contains("\"EndedAt\" IS NULL", open, StringComparison.Ordinal);
         }
+
+        // The rest of the way: the rows below are written by the model, whose holds have T23's two columns.
+        await using (var db = new DealowareDbContext(options))
+            await db.GetService<IMigrator>().MigrateAsync();
 
         // One open hold for a listing, any number of ended ones.
         var doubt = new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed);

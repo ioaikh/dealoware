@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Dealoware.Domain.Prohibited;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -155,11 +156,14 @@ public class DatabaseRolesPostgresTests
         Assert.NotNull(result.Migration);
         // A new database holds no rows but the engine settings' seeded ones (T10 spec §8.2, and
         // T13 spec §9.1's pause limit), which the app login reads like any other.
-        // And T17's delivery lease, one row seeded free by its migration.
+        // And T17's delivery lease, one row seeded free by its migration. And T23's prohibited list,
+        // whose migration writes its starting rows, all with one fixed time before any cutoff.
         Assert.All(
-            result.Tables.Where(t => t.Table is not "EngineSettings" and not "EventDeliveryLease"),
+            result.Tables.Where(t => t.Table is not "EngineSettings" and not "EventDeliveryLease" and not ProhibitedEntry.TableName),
             t => Assert.True(t.Rows is null or 0 && t.UncutRows == 0, t.Table));
         Assert.Equal(1L, Assert.Single(result.Tables, t => t.Table == "EventDeliveryLease").UncutRows);
+        var prohibited = Assert.Single(result.Tables, t => t.Table == ProhibitedEntry.TableName);
+        Assert.Equal(((long?)ProhibitedListStart.Rows.Count, 0L), (prohibited.Rows, prohibited.UncutRows));
         var settings = Assert.Single(result.Tables, t => t.Table == "EngineSettings");
         Assert.Null(settings.Rows);
         Assert.Equal(2L, settings.UncutRows);

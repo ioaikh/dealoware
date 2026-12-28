@@ -10,7 +10,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T20-28 (task document 3.6, 3.7): migration 23, <c>20261213175511_T20PlatformCaller</c>, is the
-/// 23rd, followed only by T21's (migration 24), T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's first (migration 28), T49's (migration 29), T24's (migration 30), T61's (migration 31), T64's drop (migration 32) and T47's (migration 33); it only adds, and passes the release check; the database check's lists and the
+/// 23rd, followed only by T21's (migration 24), T62's (migration 25), T22's (migration 26), T63's (migration 27), T64's first (migration 28), T49's (migration 29), T24's (migration 30), T61's (migration 31), T64's drop (migration 32), T47's (migration 33) and T23's (migration 34); it only adds, and passes the release check; the database check's lists and the
 /// grants hold the new tables; on both databases the new unique indexes hold (one live key per
 /// bot, one use per nonce, one participant and one bot per <c>platformRef</c>) and NULLs never
 /// collide in them, so the previous release's rows fit. SQLite always; the PostgreSQL case when
@@ -23,26 +23,27 @@ public class PlatformMigrationTests
     private static readonly string[] Tables = ["Bots", "PlatformPasses", "PlatformUses"];
 
     [Fact]
-    public void T20_28_TheMigration_Is23rd_FollowedOnlyByT21sT62sT22sT63sT64sT49sT24sT61sAndT47s_AndPassesTheReleaseCheck()
+    public void T20_28_TheMigration_Is23rd_FollowedOnlyByT21sT62sT22sT63sT64sT49sT24sT61sT47sAndT23s_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T21's migration (24), T62's (25), T22's (26), T63's (27), T64's first (28), T49's (29), T24's (30), T61's (31), T64's drop (32) and T47's (33) come after it.
-        Assert.Equal(33, ordered.Count);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^1]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^2]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^3]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^4]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^5]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^6]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^7]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^8]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^9]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^10]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^11]);
+        // T21's migration (24), T62's (25), T22's (26), T63's (27), T64's first (28), T49's (29), T24's (30), T61's (31), T64's drop (32), T47's (33) and T23's (34) come after it.
+        Assert.Equal(34, ordered.Count);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^1]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^2]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^3]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^4]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^5]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^6]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^7]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^8]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^9]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^10]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^11]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^12]);
         Assert.Equal(22, ordered.IndexOf(T20PlatformCaller.MigrationId));
         Assert.Equal("20261213175511_T20PlatformCaller", T20PlatformCaller.MigrationId);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^12]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^13]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null

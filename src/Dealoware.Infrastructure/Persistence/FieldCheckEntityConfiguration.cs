@@ -94,6 +94,9 @@ public class ListingHoldEntityConfiguration : IEntityTypeConfiguration<ListingHo
         builder.Property(h => h.UpdatedAt).IsRequired();
         builder.Property(h => h.EndedAt);
         builder.Property(h => h.EndedBy).HasMaxLength(ListingHold.MaxEndedByLength);
+        // T23 (task document 3.2): both null on every row of the release before it.
+        builder.Property(h => h.Findings);
+        builder.Property(h => h.ReleasedTextHash).HasMaxLength(ListingHold.ReleasedTextHashLength);
 
         builder.HasOne<Artifact>()
             .WithMany()
@@ -104,5 +107,9 @@ public class ListingHoldEntityConfiguration : IEntityTypeConfiguration<ListingHo
             .IsUnique()
             .HasFilter(OpenFilter)
             .HasDatabaseName(ListingHold.OpenIndexName);
+
+        // T23 (task document 3.2): a listing's holds in their order, the ended ones too.
+        builder.HasIndex(h => new { h.ArtifactId, h.HeldAt })
+            .HasDatabaseName(ListingHold.HistoryIndexName);
     }
 }
