@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.AspNetCore.WebUtilities;
@@ -323,6 +324,9 @@ public static class AdminListPages
 {
     public const string ScriptPath = AdminSignedInPage.AssetPrefix + "/console-list.js";
 
+    /// <summary>T23 (A2): draws the photos on a listing's own page.</summary>
+    public const string PhotosScriptPath = AdminSignedInPage.AssetPrefix + "/console-photos.js";
+
     public static readonly AdminListDefinition Participants = new(
         AdminListKind.Participants,
         AdminSignedInPage.Participants,
@@ -489,7 +493,8 @@ public static class AdminListPages
         {
             Title = AdminConsoleCopy.Title(list.Screen),
             Heading = list.Screen,
-            Section = list.Section,
+            // T23e (A2): with "Has an open hold" on, this is the nav's Held listings.
+            Section = list.HoldFilter && state.OnHold ? AdminConsoleSection.HeldListings : list.Section,
             BodyHtml = ListBody(list, state, result, chips),
             // The delete script first: it reads what a delete just did before the list script tidies the address.
             Scripts = [AdminSignedOutPage.DomScriptPath, AdminDeletePage.ScriptPath, ScriptPath],
@@ -1065,11 +1070,29 @@ public static class AdminListPages
                          .AnyAsync(s => s == Domain.Negotiations.NegotiationStatus.Paused, ct);
         var edit = AdminEditPage.For(list.Kind, record, detail.EditToken, policy, principal, DateTimeOffset.UtcNow, frozen);
         var deletable = AdminDeletePage.Deletable(record);
+        // T23e (A2, task document 3.10): the operator's removal, with a reason the listing's owner reads.
+        var removal = list.Kind == AdminListKind.Artifacts && deletable && edit is not null
+                      && AdminListingRemovalEndpoints.Writes.All(f => policy.Evaluate(
+                          principal, f, FieldAction.Write, FieldResourceContext.ForSelfProfile(string.Empty)))
+            ? AdminReportsPage.RemovalOf(record, detail.EditToken!, state.Url(list))
+            : null;
+        // T23 (A2, task document 3.10): the photos a listing shows, each with Remove photo; a removed listing shows none.
+        var photos = list.Kind == AdminListKind.Artifacts && deletable
+                     && AdminReadProjection.Can(policy, principal, FieldClass.ListingPhoto, FieldAction.Read, FieldResourceContext.ForSelfProfile(string.Empty))
+            ? await http.RequestServices.GetRequiredService<IListingPhotoRepository>().GetShownAsync([id], ct)
+            : null;
+        // The buttons are the removal's script's.
+        var photosRemovable = photos is { Count: > 0 } && removal is not null
+                              && AdminReadProjection.Can(policy, principal, FieldClass.ListingPhoto, FieldAction.Write, FieldResourceContext.ForSelfProfile(string.Empty));
         var scripts = new List<string>();
         if (edit is not null || deletable)
             scripts.Add(AdminSignedOutPage.DomScriptPath);
         if (edit is not null)
             scripts.Add(AdminEditPage.ScriptPath);
+        if (removal is not null)
+            scripts.Add(AdminReportsPage.ScriptPath);
+        if (photos is { Count: > 0 })
+            scripts.Add(PhotosScriptPath);
         if (deletable)
             scripts.Add(AdminDeletePage.ScriptPath);
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
@@ -1077,7 +1100,7 @@ public static class AdminListPages
             Title = AdminConsoleCopy.Title(list.DetailScreen),
             Heading = list.DetailScreen,
             Section = list.Section,
-            BodyHtml = DetailBody(list, state, record, edit, deletable),
+            BodyHtml = DetailBody(list, state, record, edit, deletable, removal, PhotosSection(photos, photosRemovable)),
             Scripts = scripts
         });
     }
@@ -1088,13 +1111,14 @@ public static class AdminListPages
     /// form, and each editable row carries its hidden control beside its text.
     /// </summary>
     private static string DetailBody(
-        AdminListDefinition list, AdminListState state, Dictionary<string, object?> record, AdminEditPage.Plan? edit, bool deletable)
+        AdminListDefinition list, AdminListState state, Dictionary<string, object?> record, AdminEditPage.Plan? edit, bool deletable,
+        AdminReportsPage.ListingRemovalParts? removal, string? photosHtml)
     {
         var toggle = state.IncludeDeleted ? "?includeDeleted=true" : string.Empty;
         var html = new StringBuilder(4096);
         html.Append($"<p class=\"back\"><a id=\"back-to-list\" href=\"{E(state.Url(list))}\">{E(AdminConsoleCopy.BackToList)}</a></p>");
         if (edit is not null)
-            html.Append(AdminEditPage.Start(list.Kind, record, edit, deletable ? AdminDeletePage.Button(list.Kind, record) : null));
+            html.Append(AdminEditPage.Start(list.Kind, record, edit, deletable ? removal?.ButtonHtml + AdminDeletePage.Button(list.Kind, record) : null));
         else if (deletable)
             html.Append(AdminDeletePage.ActionsBar(list.Kind, record));
         html.Append("<dl id=\"details\" class=\"details\">");
@@ -1183,16 +1207,71 @@ public static class AdminListPages
         html.Append("</dl>");
         if (edit is not null)
             html.Append(AdminEditPage.End(edit));
+        html.Append(photosHtml);
         // After a delete the page goes to the list, with its state.
         if (deletable)
             html.Append(AdminDeletePage.Dialog(list.Kind, state.Url(list)));
+        html.Append(removal?.DialogHtml);
         return html.ToString();
     }
 
-    /// <summary>T61 (task document 2.6): a listing's open hold: which check, which kind of field, why, and since when.</summary>
+    /// <summary>
+    /// T23 (A2, task document 3.10): the photos the listing shows, in their order, the first the cover:
+    /// each one's name, the place its small picture is drawn in (console-photos.js), and Remove photo,
+    /// hidden until its script shows it (console-reports.js), with one dialog for all.
+    /// </summary>
+    private static string? PhotosSection(IReadOnlyList<ListingPhoto>? photos, bool removable)
+    {
+        if (photos is null)
+            return null;
+        var html = new StringBuilder($"<section id=\"photos\" class=\"photos\" aria-labelledby=\"photos-title\"><h2 id=\"photos-title\">{E(AdminConsoleCopy.Photos)}</h2>");
+        if (photos.Count == 0)
+            return html.Append($"<p>{E(AdminConsoleCopy.NoPhotos)}</p></section>").ToString();
+        html.Append("<ul class=\"photo-list\">");
+        for (var i = 0; i < photos.Count; i++)
+        {
+            var name = E(AdminConsoleCopy.PhotoName(i + 1, photos.Count));
+            html.Append($"<li class=\"photo\" data-src=\"{AdminListingPhotoEndpoints.BasePath}/{photos[i].Id:D}\"><canvas role=\"img\" aria-label=\"{name}\" hidden></canvas>");
+            html.Append($"<p class=\"photo-fault\" hidden>{E(AdminConsoleCopy.PhotoNotLoaded)}</p><p class=\"photo-name\">{name}</p>");
+            if (removable)
+            {
+                html.Append($"<button type=\"button\" class=\"secondary photo-remove\" data-id=\"{photos[i].Id:D}\" data-api=\"{AdminListingPhotoEndpoints.BasePath}\"");
+                html.Append($" data-name=\"{name}\" aria-label=\"{E(AdminConsoleCopy.RemovePhotoNumber(i + 1))}\" hidden>{E(AdminReportCopy.RemovePhoto)}</button>");
+            }
+
+            html.Append("</li>");
+        }
+
+        html.Append("</ul></section>");
+        return removable ? html.Append(AdminReportsPage.RemovePhotoDialog()).ToString() : html.ToString();
+    }
+
+    /// <summary>
+    /// T61 (task document 2.6), T23e (A2, task document 3.10): a listing's open hold: each finding with
+    /// its check, its kind of field and why, the listed word marked; how many were left out; and since
+    /// when. When an edit took the last one away, it says that nothing matches any more.
+    /// </summary>
     private static string HoldText(Dictionary<string, object?> hold)
-        => $"<span id=\"hold-why\">{E(AdminConsoleCopy.HoldWhy(hold["source"] as string, hold["field"] as string, hold["reason"] as string))}</span> "
-           + $"<span class=\"sub\">{E(AdminConsoleCopy.HoldSince)} {TimeHtml((DateTimeOffset)hold["since"]!)}</span>";
+    {
+        static string Why(Dictionary<string, object?> finding)
+        {
+            var word = finding["word"] as string;
+            var why = E(AdminConsoleCopy.HoldWhy(finding["source"] as string, finding["field"] as string, finding["reason"] as string, word));
+            return word is null ? why : why.Replace(E($"“{word}”"), $"{E("“")}<mark>{E(word)}</mark>{E("”")}", StringComparison.Ordinal);
+        }
+
+        var findings = (List<Dictionary<string, object?>>)hold["findings"]!;
+        var html = new StringBuilder(findings.Count switch
+        {
+            0 => $"<span id=\"hold-why\">{E(AdminConsoleCopy.HoldNothingLeft)}</span> ",
+            1 => $"<span id=\"hold-why\">{Why(findings[0])}</span> ",
+            _ => $"<ul id=\"hold-why\" class=\"hold-findings\">{string.Concat(findings.Select(f => $"<li>{Why(f)}</li>"))}</ul>"
+        });
+        if (hold["findingsLeftOut"] is int leftOut && leftOut > 0)
+            html.Append($"<span id=\"hold-left-out\">{E(AdminConsoleCopy.HoldLeftOut(leftOut))}</span> ");
+        html.Append($"<span class=\"sub\">{E(AdminConsoleCopy.HoldSince)} {TimeHtml((DateTimeOffset)hold["since"]!)}</span>");
+        return html.ToString();
+    }
 
     /// <summary>A participant's own listing limit, or that the engine setting applies.</summary>
     private static string ListingLimitText(Dictionary<string, object?> record)

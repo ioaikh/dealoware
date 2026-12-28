@@ -20,7 +20,7 @@ namespace Dealoware.Api.Endpoints;
 ///    valid → 401 with no body. Only <c>limit</c> is read before it, by the web framework.
 /// 2. Who is shown (spec §4): only Active listings that are not removed, never the caller's
 ///    own, and never their owner.
-/// 3. A result holds only the seven fields of <see cref="DiscoverableArtifactResponse"/>:
+/// 3. A result holds only the nine fields of <see cref="DiscoverableArtifactResponse"/>:
 ///    no owner, no login or contact email, no strategy, no secret, no searchable text.
 /// 4. Query-plane filter: the words and every other value reach the database only as
 ///    parameters, and the match is made there, not by reading every listing.
@@ -60,6 +60,7 @@ public static class SearchEndpoints
         HttpContext context,
         int? limit,
         ListingSearch search,
+        Photos.ListingPhotoAnswers photos,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -118,7 +119,8 @@ public static class SearchEndpoints
         return Results.Ok(new SearchArtifactsResponse
         {
             Query = request.Q!,
-            Results = ArtifactMapper.ToDiscoverableResponseList(result.Listings),
+            // T23 (E1.5): the page's covers and photo counts, by one more query.
+            Results = await photos.WithCoversAsync(ArtifactMapper.ToDiscoverableResponseList(result.Listings), cancellationToken),
             TotalCount = result.Listings.Count,
             NextCursor = result.NextCursor
         });

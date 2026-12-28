@@ -22,7 +22,7 @@ public class ListingSearchCallTests : IClassFixture<ListingSearchWebApplicationF
 {
     private static readonly string[] AnswerFields = ["query", "results", "totalCount", "nextCursor"];
 
-    private static readonly string[] ResultFields = ["id", "entities", "intent", "values", "locations", "timePeriods", "createdAt"];
+    private static readonly string[] ResultFields = ["id", "entities", "intent", "values", "locations", "timePeriods", "createdAt", "cover", "photoCount"];
 
     private readonly ListingSearchWebApplicationFactory _factory;
 
@@ -42,7 +42,7 @@ public class ListingSearchCallTests : IClassFixture<ListingSearchWebApplicationF
         var seeded = await SeedAsync(_factory, owner.Sub, word, 102);
         var newestFirst = Enumerable.Reverse(seeded).ToList();
 
-        // ?q=word: the four fields and no other; each result the seven fields and no other;
+        // ?q=word: the four fields and no other; each result the nine fields and no other;
         // newest first; at most 50 with no limit; totalCount the number on the page.
         var page = await OkAsync(searcher.Client, Url(word));
         Assert.Equal(AnswerFields, page.EnumerateObject().Select(p => p.Name).ToArray());

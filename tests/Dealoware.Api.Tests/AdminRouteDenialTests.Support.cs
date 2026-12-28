@@ -11,6 +11,7 @@ using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Prohibited;
+using Dealoware.Domain.Photos;
 using Dealoware.Domain.Reports;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
@@ -331,7 +332,9 @@ public partial class AdminRouteDenialTests
         Guid Proposal,
         Guid GoneProposal,
         Guid Prohibited,
-        Guid DeletedProhibited)
+        Guid DeletedProhibited,
+        Guid Photo,
+        Guid GonePhoto)
     {
         /// <summary>Strings that are record data: names, both e-mail addresses, the terms, and every id.</summary>
         public IEnumerable<string> RecordData =>
@@ -345,6 +348,7 @@ public partial class AdminRouteDenialTests
             Report.ToString("D"),
             Term.ToString("D"), DeletedTerm.ToString("D"), Proposal.ToString("D"), GoneProposal.ToString("D"),
             Prohibited.ToString("D"), DeletedProhibited.ToString("D"),
+            Photo.ToString("D"), GonePhoto.ToString("D"),
             Party.Sub
         ];
 
@@ -365,6 +369,8 @@ public partial class AdminRouteDenialTests
             "proposals" => Proposal,
             // T23: a word of the prohibited list, with no category.
             "prohibited-list" => Prohibited,
+            // T23: a shown photo of the listing.
+            "photos" => Photo,
             _ => AdminRouteTable.NoSuchId
         };
 
@@ -384,6 +390,8 @@ public partial class AdminRouteDenialTests
             "terms" => DeletedTerm,
             "proposals" => GoneProposal,
             "prohibited-list" => DeletedProhibited,
+            // T23: a photo that went with its listing. One deleted by itself answers its removal with 204 again.
+            "photos" => GonePhoto,
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
 
@@ -392,7 +400,7 @@ public partial class AdminRouteDenialTests
 
     private static string TypeOf(AdminRoute row)
     {
-        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports", "terms", "proposals", "prohibited-list" })
+        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports", "terms", "proposals", "prohibited-list", "photos" })
         {
             if (row.Pattern.Contains($"/{type}/{{id:guid}}", StringComparison.Ordinal))
                 return type;
@@ -478,6 +486,14 @@ public partial class AdminRouteDenialTests
         var deletedProhibited = ProhibitedEntry.Term($"{tag} old word", null, ProhibitedOutcome.Hold, at);
         deletedProhibited.Delete(at);
         db.ProhibitedEntries.AddRange(prohibited, deletedProhibited);
+
+        // T23: a shown photo of the live listing, and one of the removed listing.
+        var (photo, gonePhoto) = (ListingPhoto.Slot(artifact.Id, party.Sub, at), ListingPhoto.Slot(deletedArtifact.Id, party.Sub, at));
+        photo.Show(600, 300, at);
+        gonePhoto.Show(600, 300, at);
+        db.ListingPhotos.AddRange(photo, gonePhoto);
+        foreach (var shown in new[] { photo, gonePhoto })
+            await _factory.Photos.PutAsync(PhotoFiles.Small(shown.Id), PhotoTestSupport.Picture(60, 30));
         await db.SaveChangesAsync();
 
         // One audit entry about the live participant, written by a real edit.
@@ -498,7 +514,7 @@ public partial class AdminRouteDenialTests
         return new Seed(
             tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit,
             platformDefault.Id, deletedPlatformDefault.Id, report.Id, term.Id, deletedTerm.Id, proposal.Id, goneProposal.Id,
-            prohibited.Id, deletedProhibited.Id);
+            prohibited.Id, deletedProhibited.Id, photo.Id, gonePhoto.Id);
     }
 
     /// <summary>
@@ -553,12 +569,12 @@ public partial class AdminRouteDenialTests
     /// <summary>
     /// Every row of the four entity tables, of the engine settings, of the
     /// platform default strategies (T63c), of the reports (T24), of the field
-    /// checks and the listings' holds (T61) and of the prohibited list (T23), every
+    /// checks and the listings' holds (T61) and of the prohibited list and the photos (T23), every
     /// column the admin can see or change, as one string. Equal strings:
     /// nothing in them changed.
     /// </summary>
-    /// <param name="withoutTerm">An entry of the word lists to leave out: the one a delete with a good session takes.</param>
-    private async Task<string> EntityTablesAsync(Guid? withoutTerm = null)
+    /// <param name="taken">An entry of the word lists or a photo to leave out: the one a delete with a good session takes.</param>
+    private async Task<string> EntityTablesAsync(Guid? taken = null)
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<DealowareDbContext>();
@@ -592,14 +608,21 @@ public partial class AdminRouteDenialTests
             .Select(r => new { r.Id, r.ReporterSub, r.SubjectKind, r.SubjectId, r.SubjectOwnerSub, r.Reason, r.Status, r.CreatedAt, r.DecidedAt, r.Version })
             .OrderBy(r => r.Id);
         var chains = (await db.FieldCheckChains.AsNoTracking().ToListAsync()).OrderBy(c => c.Id);
-        var terms = (await db.FieldCheckTerms.AsNoTracking().ToListAsync()).Where(t => t.Id != withoutTerm).OrderBy(t => t.Id);
+        var terms = (await db.FieldCheckTerms.AsNoTracking().ToListAsync()).Where(t => t.Id != taken).OrderBy(t => t.Id);
         var proposals = (await db.FieldTermProposals.AsNoTracking().ToListAsync()).OrderBy(p => p.Id);
         var holds = (await db.ListingHolds.AsNoTracking().ToListAsync()).OrderBy(h => h.Id);
         var prohibited = (await db.ProhibitedEntries.AsNoTracking().ToListAsync()).OrderBy(e => e.Id);
+        var photos = (await db.ListingPhotos.AsNoTracking().ToListAsync()).Where(p => p.Id != taken).OrderBy(p => p.Id);
         return JsonSerializer.Serialize(new
         {
-            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited
+            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited, photos
         });
+    }
+
+    private async Task<DateTimeOffset?> PhotoDeletedAtAsync(Guid photo)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<DealowareDbContext>().ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == photo)).DeletedAt;
     }
 
     private async Task<int> AuditCountAsync()

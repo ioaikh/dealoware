@@ -1,0 +1,15 @@
+{
+  "description": "T23: a listing's photos in order, the cover first, each with the addresses of its large and its small picture until expiresAt. With the pass of anyone else it answers while a search would show the listing, and 404 otherwise.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "nd3emKHn1_Tkb84mmSmvtJ1OdyicwLpa",
+  "method": "GET",
+  "target": "/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282/photos",
+  "body": "",
+  "authorization": "Bearer example-seller-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\nnd3emKHn1_Tkb84mmSmvtJ1OdyicwLpa\nGET\n/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282/photos\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-seller-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=nd3emKHn1_Tkb84mmSmvtJ1OdyicwLpa,sig=O7qh0NOsR_mmMftzQdJTJgNyEuJPQXbJ1HOdJ5xOOdc",
+  "expectedStatus": 200
+}

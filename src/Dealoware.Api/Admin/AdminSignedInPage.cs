@@ -14,6 +14,9 @@ public enum AdminConsoleSection
 
     /// <summary>T24 (A3): the reports queue.</summary>
     Reports,
+
+    /// <summary>T23e (A2): the artifacts list with "Has an open hold" on.</summary>
+    HeldListings,
     AuditLog,
     EngineSettings,
 
@@ -81,7 +84,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Reports, Audit log, Engine settings, Default strategies, Field checks, Prohibited list, Security settings, and Sign out (a POST form, driven by
+/// Reports, Held listings, Audit log, Engine settings, Default strategies, Field checks, Prohibited list, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -117,6 +120,9 @@ public static class AdminSignedInPage
     public const string Negotiations = "/admin/negotiations";
     public const string Offers = "/admin/offers";
 
+    /// <summary>T23e (A2, task document 3.10), after the reports: the listings with an open hold: the artifacts list with its filter on, no page of its own.</summary>
+    public const string HeldListings = Artifacts + "?" + AdminListQuery.OnHoldKey + "=true";
+
     /// <summary>T24 (A3, task document 4.3): the reports queue.</summary>
     public const string Reports = "/admin/reports";
     public const string AuditLog = "/admin/audit";
@@ -143,6 +149,7 @@ public static class AdminSignedInPage
         (Negotiations, AdminConsoleCopy.NavNegotiations, AdminConsoleSection.Negotiations),
         (Offers, AdminConsoleCopy.NavOffers, AdminConsoleSection.Offers),
         (Reports, AdminConsoleCopy.NavReports, AdminConsoleSection.Reports),
+        (HeldListings, AdminConsoleCopy.NavHeldListings, AdminConsoleSection.HeldListings),
         (AuditLog, AdminConsoleCopy.NavAuditLog, AdminConsoleSection.AuditLog),
         (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
         (DefaultStrategies, AdminConsoleCopy.NavDefaultStrategies, AdminConsoleSection.DefaultStrategies),

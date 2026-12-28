@@ -18,6 +18,7 @@ namespace Dealoware.Application.Artifacts.Dtos;
 /// - Values
 /// - Locations
 /// - Time periods
+/// - T23 (E1.5): the cover photo and the number of photos
 /// 
 /// See: Issue #40 AC - "search results return only Artifact / negotiation-scoped
 /// fields allowed for discovery — serializers omit denied classes"
@@ -25,7 +26,7 @@ namespace Dealoware.Application.Artifacts.Dtos;
 /// Found by, but not shown (T11 spec §11.4): a listing's category, state, city and ZIP
 /// are search filters, so a signed-in caller can learn them for an Active listing by
 /// filtering, as intended; they are not in this type. Kind is neither shown nor filtered.
-/// This type's seven fields are what a search shows, and the filters of T11 spec §7.2
+/// This type's nine fields are what a search shows, and the filters of T11 spec §7.2
 /// are what it is found by: adding a shown field or a filter is a change to the
 /// specification, not to this type alone.
 /// </summary>
@@ -72,6 +73,18 @@ public sealed record DiscoverableArtifactResponse
     /// </summary>
     [JsonPropertyName("createdAt")]
     public DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
+    /// T23 (E1.5): the address of the first photo's small picture, good for a short time; null when the
+    /// listing has no photo, and also, with <c>photoCount</c> above 0, when no address could be signed
+    /// now. All of them: <c>GET /artifacts/{id}/photos</c>.
+    /// </summary>
+    [JsonPropertyName("cover")]
+    public string? Cover { get; init; }
+
+    /// <summary>T23 (E1.5): how many photos the listing shows.</summary>
+    [JsonPropertyName("photoCount")]
+    public int PhotoCount { get; init; }
 }
 
 /// <summary>

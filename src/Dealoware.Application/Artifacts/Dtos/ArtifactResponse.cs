@@ -58,6 +58,13 @@ public sealed record ArtifactResponse
     /// <summary>T61 (E1.6): why the listing waits for the operator, or null. Only its owner is told.</summary>
     [JsonPropertyName("hold")]
     public ListingHoldDto? Hold { get; init; }
+
+    /// <summary>
+    /// T23 (E1.5): the listing's shown photos, the cover first; empty when there are none. Null when
+    /// their addresses cannot be signed now: ask again.
+    /// </summary>
+    [JsonPropertyName("photos")]
+    public IReadOnlyList<ListingPhotoDto>? Photos { get; init; } = [];
 }
 
 /// <summary>

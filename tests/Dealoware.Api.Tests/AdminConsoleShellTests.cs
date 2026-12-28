@@ -39,6 +39,8 @@ public partial class AdminConsoleShellTests
         { "/admin/", "Stats · Dealoware admin", "Stats", "/admin/" },
         { "/admin/participants", "Participants · Dealoware admin", "Participants", "/admin/participants" },
         { "/admin/artifacts", "Artifacts · Dealoware admin", "Artifacts", "/admin/artifacts" },
+        // T23e: the same page with its filter "Has an open hold" on, which the nav names as an entry of its own.
+        { "/admin/artifacts?onHold=true", "Artifacts · Dealoware admin", "Artifacts", "/admin/artifacts?onHold=true" },
         { "/admin/negotiations", "Negotiations · Dealoware admin", "Negotiations", "/admin/negotiations" },
         { "/admin/offers", "Offers · Dealoware admin", "Offers", "/admin/offers" },
         // S-A12 Security settings has forms of its own: AdminSecuritySettingsPageTests holds it to this shell.
@@ -47,13 +49,13 @@ public partial class AdminConsoleShellTests
 
     private static readonly string[] NavOrder =
     [
-        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit",
+        "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/artifacts?onHold=true", "/admin/audit",
         "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/prohibited-list", "/admin/settings/security"
     ];
 
     private static readonly string[] NavLabels =
     [
-        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings"
+        "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Held listings", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings"
     ];
 
     // ---- the shell ----
@@ -99,7 +101,7 @@ public partial class AdminConsoleShellTests
         Assert.Equal(NavLabels, links.Select(l => WebUtility.HtmlDecode(l.Label)).ToArray());
         Assert.Equal(current is null ? [] : new[] { current }, links.Where(l => l.Current).Select(l => l.Href).ToArray());
         // A list page marks its current page of rows too (TD-ADM-UI-na-B06), outside the nav.
-        var isList = AdminListPages.All.Any(l => l.Path == path);
+        var isList = AdminListPages.All.Any(l => l.Path == path.Split('?')[0]);
         if (!isList)
             Assert.Equal(current is null ? 0 : 1, Regex.Matches(html, "aria-current=").Count);
         Assert.Contains(
