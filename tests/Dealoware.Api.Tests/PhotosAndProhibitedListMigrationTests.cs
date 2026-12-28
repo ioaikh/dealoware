@@ -21,7 +21,7 @@ namespace Dealoware.Api.Tests;
 /// the two tables. On both databases: the release before it writes a listing and a hold as it did;
 /// the starting rows are the code's, on a migrated database and on a Development one, and a word the
 /// operator deleted does not come back at a restart; the same words once for each kind among the
-/// rows not deleted; the checks and the two foreign keys; down and up again. SQLite always; the
+/// rows not deleted; the check of its rows and the two foreign keys; down and up again. SQLite always; the
 /// PostgreSQL case when <c>DB_HOST</c> is set (the PostgreSQL CI job runs this class by name). The
 /// release rules of every migration are <c>ReleaseMigrationRulesTests</c>'.
 /// </summary>
@@ -64,14 +64,13 @@ public class PhotosAndProhibitedListMigrationTests
                 [
                     "IX_ListingHolds_ArtifactId_HeldAt on ListingHolds (ArtifactId, HeldAt)",
                     "IX_ListingPhotos_ArtifactId_CreatedAt on ListingPhotos (ArtifactId, CreatedAt)",
-                    "IX_ListingPhotos_NextTryAt on ListingPhotos (NextTryAt) where \"NextTryAt\" IS NOT NULL",
                     "IX_ListingPhotos_RequestedBySub_CreatedAt on ListingPhotos (RequestedBySub, CreatedAt)",
                     "IX_ListingPhotos_Unswept on ListingPhotos (Id) where \"SweptAt\" IS NULL",
                     "IX_ProhibitedEntries_CategoryId on ProhibitedEntries (CategoryId)",
                     "IX_ProhibitedEntries_Kind_Normalized on ProhibitedEntries (Kind, Normalized) unique where \"DeletedAt\" IS NULL",
                 ],
                 operations.OfType<CreateIndexOperation>().Select(i => Index(i.Name, i.Table, i.Columns, i.IsUnique, i.Filter)).Order(StringComparer.Ordinal));
-            Assert.Equal(2 + 2 + 1 + 7, operations.Count);
+            Assert.Equal(2 + 2 + 1 + 6, operations.Count);
         }
     }
 
@@ -87,11 +86,8 @@ public class PhotosAndProhibitedListMigrationTests
 
         string[] photo =
         [
-            "ArtifactId Guid", "Attempts Int32", "CheckedAt DateTimeOffset?", "CreatedAt DateTimeOffset", "DeletedAt DateTimeOffset?",
-            "FilesAttempt Int32?", "Height Int32?", "Id Guid", "Labels String?", "Lapses Int32", "LastTakenAt DateTimeOffset?",
-            "LeaseUntil DateTimeOffset?", "NextTryAt DateTimeOffset?", "RefusedReason String? 40", "RequestedBySub String 256", "State String 12",
-            "SweptAt DateTimeOffset?", "UpdatedAt DateTimeOffset", "UploadExpiresAt DateTimeOffset", "UploadedAt DateTimeOffset?",
-            "Version UInt32 = 0", "Width Int32?",
+            "ArtifactId Guid", "CreatedAt DateTimeOffset", "DeletedAt DateTimeOffset?", "Height Int32?", "Id Guid", "RequestedBySub String 256",
+            "ShownAt DateTimeOffset?", "SweptAt DateTimeOffset?", "UpdatedAt DateTimeOffset", "Version UInt32 = 0", "Width Int32?",
         ];
         string[] entry =
         [
@@ -107,9 +103,10 @@ public class PhotosAndProhibitedListMigrationTests
             Assert.Equal(["Id"], created.PrimaryKey!.Columns);
             Assert.Empty(created.UniqueConstraints);
 
-            var check = Assert.Single(created.CheckConstraints);
-            var modelCheck = Assert.Single(entity.GetCheckConstraints());
-            Assert.Equal((modelCheck.Name, modelCheck.Sql), (check.Name, check.Sql));
+            // The list's rows have a check of their shape; a photo's have none.
+            string[] checks = table == ProhibitedEntry.TableName ? [ProhibitedEntry.ShapeCheck + ": " + ProhibitedEntry.ShapeCheckSql] : [];
+            Assert.Equal(checks, created.CheckConstraints.Select(c => $"{c.Name}: {c.Sql}"));
+            Assert.Equal(checks, entity.GetCheckConstraints().Select(c => $"{c.Name}: {c.Sql}"));
 
             // Restrict: neither a listing with photos nor a category with words goes from the database.
             var key = Assert.Single(created.ForeignKeys);
@@ -263,7 +260,7 @@ public class PhotosAndProhibitedListMigrationTests
                 await start(db);
             await using (var db = new DealowareDbContext(options))
             {
-                Assert.Equal(61, await db.ProhibitedEntries.CountAsync());
+                Assert.Equal(60, await db.ProhibitedEntries.CountAsync());
                 var guns = Assert.Single(await db.ProhibitedEntries.AsNoTracking().Where(e => e.Normalized == "guns").ToListAsync());
                 Assert.Equal((At, At, 1u), (guns.DeletedAt, guns.UpdatedAt, guns.Version));
                 var rifles = Assert.Single(await db.ProhibitedEntries.AsNoTracking().Where(e => e.Normalized == "rifles").ToListAsync());
@@ -329,9 +326,9 @@ public class PhotosAndProhibitedListMigrationTests
         {
             var row = await db.ListingPhotos.SingleAsync(p => p.Id == photo.Id);
             Assert.Equal(
-                (before, "participant:t23", ListingPhotoState.Uploading, At, At, At.AddMinutes(10), 0u),
-                (row.ArtifactId, row.RequestedBySub, row.State, row.CreatedAt, row.UpdatedAt, row.UploadExpiresAt, row.Version));
-            Assert.True(row.Uploaded(At.AddMinutes(1)));
+                (before, "participant:t23", At, null, At, 0u),
+                (row.ArtifactId, row.RequestedBySub, row.CreatedAt, row.ShownAt, row.UpdatedAt, row.Version));
+            Assert.True(row.Show(2048, 1536, At.AddMinutes(1)));
             await db.SaveChangesAsync();
         }
 
@@ -349,17 +346,11 @@ public class PhotosAndProhibitedListMigrationTests
         {
             var row = await db.ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == photo.Id);
             Assert.Equal(
-                (ListingPhotoState.Checking, At.AddMinutes(1), At.AddMinutes(2), At.AddMinutes(2), null, 2u),
-                (row.State, row.UploadedAt, row.DeletedAt, row.UpdatedAt, row.NextTryAt, row.Version));
+                (At.AddMinutes(1), 2048, 1536, At.AddMinutes(2), At.AddMinutes(2), null, 2u),
+                (row.ShownAt, row.Width, row.Height, row.DeletedAt, row.UpdatedAt, row.SweptAt, row.Version));
         }
 
-        // The states, and only those.
-        foreach (var state in ListingPhotoState.All)
-            Assert.Equal(1, await SqlAsync("UPDATE \"ListingPhotos\" SET \"State\" = {0} WHERE \"Id\" = {1}", state, photo.Id));
-        foreach (var state in new[] { "Shown", "deleted", "" })
-            await Assert.ThrowsAnyAsync<DbException>(() => SqlAsync("UPDATE \"ListingPhotos\" SET \"State\" = {0} WHERE \"Id\" = {1}", state, photo.Id));
-
-        // A listing whose photo is not known to be swept keeps its row, and no photo is without a listing.
+        // A listing with a photo keeps its row, and no photo is without a listing.
         await Assert.ThrowsAnyAsync<DbException>(() => SqlAsync("DELETE FROM \"Artifacts\" WHERE \"Id\" = {0}", before));
         await Assert.ThrowsAsync<DbUpdateException>(() => AddAsync(ListingPhoto.Slot(Guid.NewGuid(), "participant:t23", At)));
 
@@ -411,7 +402,7 @@ public class PhotosAndProhibitedListMigrationTests
 
         await using (var db = new DealowareDbContext(options))
         {
-            Assert.Equal((3, 0, 61), (await db.ListingHolds.CountAsync(), await db.ListingPhotos.CountAsync(), await db.ProhibitedEntries.CountAsync()));
+            Assert.Equal((3, 0, 60), (await db.ListingHolds.CountAsync(), await db.ListingPhotos.CountAsync(), await db.ProhibitedEntries.CountAsync()));
         }
     }
 }
