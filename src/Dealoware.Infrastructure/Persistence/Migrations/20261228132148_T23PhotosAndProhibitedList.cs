@@ -231,10 +231,13 @@ public partial class T23PhotosAndProhibitedList : Migration
     /// <summary>
     /// Takes the two tables, the index and the two columns away again. The columns go by plain SQL
     /// that both providers run, as in T10d's migration: EF's DropColumn needs a table rebuild on
-    /// SQLite, and these migrations carry no target model to rebuild from.
+    /// SQLite, and these migrations carry no target model to rebuild from. The words with a category
+    /// go first: SQLite empties a table row by row before it drops it, and would refuse a category
+    /// that still has words.
     /// </summary>
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("DELETE FROM \"ProhibitedEntries\" WHERE \"CategoryId\" IS NOT NULL;");
         migrationBuilder.DropTable(name: "ProhibitedEntries");
         migrationBuilder.DropTable(name: "ListingPhotos");
         migrationBuilder.DropIndex(name: "IX_ListingHolds_ArtifactId_HeldAt", table: "ListingHolds");
