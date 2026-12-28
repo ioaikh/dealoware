@@ -99,7 +99,7 @@ public sealed record ProhibitedRefusal(string Field, string Message);
 /// T23 (task document 3.7, "Outcomes"): what the list says of one write: refused, with at most
 /// <see cref="MaxRefusals"/> lines; or stored and held, with the words that hold it; or neither.
 /// </summary>
-public sealed record ProhibitedCheckResult(IReadOnlyList<ProhibitedRefusal> Refusals, ListingTextDoubts Doubts, IReadOnlyList<Guid> EntryIds)
+public sealed record ProhibitedCheckResult(IReadOnlyList<ProhibitedRefusal> Refusals, ListingHoldFindings Doubts, IReadOnlyList<Guid> EntryIds)
 {
     /// <summary>The most lines one answer has, as the field check's.</summary>
     public const int MaxRefusals = 10;
@@ -129,7 +129,7 @@ public sealed record ProhibitedCheckResult(IReadOnlyList<ProhibitedRefusal> Refu
                     .Take(MaxRefusals)
                     .Select(f => new ProhibitedRefusal(f.Text.Field, Refused(f.Text.Field, f.Match)))
                     .ToList(),
-                ListingTextDoubts.None,
+                ListingHoldFindings.None,
                 EntriesOf(blocks));
         }
 
@@ -137,11 +137,11 @@ public sealed record ProhibitedCheckResult(IReadOnlyList<ProhibitedRefusal> Refu
         var words = found.DistinctBy(f => (f.Text.Kind, f.Match.Entry.Id)).ToList();
         return new(
             [],
-            new ListingTextDoubts(
-                words.Take(ListingTextDoubts.MaxWords)
+            new ListingHoldFindings(
+                words.Take(ListingHoldFindings.MaxWords)
                     .Select(f => ListingDoubt.OfWord(f.Text.Kind, f.Match.Entry.Id, f.Match.Entry.Text))
                     .ToList(),
-                Math.Max(0, words.Count - ListingTextDoubts.MaxWords)),
+                Math.Max(0, words.Count - ListingHoldFindings.MaxWords)),
             EntriesOf(found));
     }
 

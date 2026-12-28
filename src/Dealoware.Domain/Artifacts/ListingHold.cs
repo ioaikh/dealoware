@@ -36,9 +36,6 @@ public sealed class ListingHold
     /// <summary>T23 (E1.6, task document 3.2): the source of a doubt from the prohibited list.</summary>
     public const string SourceProhibitedList = "prohibited-list";
 
-    /// <summary>T23 (E1.6, task document 3.2): the source of a doubt from a photo's check.</summary>
-    public const string SourcePhotoCheck = "photo-check";
-
     /// <summary>T23 (task document 3.2): the length of <see cref="ReleasedTextHash"/>, a SHA-256 in hexadecimal.</summary>
     public const int ReleasedTextHashLength = 64;
 

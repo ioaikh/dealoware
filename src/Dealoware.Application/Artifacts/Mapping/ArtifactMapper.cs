@@ -128,16 +128,15 @@ public static class ArtifactMapper
                 Source = e.Source,
                 Field = e.Field,
                 Reason = OwnerReason(e.Source, e.Reason),
-                Word = e.Word,
-                PhotoId = e.PhotoId
+                Word = e.Word
             }).ToList(),
             FindingsLeftOut = findings.LeftOut
         };
     }
 
-    /// <summary>The field check's codes are the operator's; a listed word and a photo's reason are the owner's to read.</summary>
+    /// <summary>The field check's codes are the operator's; a listed word is the owner's to read.</summary>
     private static string OwnerReason(string source, string reason)
-        => source is ListingHold.SourceProhibitedList or ListingHold.SourcePhotoCheck ? reason : ListingHold.OwnerReasonNotSure;
+        => source == ListingHold.SourceProhibitedList ? reason : ListingHold.OwnerReasonNotSure;
 
     public static List<ArtifactResponse> ToResponseList(
         IEnumerable<Artifact> artifacts,

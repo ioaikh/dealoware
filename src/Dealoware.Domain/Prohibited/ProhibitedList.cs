@@ -16,8 +16,8 @@ public sealed record ProhibitedMatch(ProhibitedEntry Entry, ProhibitedEntry? Cat
 }
 
 /// <summary>
-/// T23 (E1.6, task document 3.7): the prohibited list, made ready for one write or one photo from its
-/// live rows. Every match in a text is given, not only the first: a block wins over a hold wherever
+/// T23 (E1.6, task document 3.7): the prohibited list, made ready for one write from its live
+/// rows. Every match in a text is given, not only the first: a block wins over a hold wherever
 /// it stands. A listed word or phrase also matches with <c>s</c> or <c>es</c> after its last word, and
 /// never the other way round. A category's name matches nothing. The text and the rows are compared
 /// in one form (<see cref="ProhibitedForm"/>).

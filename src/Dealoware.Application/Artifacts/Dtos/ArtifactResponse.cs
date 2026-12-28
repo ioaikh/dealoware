@@ -68,7 +68,7 @@ public sealed record ArtifactResponse
 /// </summary>
 public sealed record ListingHoldDto
 {
-    /// <summary>Which check: <c>field-check</c>, <c>prohibited-list</c> or <c>photo-check</c>.</summary>
+    /// <summary>Which check: <c>field-check</c> or <c>prohibited-list</c>.</summary>
     [JsonPropertyName("source")]
     public string Source { get; init; } = string.Empty;
 
@@ -94,7 +94,7 @@ public sealed record ListingHoldDto
 
 /// <summary>
 /// T23 (task document 3.2, 3.4): one doubt about a listing, as its owner sees it: the check, the kind
-/// of field, and the reason; for a listed word the word as listed, for a photo its ID.
+/// of field, and the reason; for a listed word the word as listed.
 /// </summary>
 public sealed record ListingFindingDto
 {
@@ -109,9 +109,6 @@ public sealed record ListingFindingDto
 
     [JsonPropertyName("word")]
     public string? Word { get; init; }
-
-    [JsonPropertyName("photoId")]
-    public Guid? PhotoId { get; init; }
 }
 
 /// <summary>T10: a US location in three parts; city and ZIP may be null.</summary>

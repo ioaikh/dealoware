@@ -271,7 +271,7 @@ public static class ArtifactEndpoints
         => Results.ValidationProblem(new Dictionary<string, string[]> { { "errors", errors.ToArray() } });
 
     /// <summary>T23 (task document 3.2, 3.7): the doubts of both checks of a listing's texts, which go into its one hold: the listed words, then the field check's.</summary>
-    private static ListingTextDoubts DoubtsOf(ProhibitedCheckResult listed, FieldCheckResult check)
+    private static ListingHoldFindings DoubtsOf(ProhibitedCheckResult listed, FieldCheckResult check)
         => listed.Doubts.With(check.Doubt is { } doubt ? new ListingDoubt(ListingHold.SourceFieldCheck, doubt.Kind, doubt.Reason) : null);
 
     /// <summary>What the prohibited list's log line calls a create that stores nothing.</summary>
