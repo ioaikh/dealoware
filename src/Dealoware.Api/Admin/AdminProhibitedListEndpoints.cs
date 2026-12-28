@@ -518,7 +518,7 @@ public static partial class AdminProhibitedListEndpoints
     {
         var held = await db.ProhibitedEntries
             .Where(e => e.Id == ProhibitedListStart.Weapons)
-            .ExecuteUpdateAsync(s => s.SetProperty(e => e.Version, e => e.Version), ct);
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.UpdatedAt, e => e.UpdatedAt), ct);
         if (held != 1)
             throw new StaleException();
     }
