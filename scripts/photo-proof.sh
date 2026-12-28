@@ -111,7 +111,9 @@ none_left "the decoder that never ends"
 for case in crash never-ends fills-the-memory; do
   answer="$(ask "$case")"
   echo "$case: $answer"
-  jq --exit-status '.refused == "not-an-image"' <<<"$answer" >/dev/null || fail "$case was not refused"
+  reason="not-an-image"
+  [ "$case" != "never-ends" ] || reason="took-too-long"
+  jq --exit-status --arg reason "$reason" '.refused == $reason' <<<"$answer" >/dev/null || fail "$case was not refused as $reason"
   still_there "$case"
   none_left "$case"
 done

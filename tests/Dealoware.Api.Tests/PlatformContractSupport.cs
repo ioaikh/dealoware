@@ -432,7 +432,7 @@ internal static class PlatformContractExamples
             "POST", $"/artifacts/{Listing}/photos",
             """{"contentType":"image/jpeg"}""", SellerPass, null, 201),
         new("28-pass-photo-uploaded",
-            "T23: the file is in the store: the engine writes it again as two pictures and answers with the shown photo. It takes a few seconds, at most 45. A shown photo answers the same again, so ask again after a 429, a 503 or no answer; a refused or deleted one is 404; 409 when no file arrived or the slot is older than 20 minutes; 400 with error and reason (not-an-image or too-large) when the file is refused.",
+            "T23: the file is in the store: the engine writes it again as two pictures and answers with the shown photo. It takes a few seconds, at most 45. A shown photo answers the same again, so ask again after a 429, a 503 or no answer; a refused or deleted one is 404; 409 when no file arrived or the slot is older than 20 minutes; 400 with error and reason (not-an-image, too-large or took-too-long) when the file is refused.",
             "POST", $"/artifacts/{Listing}/photos/{Photo}/uploaded", "", SellerPass, null, 200),
         new("29-pass-photos",
             "T23: a listing's photos in order, the cover first, each with the addresses of its large and its small picture until expiresAt. With the pass of anyone else it answers while a search would show the listing, and 404 otherwise.",

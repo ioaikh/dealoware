@@ -263,15 +263,7 @@ public static class AdminReadProjection
         if (Can(policy, principal, FieldClass.ListingHold, action, ctx))
         {
             dto["status"] = artifact.StoredStatus.ToString();
-            dto["hold"] = hold is null
-                ? null
-                : new Dictionary<string, object?>
-                {
-                    ["source"] = hold.Source,
-                    ["field"] = hold.Field,
-                    ["reason"] = hold.Reason,
-                    ["since"] = hold.HeldAt
-                };
+            dto["hold"] = hold is null ? null : Hold(hold, detail);
         }
 
         AddTimes(dto, artifact.CreatedAt, artifact.UpdatedAt, policy, principal, action, ctx);
@@ -280,6 +272,35 @@ public static class AdminReadProjection
         if (detail && Can(policy, principal, FieldClass.EntityVersion, FieldAction.Read, ctx))
             dto["version"] = artifact.Version;
 
+        return dto;
+    }
+
+    /// <summary>
+    /// An open hold: its newest finding's check, kind of field and reason, and since when. A detail
+    /// read has all of them (T23e, task document 3.10): a listed word with the word and the list's row,
+    /// and how many further words were left out. None can be left: an edit took the last one away.
+    /// </summary>
+    private static Dictionary<string, object?> Hold(ListingHold hold, bool detail)
+    {
+        var dto = new Dictionary<string, object?>
+        {
+            ["source"] = hold.Source,
+            ["field"] = hold.Field,
+            ["reason"] = hold.Reason,
+            ["since"] = hold.HeldAt
+        };
+        if (!detail)
+            return dto;
+        var findings = hold.ReadFindings();
+        dto["findings"] = findings.Entries.Select(e => new Dictionary<string, object?>
+        {
+            ["source"] = e.Source,
+            ["field"] = e.Field,
+            ["reason"] = e.Reason,
+            ["word"] = e.Word,
+            ["entryId"] = e.EntryId
+        }).ToList();
+        dto["findingsLeftOut"] = findings.LeftOut;
         return dto;
     }
 

@@ -273,7 +273,9 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
         Assert.Contains("<li class=\"chip\"><span>Status: Paused</span>", html, StringComparison.Ordinal);
 
         // The other lists have no such filter, and drop the key from the address.
-        Assert.DoesNotContain("onHold", await PageAsync("/admin/negotiations?onHold=true", session), StringComparison.Ordinal);
+        // T23e: looked for in the page itself, since the nav's Held listings has the key in its address.
+        html = await PageAsync("/admin/negotiations?onHold=true", session);
+        Assert.DoesNotContain("onHold", html[html.IndexOf("<main ", StringComparison.Ordinal)..], StringComparison.Ordinal);
     }
 
     [Fact]

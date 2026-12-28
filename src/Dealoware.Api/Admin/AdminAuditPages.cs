@@ -196,6 +196,7 @@ public static class AdminAuditPages
     /// T24: nor has a report: its entries link to the reports queue, which shows that one report.
     /// T61: nor have a field check chain, an entry of the word lists and a proposed word: S-E3 holds them.
     /// T23e: nor has a row of the prohibited list: its entries link to S-E4, which lists them all.
+    /// T23: a photo's one entry is its removal, so there is never a page to link to; the entry names its listing.
     /// </summary>
     public static readonly IReadOnlyList<(string Type, string RecordPath)> EntityTypes =
     [
@@ -209,7 +210,8 @@ public static class AdminAuditPages
         (AdminFieldChecksEndpoints.ChainEntityType, AdminSignedInPage.FieldChecks),
         (AdminFieldChecksEndpoints.TermEntityType, AdminSignedInPage.FieldChecks),
         (AdminFieldChecksEndpoints.ProposalEntityType, AdminSignedInPage.FieldChecks),
-        (AdminProhibitedListEndpoints.AuditEntityType, AdminSignedInPage.ProhibitedList)
+        (AdminProhibitedListEndpoints.AuditEntityType, AdminSignedInPage.ProhibitedList),
+        (AdminListingPhotoEndpoints.AuditEntityType, AdminSignedInPage.Artifacts)
     ];
 
     public static readonly IReadOnlyList<string> EntityTypeNames = EntityTypes.Select(t => t.Type).ToArray();
@@ -347,6 +349,9 @@ public static class AdminAuditPages
                 // T23e: a row of the prohibited list is soft-deleted, as a platform default is.
                 AdminProhibitedListEndpoints.AuditEntityType => await db.ProhibitedEntries.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct),
+                // T23: a photo is shown on its listing's page and nowhere once it is deleted.
+                AdminListingPhotoEndpoints.AuditEntityType => await db.ListingPhotos.AsNoTracking().Where(x => ids.Contains(x.Id) && x.DeletedAt != null)
+                    .Select(x => new { x.Id, IsDeleted = true }).ToListAsync(ct),
                 _ => await db.Offers.AsNoTracking().Where(x => ids.Contains(x.Id))
                     .Select(x => new { x.Id, IsDeleted = x.DeletedAt != null }).ToListAsync(ct)
             };

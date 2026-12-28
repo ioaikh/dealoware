@@ -13,6 +13,9 @@ Called by e2e/console/entities.ts with one JSON object on standard input:
             (e2e/console/reports.spec.ts), listed under REPORT ROWS below
     holds   optional, true: also two listings on hold
             (e2e/console/field-checks.spec.ts), listed under HOLD ROWS below
+    words   optional, true: also a listing on hold for listed words
+            (e2e/console/held-listings.spec.ts), WORD HOLD below
+    photos  optional, true: also three photos of a listing (the same file), PHOTOS below
 
 Every run starts from the same rows: the four tables (and the subject
 entities of artifacts, the listings' reservations and holds, and the reports)
@@ -101,6 +104,21 @@ HOLDS = [
     ("Vintage camera", LISTING_PAUSED, "subject", "not-listed"),
 ]
 
+# WORD HOLD, only with "words" (T23): this listing is Held, with these findings on its one hold and
+# this many further words left out. The negotiations and offers about it stay as they are.
+WORD_HOLD = "Red bicycle"
+WORD_FINDINGS = [
+    {"source": "prohibited-list", "field": "subject", "reason": "listed-word", "entryId": "5f0c1a52-6f8e-4a55-9a43-0d7a6b1c2e01", "word": "made up word"},
+    {"source": "prohibited-list", "field": "description", "reason": "listed-word", "entryId": "5f0c1a52-6f8e-4a55-9a43-0d7a6b1c2e02", "word": "<b>second</b> word"},
+    {"source": "field-check", "field": "location", "reason": "not-listed"},
+]
+WORDS_LEFT_OUT = 3
+
+# PHOTOS, only with "photos" (T23): the rows of this many shown photos of this listing, a minute apart.
+# The run has no photo store, so the engine has no picture of them: a test gives them itself.
+PHOTOS_OF = "Red bicycle"
+PHOTOS = 3
+
 BULK = 200
 OFFERS = 1234
 BASE = datetime(2026, 11, 20, 15, 0, 0, tzinfo=timezone.utc)
@@ -147,6 +165,8 @@ def main() -> None:
     edit = request.get("edit") is True
     reports = request.get("reports") is True
     holds = request.get("holds") is True
+    words = request.get("words") is True
+    photos = request.get("photos") is True
     if not empty <= MAY_BE_EMPTIED:
         sys.exit("empty may name Participants, Artifacts, Negotiations and Offers only")
 
@@ -363,6 +383,27 @@ def main() -> None:
                            VALUES (?, ?, 'field-check', ?, ?, ?, ?, NULL, NULL)""",
                         (new_id(), things[name], field, reason, stamp(BASE - timedelta(hours=4)), stamp(BASE - timedelta(hours=4))),
                     )
+
+            if words:
+                con.execute("UPDATE Artifacts SET Status = ?, Version = Version + 1 WHERE Id = ?", (LISTING_HELD, things[WORD_HOLD]))
+                con.execute(
+                    """INSERT INTO ListingHolds (Id, ArtifactId, Source, Field, Reason, Findings, HeldAt, UpdatedAt, EndedAt, EndedBy)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
+                    (new_id(), things[WORD_HOLD], WORD_FINDINGS[0]["source"], WORD_FINDINGS[0]["field"], WORD_FINDINGS[0]["reason"],
+                     json.dumps({"entries": WORD_FINDINGS, "leftOut": WORDS_LEFT_OUT}),
+                     stamp(BASE - timedelta(hours=3)), stamp(BASE - timedelta(hours=3))),
+                )
+
+            if photos:
+                out["photos"] = []
+                for i in range(PHOTOS):
+                    pid, at = new_id(), stamp(BASE - timedelta(hours=5) + timedelta(minutes=i))
+                    con.execute(
+                        """INSERT INTO ListingPhotos (Id, ArtifactId, RequestedBySub, CreatedAt, ShownAt, Width, Height, UpdatedAt, Version)
+                           VALUES (?, ?, ?, ?, ?, 1200, 600, ?, 1)""",
+                        (pid, things[PHOTOS_OF], sub["Alex Rivera"], at, at, at),
+                    )
+                    out["photos"].append(pid.lower())
 
             if empty & {"Offers", "Negotiations", "Artifacts"}:
                 con.execute("DELETE FROM ListingReservations")

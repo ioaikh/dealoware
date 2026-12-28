@@ -652,10 +652,13 @@ public class ListingHoldTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
         Assert.Equal(["ListingHold", "EntityVersion"], root.EnumerateObject().Select(p => p.Name));
         Assert.Equal(version, root.GetProperty("EntityVersion").GetUInt32());
         var value = root.GetProperty("ListingHold");
-        Assert.Equal(["status", "source", "field", "reason"], value.EnumerateObject().Select(p => p.Name));
+        // T23e: every finding too, each as its kind of field with its reason code (of a listed word, the entry's ID).
+        Assert.Equal(["status", "source", "field", "reason", "findings", "leftOut"], value.EnumerateObject().Select(p => p.Name));
         Assert.Equal(
             new[] { status, withHold ? "field-check" : null, withHold ? "subject" : null, withHold ? "not-listed" : null },
-            value.EnumerateObject().Select(p => p.Value.GetString()));
+            value.EnumerateObject().Take(4).Select(p => p.Value.GetString()));
+        Assert.Equal(withHold ? "[\"subject:not-listed\"]" : "null", value.GetProperty("findings").GetRawText());
+        Assert.Equal(withHold ? "0" : "null", value.GetProperty("leftOut").GetRawText());
     }
 
     /// <summary>A stale token, and a listing that is not there or was removed.</summary>

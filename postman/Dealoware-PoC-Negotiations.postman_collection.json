@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "dealoware-poc-negotiations",
 		"name": "Dealoware PoC — Negotiations",
-		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters, profile defaults, a strategy named at the start and templates (T62)\n\nThe endpoints as on branch claude/t62d-close at `902c7b0a89c517254534c01bee7d6dc7b02f0885` (main at T62c's merge, `a435e99`, with T62d): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `91ed1682ad826a84d87186a7a60844c3e09e4052`, `StrategyDefaultsEndpoints.cs` blob `610ae68722c497942364c1c353b43522aa5a17cd`, `NegotiationEndpoints.cs` blob `dfc895859b8e867a0235d380305a57e3db328a43`, `StrategyTemplateEndpoints.cs` blob `851beab7f70d74b83cffe146b2905887b971b322`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation, and a later change to it reaches only negotiations started afterwards. No listing copy at the start: no copy, and nothing applies to the owner's side.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt. A date given must still be after the time the copy is attached, which is checked again once the request holds its rows.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default, with the copy's currency when it saves a price and the profile has none. A save that would clash with the profile (a price in another currency, a lowest value above the highest, a set the PUT would refuse, or the profile changed since it was read) is skipped as a whole, the assignment made, and its answer says why (defaultsNotSaved).\n- **A strategy named at the start.** POST /negotiations takes strategyId (one of the caller's originals), strategyParameters and saveAsMyDefaults, as an attach takes them: the caller's side gets its copy in the same request. 400 for a parameter not found (errors.strategyParameters) or strategyParameters without strategyId (errors.strategyId); 404 { error: Strategy not found. } for another's, a deleted or an unknown original; nothing stored for any of them. The 201 is the negotiation, with defaultsNotSaved only when a save asked for was skipped. 17-A-Strategy-Named-at-the-Start walks it.\n- **Saving a copy as a template.** POST /artifacts/{id}/strategy/template and POST /negotiations/{id}/strategy/template, body { name? } or none: a new original of the caller's from the caller's own live copy there, in any status of the listing (but removed) or the negotiation, under the cap of 100. The parameters become its defaults, the end time as a duration (a date measured from the copy's attachedAt). 201, Location /strategies/{newId}, the original with savedFrom { copyId, endsAfterClamped }. 404 with no body for a target that is not the caller's; 404 { error: No strategy is attached here. } with no live copy; 400 for a name over 500 characters or holding U+0000; 409 at 100 originals; 403 for an assistant key; 429 over the speed limits. Not safe to repeat. 17-A-Strategy-Named-at-the-Start saves the buyer's copy.\n\n## The assistant doorway and the waiting accepts (T22)\n\nThe endpoints as on branch claude/t22f-accepts at `40ddfcb88b6d5fdf2f0dffab12668de6d38fd7bf` (T22b to T22f): `src/Dealoware.Api/Endpoints/AssistantEndpoints.cs` blob `6ede74eebba4bc2b834ddccc61c01494f6c48623`, `WaitingAcceptEndpoints.cs` blob `90f5952312c6c7e2a1bec149d4933aaa638d927b`, and for the tools and their answers `src/Dealoware.Api/Doorway/DoorwayToolExecutor.cs` blob `0a408f6ac3b498b5f5b5d7cfaeba38e5ed36507f`.\n\n- **The doorway.** `POST /assistant/invoke` and `GET /assistant/capabilities` take only an assistant bot's key or its token, which the Platform makes; this collection shows the 403 a participant key gets.\n- **The waiting accepts.** `GET /waiting-accepts`, `GET /waiting-accepts/{id}`, `POST /waiting-accepts/{id}/approve` and `/reject`, for the owner (a participant key, a full bot key or a pass). 18-Assistant-Doorway-and-Waiting-Accepts walks them; its description says what it does not reach.\n\n## Default strategies, the platform's defaults and the goal (T63)\n\nThe endpoints as on branch claude/t63f-switch at `5b2a4fe6765e67fbbc1ff24081954028e86f80d2` (T63a to T63f): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `ccdee9a3c2344440517c2acda22fb9cbcbaa2870`, `DefaultStrategyReadEndpoints.cs` blob `cd0729764842af38a0af8258ca988da56534f512`, `NegotiationGoalEndpoints.cs` blob `1f62d36f1e5acb51d674e5968815aedc94676830`, `StrategyCopyEndpoints.cs` blob `032d752b25f59b0f2ac520a76beb79c061db6b4f`, `NegotiationEndpoints.cs` blob `a19a854b348cbda2a3dd5432652b779eea952c25`.\n\n- **Every side has a strategy.** A side of an Open or Paused negotiation that has no copy gets a default copy: at the start (the seller with no copy on the listing, the buyer who names no strategy), at a detach on an Open or Paused negotiation, and by the engine's fill. The default is the side's own marked original, else the platform's default in use for the negotiation's type, read from the listing's intent: sale, rental, service, exchange, or other. So since T63 a start on a listing with no copy gives the owner's side the default (the T62 section's \"no copy\" is now the fallback for a negotiation the previous release started), and a detach on an Open negotiation is followed by the default copy.\n- **The mark.** `PUT /strategies/{id}/default` marks one of the caller's originals as their default (200, the original with isDefault true; another's, deleted or unknown: 404), `DELETE /strategies/{id}/default` removes it (204, also when it names another or none); deleting the marked original removes the mark. Every answer of an original carries `isDefault`.\n- **The reads.** `GET /profile/default-strategy` ({ strategyId, name } or { strategyId: null }; with `?artifactId=`, also atStart: which default the caller's side would get at a start there, with notSet; 404 Artifact not found. for a listing a search would not show the caller; 400 for an artifactId that is not an ID). `GET /platform-default-strategies` and `GET /platform-default-strategies/{id}` (the one in use for each type: id, type, name and the fixed guardrails, never the guidance; 404 for any other ID).\n- **The goal.** `GET` and `PUT /profile/negotiation-goal` ({ goal, picked }; one of max-value, fair-value, limited-time, unlimited-time, express, few-offers, max-benefits; null clears; fair-value with picked false when never picked; 400 for any other code). `POST /negotiations` takes an optional `goal` for the buyer's side of that negotiation (400 under errors.goal).\n- **Not set, and the copy answers.** A copy's answer carries `copiedFrom.default` (null, { kind: own } or { kind: platform, type }) and `guardrails.notSet` (the parameters no default gave, in the order endTime, lowestValue, highestValue); `GET /negotiations/{id}/strategy` carries `goal` for the caller's own side. A PATCH that gives a parameter a value, or names it in noLimit, sets it; one left out stays not set. On a platform default copy, acceptNeedsOwner false is refused (400, errors.acceptNeedsOwner). 19-Default-Strategies-and-the-Goal walks them; its description says what it does not reach.\n\n## A person's standing and the feedback after a deal (T49)\n\nThe endpoints as on branch claude/t49-ratings-engine at `b610a10b79682fddc6cecb56a6aaa07ef2d3a812`: `src/Dealoware.Api/Endpoints/StandingEndpoints.cs` blob `dec2dfc1ea6ede859b46f9825dc17d42fda4f006`, `DealFeedbackEndpoints.cs` blob `2938e8c9c11971f0145c078070905cf3529e20df`.\n\n- **The standing.** `GET /profile/standing` ({ level, reasons }): the caller's own level (low, new, known or trusted) and its reasons; new with none until the Platform rates the caller. Never the score, and nobody else's.\n- **The feedback.** `POST /negotiations/{id}/feedback` ({ wentThrough, thumb }, thumb up or down): each side of an Agreed negotiation once. 201 the first time, 200 with the stored one for the same again (safe to repeat, no Idempotency-Key), 409 for a different one or before an accept, 400 for a wrong member, 404 with no body for a non-party. `GET /negotiations/{id}/feedback`: the caller's own side only ({ given: false }, or given, wentThrough, thumb and givenAt). Neither side is ever told of the other's. 20-Standing-and-Feedback walks both; its description says what it does not reach.\n\n## Reports, suspension and blocks (T24)\n\nThe endpoints as on branch claude/t24-reports-suspension: `src/Dealoware.Api/Endpoints/ReportEndpoints.cs` blob `7e9dd279db22229470d5daa8fb3133b9b6c35626`, `BlockEndpoints.cs` blob `5732e4d548845d7300725105ffa35685d6e8d0ec`, `NegotiationEndpoints.cs` blob `b06183fd4230700d2880284813f97388d20f5477`, `ArtifactEndpoints.cs` blob `c6e8cb0f6bbeed0f4bab4b66514c82c833620ebd`.\n\n- **Reports.** `POST /reports` with `listingId` or `participantId`, and `reason` (1 to 1,000 characters): 201 { id, status, createdAt }, or 200 with the same body while the caller's earlier report of the same target is open. The operator dismisses it, removes the listing or suspends the person in the console.\n- **A suspended person.** Every call of theirs, with a key, a token or a pass, and `POST /auth/token`, is 401 { error: \"This account is suspended.\", reason } (their assistant's: no reason). Their listings are out of search and take no new negotiation (409, the answer of a paused listing); the other party of a negotiation reads no contact email of theirs meanwhile and can still move.\n- **A listing the operator removed.** Its owner's `GET /artifacts/{id}` is 404 with { error: \"This listing was removed by the operator.\", reason }; everyone else's is the empty 404.\n- **Blocks.** `POST /blocks` { participantId }, `GET /blocks`, `DELETE /blocks/{participantId}`: a blocked person's start about the caller's listings is 409, the answer of a paused listing. One direction only.\n\n21-Reports-and-Blocks walks the reports and the blocks; its description says what it does not reach.\n\n## Field checks on a listing's texts (T61)\n\nEvery free text of a listing, at its create and at each edit, and the `callerIntent` of a start pass a check before anything is stored. The operator's lists can refuse a word with 400: for a listing one line in the list `errors.errors` for each refused field, for a start the same sentence under `errors.callerIntent`. An email address, a link or a phone number is the writer's to give and refuses nothing (T23). A listing the check is not sure about can be put on hold: `status` `Held` and `hold` in its owner's answers, no new negotiation on it, and an accept of an offer on it is 409 until the operator releases it. On a new engine the lists are empty and nothing is held. The last two requests of 02-Artifact show an email address and an ordinary long number, each stored as written. The README's section \"Field Checks (T61)\" has the rules in full.\n\n## Knowledge files (T47)\n\nThe endpoints as on branch claude/t47-knowledge-docs: `src/Dealoware.Api/Endpoints/KnowledgeEndpoints.cs` blob `cab4dec6ddf57fc60b91702ab4adc706ebdc3da5`, `KnowledgeSuggestionEndpoints.cs` blob `9b2779c139e09e4c6567b8155d78b334694c8a67`, and for the two tools `src/Dealoware.Api/Doorway/DoorwayKnowledgeSuggestions.cs` blob `1239302a4b5fc07f4ba16bc48e71cbd8b0860dee`.\n\n- **The files.** `GET` and `PUT /knowledge/{subject}/{audience}` and `GET /knowledge/{subject}/{audience}/history`, where subject is `participant`, `bots/{botId}` or `artifacts/{artifactId}` and audience `public` or `private`; `GET /knowledge/files` lists those written. A rewrite is { body, version }, the version the caller read (0 for a file never written): 409 with the version stored when the file changed since. 400 for a body over 16,000 characters and, in a public one, for hidden characters or what the field checks refuse. 404 with no body for a subject that is not the caller's.\n- **The public reads.** `GET /artifacts/{id}/knowledge` (a listing's public file, for whoever a search shows the listing to) and `GET /negotiations/{id}/knowledge` (for a party: the listing's, and while the negotiation is Open or Paused the other party's and its assistants').\n- **The suggestions.** `GET /knowledge/suggestions` (`status` waiting or all), `GET /knowledge/suggestions/{id}`, `POST /knowledge/suggestions/{id}/approve` and `/reject`: what the caller's own assistants suggested. 409 This suggestion is no longer waiting. for one decided the other way or ended.\n- An assistant key is refused on all of them (403): it has read_knowledge and suggest_knowledge at the doorway. 22-Knowledge-Files walks the routes; its description says what it does not reach.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), strategies, guardrails and copies (16-Strategies-and-Copies), a strategy named at the start and saving a copy as a template (17-A-Strategy-Named-at-the-Start), the assistant doorway and the waiting accepts (18-Assistant-Doorway-and-Waiting-Accepts), default strategies, the platform's defaults and the goal (19-Default-Strategies-and-the-Goal), a person's standing and the feedback after a deal (20-Standing-and-Feedback), reports and blocks (21-Reports-and-Blocks), and knowledge files (22-Knowledge-Files).\n",
+		"description": "Core API negotiations collection aligned to main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`). Each section below names the endpoint blobs it was checked against; T21's section names those of that merge.\n\nEndpoint blobs of the first alignment, on main `d33a6d9c12c34f07871309b67bb0e17c574e84f8`:\n- `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` `9191276796ded8ea5f8a2b1f9b59cb65b84a5ddd`\n- `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` `42597dea972425d73cd607da954fc5e511f6f2b8`\n- `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` `5a08eacabc9699ba32f9c8d5cf528678814fd48f`\n- `src/Dealoware.Api/Endpoints/OfferEndpoints.cs` `3670d23a1f0ade011c01d42ea8d5d9ca6b60178d`\n- `src/Dealoware.Api/Auth/AuthHelper.cs` `a2dfa78f104749261628ad170894138c748883b2`\n\nCompanion: [docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md](../docs/product/2026-09-20__product__guide__poc-negotiation-scenarios.md)\n\n## Starting a negotiation (T12)\n\nA negotiation starts from a listing (`src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `9b4b4ea627cc2ba4f005c52747f13e647a88bb1b`, on main at T12a's merge). The buyer, who does not own the listing, sends `POST /negotiations` with `{{buyerApiKey}}` and a body of `artifactId` and `callerIntent` (the partner of the listing's intent: `buy` on a `sell` listing), and `startsAt` and `endsAt` if wanted. The listing's owner, the seller, is always party B, with the listing's intent; the buyer is party A. `counterpartyParticipantId` and `counterpartyIntent` are retired: a body that carries either is refused with 400 and a message that says what to send. The owner cannot start on their own listing (409), and a caller with an open negotiation on the listing is refused (409, naming it), so the folders end each negotiation, by a deal or a close, before the buyer starts the next on the same listing. 10-Other-Intents starts on listings of its own, one for each intent.\n\n## The agreed state (T13)\n\nThe endpoints as on main at T13b's merge (`6303ee407cf55d2be6eb286d10627dd9b14c98e5`): `src/Dealoware.Api/Endpoints/ArtifactEndpoints.cs` blob `3081d1fe0fea8836a837ce39fdd0ac0f1871ea3d`, `NegotiationEndpoints.cs` blob `01eb44f7a4d8fc78528d7dd000ea90bbef950133`, `OfferEndpoints.cs` blob `49afbd9f1456f42e1ab160dcfa53099a74dc4dad`.\n\n- **An accept makes the deal.** `POST /offers/{id}/accept` moves the negotiation to `Agreed`, the offer to `Accepted`, and the negotiation's other open offers to `Cancelled`. Its answer is as before. An Agreed negotiation is final: nothing more can be offered, accepted, declined, countered or closed in it (409). It no longer counts as the caller's open negotiation on the listing, so the buyer can start another on a repeatable listing.\n- **A listing's `kind`** is `single` (the default) or `repeatable`. The sell listing of 02-Artifact is `repeatable`, so the folders after the deal start on it again: an accept on a repeatable listing changes nothing else.\n- **On a single item** the accept also reserves the listing (`Reserved`: out of search, no new negotiation) and pauses every other live negotiation on it (`Paused`). A Paused negotiation keeps its open offers, frozen; place, counter, accept and decline in it are refused with 409; a party can still close it.\n- **The owner settles a Reserved listing:** `POST /artifacts/{id}/complete` (the listing `Completed`; the Paused negotiations closed, or Expired if past their end time, and their open offers cancelled) or `POST /artifacts/{id}/reopen` (the listing `Active` again; the Paused negotiations open again, unless paused for the pause limit or longer, 7 days by default, or past their end time). The Agreed negotiation stays Agreed either way.\n- **Closing after a deal** is refused with 409 (06-Accept-or-Decline). 12-Single-Item-Deal walks the single item: two buyers, an accept that reserves the listing, the other negotiation Paused and its accept refused, then complete.\n\n## Request keys, the offer history, callback addresses and event keys (T16, T17)\n\nThe endpoints as on main at T17's merge (`ea4deba6154712483f4f97492c224f11b6e47e84`): `src/Dealoware.Api/Endpoints/NegotiationEndpoints.cs` blob `dbd1a0502bddfec65ab6cfb6e87f2d95da832020`, `OfferEndpoints.cs` blob `b93f7f1993e3fe0266a3d6272281ac7e00a95958`, `DealIdempotency.cs` blob `e04ca7be64ca6892f33613f958194c7de5520b08`, `CallbackEndpoints.cs` blob `f2b4d5600e62ea4c65763592ad8f82f7d6a92af9`, `EventKeysEndpoints.cs` blob `9c02d9a7ffec8729e0ec63890c18424954d572eb`.\n\n- **Request keys (T16).** The seven deal actions (`POST /negotiations`, `POST /negotiations/{id}/offers`, `POST /offers/{id}/counter`, `/accept`, `/decline`, `/withdraw`, `POST /negotiations/{id}/close`) take an optional `Idempotency-Key` header. A repeat with the same key from the same caller returns the first status, body and `Location` and changes nothing more; the same key on another request (route, route values or body) is 409; a key over 200 characters is 400; a refused request is not stored. The main flow's deal actions carry the header disabled; 13-Request-Keys-and-History sends it.\n- **The offer history (T16).** `GET /negotiations/{id}/history`: every move on the negotiation's offers, oldest first, for either party (a stranger 404). The operator's `GET /admin/api/negotiations/{id}/history` is an admin route, out of scope here.\n- **Callback addresses and event keys (T17).** `POST /callbacks`, `GET /callbacks`, `POST /callbacks/{id}/challenge`, `POST /callbacks/{id}/prove`, `DELETE /callbacks/{id}`, and the public `GET /events/keys`. 14-Callbacks-and-Event-Keys adds, lists and removes an address, but sends no challenge that reaches it: proving an address needs a receiver you control (the folder's description says how).\n\n## Speed limits and token checks (T18)\n\nThe endpoints as on main at T18's merge (`c3fd9cc709d3de86b9eae53d6261aaef875a62d3`): `src/Dealoware.Api/Endpoints/AuthEndpoints.cs` blob `b4a9f99661ac5bd9aa36c288e5e86745a94aaee5`, `CallbackEndpoints.cs` blob `436dc8b51de8f3c9d4487419a1e06dc24605b123`, `src/Dealoware.Api/Speed/SpeedLimitMiddleware.cs` blob `3b2941f2c2018d9c20aa60b588b1b411bf31a935`, `BodySizeMiddleware.cs` blob `51a5a670ff397406c28fa37433ba3fd29fbb089c`, `src/Dealoware.Api/Auth/CallerCheck.cs` blob `865fcca58daa1011960e6c14c1ac9cca1076aa00`.\n\n- **Speed limits.** See Rate limits below. The callback add's and challenge's own limits (T17) answer 429 with the same body.\n- **Tokens name their key.** A token from POST /auth/token carries `dlw_key`, the ID of the key it was issued from: it counts against that key and stops working when the key is revoked or rotated away. A revoked key or token, or a deactivated participant, is refused by every copy within one minute.\n- **Revoke by jti.** POST /auth/revoke with `tokenJti` answers 204 for every jti but revokes only the caller's own (recorded as issued to it, or the token it presents). A token issued before T18 names no key: it is refused (401) on the routes that always check in full (rotate-key, the callback add, challenge and prove), except revoke, where it may revoke only its own jti, and no key (401).\n- **Body size.** Every route takes at most 1,048,576 bytes of body; over it, 413 { error: The request body is too large. }.\n- The operator's speed settings (/admin/api/settings/engine/{key}) are admin routes, out of scope here.\n\n## Strategies, guardrails and copies (T21)\n\nThe endpoints as on main at T21d's merge (`958dcaa8596c36e8f9d634d2f581616f88d51d45`): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `0414114eb4aa67e210f27f8ecfc729315eb8cf5e`, `StrategyCopyEndpoints.cs` blob `201f5f75af28bd248df53ace49a44f01f67cf1b8`, and for the accept and the reopen that folder 16 uses, `OfferEndpoints.cs` blob `7fec880be57d13ca8a1fed1e8e4b0fc6978e527c` and `ArtifactEndpoints.cs` blob `77e6849d811b5eba13d8fc9627d3c763117b8cb6`.\n\n- **Originals.** `POST /strategies`, `GET /strategies`, `GET`, `PUT`, `PATCH` and `DELETE /strategies/{id}`. Each answer carries `version`, `guardrails` (the eight members: lowestValue, highestValue, currency, maxRounds, latestEndAt, acceptNeedsOwner, acceptedTerms, stricterAfterDeal; since T62 an original's carry endsAfterMinutes and noLimit in place of latestEndAt) and `copies`. `PUT` and `PATCH` take an optional `version` (409 with the stored version when it is not the stored one); a delete never takes one. At most 100 originals not deleted, 20 accepted terms each.\n- **Copies.** `GET`, `PUT` (attach: `{ strategyId }`), `PATCH` (edit the copy alone) and `DELETE` (detach) on `/artifacts/{id}/strategy` and `/negotiations/{id}/strategy`. Attaching copies the original as it is stored then; editing or deleting the original changes no copy. Each side has at most one live copy on a target.\n- **The copy that applies.** `GET /negotiations/{id}/strategy` answers `{ negotiationId, attached, applies }` for the caller's side only: the side's copy on the negotiation, or else, for the listing's owner, their copy on the listing (since T62 only for a negotiation started before T62 and not yet filled; a start now makes the owner's side its own copy).\n- **The stricter after-deal rule.** An accept on a repeatable listing reserves it, as for a single item, when the copy that applies to the owner's side says `stricterAfterDeal`.\n- 16-Strategies-and-Copies walks them. An assistant key is refused on every strategy route (403); that needs a bot, made through the Platform, which this collection does not reach.\n\n## Strategy copies at the start, parameters, profile defaults, a strategy named at the start and templates (T62)\n\nThe endpoints as on branch claude/t62d-close at `902c7b0a89c517254534c01bee7d6dc7b02f0885` (main at T62c's merge, `a435e99`, with T62d): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `55763491fdfdea52ab4608d73243905e12960bb8`, `StrategyCopyEndpoints.cs` blob `91ed1682ad826a84d87186a7a60844c3e09e4052`, `StrategyDefaultsEndpoints.cs` blob `610ae68722c497942364c1c353b43522aa5a17cd`, `NegotiationEndpoints.cs` blob `dfc895859b8e867a0235d380305a57e3db328a43`, `StrategyTemplateEndpoints.cs` blob `851beab7f70d74b83cffe146b2905887b971b322`.\n\n- **A copy at the start.** A negotiation started on a listing whose owner has a copy there gets its own copy for the owner's side (copiedFrom.listingCopyId), which is the one that applies; the listing's copy no longer applies in a negotiation, and a later change to it reaches only negotiations started afterwards. No listing copy at the start: no copy, and nothing applies to the owner's side.\n- **Parameters.** The end time, the lowest and highest values and the currency are asked at every assignment (PUT .../strategy: parameters { endsAfterMinutes or latestEndAt, lowestValue, highestValue, currency, noLimit }). Each is the value given, else the original's default, else the caller's profile default; with none, 400 naming each parameter missing. \"No limit\" is a choice (noLimit). An original keeps the end time's default as a duration, endsAfterMinutes, and refuses latestEndAt. A date given must still be after the time the copy is attached, which is checked again once the request holds its rows.\n- **Profile defaults.** GET and PUT /profile/strategy-defaults; an assignment with saveAsMyDefaults true saves the parameters it gave that had no default, with the copy's currency when it saves a price and the profile has none. A save that would clash with the profile (a price in another currency, a lowest value above the highest, a set the PUT would refuse, or the profile changed since it was read) is skipped as a whole, the assignment made, and its answer says why (defaultsNotSaved).\n- **A strategy named at the start.** POST /negotiations takes strategyId (one of the caller's originals), strategyParameters and saveAsMyDefaults, as an attach takes them: the caller's side gets its copy in the same request. 400 for a parameter not found (errors.strategyParameters) or strategyParameters without strategyId (errors.strategyId); 404 { error: Strategy not found. } for another's, a deleted or an unknown original; nothing stored for any of them. The 201 is the negotiation, with defaultsNotSaved only when a save asked for was skipped. 17-A-Strategy-Named-at-the-Start walks it.\n- **Saving a copy as a template.** POST /artifacts/{id}/strategy/template and POST /negotiations/{id}/strategy/template, body { name? } or none: a new original of the caller's from the caller's own live copy there, in any status of the listing (but removed) or the negotiation, under the cap of 100. The parameters become its defaults, the end time as a duration (a date measured from the copy's attachedAt). 201, Location /strategies/{newId}, the original with savedFrom { copyId, endsAfterClamped }. 404 with no body for a target that is not the caller's; 404 { error: No strategy is attached here. } with no live copy; 400 for a name over 500 characters or holding U+0000; 409 at 100 originals; 403 for an assistant key; 429 over the speed limits. Not safe to repeat. 17-A-Strategy-Named-at-the-Start saves the buyer's copy.\n\n## The assistant doorway and the waiting accepts (T22)\n\nThe endpoints as on branch claude/t22f-accepts at `40ddfcb88b6d5fdf2f0dffab12668de6d38fd7bf` (T22b to T22f): `src/Dealoware.Api/Endpoints/AssistantEndpoints.cs` blob `6ede74eebba4bc2b834ddccc61c01494f6c48623`, `WaitingAcceptEndpoints.cs` blob `90f5952312c6c7e2a1bec149d4933aaa638d927b`, and for the tools and their answers `src/Dealoware.Api/Doorway/DoorwayToolExecutor.cs` blob `0a408f6ac3b498b5f5b5d7cfaeba38e5ed36507f`.\n\n- **The doorway.** `POST /assistant/invoke` and `GET /assistant/capabilities` take only an assistant bot's key or its token, which the Platform makes; this collection shows the 403 a participant key gets.\n- **The waiting accepts.** `GET /waiting-accepts`, `GET /waiting-accepts/{id}`, `POST /waiting-accepts/{id}/approve` and `/reject`, for the owner (a participant key, a full bot key or a pass). 18-Assistant-Doorway-and-Waiting-Accepts walks them; its description says what it does not reach.\n\n## Default strategies, the platform's defaults and the goal (T63)\n\nThe endpoints as on branch claude/t63f-switch at `5b2a4fe6765e67fbbc1ff24081954028e86f80d2` (T63a to T63f): `src/Dealoware.Api/Endpoints/StrategyEndpoints.cs` blob `ccdee9a3c2344440517c2acda22fb9cbcbaa2870`, `DefaultStrategyReadEndpoints.cs` blob `cd0729764842af38a0af8258ca988da56534f512`, `NegotiationGoalEndpoints.cs` blob `1f62d36f1e5acb51d674e5968815aedc94676830`, `StrategyCopyEndpoints.cs` blob `032d752b25f59b0f2ac520a76beb79c061db6b4f`, `NegotiationEndpoints.cs` blob `a19a854b348cbda2a3dd5432652b779eea952c25`.\n\n- **Every side has a strategy.** A side of an Open or Paused negotiation that has no copy gets a default copy: at the start (the seller with no copy on the listing, the buyer who names no strategy), at a detach on an Open or Paused negotiation, and by the engine's fill. The default is the side's own marked original, else the platform's default in use for the negotiation's type, read from the listing's intent: sale, rental, service, exchange, or other. So since T63 a start on a listing with no copy gives the owner's side the default (the T62 section's \"no copy\" is now the fallback for a negotiation the previous release started), and a detach on an Open negotiation is followed by the default copy.\n- **The mark.** `PUT /strategies/{id}/default` marks one of the caller's originals as their default (200, the original with isDefault true; another's, deleted or unknown: 404), `DELETE /strategies/{id}/default` removes it (204, also when it names another or none); deleting the marked original removes the mark. Every answer of an original carries `isDefault`.\n- **The reads.** `GET /profile/default-strategy` ({ strategyId, name } or { strategyId: null }; with `?artifactId=`, also atStart: which default the caller's side would get at a start there, with notSet; 404 Artifact not found. for a listing a search would not show the caller; 400 for an artifactId that is not an ID). `GET /platform-default-strategies` and `GET /platform-default-strategies/{id}` (the one in use for each type: id, type, name and the fixed guardrails, never the guidance; 404 for any other ID).\n- **The goal.** `GET` and `PUT /profile/negotiation-goal` ({ goal, picked }; one of max-value, fair-value, limited-time, unlimited-time, express, few-offers, max-benefits; null clears; fair-value with picked false when never picked; 400 for any other code). `POST /negotiations` takes an optional `goal` for the buyer's side of that negotiation (400 under errors.goal).\n- **Not set, and the copy answers.** A copy's answer carries `copiedFrom.default` (null, { kind: own } or { kind: platform, type }) and `guardrails.notSet` (the parameters no default gave, in the order endTime, lowestValue, highestValue); `GET /negotiations/{id}/strategy` carries `goal` for the caller's own side. A PATCH that gives a parameter a value, or names it in noLimit, sets it; one left out stays not set. On a platform default copy, acceptNeedsOwner false is refused (400, errors.acceptNeedsOwner). 19-Default-Strategies-and-the-Goal walks them; its description says what it does not reach.\n\n## A person's standing and the feedback after a deal (T49)\n\nThe endpoints as on branch claude/t49-ratings-engine at `b610a10b79682fddc6cecb56a6aaa07ef2d3a812`: `src/Dealoware.Api/Endpoints/StandingEndpoints.cs` blob `dec2dfc1ea6ede859b46f9825dc17d42fda4f006`, `DealFeedbackEndpoints.cs` blob `2938e8c9c11971f0145c078070905cf3529e20df`.\n\n- **The standing.** `GET /profile/standing` ({ level, reasons }): the caller's own level (low, new, known or trusted) and its reasons; new with none until the Platform rates the caller. Never the score, and nobody else's.\n- **The feedback.** `POST /negotiations/{id}/feedback` ({ wentThrough, thumb }, thumb up or down): each side of an Agreed negotiation once. 201 the first time, 200 with the stored one for the same again (safe to repeat, no Idempotency-Key), 409 for a different one or before an accept, 400 for a wrong member, 404 with no body for a non-party. `GET /negotiations/{id}/feedback`: the caller's own side only ({ given: false }, or given, wentThrough, thumb and givenAt). Neither side is ever told of the other's. 20-Standing-and-Feedback walks both; its description says what it does not reach.\n\n## Reports, suspension and blocks (T24)\n\nThe endpoints as on branch claude/t24-reports-suspension: `src/Dealoware.Api/Endpoints/ReportEndpoints.cs` blob `7e9dd279db22229470d5daa8fb3133b9b6c35626`, `BlockEndpoints.cs` blob `5732e4d548845d7300725105ffa35685d6e8d0ec`, `NegotiationEndpoints.cs` blob `b06183fd4230700d2880284813f97388d20f5477`, `ArtifactEndpoints.cs` blob `c6e8cb0f6bbeed0f4bab4b66514c82c833620ebd`.\n\n- **Reports.** `POST /reports` with `listingId` or `participantId`, and `reason` (1 to 1,000 characters): 201 { id, status, createdAt }, or 200 with the same body while the caller's earlier report of the same target is open. The operator dismisses it, removes the listing or suspends the person in the console.\n- **A suspended person.** Every call of theirs, with a key, a token or a pass, and `POST /auth/token`, is 401 { error: \"This account is suspended.\", reason } (their assistant's: no reason). Their listings are out of search and take no new negotiation (409, the answer of a paused listing); the other party of a negotiation reads no contact email of theirs meanwhile and can still move.\n- **A listing the operator removed.** Its owner's `GET /artifacts/{id}` is 404 with { error: \"This listing was removed by the operator.\", reason }; everyone else's is the empty 404.\n- **Blocks.** `POST /blocks` { participantId }, `GET /blocks`, `DELETE /blocks/{participantId}`: a blocked person's start about the caller's listings is 409, the answer of a paused listing. One direction only.\n\n21-Reports-and-Blocks walks the reports and the blocks; its description says what it does not reach.\n\n## Field checks on a listing's texts (T61)\n\nEvery free text of a listing, at its create and at each edit, and the `callerIntent` of a start pass a check before anything is stored. The operator's lists can refuse a word with 400: for a listing one line in the list `errors.errors` for each refused field, for a start the same sentence under `errors.callerIntent`. An email address, a link or a phone number is the writer's to give and refuses nothing (T23). A listing the check is not sure about can be put on hold: `status` `Held` and `hold` in its owner's answers, no new negotiation on it, and an accept of an offer on it is 409 until the operator releases it. On a new engine these lists are empty and hold nothing; the prohibited list below is not. The last two requests of 02-Artifact show an email address and an ordinary long number, each stored as written. The README's section \"Field Checks (T61)\" has the rules in full.\n\n## Knowledge files (T47)\n\nThe endpoints as on branch claude/t47-knowledge-docs: `src/Dealoware.Api/Endpoints/KnowledgeEndpoints.cs` blob `cab4dec6ddf57fc60b91702ab4adc706ebdc3da5`, `KnowledgeSuggestionEndpoints.cs` blob `9b2779c139e09e4c6567b8155d78b334694c8a67`, and for the two tools `src/Dealoware.Api/Doorway/DoorwayKnowledgeSuggestions.cs` blob `1239302a4b5fc07f4ba16bc48e71cbd8b0860dee`.\n\n- **The files.** `GET` and `PUT /knowledge/{subject}/{audience}` and `GET /knowledge/{subject}/{audience}/history`, where subject is `participant`, `bots/{botId}` or `artifacts/{artifactId}` and audience `public` or `private`; `GET /knowledge/files` lists those written. A rewrite is { body, version }, the version the caller read (0 for a file never written): 409 with the version stored when the file changed since. 400 for a body over 16,000 characters and, in a public one, for hidden characters or what the field checks refuse. 404 with no body for a subject that is not the caller's.\n- **The public reads.** `GET /artifacts/{id}/knowledge` (a listing's public file, for whoever a search shows the listing to) and `GET /negotiations/{id}/knowledge` (for a party: the listing's, and while the negotiation is Open or Paused the other party's and its assistants').\n- **The suggestions.** `GET /knowledge/suggestions` (`status` waiting or all), `GET /knowledge/suggestions/{id}`, `POST /knowledge/suggestions/{id}/approve` and `/reject`: what the caller's own assistants suggested. 409 This suggestion is no longer waiting. for one decided the other way or ended.\n- An assistant key is refused on all of them (403): it has read_knowledge and suggest_knowledge at the doorway. 22-Knowledge-Files walks the routes; its description says what it does not reach.\n\n## The prohibited list and photos (T23)\n\n- **The prohibited list.** A listing's texts, at its create and at each edit, and every public knowledge file are read against the operator's list of words. A row blocks (400, `Entities[0]: Description cannot contain \"...\" (category).` in `errors.errors`) or holds (the create's 201 or the edit's 200 with `status` `Held`, and `hold.findings` with each field and word). Public knowledge is refused for either. A new engine starts with a list of its own.\n- **Photos.** `POST /artifacts/{id}/photos` { contentType } answers 201 { photoId, upload: { url, fields, expiresAt } }; the file goes to that address, not through the engine; `POST /artifacts/{id}/photos/{photoId}/uploaded` answers 200 with the photo. `GET /artifacts/{id}/photos` lists them, `DELETE /artifacts/{id}/photos/{photoId}` is 204. At most 10 on a listing and 200 new ones per participant in any 24 hours. An owner's answers have `photos`, a search result `cover` and `photoCount`. Nothing checks what a photo shows.\n- Every photo route is 503 { error: \"Photos are not available on this engine.\" } on an engine without a photo store. 23-Prohibited-Words-and-Photos runs on both kinds; its description says what it does not reach.\n\n## Base URL\n\n`{{baseUrl}}` defaults to `http://localhost:5287` (local Development). The only route to the live Core API is the separate LIVE override environment `postman/Dealoware-api-core.postman_environment.json` (T-B-02). Import and select it in Postman, or pass it to newman with `-e`. A live run creates real participants and data in production and needs the owner's go (T-G-08) every time. Do not edit `baseUrl` in this collection or pass `--env-var baseUrl=…` to reach production. Key and token variables stay empty in this file.\n\nSwagger is Development-only (`Program.cs` serves Swagger only when `IsDevelopment()`) and returns 404 in Production by design, so this collection is the HTTP reference.\n\n## Authentication\n\nProtected endpoints accept the Authorization header only (query-string and body tokens are rejected).\n\n- **ApiKey:** `Authorization: ApiKey {{sellerApiKey}}` or `Authorization: ApiKey {{buyerApiKey}}`. Use ApiKey after register for scripted flows that should not depend on JWT expiry.\n- **Bearer:** call `POST /auth/token` with `{ \"apiKey\": \"{{sellerApiKey}}\" }`, then `Authorization: Bearer {{accessToken}}`. The token test script stores `accessToken`. Use Bearer when you already minted a JWT (`expiresIn` seconds).\n\n## Rate limits\n\nSince T18 every route but GET /health is counted, in the database across every copy of the engine: per API key (600 calls a minute), per participant (120 changing calls and 30 searches a minute, across all its keys), per address (3,000 calls a minute; POST /auth/register 10 and POST /auth/token 30 a minute, from RateLimiting in appsettings), and 100 negotiation starts per participant in any 24 hours. A refused call returns HTTP 429 with a Retry-After header (whole seconds, at least 1) and the JSON body { error: rate_limited, message: \"Too many requests. Retry after the number of seconds in the Retry-After header.\", retryAfterSeconds } (the start limit: error start_limit and its own message, \"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.\"). Wait for Retry-After, then retry. Collection scripts record Retry-After and do not retry in a loop. Development raises every limit, so a run reaches none of them; 15-Speed-Limits-and-Token-Checks shows the 429 on the callback add's own hourly limit.\n\nAdmin routes (`/admin/...`) are out of scope and host-gated to admin.core.\n\nThe maker withdraws an Open offer with POST /offers/{id}/withdraw (T15). Inbound signed POST is unimplemented. Folders follow the negotiation flow: Auth → Artifact → Negotiation → Offer → Counter → Accept or Decline, then Close, the negative cases, expiry, other intents, the optional key hygiene, the deal on a single item (12-Single-Item-Deal), request keys and the offer history (13-Request-Keys-and-History), callback addresses and the event keys (14-Callbacks-and-Event-Keys), the speed limits and token checks (15-Speed-Limits-and-Token-Checks), strategies, guardrails and copies (16-Strategies-and-Copies), a strategy named at the start and saving a copy as a template (17-A-Strategy-Named-at-the-Start), the assistant doorway and the waiting accepts (18-Assistant-Doorway-and-Waiting-Accepts), default strategies, the platform's defaults and the goal (19-Default-Strategies-and-the-Goal), a person's standing and the feedback after a deal (20-Standing-and-Feedback), reports and blocks (21-Reports-and-Blocks), knowledge files (22-Knowledge-Files), and the prohibited list and photos (23-Prohibited-Words-and-Photos).\n",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
 	},
 	"event": [
@@ -296,6 +296,31 @@
 		},
 		{
 			"key": "knowledgeNegotiationId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "heldArtifactId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "heldArtifactETag",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "photoArtifactId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "photoId",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "photosOn",
 			"value": "",
 			"type": "string"
 		}
@@ -12325,6 +12350,876 @@
 							]
 						},
 						"description": "POST /knowledge/suggestions/{id}/approve and /reject (T47), with no body: the caller's own suggestions only; another's or an unknown one is 404 with no body. An approval adds the lines at the end of the file and answers { suggestion, file }; a rejection answers { suggestion } and leaves the file as it is. One already decided the other way, or ended, is 409 ('This suggestion is no longer waiting.'); the same decision again is 200 and changes nothing."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "23-Prohibited-Words-and-Photos",
+			"description": "The prohibited list and the photos of a listing (T23; README \"The Prohibited List (T23)\" and \"Photos of a Listing (T23)\"). The words of a listing and of a public knowledge file are read against the operator's list; photos are not looked at, by the engine or by anyone before they are shown.\n\nThe folder makes a listing, shows an edit of it refused for a word that blocks (400) and one that puts it on hold for a word that holds, a start on it refused in the words of a paused listing, and the same word refused in public knowledge. Then the photo routes on a listing of its own: a place for a photo, another file type (400), another person's listing (404), \"uploaded\" with no file sent (409), the list of photos, the cover and the count in a search, the delete, and \"uploaded\" after it (404). It removes both of its listings.\n\nAn engine without a photo store, which is what a local run and CI have, answers 503 on every photo route: the first photo request notes that, and the others then expect it. To see the routes' own answers on a local engine, start it in Development with `Photos__Bucket=memory`: the photos are kept in its memory, and the upload address it gives leads nowhere.\n\nNot covered here: a file that is sent, so no shown photo, no refusal of a file (400 with `reason` not-an-image, too-large or took-too-long), no 429 (`photo_limit`, `photo_busy`); and the operator's release of a listing on hold and removal of a photo, which are the console's (admin routes). Requires the seller and buyer ApiKeys from 01-Auth, artifactId from 02-Artifact with version 1 of its public file from 22-Knowledge-Files, and the prohibited list as a new engine has it.",
+			"item": [
+				{
+					"name": "Create a Listing for the Words",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Active, not on hold\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.collectionVariables.set('heldArtifactId', jsonData.id);",
+									"    pm.collectionVariables.set('heldArtifactETag', pm.response.headers.get('ETag'));",
+									"    pm.expect(pm.response.headers.get('ETag')).to.be.a('string');",
+									"    pm.expect(jsonData.status).to.eql('Active');",
+									"    pm.expect(jsonData.hold).to.be.null;",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts"
+							]
+						},
+						"description": "POST /artifacts: a listing of its own for the prohibited list (T23), removed below. Its texts are read against the list and have no word of it. Its `ETag` is kept for the edits.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Pill box\",\n      \"description\": \"An empty box\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Edit with a Word That Is Refused → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The sentence names the field, the word and its category\", function () {",
+									"    pm.expect(pm.response.json().errors.errors).to.eql(['Entities[0]: Description cannot contain \"cocaine\" (Controlled substances).']);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "If-Match",
+								"value": "{{heldArtifactETag}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{heldArtifactId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{heldArtifactId}}"
+							]
+						},
+						"description": "PUT /artifacts/{id} with a word of the prohibited list whose row blocks (T23): nothing changes. An edit sends the listing's `ETag` as `If-Match`. A create with it is refused the same way. One sentence for each field, with the word and its category. The operator can change the list, and this request expects the one a new engine starts with.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Pill box\",\n      \"description\": \"An empty box, once used for cocaine\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Edit with a Word That Waits for the Operator → Held",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"Held, with what was found\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql('Held');",
+									"    pm.expect(jsonData.hold.source).to.eql('prohibited-list');",
+									"    pm.expect(jsonData.hold.field).to.eql('description');",
+									"    pm.expect(jsonData.hold.reason).to.eql('listed-word');",
+									"    pm.expect(jsonData.hold.findings).to.eql([{ source: 'prohibited-list', field: 'description', reason: 'listed-word', word: 'xanax' }]);",
+									"    pm.expect(jsonData.hold.findingsLeftOut).to.eql(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "If-Match",
+								"value": "{{heldArtifactETag}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{heldArtifactId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{heldArtifactId}}"
+							]
+						},
+						"description": "PUT /artifacts/{id} with a word whose row holds (T23): the text is stored and the listing waits, in no search and taking no new negotiation, until the operator releases it. A create with it answers 201 with the same `status` and `hold`. `hold` tells its owner, and nobody else, what was found.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Pill box\",\n      \"description\": \"An empty box, once sold with xanax\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Buyer Starts on the Held Listing → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 409\", function () {",
+									"    pm.response.to.have.status(409);",
+									"});",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"The words of a paused listing\", function () {",
+									"    pm.expect(pm.response.json()).to.eql({ error: 'This listing is not taking new negotiations.' });",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/negotiations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"negotiations"
+							]
+						},
+						"description": "POST /negotiations on a listing that is on hold: 409 with the answer of a paused listing, so it does not say that there is a hold.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"artifactId\": \"{{heldArtifactId}}\",\n  \"callerIntent\": \"buy\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "The Seller Removes the Held Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{heldArtifactId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{heldArtifactId}}"
+							]
+						},
+						"description": "DELETE /artifacts/{id}: an owner can edit or remove a listing that is on hold. The hold ends with it."
+					},
+					"response": []
+				},
+				{
+					"name": "A Listed Word in Public Knowledge → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 400\", function () {",
+									"    pm.response.to.have.status(400);",
+									"});",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The sentence of the list\", function () {",
+									"    pm.expect(pm.response.json().errors.errors).to.eql(['Public knowledge cannot contain \"xanax\" (Controlled substances).']);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/knowledge/artifacts/{{artifactId}}/public",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"knowledge",
+								"artifacts",
+								"{{artifactId}}",
+								"public"
+							]
+						},
+						"description": "PUT /knowledge/artifacts/{artifactId}/public (T47) with a word of the prohibited list (T23): a public file has no hold, so a word that would only hold a listing is refused here too. A private file is not read. Version 1 is the one 22-Knowledge-Files wrote; an old version is answered first, with 409.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"body\": \"We also have xanax.\",\n  \"version\": 1\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Create the Listing for the Photos",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 201\", function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"Active, and an empty list of photos\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.collectionVariables.set('photoArtifactId', jsonData.id);",
+									"    pm.expect(jsonData.status).to.eql('Active');",
+									"    pm.expect(jsonData.photos).to.eql([]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts"
+							]
+						},
+						"description": "POST /artifacts: a listing of its own for the photo routes, removed at the end of the folder. A new listing has no photo, on every engine.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Garden bench\",\n      \"description\": \"Oak, two seats\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Ask for a Place for a Photo",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.response.code !== 503;",
+									"pm.collectionVariables.set('photosOn', photosOn ? 'yes' : 'no');",
+									"pm.collectionVariables.set('photoId', '00000000-0000-4000-8000-000000000000');",
+									"",
+									"pm.test(\"Status code is 201, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.be.oneOf([201, 503]);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 201) { return; }",
+									"",
+									"pm.test(\"A photo ID, an address, its fields and their end\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.collectionVariables.set('photoId', jsonData.photoId);",
+									"    pm.expect(jsonData.photoId).to.be.a('string');",
+									"    pm.expect(jsonData.upload.url).to.match(/^https:/);",
+									"    pm.expect(jsonData.upload.fields).to.be.an('object').that.is.not.empty;",
+									"    pm.expect(new Date(jsonData.upload.expiresAt).getTime()).to.be.above(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos"
+							]
+						},
+						"description": "POST /artifacts/{id}/photos (T23): 201 with a photo ID and a signed form. The file goes to `upload.url` as a multipart/form-data POST, every one of `upload.fields` first and the file last, as `file`; then the call \"uploaded\". An engine without a photo store (`Photos:Bucket` empty) answers 503 here, and this request notes which of the two it met, for the requests that follow. The form is signed: this collection does not store it.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"contentType\": \"image/jpeg\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Another File Type → 400",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 400, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 400 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 400) { return; }",
+									"",
+									"pm.test(\"The three types\", function () {",
+									"    pm.expect(pm.response.json().errors.contentType).to.eql(['A photo is image/jpeg, image/png or image/webp.']);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos"
+							]
+						},
+						"description": "POST /artifacts/{id}/photos for a type that is no photo's. The engine checks the content too, when the file is there.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"contentType\": \"image/gif\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Another's Listing → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 404, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 404 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos"
+							]
+						},
+						"description": "POST /artifacts/{id}/photos by a person who does not own the listing: 404 with no body, the answer for a listing that is not there.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"contentType\": \"image/jpeg\"\n}"
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Uploaded Without a File → 409",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 409, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 409 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 409) { return; }",
+									"",
+									"pm.test(\"The photo did not arrive\", function () {",
+									"    pm.expect(pm.response.json()).to.eql({ error: 'The photo did not arrive. Send it again.' });",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos/{{photoId}}/uploaded",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos",
+								"{{photoId}}",
+								"uploaded"
+							]
+						},
+						"description": "POST /artifacts/{id}/photos/{photoId}/uploaded before the file was sent to `upload.url`. The place stays open: send the file and ask the same again. With the file there, the answer is 200 with the photo, a few seconds later."
+					},
+					"response": []
+				},
+				{
+					"name": "The Listing's Photos, for the Buyer",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 200, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 200 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"None is shown yet\", function () {",
+									"    pm.expect(pm.response.json()).to.eql([]);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos"
+							]
+						},
+						"description": "GET /artifacts/{id}/photos: the shown photos, for the owner and for any other signed-in caller while a search would show them the listing. A place with no photo yet is not in it. Each photo has `photoId`, `cover`, `large` and `small` (`url`, `width`, `height`) and `expiresAt`, when the two addresses end, at most 10 minutes later."
+					},
+					"response": []
+				},
+				{
+					"name": "The Search Has a Cover and a Count",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 200\", function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"",
+									"if (pm.response.code !== 200) { return; }",
+									"",
+									"pm.test(\"No cover, no photo\", function () {",
+									"    var found = pm.response.json().results.filter(function (r) { return r.id === pm.collectionVariables.get('photoArtifactId'); });",
+									"    pm.expect(found.length).to.eql(1);",
+									"    pm.expect(found[0].cover).to.be.null;",
+									"    pm.expect(found[0].photoCount).to.eql(0);",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{buyerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/search/artifacts?q=garden bench&sort=newest",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"search",
+								"artifacts"
+							],
+							"query": [
+								{
+									"key": "q",
+									"value": "garden bench"
+								},
+								{
+									"key": "sort",
+									"value": "newest"
+								}
+							]
+						},
+						"description": "GET /search/artifacts (T11) with the two members of T23: `cover`, the address of the small picture of the first photo, or null, and `photoCount`. They are there on an engine without a photo store too."
+					},
+					"response": []
+				},
+				{
+					"name": "Delete the Photo",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 204, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 204 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos/{{photoId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos",
+								"{{photoId}}"
+							]
+						},
+						"description": "DELETE /artifacts/{id}/photos/{photoId}: the photo is in no answer from now on, and its place is free. The same call again is 204 too."
+					},
+					"response": []
+				},
+				{
+					"name": "Uploaded After the Delete → 404",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"var photosOn = pm.collectionVariables.get('photosOn') === 'yes';",
+									"",
+									"pm.test(\"Status code is 404, or 503 on an engine without a photo store\", function () {",
+									"    pm.expect(pm.response.code).to.eql(photosOn ? 404 : 503);",
+									"});",
+									"",
+									"if (!photosOn) {",
+									"    pm.test(\"The sentence of an engine without a photo store\", function () {",
+									"        pm.expect(pm.response.json()).to.eql({ error: 'Photos are not available on this engine.' });",
+									"    });",
+									"    return;",
+									"}",
+									"",
+									"if (pm.response.code !== 404) { return; }",
+									"",
+									"pm.test(\"No body\", function () {",
+									"    pm.expect(pm.response.text()).to.eql('');",
+									"});"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}/photos/{{photoId}}/uploaded",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}",
+								"photos",
+								"{{photoId}}",
+								"uploaded"
+							]
+						},
+						"description": "POST /artifacts/{id}/photos/{photoId}/uploaded for a photo that was deleted or refused: 404 with no body. A client that lost the answer to \"uploaded\" and reads 404 asks for a new place."
+					},
+					"response": []
+				},
+				{
+					"name": "The Seller Removes the Photos' Listing",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"exec": [
+									"pm.test(\"Status code is 204\", function () {",
+									"    pm.response.to.have.status(204);",
+									"});",
+									"",
+									"if (pm.response.code !== 204) { return; }"
+								],
+								"type": "text/javascript"
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "ApiKey {{sellerApiKey}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/artifacts/{{photoArtifactId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"artifacts",
+								"{{photoArtifactId}}"
+							]
+						},
+						"description": "DELETE /artifacts/{id}: a removed listing's photos are in no answer from now on."
 					},
 					"response": []
 				}

@@ -1294,6 +1294,65 @@ button.danger {
   margin: 0 0 1.5rem;
 }
 
+/* T23e: the findings of a listing's hold, one under the other; a listed word by its weight. */
+.hold-findings {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+#hold-why mark {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+}
+
+/* T23: a listing's photos, small, in a box of one size, so nothing moves when they come. */
+.photos {
+  margin: 1.5rem 0;
+}
+
+.photos h2 {
+  font-size: 1.2rem;
+  line-height: 1.3;
+  margin: 0 0 0.5rem;
+}
+
+.photo-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.photo {
+  width: 12rem;
+  max-width: 100%;
+}
+
+.photo canvas,
+.photo-fault {
+  box-sizing: border-box;
+  width: 100%;
+  height: 9rem;
+  margin: 0;
+  border: 1px solid var(--line);
+}
+
+.photo canvas {
+  display: block;
+  object-fit: contain;
+}
+
+.photo-fault {
+  padding: 0.5rem;
+}
+
+.photo-name {
+  margin: 0.35rem 0;
+}
+
 .report-record h2 {
   font-size: 1.2rem;
   line-height: 1.3;

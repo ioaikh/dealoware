@@ -147,7 +147,9 @@ public static class AdminDeletePage
             ["notFound"] = AdminDeleteCopy.NotFound,
             ["unclear"] = AdminDeleteCopy.Unclear,
             ["unclearDelete"] = AdminDeleteCopy.UnclearDelete,
-            ["note"] = AdminDeleteCopy.DeletedNote(noun, name)
+            ["note"] = AdminDeleteCopy.DeletedNote(noun, name),
+            // T23e: a listing removed with a reason from its own page goes to the list as a deleted one does.
+            ["removed"] = AdminReportCopy.Removed
         };
     }
 

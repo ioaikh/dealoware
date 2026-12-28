@@ -42,6 +42,8 @@ const NAV = [
   { path: '/admin/negotiations', label: 'Negotiations', title: 'Negotiations · Dealoware admin', heading: 'Negotiations' },
   { path: '/admin/offers', label: 'Offers', title: 'Offers · Dealoware admin', heading: 'Offers' },
   { path: '/admin/reports', label: 'Reports', title: 'Reports · Dealoware admin', heading: 'Reports' },
+  // T23e: the artifacts list with its filter "Has an open hold" on.
+  { path: '/admin/artifacts?onHold=true', label: 'Held listings', title: 'Artifacts · Dealoware admin', heading: 'Artifacts' },
   { path: '/admin/audit', label: 'Audit log', title: 'Audit log · Dealoware admin', heading: 'Audit log' },
   {
     path: '/admin/settings/engine', label: 'Engine settings',

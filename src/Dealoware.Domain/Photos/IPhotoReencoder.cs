@@ -47,14 +47,17 @@ public sealed class ReencodedPhoto
 /// <summary>A newly written JPEG and its size.</summary>
 public sealed record PhotoPicture(byte[] Jpeg, int Width, int Height);
 
-/// <summary>The two reasons of task document 3.5 that the uploaded file itself gives.</summary>
+/// <summary>The reasons of task document 3.5 for which an uploaded file is refused.</summary>
 public static class PhotoFileRefusals
 {
-    /// <summary>Not a JPEG, PNG or WebP by its content, cut off, or a file that stopped its decoder.</summary>
+    /// <summary>Not a JPEG, PNG or WebP by its content, cut off, or a file its decoder crashed or ran out of memory on.</summary>
     public const string NotAnImage = "not-an-image";
 
     /// <summary>Too many bytes or pixels.</summary>
     public const string TooLarge = "too-large";
+
+    /// <summary>Its decoder was stopped at the time limit.</summary>
+    public const string TookTooLong = "took-too-long";
 }
 
 /// <summary>Nothing can be re-encoded on this engine now, whatever the file: worth another try later.</summary>

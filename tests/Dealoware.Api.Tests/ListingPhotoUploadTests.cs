@@ -319,6 +319,30 @@ public class ListingPhotoUploadTests
         Assert.Empty(FilesOf(host, slot.Photo));
     }
 
+    [Fact]
+    public async Task T23_18_APhotoStoppedAtTheTimeLimit_IsRefusedInItsOwnWords_AndFreesItsPlace()
+    {
+        await using var host = new PhotoHost();
+        host.InsteadOfPictures = ReencodedPhoto.Refuse(PhotoFileRefusals.TookTooLong);
+        var owner = await ListingTestHarness.RegisterAsync(host, "owner");
+        var slot = await SentAsync(host, owner.Client, await CreateIdAsync(owner.Client));
+
+        using (var refused = await UploadedAsync(owner.Client, slot))
+        {
+            Assert.Equal(
+                """{"error":"This photo took too long to prepare. Please add it again, or use a smaller picture.","reason":"took-too-long"}""",
+                (await AnswerAsync(HttpStatusCode.BadRequest, refused)).GetRawText());
+        }
+
+        Assert.Contains(host.LogCollector.Lines, l => l.Contains($"{slot.Photo:D}: took-too-long, ", StringComparison.Ordinal));
+        Assert.NotNull((await RowAsync(host, slot.Photo)).DeletedAt);
+        Assert.Empty(FilesOf(host, slot.Photo));
+        // Asked again: the photo is gone, so the same file is not tried a second time in its place.
+        using (var again = await UploadedAsync(owner.Client, slot))
+            Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+        Assert.Equal(1, host.Decoded);
+    }
+
     /// <summary>A database of its own on PostgreSQL, since the test writes the operator's setting.</summary>
     private sealed class LimitHost() : PhotoHost(SlotsPerDay(SpeedLimit.PhotoSlotsPerDayDefault))
     {

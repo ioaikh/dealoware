@@ -134,7 +134,12 @@ public static class AdminListingHoldEndpoints
             cancellationToken);
     }
 
-    /// <summary>The audit row's one field: the listing's status, and its open hold's source, field and reason code.</summary>
+    /// <summary>
+    /// The audit row's one field: the listing's status, its open hold's source, field and reason code,
+    /// and since T23e (task document 3.10) every finding with its kind of field: a listed word as the ID
+    /// of the list's row, never the word; any other as its reason code. A row holds little
+    /// (<see cref="AdminAuditSnapshots.MaxSnapshotChars"/>), so each is one short text.
+    /// </summary>
     private static Dictionary<FieldClass, object?> Snapshot(Artifact listing, ListingHold? hold)
         => new()
         {
@@ -143,7 +148,9 @@ public static class AdminListingHoldEndpoints
                 ["status"] = listing.Status.ToString(),
                 ["source"] = hold?.Source,
                 ["field"] = hold?.Field,
-                ["reason"] = hold?.Reason
+                ["reason"] = hold?.Reason,
+                ["findings"] = hold?.ReadFindings().Entries.Select(e => $"{e.Field}:{e.EntryId?.ToString("D") ?? e.Reason}").ToList(),
+                ["leftOut"] = hold?.ReadFindings().LeftOut
             }
         };
 }

@@ -1,15 +1,9 @@
-using System.Globalization;
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using Dealoware.Api.Moves;
 using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldAcl;
-using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Reports;
 using Dealoware.Infrastructure.Admin;
@@ -38,16 +32,16 @@ namespace Dealoware.Api.Admin;
 /// correlation ID. No row and no log line holds a report's text or who reported.
 /// </para>
 /// </summary>
-public static partial class AdminReportEndpoints
+public static class AdminReportEndpoints
 {
     private const string ApiPrefix = "/admin/api";
     private const string Route = "/reports";
     public const string BasePath = ApiPrefix + Route;
 
-    /// <summary>The confirm token's kind for a removal from a report, in place of the delete's table names.</summary>
-    public const string RemovalType = "report-removal";
+    /// <summary>The confirm token's kind for a removal from a report.</summary>
+    public const string RemovalType = AdminListingRemoval.FromReport;
 
-    private const string ReasonKey = "reason";
+    internal const string ReasonKey = "reason";
     private const string ParticipantIdKey = "participantId";
 
     /// <summary>The queue's statuses, in the order the list spells them. The default is the open ones.</summary>
@@ -282,7 +276,7 @@ public static partial class AdminReportEndpoints
         Guid id,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
-        IAdminClock clock,
+        AdminListingRemoval removal,
         CancellationToken cancellationToken)
     {
         var (act, refusal) = Begin(context, fieldPolicy, FieldClass.ReportStatus, FieldClass.ListingRemovalReason);
@@ -292,224 +286,38 @@ public static partial class AdminReportEndpoints
         if (opened is null)
             return notNow!;
 
-        var plan = await PlanAsync(db, opened, cancellationToken);
-        var now = clock.UtcNow;
-        var raw = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var token = AdminDeleteConfirmToken.Create(HashToken(raw), act.SessionId, RemovalType, id, plan.Hash(), now);
-
-        // One live token per report per session: a new intent replaces the earlier ones. Tokens that
-        // have run out are let go of here too, as the console's other intents do.
-        await db.AdminDeleteConfirmTokens
-            .Where(t => (t.SessionId == act.SessionId && t.EntityType == RemovalType && t.EntityId == id) || t.ExpiresAt <= now)
-            .ExecuteDeleteAsync(cancellationToken);
-        db.AdminDeleteConfirmTokens.Add(token);
-        await db.SaveChangesAsync(cancellationToken);
-
-        context.Response.Headers.CacheControl = "no-store";
-        return Results.Json(new Dictionary<string, object?>
-        {
-            ["id"] = id,
-            ["negotiationsEnded"] = plan.Negotiations.Count,
-            ["offersCancelled"] = plan.Offers.Count,
-            ["dealsKept"] = plan.DealsKept,
-            ["confirmToken"] = raw,
-            ["expiresAt"] = token.ExpiresAt
-        });
+        return await removal.IntentAsync(context, act, OriginOf(id), TargetOf(opened), cancellationToken);
     }
+
+    private static AdminListingRemoval.Origin OriginOf(Guid report) => new(RemovalType, report);
+
+    private static AdminListingRemoval.Target TargetOf(Opened opened)
+        => new(opened.Listing!.Id, opened.Listing.OwnerSub, opened.Listing.Version, opened.Listing.DeletedAt);
 
     private static async Task<IResult> RemoveAsync(
         HttpContext context,
         Guid id,
         DealowareDbContext db,
         IFieldPolicy fieldPolicy,
-        IAdminAuditUnitOfWork unitOfWork,
-        IAdminAuditRecorder recorder,
-        IAdminClock clock,
-        ListingRemoval removal,
-        ReportSettlement settlement,
+        AdminListingRemoval removal,
         CancellationToken cancellationToken)
     {
-        var (act, refusal) = Begin(
-            context, fieldPolicy,
-            FieldClass.ReportStatus, FieldClass.ListingRemovalReason, FieldClass.NegotiationStatus, FieldClass.OfferStatus);
+        var (act, refusal) = Begin(context, fieldPolicy, AdminListingRemovalEndpoints.Writes);
         if (act is null)
             return refusal!;
-
-        // The confirm token comes in its header only, as the console's delete takes it.
-        var presented = context.Request.Headers[AdminDeleteEndpoints.ConfirmTokenHeader];
-        if (presented.Count == 0 || presented.All(string.IsNullOrWhiteSpace))
-            return AdminDeny.PreconditionRequiredResult();
-        var raw = presented.Count == 1 ? presented[0]!.Trim() : string.Empty;
-        if (!TokenShape().IsMatch(raw))
-            return AdminDeny.BadRequestResult();
-
-        var body = await ReadTextsAsync(context.Request, [ReasonKey], cancellationToken);
-        if (body is null)
-            return AdminDeny.BadRequestResult();
-        if (!TryReason(body, Artifact.RemovalReasonMax, out var reason, out var fault))
+        var (confirmed, fault) = await AdminListingRemoval.ReadAsync(context.Request, cancellationToken);
+        if (confirmed is null)
             return fault!;
-
         var (opened, notNow) = await CheckRemovalAsync(db, id, act.IfMatch, cancellationToken);
         if (opened is null)
             return notNow!;
 
-        var asked = clock.UtcNow;
-        var tokenHash = HashToken(raw);
-        var token = await db.AdminDeleteConfirmTokens.AsNoTracking()
-            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, cancellationToken);
-        if (token is null || !token.IsUsableBy(act.SessionId, RemovalType, id, asked))
-            return TokenInvalidResult();
-
-        var now = AdminEditEndpoints.EditTime(clock);
-        var listingId = opened.Listing!.Id;
-        var audits = new List<AdminAuditEntry>();
-        IReadOnlyList<ReportSettlement.Settled> settled = [];
-        var failed = await WriteAsync(db, unitOfWork, audits, AdminReportCopy.RemovalChanged, async ct =>
-        {
-            // The token first: two confirms of one token remove once.
-            var used = await db.AdminDeleteConfirmTokens
-                .Where(t => t.Id == token.Id && t.SessionId == act.SessionId && t.ConsumedAt == null && t.ExpiresAt > asked)
-                .ExecuteUpdateAsync(s => s.SetProperty(t => t.ConsumedAt, asked), ct);
-            if (used != 1)
-                throw new TokenUsedException();
-
-            // Then every row the removal ends, held in the lock order and read again: the operator
-            // was shown exactly these.
-            var held = await HoldAsync(db, opened, act.IfMatch, ct);
-            await LiveNegotiations(db, listingId).ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), ct);
-            await OpenOffers(db, listingId).ExecuteUpdateAsync(s => s.SetProperty(o => o.Version, o => o.Version), ct);
-            var plan = await PlanAsync(db, held, ct);
-            if (!string.Equals(plan.Hash(), token.CascadeHash, StringComparison.Ordinal))
-                throw new StaleReportException();
-
-            var listing = await db.Artifacts.FirstOrDefaultAsync(a => a.Id == listingId && a.DeletedAt == null, ct)
-                          ?? throw new StaleReportException();
-            var version = listing.Version;
-            var outcome = await removal.ByOperatorAsync(listing, reason, now, ct) ?? throw new StaleReportException();
-            if (outcome.Negotiations.Ended.Count != plan.Negotiations.Count || outcome.OffersCancelled != plan.Offers.Count)
-                throw new StaleReportException();
-
-            settled = await settlement.SettleTargetAsync(Report.KindListing, opened.Report.SubjectId, Report.Removed, now, ct);
-            RequireSettled(settled, opened.Report);
-            Audit(listing, version, plan, outcome);
-        }, cancellationToken);
-        if (failed is not null)
-            return failed;
-
-        settlement.Committed(settled);
-        return await AnswerAsync(context, db, fieldPolicy, act.Principal, id, cancellationToken);
-
-        // The listing, with the reason; each negotiation ended and each offer cancelled; each report
-        // settled: all tied by one correlation ID.
-        void Audit(Artifact listing, uint version, RemovalPlan plan, ListingRemoval.Outcome outcome)
-        {
-            var correlationId = Guid.NewGuid();
-            void Row(
-                string type, Guid rowId, Dictionary<FieldClass, object?> before, uint versionBefore,
-                Dictionary<FieldClass, object?> after, uint versionAfter, string action = AdminAuditActions.EntityEdit)
-                => audits.Add(AdminEditEndpoints.Audit(
-                    context, act.Principal, act.ActorEmail, recorder, fieldPolicy, type, rowId,
-                    before, versionBefore, after, versionAfter, correlationId, now, action));
-
-            Row(
-                "Artifact", listing.Id,
-                new() { [FieldClass.ListingRemovalReason] = null, [FieldClass.SoftDeletedAt] = null }, version,
-                new() { [FieldClass.ListingRemovalReason] = listing.RemovalReason, [FieldClass.SoftDeletedAt] = listing.DeletedAt }, listing.Version,
-                AdminAuditActions.EntityDelete);
-            var expired = outcome.Negotiations.Expired.ToHashSet();
-            foreach (var n in plan.Negotiations)
-            {
-                Row(
-                    "Negotiation", n.Id,
-                    new() { [FieldClass.NegotiationStatus] = n.Status.ToString() }, n.Version,
-                    new() { [FieldClass.NegotiationStatus] = (expired.Contains(n.Id) ? NegotiationStatus.Expired : NegotiationStatus.Closed).ToString() },
-                    n.Version + 1);
-            }
-
-            foreach (var o in plan.Offers)
-            {
-                Row(
-                    "Offer", o.Id,
-                    new() { [FieldClass.OfferStatus] = nameof(OfferStatus.Open) }, o.Version,
-                    new() { [FieldClass.OfferStatus] = nameof(OfferStatus.Cancelled) }, o.Version + 1);
-            }
-
-            foreach (var report in settled)
-            {
-                audits.Add(AdminEditEndpoints.ReportAudit(
-                    context, act.Principal, act.ActorEmail, recorder, fieldPolicy, report, correlationId, now));
-            }
-        }
-    }
-
-    // ---- What a removal ends -----------------------------------------------------------
-
-    /// <summary>One live negotiation of the listing, as read.</summary>
-    private sealed record NegotiationRow(Guid Id, uint Version, NegotiationStatus Status, DateTimeOffset? EndsAt, DateTimeOffset? UpdatedAt);
-
-    /// <summary>One open offer about the listing, as read.</summary>
-    private sealed record OfferRow(Guid Id, uint Version, DateTimeOffset? UpdatedAt);
-
-    /// <summary>What the removal ends and cancels now, and how many deals stay.</summary>
-    private sealed record RemovalPlan(
-        Guid ReportId, ReportedListing Listing, List<NegotiationRow> Negotiations, List<OfferRow> Offers, int DealsKept)
-    {
-        /// <summary>
-        /// SHA-256 of the listing, its live negotiations and their open offers, with their versions
-        /// and states: equal hashes mean the same rows in the same state.
-        /// </summary>
-        public string Hash()
-        {
-            var parts = new List<string>
-            {
-                RemovalType,
-                ReportId.ToString("N"),
-                Listing.Id.ToString("N"),
-                Number(Listing.Version),
-                Listing.OwnerSub,
-                Instant(Listing.DeletedAt),
-                Number(DealsKept),
-                Number(Negotiations.Count)
-            };
-            foreach (var n in Negotiations)
-                parts.AddRange([n.Id.ToString("N"), Number(n.Version), Number((int)n.Status), Instant(n.EndsAt), Instant(n.UpdatedAt)]);
-            foreach (var o in Offers)
-                parts.AddRange([o.Id.ToString("N"), Number(o.Version), Instant(o.UpdatedAt)]);
-            var text = string.Concat(parts.Select(p => $"{Number(p.Length)}:{p};"));
-            return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-        }
-
-        private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
-
-        /// <summary>To the microsecond, what PostgreSQL keeps of a time.</summary>
-        private static string Instant(DateTimeOffset? at) => at is { } time ? Number(time.UtcTicks / 10) : "-";
-    }
-
-    /// <summary>The rows <see cref="INegotiationRepository.EndLiveNegotiationsOfListingAsync"/> ends.</summary>
-    private static IQueryable<Negotiation> LiveNegotiations(DealowareDbContext db, Guid listingId)
-        => db.Negotiations.Where(n => n.ArtifactId == listingId
-                                      && (n.Status == NegotiationStatus.Open || n.Status == NegotiationStatus.Paused)
-                                      && n.DeletedAt == null);
-
-    /// <summary>The rows <see cref="IOfferRepository.CancelOpenOffersOfListingAsync"/> cancels.</summary>
-    private static IQueryable<Offer> OpenOffers(DealowareDbContext db, Guid listingId)
-        => db.Offers.Where(o => o.Status == OfferStatus.Open
-                                && o.DeletedAt == null
-                                && db.Negotiations.Any(n => n.Id == o.NegotiationId && n.ArtifactId == listingId));
-
-    private static async Task<RemovalPlan> PlanAsync(DealowareDbContext db, Opened opened, CancellationToken cancellationToken)
-    {
-        var listing = opened.Listing!;
-        var negotiations = await LiveNegotiations(db, listing.Id).AsNoTracking()
-            .Select(n => new NegotiationRow(n.Id, n.Version, n.Status, n.EndsAt, n.UpdatedAt))
-            .ToListAsync(cancellationToken);
-        var offers = await OpenOffers(db, listing.Id).AsNoTracking()
-            .Select(o => new OfferRow(o.Id, o.Version, o.UpdatedAt))
-            .ToListAsync(cancellationToken);
-        var deals = await db.Negotiations.AsNoTracking()
-            .CountAsync(n => n.ArtifactId == listing.Id && n.Status == NegotiationStatus.Agreed && n.DeletedAt == null, cancellationToken);
-        return new RemovalPlan(
-            opened.Report.Id, listing, negotiations.OrderBy(n => n.Id).ToList(), offers.OrderBy(o => o.Id).ToList(), deals);
+        var failed = await removal.RemoveAsync(
+            context, act, OriginOf(id), opened.Listing!.Id, confirmed,
+            async ct => TargetOf(await HoldAsync(db, opened, act.IfMatch, ct)),
+            settled => RequireSettled(settled, opened.Report),
+            cancellationToken);
+        return failed ?? await AnswerAsync(context, db, fieldPolicy, act.Principal, id, cancellationToken);
     }
 
     // ---- The report with what its actions act on ----------------------------------------
@@ -672,14 +480,14 @@ public static partial class AdminReportEndpoints
     // ---- What every action starts and ends with -------------------------------------------
 
     /// <summary>Who acts, and on which state.</summary>
-    private sealed record Act(FieldPrincipal Principal, string ActorEmail, Guid SessionId, string IfMatch);
+    internal sealed record Act(FieldPrincipal Principal, string ActorEmail, Guid SessionId, string IfMatch);
 
     /// <summary>
     /// The checks every action starts with, before the body and the database: the Core owner and
     /// their session (401); no query string, so no token and no text in an address (400); the
     /// <c>If-Match</c> (428, 400); the policy's Write on each class the action writes (400).
     /// </summary>
-    private static (Act? Act, IResult? Refusal) Begin(HttpContext context, IFieldPolicy fieldPolicy, params FieldClass[] writes)
+    internal static (Act? Act, IResult? Refusal) Begin(HttpContext context, IFieldPolicy fieldPolicy, params FieldClass[] writes)
     {
         var email = context.User.FindFirstValue(ClaimTypes.Email)
                     ?? context.User.FindFirstValue(ClaimTypes.Name)
@@ -713,7 +521,7 @@ public static partial class AdminReportEndpoints
     /// The body's members, each named once, one of <paramref name="allowed"/>, and a text or null;
     /// null when it is anything else: the generic 400.
     /// </summary>
-    private static async Task<Dictionary<string, string?>?> ReadTextsAsync(
+    internal static async Task<Dictionary<string, string?>?> ReadTextsAsync(
         HttpRequest request, IReadOnlyCollection<string> allowed, CancellationToken cancellationToken)
     {
         using var body = await AdminEditEndpoints.ReadBodyAsync(request, cancellationToken);
@@ -734,7 +542,7 @@ public static partial class AdminReportEndpoints
     }
 
     /// <summary>The operator's reason, trimmed, its line breaks kept; or the 400 that names its fault.</summary>
-    private static bool TryReason(Dictionary<string, string?> body, int max, out string reason, out IResult? fault)
+    internal static bool TryReason(Dictionary<string, string?> body, int max, out string reason, out IResult? fault)
     {
         reason = body.GetValueOrDefault(ReasonKey)?.Trim() ?? string.Empty;
         // Both reasons are at most 500 characters, as the participant edit's sentence says.
@@ -808,17 +616,17 @@ public static partial class AdminReportEndpoints
     }
 
     /// <summary>A row is no longer as the operator read it: another write landed first.</summary>
-    private sealed class StaleReportException : Exception;
+    internal sealed class StaleReportException : Exception;
 
     /// <summary>The confirm token was used meanwhile, or ran out.</summary>
-    private sealed class TokenUsedException : Exception;
+    internal sealed class TokenUsedException : Exception;
 
     /// <summary>
     /// The action and its audit rows in one transaction. Null when it committed; otherwise the 409,
     /// with nothing written: a row changed, the token was used, or PostgreSQL stopped the
     /// transaction because it collided with another.
     /// </summary>
-    private static async Task<IResult?> WriteAsync(
+    internal static async Task<IResult?> WriteAsync(
         DealowareDbContext db,
         IAdminAuditUnitOfWork unitOfWork,
         IReadOnlyList<AdminAuditEntry> audits,
@@ -852,14 +660,8 @@ public static partial class AdminReportEndpoints
     private static IResult ConflictResult(string message)
         => Results.Json(new { error = AdminDeny.GenericConflict, message }, statusCode: StatusCodes.Status409Conflict);
 
-    private static IResult TokenInvalidResult()
+    internal static IResult TokenInvalidResult()
         => Results.Json(
             new { error = AdminDeleteCopy.TokenInvalidError, message = AdminReportCopy.TokenInvalid },
             statusCode: StatusCodes.Status409Conflict);
-
-    private static string HashToken(string raw)
-        => Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(raw)));
-
-    [GeneratedRegex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant)]
-    private static partial Regex TokenShape();
 }

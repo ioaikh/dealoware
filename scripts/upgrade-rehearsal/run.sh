@@ -72,8 +72,9 @@ migrate_pw="$(rand_hex 16)"
 app_pw="$(rand_hex 16)"
 docker run --detach --name "$pg_name" --publish "127.0.0.1:$pg_port:5432" \
   --env POSTGRES_PASSWORD="$super_pw" postgres:16 >/dev/null
+# Over TCP: the image's short-lived setup server listens on the socket only, and would pass as ready.
 for _ in $(seq 1 60); do
-  docker exec "$pg_name" pg_isready -U postgres >/dev/null 2>&1 && break
+  docker exec "$pg_name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
   sleep 1
 done
 docker cp "$work/server.crt" "$pg_name:/var/lib/postgresql/server.crt"

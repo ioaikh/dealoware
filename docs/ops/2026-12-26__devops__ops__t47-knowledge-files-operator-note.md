@@ -56,8 +56,9 @@ The start does not call the store, so a store that is down stops nothing.
 
 ## The checks of public files and the page "Field checks"
 
-A public file is checked as a listing's description is, with the word lists and the chain you set for the kind "Description and facts" on the page "Field checks" (T61's note, `docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`). Three things differ:
+A public file is checked as a listing's description is, with the word lists and the chain you set for the kind "Description and facts" on the page "Field checks" (T61's note, `docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`). Four things differ:
 
+- **The prohibited list is read first** (T23): a word that would hold a listing refuses the file too ([T23's note](2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md)).
 - **Nothing is put on hold.** A file has no such state, so where a listing would be held for you, the text is refused. Think of it before you choose "Hold for you" for descriptions: with only the word lists in the chain, it refuses nearly every public file.
 - **Hidden characters and HTML comments are refused** in a public file whatever the lists and the chain say. Contact details are not: since T23 (the owner's decision of 28 December 2026) they are the writer's to give, in a public file as in a listing. What an assistant suggests is still cleaned of them before it waits.
 - **Once an outside service is on, the text of public files goes to it too**, also what an assistant suggests for one, before its owner has approved it. So the owner's OK in T61's list, item 6, names public notes. Each call counts in the calls of the day and in the share of the person who writes. Nothing is sent for a write that is refused anyway: a rewrite from an old version, a suggestion where 50 wait already, an approval for which the file has no room.

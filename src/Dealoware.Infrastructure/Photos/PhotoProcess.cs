@@ -108,7 +108,7 @@ public sealed class PhotoProcess : IPhotoReencoder
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return Refuse("ran out of time", exitCode: null, clock);
+            return Refuse("ran out of time", exitCode: null, clock, PhotoFileRefusals.TookTooLong);
         }
         catch (IOException)
         {
@@ -215,11 +215,11 @@ public sealed class PhotoProcess : IPhotoReencoder
         }
     }
 
-    private ReencodedPhoto Refuse(string how, int? exitCode, Stopwatch clock)
+    private ReencodedPhoto Refuse(string how, int? exitCode, Stopwatch clock, string reason = PhotoFileRefusals.NotAnImage)
     {
         _logger.LogWarning(
             "[Photos] The picture process {How} (exit code {ExitCode}, {Milliseconds} ms); the photo is refused",
             how, exitCode, clock.ElapsedMilliseconds);
-        return ReencodedPhoto.Refuse(PhotoFileRefusals.NotAnImage);
+        return ReencodedPhoto.Refuse(reason);
     }
 }

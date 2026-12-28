@@ -10,7 +10,7 @@ namespace Dealoware.Api.Admin;
 public static class AdminProhibitedListCopy
 {
     public const string Lede =
-        "What a listing may not be about. A listing with a word set to Block is refused; one with a word set to Hold waits for you. "
+        "What a listing may not be about. A listing with a word set to Block is refused; one with a word set to Hold waits for you. A public note with either is refused. "
         + "A category's own name matches nothing: its words do. A word without an outcome of its own takes its category's.";
 
     /// <summary>The task document's line.</summary>

@@ -186,7 +186,7 @@ The Participant `sub` claim is OIDC-shaped and maps directly to `Artifact.OwnerP
 
 ### Speed Limits (T18)
 
-Every route except `GET /health` is counted; static files (pages, scripts, styles) are not. The limits hold across all copies of the engine (the counters are in the database). The operator can change the five numbers marked "setting" on the engine settings page, without a release; a change applies within a minute. Each has a floor so no setting can shut every caller out: 60 calls per key, 10 changing calls and 5 searches per participant, 300 calls per address, 1 start.
+Every route except `GET /health` is counted; static files (pages, scripts, styles) are not. The limits hold across all copies of the engine (the counters are in the database). The operator can change the seven numbers marked "setting" on the engine settings page, without a release; a change applies within a minute, that of new photos at once. Each has a floor so no setting can shut every caller out: 60 calls per key, 10 changing calls and 5 searches per participant, 300 calls per address, 1 start, 300 Platform calls, 1 new photo.
 
 | Limit | Counted per | Applies to | Window | Default |
 |-------|-------------|------------|--------|---------|
@@ -197,6 +197,7 @@ Every route except `GET /health` is counted; static files (pages, scripts, style
 | Sign-up | Address | `POST /auth/register` | 1 minute | 10 |
 | Tokens | Address | `POST /auth/token` | 1 minute | 30 |
 | Negotiation starts (setting) | Participant | `POST /negotiations` that stores a start | Any 24 hours | 100 |
+| New photos (setting, T23) | Participant | `POST /artifacts/{id}/photos` that gives a place (see [Photos of a Listing](#photos-of-a-listing-t23)) | Any 24 hours | 200 |
 | Platform calls (setting, T20) | The Platform | Every call with a valid `Dealoware-Platform` signature (counted here, not against its address, so the address's limits above, `POST /auth/token`'s 30 among them, do not apply to it) | 1 minute | 30,000 |
 
 Windows are whole minutes of the database's clock, so up to twice a per-minute limit can pass across the boundary of two minutes. People sharing one address share its limit. A request with no valid credential counts against its address only, and so does one from a suspended participant (T24), whose 401 has a body (see [A Suspended Participant](#a-suspended-participant-t24)).
@@ -207,6 +208,9 @@ Windows are whole minutes of the database's clock, so up to twice a per-minute l
 
 # Over the negotiation start limit: 429, Retry-After until enough starts are 24 hours old, and
 {"error":"start_limit","message":"You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.","retryAfterSeconds":N}
+
+# Over the limit of new photos (T23): 429, Retry-After until enough of them are 24 hours old, and
+{"error":"photo_limit","message":"You have reached the number of photos you may add in 24 hours. Retry after the number of seconds in the Retry-After header.","retryAfterSeconds":N}
 
 # The counters cannot be reached: 503, Retry-After: 5, and
 {"error":"Try again shortly."}
@@ -412,8 +416,8 @@ curl -X POST http://localhost:5287/artifacts \
   }'
 # Returns 201 with artifact including server-generated id
 # OwnerParticipantId = authenticated principal's sub claim
-# status "Active"; kind "single" (left out above); hold null
-# 400 if a text holds a word on a refused list (see Field Checks)
+# status "Active"; kind "single" (left out above); hold null; photos [] (see Photos of a Listing)
+# 400 if a text holds a word that is refused (see The Prohibited List and Field Checks)
 ```
 
 `kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
@@ -434,7 +438,20 @@ Every free text of a listing, at its create and at each edit, and the `callerInt
 
 At a start the same sentences come under `callerIntent`, and an intent the check is not sure about is refused where the rule is hold: a negotiation is never held.
 
-**On hold.** A new or an Active listing the check was not sure about becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release, or the listing's removal by its owner or the operator, ends the hold. A suspension of its owner (T24) does not. The owner's own answers have `hold`, `null` or `{"source": "field-check", "field": "description", "reason": "not-sure", "since": "..."}`; nobody else is shown it. The events are `listing-held` and `listing-released`.
+**On hold.** A new or an Active listing the check was not sure about, or with a word of the [prohibited list](#the-prohibited-list-t23) that holds, becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. Both checks share one hold. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release, or the listing's removal by its owner or the operator, ends the hold. A suspension of its owner (T24) does not. The owner's own answers have `hold`, `null` or an object; nobody else is shown it:
+
+```json
+{
+  "source": "prohibited-list", "field": "description", "reason": "listed-word", "since": "2026-12-28T15:00:00+00:00",
+  "findings": [
+    {"source": "prohibited-list", "field": "description", "reason": "listed-word", "word": "xanax"},
+    {"source": "field-check", "field": "property", "reason": "not-sure", "word": null}
+  ],
+  "findingsLeftOut": 0
+}
+```
+
+`findings` (T23) has every doubt, the listed words first; `source`, `field` and `reason` beside it repeat the newest. An edit replaces them all by those of the new text. When none is left, `findings` is empty and the listing still waits. The events are `listing-held` and `listing-released`, each once for a hold, also when the listing stays `Paused` (T23): `listing-held` goes when the hold opens and not again at the resume.
 
 **Offer terms** and a strategy's accepted terms are judged by nothing: they are stored as written, contact details included, and only their length and the character U+0000 are refused.
 
@@ -451,6 +468,34 @@ The keys are secrets: they come from the environment only and are never logged. 
 
 Before a service is turned on it has to pass the accuracy test, over 230 made-up texts: [tools/Dealoware.FieldCheckTest](tools/Dealoware.FieldCheckTest/README.md). The task document is [docs/specs/2026-12-26__spec__spec__t61-field-checks.md](docs/specs/2026-12-26__spec__spec__t61-field-checks.md); the operator's note, with the owner's steps, is [docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md](docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md).
 
+#### The Prohibited List (T23)
+
+Every free text of a listing is also compared with one list the operator keeps in the console: what a listing may not be about. It is read just before the field checks, at the create and at each edit that changes something. The same fields are read: the intent; each entity's name, description, facts and properties; the locations, the city too; and a value's currency or unit.
+
+| A listed word or phrase | A listing | A public [knowledge file](#knowledge-files-t47) |
+|-------------------------|-----------|-----------------------|
+| set to **block** | 400, `Entities[0]: Description cannot contain "cocaine" (Controlled substances).` One line in the list `errors.errors` for each word and field, at most 10. Nothing is saved, and an edit leaves the listing as it was | Refused, `Public knowledge cannot contain "cocaine" (Controlled substances).`: 400 at the owner's write, 409 at the approval of a suggestion |
+| set to **hold** | 201 or 200, stored and [on hold](#field-checks-t61); `hold.findings` names each field and word | Refused in the same words: a file cannot be on hold |
+
+- **How a word is found.** As whole words, in any case, with any punctuation between them. Accents, strokes, full-width letters and characters nobody sees hide nothing. The plural with `s` or `es` is found too, and never the other way round: a listed `rifle` finds `rifles`, a listed `guns` does not find `gun`. The category's name, in brackets in the sentence, matches nothing by itself.
+- **Known limit**: not every spelling or disguise is found.
+- **At most 50 words** are named in `findings`, one word once for each kind of field; `findingsLeftOut` counts the rest. A word set to block refuses wherever it stands.
+- **After a release** an edit that leaves every checked text as it was, such as one of the price, is not held again for the listed words the operator saw. A word added to the list, or changed there, since the release holds again, and a word set to block always refuses.
+- **A change of the list** counts from the next create or edit. A listing nobody edits is not read again.
+- **What it does not read**: photos, offer terms and the `callerIntent` of a start. In a private knowledge file nothing is looked for either.
+
+The list starts with 60 rows, 4 categories and 56 words, which migration 34 adds; it holds at most 1,000. The operator changes it on the console's page "Prohibited list" (`/admin/prohibited-list`): a category, or a word of up to 100 characters with an outcome of its own or its category's.
+
+| Route (the admin session, `CoreOwner`) | What |
+|-------|------|
+| `GET /admin/api/prohibited-list` | The list |
+| `POST /admin/api/prohibited-list` | Adds a category or a word: `kind` (`category` or `term`), `text`, `categoryId`, `outcome` (`hold` or `block`) |
+| `GET /admin/api/prohibited-list/{id}` | One row, with its `ETag` |
+| `PATCH /admin/api/prohibited-list/{id}` | `If-Match`; changes the members sent |
+| `POST /admin/api/prohibited-list/{id}/delete-intent`, `DELETE /admin/api/prohibited-list/{id}` | The console's delete in two steps. A category that still has words is 409 |
+
+The Postman collection's `23-Prohibited-Words-and-Photos` shows a refused edit, one that puts the listing on hold, and a refused public file. The operator's note is [docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md](docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md); the task document is [docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md](docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md).
+
 #### Get Artifact
 
 ```bash
@@ -459,9 +504,13 @@ curl http://localhost:5287/artifacts/{artifact-id} \
 # Returns 200 if owned, 404 if not found or not owned (no cross-owner leak)
 ```
 
-When the operator removed the listing from a report (T24), its owner's 404 has a body that says why: `{"error":"This listing was removed by the operator.","reason":"..."}`. Everyone else, and the owner's assistant, gets the empty 404.
+`photos` are the listing's shown photos (see [Photos of a Listing](#photos-of-a-listing-t23)), in the answers of a create and an edit too.
 
-The search (`GET /search/artifacts`), its count and its pages leave out the listings of a suspended or removed owner (T24), and so do the doorway's `get_listing` and `list_artifacts` for anyone but the owner. The listings keep their status and are found again as soon as the suspension is lifted.
+When the operator removed the listing with a reason, from a report (T24) or from the listing's own page (T23), its owner's 404 has a body that says why: `{"error":"This listing was removed by the operator.","reason":"..."}`. Everyone else, and the owner's assistant, gets the empty 404.
+
+A result of the search (`GET /search/artifacts`) has nine fields: `id`, `entities`, `intent`, `values`, `locations`, `timePeriods`, `createdAt`, and since T23 `cover`, the address of the first photo's small picture or `null`, and `photoCount`. It never names the owner.
+
+The search, its count and its pages leave out the listings of a suspended or removed owner (T24), and so do the doorway's `get_listing` and `list_artifacts` for anyone but the owner. The listings keep their status and are found again as soon as the suspension is lifted.
 
 #### List Own Artifacts
 
@@ -481,7 +530,7 @@ curl http://localhost:5287/health
 #### Error Responses
 
 - **401 Unauthorized**: Missing or invalid `Authorization` header, or a suspended participant (with a [body](#a-suspended-participant-t24))
-- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency), or a text the [field checks](#field-checks-t61) refuse
+- **400 Bad Request**: Validation errors (e.g., missing entities, duplicate currency), or a text that the [prohibited list](#the-prohibited-list-t23) or the [field checks](#field-checks-t61) refuse
 - **404 Not Found**: Artifact not found or not owned by requester (authn ≠ authz); a body only for the owner of a listing the operator removed
 - **413 Payload Too Large**: A body over 1,048,576 bytes; a listing's create and edit too
 - **429 Too Many Requests** and **503 Service Unavailable**: see [Speed Limits](#speed-limits-t18)
@@ -510,7 +559,7 @@ The Negotiation API enables 1:1 negotiations between two participants around an 
 
 A Paused negotiation leaves that status when the owner completes or reopens the listing (see [Complete or Reopen a Reserved Listing](#complete-or-reopen-a-reserved-listing-t13)), or when the engine ends it: Closed once it has been paused for the pause limit (7 days by default; the operator can set 1 to 90), or Expired when its `endsAt` passes first. Its parties see the status only: nothing says who made the deal.
 
-**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held` (a check was not sure about its text; it waits for the operator, see [Field Checks](#field-checks-t61)), `Reserved` (a single item with an agreed deal), `Completed`.
+**Listing statuses** (an artifact's `status`): `Active` (the only status that search shows and that takes new negotiations), `Paused` (paused by its owner), `Held` (a check was not sure about its text, or found a listed word in it; it waits for the operator, see [Field Checks](#field-checks-t61)), `Reserved` (a single item with an agreed deal), `Completed`.
 
 **Authentication:** All negotiation/offer endpoints require a valid `Authorization` header (fail-closed). Non-party requests return 404 (no information leak).
 
@@ -812,7 +861,7 @@ For comprehensive scenario coverage and interactive testing:
 **Quick Postman Setup:**
 1. Import: File → Import → `postman/Dealoware-PoC-Negotiations.postman_collection.json`
 2. Leave `baseUrl` at the default `http://localhost:5287`. The only route to the live Core API is the LIVE override environment `postman/Dealoware-api-core.postman_environment.json`; a live run needs the owner's go (T-G-08) every time.
-3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal` → `20-Standing-and-Feedback` → `21-Reports-and-Blocks` → `22-Knowledge-Files`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal. `20-Standing-and-Feedback` registers a seller and a buyer of its own and makes a deal: a new participant's standing, feedback refused before the accept, given, repeated and refused when changed, the other party's read that shows none, a stranger's 404, and the standing that feedback does not change. `21-Reports-and-Blocks` reports the seller's listing as the buyer and repeats the report, shows a report of one's own listing refused, blocks the buyer, shows the blocked buyer's start refused, unblocks, starts and closes that negotiation; a suspension and the operator's queue are the console's, so the collection has neither. `22-Knowledge-Files` writes the buyer's two files and the seller's listing's public one, shows a rewrite from an old version and contact details refused, reads the history and the list, reads each side's public files in a negotiation and after its close, and shows the suggestions' routes with none waiting.
+3. Run folders in order: `00-Health` → `01-Auth` → `02-Artifact` → `03-Negotiation` → `04-Offer` → `05-Counter` → `06-Accept-or-Decline` → `07-Close` → `08-Negative-Cases` → `09-Expiration` → `10-Other-Intents` → `11-Optional-Rotate-and-Revoke` → `12-Single-Item-Deal` → `13-Request-Keys-and-History` → `14-Callbacks-and-Event-Keys` → `15-Speed-Limits-and-Token-Checks` → `16-Strategies-and-Copies` → `17-A-Strategy-Named-at-the-Start` → `18-Assistant-Doorway-and-Waiting-Accepts` → `19-Default-Strategies-and-the-Goal` → `20-Standing-and-Feedback` → `21-Reports-and-Blocks` → `22-Knowledge-Files` → `23-Prohibited-Words-and-Photos`. The sell listing of `02-Artifact` is `repeatable`, so the folders after the deal start on it again. `12-Single-Item-Deal` lists a single item for two buyers: the accept reserves it, the other negotiation is Paused and its accept refused, then the seller completes it and the Paused negotiation is Closed. `16-Strategies-and-Copies` makes, edits and deletes originals, attaches, edits and detaches copies on the sell listing and on a negotiation, shows `applies` for each side, and ends with an accept that the seller's stricter listing copy turns into a reservation, then reopens the listing and saves the seller's profile defaults. Since T62 the seller's read of the negotiation shows the copy the start made of the listing's copy, and every attach gives the parameters; since T63 the buyer's side holds the platform's default for a sale, with its prices not set, once it detaches its copy on the open negotiation. `17-A-Strategy-Named-at-the-Start` has the buyer name a strategy at the start: its refusals, the copy made, the defaults saved, the seller's side on the platform's default (the listing had no copy at the start), the buyer saving that copy on the closed negotiation as a template (a name too long and, once the seller detaches on the closed negotiation, which gives no default, no copy to save refused), then a start whose save would clash, made with `defaultsNotSaved`. `18-Assistant-Doorway-and-Waiting-Accepts` shows the doorway's 403 to a participant key (an assistant key is made only by the Platform, whose signature the collection does not send) and the waiting accept routes with the participant's own key: an empty list and a 404; its description gives the tools, their parameters and their answers. `19-Default-Strategies-and-the-Goal` reads the platform's defaults, the buyer's goal and which default a start would give, marks an original as the buyer's default, starts with a goal, reads both sides (the buyer's own default copy, the seller's platform default copy with its prices not set), fills in the seller's prices by reading the copy and sending its whole `guardrails` back, detaches, unmarks and marks again, deletes the marked original (the mark goes, the copy stays) and clears the goal. `20-Standing-and-Feedback` registers a seller and a buyer of its own and makes a deal: a new participant's standing, feedback refused before the accept, given, repeated and refused when changed, the other party's read that shows none, a stranger's 404, and the standing that feedback does not change. `21-Reports-and-Blocks` reports the seller's listing as the buyer and repeats the report, shows a report of one's own listing refused, blocks the buyer, shows the blocked buyer's start refused, unblocks, starts and closes that negotiation; a suspension and the operator's queue are the console's, so the collection has neither. `22-Knowledge-Files` writes the buyer's two files and the seller's listing's public one, shows a rewrite from an old version and hidden characters in a public file refused, reads the history and the list, reads each side's public files in a negotiation and after its close, and shows the suggestions' routes with none waiting. `23-Prohibited-Words-and-Photos` makes two listings of its own and removes them: an edit refused for a listed word and one that puts the listing on hold, a start on it refused, a listed word refused in a public file, then the photo routes without a file, which on an engine with no photo store all answer 503, and the search's cover and count.
 
 The collections stay well under the [speed limits](#speed-limits-t18) and have no request that reaches one: that takes hundreds of requests a minute (known limit; the engine's tests cover every limit). `15-Speed-Limits-and-Token-Checks` shows the same 429 (`Retry-After` and the shared body) on the callback add's own limit of 10 attempts an hour, with a participant of its own, and covers the revoke rules for tokens and the 413 for a body over 1,048,576 bytes.
 
@@ -867,7 +916,7 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 
 - One `POST` per event and recipient, with `Content-Type: application/json` and the headers `Dealoware-Message-Id`, `Dealoware-Key-Id` and `Dealoware-Signature` (ES256 over the exact body, base64url of `r||s`). Only the body is signed: `Dealoware-Message-Id` is a convenience copy of the body's `id`, not signed, so ignore repeats by the signed body's `id`.
 - The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), `botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount), `wentThrough` and `thumb` (on `deal-feedback`). A member may be added under the same `formatVersion`, so skip a member you do not know. Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
-- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `listing-held` and `listing-released` (T61: to the listing's owner, `listing-held` with reason `field-check`; see [Field Checks](#field-checks-t61)), `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)), `deal-feedback` (T49: a side of an agreed negotiation gave its feedback; `by` is always `you`, with `negotiationId`, `listingId`, and the giver's own `wentThrough`, `true` or `false`, and `thumb`, `up` or `down`; to the giver only, so the other party is not told, see [Feedback after a deal](#feedback-after-a-deal)), `participant-suspended` (T24: the operator suspended the recipient; `by` `operator`, with no other ID and no reason text; to that person only), and `knowledge-waiting` (T47: something the recipient's own assistant suggested for their [knowledge files](#knowledge-files-t47) waits for them; `by` `you`, with no other ID and no text; to that person only, once a UTC day at most).
+- The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `listing-held` and `listing-released` (T61: to the listing's owner, `listing-held` with reason `field-check` or, since T23, `prohibited-list`; see [Field Checks](#field-checks-t61)), `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)), `deal-feedback` (T49: a side of an agreed negotiation gave its feedback; `by` is always `you`, with `negotiationId`, `listingId`, and the giver's own `wentThrough`, `true` or `false`, and `thumb`, `up` or `down`; to the giver only, so the other party is not told, see [Feedback after a deal](#feedback-after-a-deal)), `participant-suspended` (T24: the operator suspended the recipient; `by` `operator`, with no other ID and no reason text; to that person only), and `knowledge-waiting` (T47: something the recipient's own assistant suggested for their [knowledge files](#knowledge-files-t47) waits for them; `by` `you`, with no other ID and no text; to that person only, once a UTC day at most).
 - **A suspended recipient (T24)** is sent two events only: `participant-suspended`, and a `listing-removed` made by the operator, to the listing's owner. Every other message to them is dropped, not kept for later; the other party's go out as always. Lifting a suspension sends nothing.
 - `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
@@ -1308,6 +1357,7 @@ Every route here needs a sign-in (401 without) and refuses an assistant key (403
 A **private** file is only checked for its size and for characters the database cannot hold. A **public** file, at each rewrite and at the approval of a suggestion for it, is also refused for:
 
 - **Hidden text**: a character that turns the direction of the text, a tag character, or an HTML comment (`<!--`) and what a browser reads as one (`<?…>`, `<!…>`), which a page does not show and a model reads. Code with such a start, `List<?>`, is written `List&lt;?>`. `Public knowledge cannot contain hidden characters.`
+- **A word of the prohibited list** (T23), one that would only hold a listing too (see [The Prohibited List](#the-prohibited-list-t23)). It is looked for before the field checks, in the text as it is written. Not every spelling or disguise is found.
 - **What the operator's field checks refuse** in a listing's description (see [Field Checks](#field-checks-t61)). A file cannot be put on hold, so a text the checks are not sure about, where a listing would be held, is refused. An outside service that the operator has turned on is sent public text too, an assistant's suggestion for it before its owner approves it, and never a write that is refused anyway.
 
 What passes is stored exactly as sent, contact details included (T23): what a person gives out about themselves is theirs to say. The engine does not render Markdown.
@@ -1440,7 +1490,7 @@ A move is checked by its own route first; what the route refuses (a status, an o
 | Reason | When | Text |
 |--------|------|------|
 | `nothingKept` | Nothing is left once the text is cleaned | `Nothing in this suggestion could be kept: each line was empty or read like an instruction.` |
-| `publicCheck` | The operator's field checks refuse the lines for a public file | The check's own sentence |
+| `publicCheck` | The prohibited list or the operator's field checks refuse the lines for a public file | The check's own sentence |
 | `suggestionsFull` | 50 suggestions already wait for that file | `Too many suggestions already wait for your owner on this file.` |
 
 A round is a place or a counter made at the doorway; nothing else counts, and a move by hand never does. A withdraw is checked by `noCopy` and `endTime` only and is never a final move. `notSet` (T63) refuses a place and a counter only: a decline, a withdraw and a close are never refused for it. From T63 every side has a copy (see [Default Strategies](#default-strategies-t63)), so `noCopy`, and `noStrategy` among the waits, are met only on a side an earlier release left without one: on a negotiation that release started, until the engine's fill gives the side its default; on one already marked as given its defaults (T63 started it, or T63's migrate step or the engine's run gave it its defaults), where that release's detach emptied the side (during a release window), until the next release's migrate step (see [The fill](#the-fill)). A counter that cannot be reached is 503 `Retry-After: 5`, `{"error":"Try again shortly."}`, failing closed; a fault is 500 with `errorMessage` `The action could not be completed.` and nothing committed. `list_artifacts` keeps the search's own answers (422 for its time limit, 429 for the search limit). A refused call changes nothing but the counters and, for a stop, its record.
@@ -1533,7 +1583,7 @@ A signed-in person can report a listing or another person, and can block a perso
 ```bash
 curl -X POST http://localhost:5287/reports \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..." -H "Content-Type: application/json" \
-  -d '{"listingId": "{artifact-id}", "reason": "The photos are of another car."}'
+  -d '{"listingId": "{artifact-id}", "reason": "The second photo is of another car."}'
 # or "participantId": "participant:..." in place of listingId
 # Returns 201 { "id", "status": "open", "createdAt" }
 ```
@@ -1547,7 +1597,7 @@ curl -X POST http://localhost:5287/reports \
 | 404, no body | No such listing or person, or it is removed. A paused listing, a suspended person and a suspended person's listing can be reported |
 | 409 `{"error":"You have 100 reports waiting to be looked at."}` | You already have 100 open reports |
 
-No answer repeats the reason or what was reported, and no route outside the console reads a report. The person reported is never told, by an answer, an event or a list, that a report exists or who made it.
+A photo cannot be reported by itself: report the listing and say which photo in the reason. No answer repeats the reason or what was reported, and no route outside the console reads a report. The person reported is never told, by an answer, an event or a list, that a report exists or who made it.
 
 #### Blocks
 
@@ -1602,11 +1652,118 @@ Lifting it acts on their next call: they can sign in, their listings are in sear
 | `POST /admin/api/reports/{id}/removal-intent` | `If-Match`. What the removal will change, and a confirm token for five minutes and one use |
 | `POST /admin/api/reports/{id}/remove` | `If-Match`, `X-Admin-Confirm-Token`, `{"reason"}` |
 
+The operator can also remove a listing from its own page, with a reason and with the same answers: see [What the operator can do](#what-the-operator-can-do).
+
 An action on something that changed since it was read is 409 and changes nothing. Every action is audited; no audit row holds a report's text or who reported, and no log line holds a reason, a report's text or who reported.
 
 #### Not covered here
 
 How a suspended person asks for a second look is a later step's (T55), and so are the data file and the deletion of an account, which have to cover the reports and the reasons (T52).
+
+### Photos of a Listing (T23)
+
+The owner of a listing can show up to 10 photos on it. The file goes from the client straight to a private photo store, never through the engine. The engine then writes it again as two new JPEG pictures, and only those are ever shown. **Nobody and nothing checks what a photo shows**: contact details in it are the owner's to give, and a bad photo is answered with a [report](#reports) and the operator's removal. The operator's note is [docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md](docs/ops/2026-12-28__devops__ops__t23-photos-and-listing-checks-operator-note.md); the task document is [docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md](docs/specs/2026-12-26__spec__spec__t23-photos-and-listing-checks.md).
+
+#### The way of a photo
+
+1. **Ask for a place.** `POST /artifacts/{id}/photos` with the type of the file answers a photo ID and a signed upload form.
+2. **Send the file** to `upload.url` as a `multipart/form-data` POST: every one of `upload.fields` as it was given, and then the file, last, as `file`. The store takes one name, the type asked for and 1 byte to 10 MB (10,485,760 bytes), until `upload.expiresAt`.
+3. **Say that it is there.** `POST /artifacts/{id}/photos/{photoId}/uploaded`. In this one call the engine reads the file, writes the two pictures, deletes the file and answers with the photo, which is shown from then on. It takes a few seconds, at most 45.
+
+```bash
+# 1. A place for one photo
+curl -X POST http://localhost:5287/artifacts/{artifact-id}/photos \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..." -H "Content-Type: application/json" \
+  -d '{"contentType": "image/jpeg"}'
+# 201 { "photoId": "...", "upload": { "url": "https://...", "fields": { "key": "...", "Content-Type": "image/jpeg", ... },
+#       "expiresAt": "..." } }
+
+# 2. The file, straight to the store: one --form-string for each of upload.fields, the file last
+curl -X POST "<upload.url>" --form-string "key=<...>" --form-string "Content-Type=image/jpeg" \
+  --form-string "<every other field>" -F "file=@photo.jpg"
+# the store's own answer: 204; it refuses anything the form does not allow
+
+# 3. The file is there: no body
+curl -X POST http://localhost:5287/artifacts/{artifact-id}/photos/{photo-id}/uploaded \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# 200 { "photoId": "...", "cover": true, "large": { "url": "https://...", "width": 2048, "height": 1536 },
+#       "small": { "url": "https://...", "width": 480, "height": 360 }, "expiresAt": "..." }
+```
+
+#### The routes
+
+For the listing's owner, with a participant key, a `full` bot key, a token of either, or a [pass](#passes). An assistant key or its token is 403, and the doorway shows no photo. A listing that is not the caller's, is removed or is not there is 404 with no body, before any 409.
+
+| Route | Answer |
+|-------|--------|
+| `POST /artifacts/{id}/photos` `{"contentType"}` | 201, the place and its form. 400 under `errors.contentType` for another type than `image/jpeg`, `image/png` or `image/webp`. 409 `This listing already has 10 photos.` 409 `This listing is Reserved and cannot be edited.` (or `Completed`). 429 `photo_limit` over the daily limit |
+| `POST /artifacts/{id}/photos/{photoId}/uploaded` | 200, the photo, and the same again when repeated. 400 for a file that is refused (below). 404 for a photo that was refused or deleted before, or is not there. 409 `The photo did not arrive. Send it again.` 409 `This upload has expired. Ask for a new one.` once the place is 20 minutes old. 409 on a `Reserved` or `Completed` listing, unless the photo is shown already. 429 `photo_busy`. 503 |
+| `GET /artifacts/{id}/photos` | 200, an array of the shown photos in the order their places were asked for, `[]` when there are none. Also for **any other signed-in caller**, while a search would show them the listing; 404 with no body otherwise, whatever the reason |
+| `DELETE /artifacts/{id}/photos/{photoId}` | 204, also when repeated: gone from every answer at once. Works on a `Reserved` and a `Completed` listing too |
+
+- **The first shown photo is the cover** (`cover` `true`). To change the order, delete photos and add them again.
+- **A place counts for the 10** while its photo is shown, or for 21 minutes when no photo came of it. A deleted or refused photo frees its place at once.
+- **200 new photos in any 24 hours** for each participant, over all their listings, deleted ones included. The operator can change it on the engine settings page ("New photos per participant in 24 hours", `photo-slots-per-day`, 1 to 1,000,000); a change counts at once. Requests at the same moment for two listings can go a few over.
+- Photos belong to the listing: when the operator moves it to another person, its photos go with it. A photo change cancels no offer, moves neither `version` nor `contentVersion`, and sends no event. A signed deal does not list photos.
+
+#### What is refused
+
+"Uploaded" refuses a file with 400, `{"error": "<sentence>", "reason": "<code>"}`, once. The photo is gone then: ask for a new place.
+
+| `reason` | `error` | When |
+|----------|---------|------|
+| `not-an-image` | `This file could not be read as a photo. Use a JPEG, PNG or WebP picture.` | The content is no JPEG, PNG or WebP, whatever the name and the type say; it is cut off or broken; or its decoder crashes or runs out of memory on it |
+| `too-large` | `This photo has too many pixels. Make it smaller and add it again.` | A side over 10,000 pixels, or more than 25 million pixels in a JPEG, 12 million in a PNG or a WebP |
+| `took-too-long` | `This photo took too long to prepare. Please add it again, or use a smaller picture.` | Preparing it took more than 20 seconds |
+
+#### What is shown
+
+- **Two pictures**, both JPEG: `large`, its longest side at most 2,048 pixels, and `small`, at most 480. They are never enlarged. A turned photo is upright, transparency is white, an animation gives its first frame.
+- **Hidden data is gone.** The new pictures are made from the pixels alone, so the place, the camera, the time, names, an embedded thumbnail and anything appended are not in them. The file that was sent is never served, and is deleted before the photo is shown.
+- **An address ends after 10 minutes**, at `expiresAt`, or earlier when the engine's own credentials do. Never store one: read the list again. Whoever has an address can open that one picture until then, without a sign-in, also when the photo was deleted meanwhile. An address holds a random photo ID and nothing about the listing or a person.
+- **In the owner's answers** (`GET /artifacts/{id}`, `GET /artifacts`, a create and an edit) `photos` is the same list. It is `null` when no address can be signed now: that is not a listing without photos, whose list is `[]`, so read it again.
+- **In a search result** `cover` is the address of the cover's small picture, and `photoCount` the number of photos. `cover` is `null` when there is no photo, and with `photoCount` above 0 when no address can be signed now.
+- **A person who already negotiates** sees the photos while a search would show the listing: not while it is `Paused`, `Held` or `Reserved`.
+
+#### When to ask again
+
+| Answer | What to do |
+|--------|------------|
+| 429 `photo_busy` on "uploaded", `Retry-After: 5` | Another photo has the turn: each copy of the engine writes one at a time, and never has a second one of the same person at work or waiting. So send one "uploaded" after the other, and the same one again after `Retry-After` |
+| 503 `{"error":"Try again shortly."}`, `Retry-After: 5` | The store does not answer, or the 45 seconds are over. The place stays open: ask the same again |
+| No answer to "uploaded" | The work goes on without the client. Ask the same again: 200 with the photo when it is shown. **404 means that the photo was refused or deleted**: ask for a new place |
+| No answer to a new place | Ask again. The first place counts for 21 minutes |
+| 409 `The photo did not arrive. Send it again.` | The file is not in the store. Send it with the same form, until `upload.expiresAt` |
+| 429 `photo_limit`, `Retry-After` | The daily limit. The seconds are those until the next place is free |
+| 503 `{"error":"Photos are not available on this engine."}`, with no `Retry-After` | The engine has no photo store. Do not repeat |
+
+A client has to wait at least 50 seconds for "uploaded". These routes take no `Idempotency-Key`; `POST` and `DELETE` count as changing calls for the [speed limits](#speed-limits-t18).
+
+#### What the operator can do
+
+On a listing's own page in the console: remove one photo, or remove the listing with a reason its owner reads, on hold or not. The menu's "Held listings" opens the listings with an open hold.
+
+| Route (the admin session, `CoreOwner`) | What |
+|-------|------|
+| `GET /admin/api/photos/{photoId}` | The small picture, through the engine |
+| `POST /admin/api/photos/{photoId}/remove` | 204, also when repeated: the photo is in no answer from then on; an address already given out can work up to 10 more minutes. 404 for a photo that was never shown. The listing and its offers stay as they are, and its owner is not told. One audit row |
+| `POST /admin/api/artifacts/{id}/removal-intent` | `If-Match`. What the removal will change, and a confirm token for five minutes and one use |
+| `POST /admin/api/artifacts/{id}/remove` | `If-Match`, `X-Admin-Confirm-Token`, `{"reason"}`. As the [reports queue](#the-operators-queue) removes a listing; open reports about it are settled |
+
+#### Settings
+
+| Setting (as an environment variable) | Meaning |
+|---------|---------|
+| `Photos:Bucket` (`Photos__Bucket`) | The name of the photo store, a private Amazon S3 bucket: 3 to 63 lower-case letters, digits and hyphens. `memory` is a store in memory for tests and local work, in Development only |
+| `Photos:Region` (`Photos__Region`) | The region of the bucket. Not needed with `memory` |
+
+With neither, photos are off: the four routes answer 503, `photos` is `[]`, `cover` is `null`, and the rest of the engine works. Outside Development a wrong or missing setting stops the start with one sentence that names the setting and not its value, and so does `memory`. The engine signs its calls to the store with the credentials of its container role and needs put, get and delete on the store's files. One line at start says which it is: `[Photos] On, store: s3`, `[Photos] On, store: memory` or `[Photos] Off`.
+
+The files of a photo that was deleted or whose listing was removed are deleted by a clean-up, every 10 minutes, once that is 10 minutes ago; those of a place that never became a photo an hour after it was asked for. No log line holds an address, a field of the upload form or a file name.
+
+#### Not covered here
+
+The website's pages for photos are the Platform's (T28), and a public page's addresses a later step's (T39). The Postman collection's `23-Prohibited-Words-and-Photos` walks the routes as far as they go without a store, and with `Photos__Bucket=memory` as far as they go without a file: the addresses of the store in memory lead nowhere. The contract folder's `requests/27` to `30` are the signed examples ([contracts/platform/v1](contracts/platform/v1/README.md)). `ListingPhotoTests`, `ListingPhotoUploadTests` and `ListingPhotoCleanupTests` run the whole way; `tools/Dealoware.PhotoProof` proves the decoder in the built image with the hosted memory.
 
 ### Identity Seal (PoC Stub)
 
@@ -1704,7 +1861,7 @@ When `DB_HOST` is set, the API builds a PostgreSQL connection from environment v
 **Schema evolution (H3):**
 
 - **Long-lived API** — uses DML-capable credentials via the same `DB_*` / connection-string path. It does **not** run migrations at startup. Outside Development it does **not** call `EnsureCreated`.
-- **Migrate one-shot** — run schema migrations in a separate process with the same binary:
+- **Migrate one-shot** — run schema migrations in a separate process with the same binary (34 migrations; T23's adds the tables `ListingPhotos` and `ProhibitedEntries`, the list's 60 starting rows and two columns of `ListingHolds`, and changes nothing that was there). Photos are never in the database:
 
 ```bash
 dotnet run --project src/Dealoware.Api -- migrate
@@ -1736,3 +1893,5 @@ The optional `Dockerfile` is for local `docker build`/`docker run` only — not 
 ## License
 
 [Apache License 2.0](LICENSE)
+
+The engine's photos are written with SkiaSharp and its native library. Their licence and the notices of the software inside them are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which the image carries too.

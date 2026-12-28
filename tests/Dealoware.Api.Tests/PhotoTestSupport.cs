@@ -57,6 +57,9 @@ public class PhotoHost : SpeedWebApplicationFactory
     /// <summary>Awaited with the work's token before the pictures are written.</summary>
     internal Func<CancellationToken, Task>? BeforePictures { get; set; }
 
+    /// <summary>The decoder's answer in place of the pictures.</summary>
+    internal ReencodedPhoto? InsteadOfPictures { get; set; }
+
     /// <summary>How many files were given to the decoder.</summary>
     internal int Decoded;
 
@@ -82,7 +85,7 @@ public class PhotoHost : SpeedWebApplicationFactory
             Interlocked.Increment(ref host.Decoded);
             if (host.BeforePictures is { } before)
                 await before(cancellationToken);
-            return PhotoPictures.Make(original.ToArray());
+            return host.InsteadOfPictures ?? PhotoPictures.Make(original.ToArray());
         }
     }
 }

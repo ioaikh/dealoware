@@ -90,7 +90,7 @@ public class PhotoProcessTests
         var photo = await Instead(trace.Windows, trace.Others, TimeSpan.FromSeconds(3))
             .ReencodeAsync((byte[])[.. JpegStart, .. new byte[5_000_000]]);
 
-        Assert.Equal(PhotoFileRefusals.NotAnImage, photo.Refused);
+        Assert.Equal(PhotoFileRefusals.TookTooLong, photo.Refused);
         Assert.InRange(clock.Elapsed.TotalSeconds, 2.9, 30);
         await trace.AssertGoneAsync();
         Assert.Equal(TimeSpan.FromSeconds(20), PhotoProcess.TimeLimit);

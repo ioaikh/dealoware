@@ -164,6 +164,12 @@ public static class AdminRouteTable
         .. EntityTypes.Select(t => Api(Post, $"/admin/api/{t}/{{id:guid}}/delete-intent")),
         // T61 (task document 2.6): the release of a listing on hold.
         Api(Post, "/admin/api/artifacts/{id:guid}/release"),
+        // T23e (task document 3.10): the removal with a reason, in its two steps, for any listing.
+        Api(Post, AdminListingRemovalEndpoints.BasePath + "/{id:guid}/removal-intent"),
+        Api(Post, AdminListingRemovalEndpoints.BasePath + "/{id:guid}/remove"),
+        // T23 (task document 3.10): one photo of a listing: its small picture, and its removal.
+        Api(Get, AdminListingPhotoEndpoints.BasePath + "/{id:guid}"),
+        Api(Post, AdminListingPhotoEndpoints.BasePath + "/{id:guid}/remove"),
         Api(Get, "/admin/api/negotiations/{id:guid}/history"),
         Api(Get, "/admin/api/events/undelivered"),
         Api(Get, "/admin/api/audit"),
