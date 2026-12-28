@@ -17,12 +17,12 @@ using static Dealoware.Api.Tests.ListingTestHarness;
 namespace Dealoware.Api.Tests;
 
 /// <summary>The console's host for the prohibited list, on its own PostgreSQL database when DB_HOST is set.</summary>
-public sealed class ProhibitedListHost : IsolatedWebApplicationFactory
+public sealed class AdminProhibitedListHost : IsolatedWebApplicationFactory
 {
-    protected override string? PostgresDatabaseName => "dealoware_ci_prohibited_list";
+    protected override string? PostgresDatabaseName => "dealoware_ci_admin_prohibited_list";
 }
 
-/// <summary>What the classes on <see cref="ProhibitedListHost"/> share: the list put back, and its requests.</summary>
+/// <summary>What the classes on <see cref="AdminProhibitedListHost"/> share: the list put back, and its requests.</summary>
 internal static class ProhibitedListSupport
 {
     public const string Base = AdminProhibitedListEndpoints.BasePath;
@@ -129,16 +129,16 @@ internal static class ProhibitedListSupport
 /// <c>ProhibitedListTests</c>', the page <c>AdminProhibitedListPageTests</c>'.
 /// </summary>
 [Collection("WebAppTests")]
-public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyncLifetime
+public class AdminProhibitedListTests : IClassFixture<AdminProhibitedListHost>, IAsyncLifetime
 {
     private static readonly int StartingRows = ProhibitedListStart.Rows.Count;
 
-    private readonly ProhibitedListHost _host;
+    private readonly AdminProhibitedListHost _host;
 
     /// <summary>The audit log keeps every test's rows, and the starting rows are the same in each.</summary>
     private HashSet<Guid> _earlierAudits = [];
 
-    public AdminProhibitedListTests(ProhibitedListHost host)
+    public AdminProhibitedListTests(AdminProhibitedListHost host)
     {
         _host = host;
     }

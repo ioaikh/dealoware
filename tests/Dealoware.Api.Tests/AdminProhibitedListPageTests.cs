@@ -18,15 +18,15 @@ namespace Dealoware.Api.Tests;
 /// the browser adds <c>e2e/console/prohibited-list.spec.ts</c>'.
 /// </summary>
 [Collection("WebAppTests")]
-public class AdminProhibitedListPageTests : IClassFixture<ProhibitedListHost>, IAsyncLifetime
+public class AdminProhibitedListPageTests : IClassFixture<AdminProhibitedListHost>, IAsyncLifetime
 {
     private const string PagePath = AdminSignedInPage.ProhibitedList;
     private const string ScriptText = "<script>alert(1)</script>";
     private const string ImageText = "\"><img src=x onerror=alert(1)>";
 
-    private readonly ProhibitedListHost _host;
+    private readonly AdminProhibitedListHost _host;
 
-    public AdminProhibitedListPageTests(ProhibitedListHost host)
+    public AdminProhibitedListPageTests(AdminProhibitedListHost host)
     {
         _host = host;
     }
