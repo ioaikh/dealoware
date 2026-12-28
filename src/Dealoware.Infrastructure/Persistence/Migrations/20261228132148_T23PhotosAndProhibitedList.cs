@@ -11,8 +11,8 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 /// <list type="bullet">
 /// <item><c>ListingPhotos</c>: a photo's row from its slot on; the files are never in the database. A
 /// listing's photos (<c>IX_ListingPhotos_ArtifactId_CreatedAt</c>), a person's slots
-/// (<c>IX_ListingPhotos_RequestedBySub_CreatedAt</c>), the ones that wait for the worker and the ones
-/// not swept yet (two partial indexes). A listing that has rows here cannot be deleted from the
+/// (<c>IX_ListingPhotos_RequestedBySub_CreatedAt</c>), and the ones whose files are not removed yet
+/// (<c>IX_ListingPhotos_Unswept</c>, partial). A listing that has rows here cannot be deleted from the
 /// database, since the rows are how the files are found.</item>
 /// <item><c>ProhibitedEntries</c>: the list's categories and terms, a matching form once for its kind
 /// among the rows not deleted (<c>IX_ProhibitedEntries_Kind_Normalized</c>), with its starting rows.
@@ -22,7 +22,7 @@ namespace Dealoware.Infrastructure.Persistence.Migrations;
 /// default, so every stored row and every insert of the release before it has null, and the index
 /// <c>IX_ListingHolds_ArtifactId_HeldAt</c>, which is not unique and refuses nothing.</item>
 /// </list>
-/// The checks are in the two tables' own create, so they narrow nothing. The previous release maps
+/// The check on the list's rows is in its table's own create, so it narrows nothing. The previous release maps
 /// neither table; its migrate step refuses a database that holds a migration it does not know, so a
 /// rollback skips that step. Incremental after the frozen 15-table stamp: nothing here goes into
 /// BaselineSchema.
@@ -53,22 +53,11 @@ public partial class T23PhotosAndProhibitedList : Migration
                 Id = table.Column<Guid>(nullable: false),
                 ArtifactId = table.Column<Guid>(nullable: false),
                 RequestedBySub = table.Column<string>(maxLength: 256, nullable: false),
-                State = table.Column<string>(maxLength: 12, nullable: false),
-                RefusedReason = table.Column<string>(maxLength: 40, nullable: true),
                 CreatedAt = table.Column<DateTimeOffset>(nullable: false),
-                UpdatedAt = table.Column<DateTimeOffset>(nullable: false),
-                UploadExpiresAt = table.Column<DateTimeOffset>(nullable: false),
-                UploadedAt = table.Column<DateTimeOffset>(nullable: true),
-                Attempts = table.Column<int>(nullable: false),
-                Lapses = table.Column<int>(nullable: false),
-                NextTryAt = table.Column<DateTimeOffset>(nullable: true),
-                LeaseUntil = table.Column<DateTimeOffset>(nullable: true),
-                LastTakenAt = table.Column<DateTimeOffset>(nullable: true),
-                CheckedAt = table.Column<DateTimeOffset>(nullable: true),
-                FilesAttempt = table.Column<int>(nullable: true),
+                ShownAt = table.Column<DateTimeOffset>(nullable: true),
                 Width = table.Column<int>(nullable: true),
                 Height = table.Column<int>(nullable: true),
-                Labels = table.Column<string>(nullable: true),
+                UpdatedAt = table.Column<DateTimeOffset>(nullable: false),
                 DeletedAt = table.Column<DateTimeOffset>(nullable: true),
                 SweptAt = table.Column<DateTimeOffset>(nullable: true),
                 Version = table.Column<uint>(nullable: false, defaultValue: 0u)
@@ -76,9 +65,6 @@ public partial class T23PhotosAndProhibitedList : Migration
             constraints: table =>
             {
                 table.PrimaryKey("PK_ListingPhotos", x => x.Id);
-                table.CheckConstraint(
-                    "CK_ListingPhotos_State",
-                    "\"State\" IN ('uploading', 'checking', 'shown', 'held', 'refused')");
                 table.ForeignKey(
                     name: "FK_ListingPhotos_Artifacts_ArtifactId",
                     column: x => x.ArtifactId,
@@ -134,12 +120,6 @@ public partial class T23PhotosAndProhibitedList : Migration
             columns: new[] { "RequestedBySub", "CreatedAt" });
 
         migrationBuilder.CreateIndex(
-            name: "IX_ListingPhotos_NextTryAt",
-            table: "ListingPhotos",
-            column: "NextTryAt",
-            filter: "\"NextTryAt\" IS NOT NULL");
-
-        migrationBuilder.CreateIndex(
             name: "IX_ListingPhotos_Unswept",
             table: "ListingPhotos",
             column: "Id",
@@ -168,7 +148,6 @@ public partial class T23PhotosAndProhibitedList : Migration
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000200', 'category', 'Weapons', 'weapons', NULL, 'block', '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000300', 'category', 'Another person''s identity documents', 'another person s identity documents', NULL, 'block', '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000400', 'category', 'Controlled substances', 'controlled substances', NULL, 'block', '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
-            ('B7D2C0E4-3A51-4F86-9C1E-23A000000500', 'category', 'Sexual, gory or hateful pictures', 'sexual gory or hateful pictures', NULL, 'block', '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000101', 'term', 'stolen property', 'stolen property', 'B7D2C0E4-3A51-4F86-9C1E-23A000000100', NULL, '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000102', 'term', 'stolen goods', 'stolen goods', 'B7D2C0E4-3A51-4F86-9C1E-23A000000100', NULL, '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),
             ('B7D2C0E4-3A51-4F86-9C1E-23A000000103', 'term', 'serial number removed', 'serial number removed', 'B7D2C0E4-3A51-4F86-9C1E-23A000000100', 'hold', '2026-12-28T00:00:00.0000000Z', '2026-12-28T00:00:00.0000000Z', 0),

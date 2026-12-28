@@ -26,17 +26,8 @@ public static class ProhibitedListStart
 
     public static readonly Guid ControlledSubstances = IdOf(400);
 
-    public static readonly Guid SexualGoryOrHatefulPictures = IdOf(500);
-
     /// <summary>The time on every starting row.</summary>
     public static readonly DateTimeOffset At = new(2026, 12, 28, 0, 0, 0, TimeSpan.Zero);
-
-    /// <summary>
-    /// The categories the photo check uses (task document 3.6), by their fixed IDs: they cannot be
-    /// deleted. Their names and outcomes can change.
-    /// </summary>
-    public static readonly IReadOnlySet<Guid> PhotoCheckCategories =
-        new HashSet<Guid> { Weapons, ControlledSubstances, SexualGoryOrHatefulPictures };
 
     public static readonly IReadOnlyList<ProhibitedListStartRow> Rows =
     [
@@ -44,7 +35,6 @@ public static class ProhibitedListStart
         Category(Weapons, "Weapons"),
         Category(IdentityDocuments, "Another person's identity documents"),
         Category(ControlledSubstances, "Controlled substances"),
-        Category(SexualGoryOrHatefulPictures, "Sexual, gory or hateful pictures"),
 
         // Stolen property.
         Term(101, "stolen property", StolenProperty, null),

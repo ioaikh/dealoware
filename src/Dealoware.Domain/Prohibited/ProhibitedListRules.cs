@@ -31,14 +31,11 @@ public enum ProhibitedListProblem
     ListFull,
 
     /// <summary>A category that still has live words is not deleted.</summary>
-    CategoryHasWords,
-
-    /// <summary>A category that the photo check uses is not deleted.</summary>
-    CategoryOfThePhotoCheck
+    CategoryHasWords
 }
 
 /// <summary>
-/// T23 (E1.6, A5, task document 3.2, 3.6, 3.11): the rules of the prohibited list, over its live
+/// T23 (E1.6, A5, task document 3.2, 3.11): the rules of the prohibited list, over its live
 /// rows (those not deleted), which the caller reads in the change's own transaction. The unique
 /// index is the last word on a repeated row.
 /// </summary>
@@ -85,13 +82,11 @@ public static class ProhibitedListRules
         return ProblemOf(live, entry.Id, entry.Kind, text, categoryId, outcome);
     }
 
-    /// <summary>Whether a live row may be deleted: a term always, a category without live words that the photo check does not use.</summary>
+    /// <summary>Whether a live row may be deleted: a term always, a category without live words.</summary>
     public static ProhibitedListProblem? ProblemOfDelete(IReadOnlyCollection<ProhibitedEntry> live, ProhibitedEntry entry)
     {
         ArgumentNullException.ThrowIfNull(live);
         ArgumentNullException.ThrowIfNull(entry);
-        if (ProhibitedListStart.PhotoCheckCategories.Contains(entry.Id))
-            return ProhibitedListProblem.CategoryOfThePhotoCheck;
         return live.Any(e => e.CategoryId == entry.Id) ? ProhibitedListProblem.CategoryHasWords : null;
     }
 

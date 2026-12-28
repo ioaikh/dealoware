@@ -90,16 +90,15 @@ public class ProhibitedListTests
     // ---- The starting rows -----------------------------------------------------------------------
 
     [Fact]
-    public void T23_62_TheStartingRows_AreTheApprovedOnes_ThePicturesCategory_AndTheAppendix_WithTheirOutcomes()
+    public void T23_62_TheStartingRows_AreTheApprovedOnes_AndTheAppendix_WithTheirOutcomes()
     {
-        // The four approved kinds of things and the pictures of question 2: refused.
+        // The four approved kinds of things: refused.
         Assert.Equal(
             [
                 (ProhibitedListStart.StolenProperty, "Stolen property", "block"),
                 (ProhibitedListStart.Weapons, "Weapons", "block"),
                 (ProhibitedListStart.IdentityDocuments, "Another person's identity documents", "block"),
                 (ProhibitedListStart.ControlledSubstances, "Controlled substances", "block"),
-                (ProhibitedListStart.SexualGoryOrHatefulPictures, "Sexual, gory or hateful pictures", "block"),
             ],
             ProhibitedListStart.Rows.Where(r => r.Kind == ProhibitedEntry.KindCategory).Select(r => (r.Id, r.Text, r.Outcome!)).ToArray());
 
@@ -118,11 +117,10 @@ public class ProhibitedListTests
             "oxycodone, oxycontin, xanax, adderall, vicodin, percocet, ketamine, marijuana, cannabis, thc, meth, steroids, prescription pills, weed for sale");
         // The two approved words are two of these three.
         AssertWords(null, "", "stolen, counterfeit, 1:1 replica");
-        AssertWords(ProhibitedListStart.SexualGoryOrHatefulPictures, "", "");
 
-        Assert.Equal(61, ProhibitedListStart.Rows.Count);
-        Assert.Equal(61, ProhibitedListStart.Rows.Select(r => r.Id).Distinct().Count());
-        Assert.Equal(61, ProhibitedListStart.Rows.Select(r => (r.Kind, ProhibitedForm.WordsOf(r.Text))).Distinct().Count());
+        Assert.Equal(60, ProhibitedListStart.Rows.Count);
+        Assert.Equal(60, ProhibitedListStart.Rows.Select(r => r.Id).Distinct().Count());
+        Assert.Equal(60, ProhibitedListStart.Rows.Select(r => (r.Kind, ProhibitedForm.WordsOf(r.Text))).Distinct().Count());
         Assert.All(ProhibitedListStart.Rows, r => Assert.Null(ProhibitedListRules.ShapeProblem(r.Kind, r.Text, r.CategoryId, r.Outcome)));
         // A term's block is its category's, so the operator changes it in one place.
         Assert.DoesNotContain(ProhibitedListStart.Rows, r => r.Kind == ProhibitedEntry.KindTerm && r.Outcome == ProhibitedOutcome.Block);
@@ -224,7 +222,7 @@ public class ProhibitedListTests
     }
 
     [Fact]
-    public void ADelete_IsRefusedForACategoryWithWords_AndForTheThreeThePhotoCheckUses()
+    public void ADelete_IsRefusedForACategoryWithWords_AndForNoOther()
     {
         var weapons = ProhibitedEntry.Category("Weapons", ProhibitedOutcome.Block, At);
         var rifle = ProhibitedEntry.Term("rifle", weapons.Id, null, At);
@@ -236,10 +234,7 @@ public class ProhibitedListTests
         {
             var category = ProhibitedEntry.Category(row.Text, row.Outcome!, At);
             typeof(ProhibitedEntry).GetProperty(nameof(ProhibitedEntry.Id))!.SetValue(category, row.Id);
-            ProhibitedListProblem? expected = row.Text is "Weapons" or "Controlled substances" or "Sexual, gory or hateful pictures"
-                ? ProhibitedListProblem.CategoryOfThePhotoCheck
-                : null;
-            Assert.Equal(expected, ProhibitedListRules.ProblemOfDelete([category], category));
+            Assert.Null(ProhibitedListRules.ProblemOfDelete([category], category));
         }
 
         Assert.True(rifle.Delete(At.AddDays(1)));
