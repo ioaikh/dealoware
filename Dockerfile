@@ -46,8 +46,9 @@ COPY --chmod=0444 LICENSE THIRD-PARTY-NOTICES.txt /app/
 # The engine runs as the .NET image's own user "app", not as root. The files above stay root's and
 # cannot be changed by it. In Development the engine makes its SQLite file in /app, so the folder
 # takes new files; the sticky bit (the 1 in 1777) keeps the files already there from being
-# replaced or removed.
-RUN chmod 1777 /app
+# replaced or removed. The COPY above gave its mode 0444 to the folder certs too, and only root can
+# go into a folder without x.
+RUN chmod 1777 /app && chmod 0755 /app/certs
 USER $APP_UID
 
 ENTRYPOINT ["dotnet", "Dealoware.Api.dll"]
