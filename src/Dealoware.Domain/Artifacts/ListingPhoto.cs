@@ -5,8 +5,13 @@ namespace Dealoware.Domain.Artifacts;
 /// the photo store and never in the database; the row says what became of the photo. It belongs to
 /// the listing: who may read, add or delete it is decided by the listing's present owner, never by
 /// <see cref="RequestedBySub"/>. A delete marks the row (<see cref="DeletedAt"/>), and the sweep
-/// removes the files and sets <see cref="SweptAt"/>. T23a adds the table and the slot; the routes,
-/// the worker and the sweep, which move a row on, are T23d's.
+/// removes the files and sets <see cref="SweptAt"/>. T23a adds the table, the slot, "uploaded" and
+/// the delete; the routes, the worker and the sweep are T23d's.
+/// <para>
+/// <b>Every write of a row sets <see cref="UpdatedAt"/></b> and moves <see cref="Version"/>, a
+/// conditional update in the database too: the restore test compares the rows that have not changed
+/// since its cutoff, and knows them by that time alone.
+/// </para>
 /// </summary>
 public sealed class ListingPhoto
 {
@@ -41,6 +46,9 @@ public sealed class ListingPhoto
     public string? RefusedReason { get; private set; }
 
     public DateTimeOffset CreatedAt { get; private set; }
+
+    /// <summary>The newest write of the row, whichever it was.</summary>
+    public DateTimeOffset UpdatedAt { get; private set; }
 
     public DateTimeOffset UploadExpiresAt { get; private set; }
 
@@ -99,8 +107,46 @@ public sealed class ListingPhoto
             RequestedBySub = requestedBySub,
             State = ListingPhotoState.Uploading,
             CreatedAt = at,
+            UpdatedAt = at,
             UploadExpiresAt = at + SlotLifetime
         };
+    }
+
+    /// <summary>
+    /// The client says that the file is there: the photo waits for the worker from now on. False, and
+    /// nothing changes, when the photo is not uploading, its slot is past its end or it is deleted.
+    /// </summary>
+    public bool Uploaded(DateTimeOffset now)
+    {
+        var at = now.ToUniversalTime();
+        if (DeletedAt is not null || State != ListingPhotoState.Uploading || at >= UploadExpiresAt)
+            return false;
+        State = ListingPhotoState.Checking;
+        UploadedAt = NextTryAt = at;
+        Touch(at);
+        return true;
+    }
+
+    /// <summary>
+    /// Marks the photo deleted, from any state: true once. Nothing waits for the worker any more, and
+    /// the sweep has to look at its files again.
+    /// </summary>
+    public bool Delete(DateTimeOffset now)
+    {
+        if (DeletedAt is not null)
+            return false;
+        var at = now.ToUniversalTime();
+        DeletedAt = at;
+        NextTryAt = null;
+        SweptAt = null;
+        Touch(at);
+        return true;
+    }
+
+    private void Touch(DateTimeOffset at)
+    {
+        Version++;
+        UpdatedAt = at;
     }
 
     /// <summary>

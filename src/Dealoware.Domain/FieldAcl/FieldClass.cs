@@ -251,6 +251,21 @@ public sealed class FieldClass
     public static readonly FieldClass KnowledgePrivate = new("KnowledgePrivate");
 
     /// <summary>
+    /// T23 (E1.5, task document 4): a listing's photo as its owner's side has it: its state, the reason
+    /// of a refusal and its addresses. User (the listing's owner) reads its own listing's; CoreOwner
+    /// reads; every other caller type denied. What a signed-in person sees of someone else's listing,
+    /// the photos that are shown, is part of the listing's shown fields and not of this class.
+    /// </summary>
+    public static readonly FieldClass ListingPhoto = new("ListingPhoto");
+
+    /// <summary>
+    /// T23 (A5, task document 4): a row of the prohibited list. CoreOwner R/W/List; every other
+    /// caller type denied. The word a listing was held or refused for reaches its owner with the
+    /// hold (<see cref="ListingHold"/>) or the refusal, not through this class.
+    /// </summary>
+    public static readonly FieldClass ProhibitedEntry = new("ProhibitedEntry");
+
+    /// <summary>
     /// Creates a custom FieldClass for extension.
     /// Unknown/unregistered classes default to deny.
     /// </summary>
