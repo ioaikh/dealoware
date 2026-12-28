@@ -1215,6 +1215,47 @@ button.danger {
   list-style: none;
 }
 
+/* ---- S-E4 Prohibited list (T23e, AdminProhibitedListPage and console-prohibited-list.js) ---- */
+
+.pl-category {
+  margin: 0 0 1.5rem;
+}
+
+.pl-category > h2 {
+  font-size: 1.35rem;
+  margin: 1.5rem 0 0.35rem;
+}
+
+.pl-category > .badges {
+  margin: 0 0 0.5rem;
+}
+
+.pl-category > .record-actions {
+  margin: 0 0 0.75rem;
+}
+
+.pl-text {
+  overflow-wrap: anywhere;
+}
+
+/* The form's sentence, or the space it leaves, between the last field and the buttons. */
+#pl-term-error,
+#pl-category-error {
+  margin: 0.75rem 0;
+}
+
+#pl-term-error:empty,
+#pl-category-error:empty {
+  display: block;
+}
+
+.prohibited-list .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+}
+
 /*
  * S-E2 and S-E3: the note said a moment after a change loads the page anew keeps its
  * space (live-reserved, one line). The longest, "Default strategy added. It

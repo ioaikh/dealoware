@@ -22,6 +22,9 @@ public enum AdminConsoleSection
 
     /// <summary>T61 (A6): the field checks: chains, word lists, proposed words.</summary>
     FieldChecks,
+
+    /// <summary>T23e (A5): the prohibited list: categories and words.</summary>
+    ProhibitedList,
     SecuritySettings
 }
 
@@ -62,8 +65,8 @@ public sealed record AdminSignedInPageContent
     /// <see cref="AdminSignedInPage.LiveReservedClass"/>), so a count or a note
     /// said into it a moment after load moves nothing below it. For a list that
     /// says its number of results, or a page that says a note a moment after it
-    /// has loaded itself anew (S-E2, <see cref="AdminPlatformDefaultsPage"/>, and S-E3,
-    /// <see cref="AdminFieldChecksPage"/>); a
+    /// has loaded itself anew (S-E2, <see cref="AdminPlatformDefaultsPage"/>, S-E3,
+    /// <see cref="AdminFieldChecksPage"/>, and S-E4, <see cref="AdminProhibitedListPage"/>); a
     /// page with only occasional messages leaves it off.
     /// </summary>
     public bool ReservesLiveRegion { get; init; }
@@ -78,7 +81,7 @@ public sealed record AdminSignedInPageContent
 /// <list type="bullet">
 /// <item>"Skip to main content", the first thing that takes the focus;</item>
 /// <item>the nav: Stats, Participants, Artifacts, Negotiations, Offers,
-/// Reports, Audit log, Engine settings, Default strategies, Field checks, Security settings, and Sign out (a POST form, driven by
+/// Reports, Audit log, Engine settings, Default strategies, Field checks, Prohibited list, Security settings, and Sign out (a POST form, driven by
 /// <see cref="ShellScriptPath"/>; no inline handler);</item>
 /// <item>main, holding the h1 and the page's one polite live region.</item>
 /// </list>
@@ -128,6 +131,9 @@ public static class AdminSignedInPage
     /// <summary>T61 (A6, task document 3.3): the field checks, after the default strategies.</summary>
     public const string FieldChecks = "/admin/settings/field-checks";
 
+    /// <summary>T23e (A5, task document 3.11): the prohibited list, after the field checks.</summary>
+    public const string ProhibitedList = "/admin/prohibited-list";
+
     /// <summary>The nav, in order: path, label, the section it marks as current.</summary>
     public static readonly IReadOnlyList<(string Path, string Label, AdminConsoleSection Section)> Nav =
     [
@@ -141,6 +147,7 @@ public static class AdminSignedInPage
         (EngineSettings, AdminConsoleCopy.NavEngineSettings, AdminConsoleSection.EngineSettings),
         (DefaultStrategies, AdminConsoleCopy.NavDefaultStrategies, AdminConsoleSection.DefaultStrategies),
         (FieldChecks, AdminConsoleCopy.NavFieldChecks, AdminConsoleSection.FieldChecks),
+        (ProhibitedList, AdminConsoleCopy.NavProhibitedList, AdminConsoleSection.ProhibitedList),
         (SecuritySettings, AdminConsoleCopy.NavSecuritySettings, AdminConsoleSection.SecuritySettings)
     ];
 

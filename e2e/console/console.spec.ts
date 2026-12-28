@@ -56,6 +56,10 @@ const NAV = [
     title: 'Field checks · Dealoware admin', heading: 'Field checks',
   },
   {
+    path: '/admin/prohibited-list', label: 'Prohibited list',
+    title: 'Prohibited list · Dealoware admin', heading: 'Prohibited list',
+  },
+  {
     path: '/admin/settings/security', label: 'Security settings',
     title: 'Security settings · Dealoware admin', heading: 'Security settings',
   },
