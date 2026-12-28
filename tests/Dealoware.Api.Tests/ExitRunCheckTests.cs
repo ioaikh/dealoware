@@ -515,6 +515,7 @@ public sealed class ExitRunCheckTests
     [InlineData("owner")]
     [InlineData("contact")]
     [InlineData("terms")]
+    [InlineData("terms-cleaned")]
     public void ADealHoldingWhatItMustNot_OrMissingWhatItMust_Fails(string what)
     {
         var text = DealText(deal =>
@@ -527,6 +528,7 @@ public sealed class ExitRunCheckTests
                 case "owner": deal["partyB"]!["ownsListing"] = false; break;
                 case "contact": deal["partyA"]!["contactEmail"] = null; break;
                 case "terms": deal["terms"] = "TEST terms A"; break;
+                case "terms-cleaned": deal["terms"] = "TEST terms B"; break;
             }
         });
         Assert.NotEmpty(DealChecks.Check(text, Ids, Listed, Seller, Buyer, [Seller, Buyer, Buyer2], RunId));
@@ -551,7 +553,7 @@ public sealed class ExitRunCheckTests
             ["agreedAt"] = "2026-12-21T10:05:00.000Z",
             ["amount"] = 35m,
             ["currency"] = "USD",
-            ["terms"] = "TEST terms B",
+            ["terms"] = $"TEST terms B terms-{RunId}@example.com",
             ["partyA"] = new JsonObject { ["sub"] = Buyer.Sub, ["contactEmail"] = Buyer.ContactEmail, ["ownsListing"] = false },
             ["partyB"] = new JsonObject { ["sub"] = Seller.Sub, ["contactEmail"] = Seller.ContactEmail, ["ownsListing"] = true },
             ["listing"] = new JsonObject
