@@ -110,10 +110,25 @@ internal static class FieldCheckTestSupport
             .OrderBy(h => h.HeldAt).ToList());
 
     /// <summary>
+    /// An open hold as the release before T23 leaves one: the field check's doubt about a name, with no
+    /// <c>Findings</c>. That release told its owner only when the listing became Held.
+    /// </summary>
+    public static Task SeedOldHoldAsync(WebApplicationFactory<Program> host, Guid listing) => ReadAsync(host, async db =>
+    {
+        var hold = ListingHold.Open(
+            listing,
+            ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed)),
+            DateTimeOffset.UtcNow);
+        db.ListingHolds.Add(hold);
+        await db.SaveChangesAsync();
+        return await db.ListingHolds.Where(h => h.Id == hold.Id).ExecuteUpdateAsync(s => s.SetProperty(h => h.Findings, (string?)null));
+    });
+
+    /// <summary>
     /// Puts a listing on hold through its owner's real edit, whose only change is a new free-text
     /// location: not material, so the open offers stay (T10 spec §5.5). The end rule of locations is
     /// hold for this one edit. An Active listing becomes Held; a Paused one stays Paused with an open
-    /// hold. The edit's answer.
+    /// hold. A later edit with a sure text takes this doubt out of the hold (T23). The edit's answer.
     /// </summary>
     public static async Task<JsonElement> HoldByEditAsync(WebApplicationFactory<Program> host, HttpClient owner, Guid listing, bool repeatable = false, string name = "Listing item")
     {

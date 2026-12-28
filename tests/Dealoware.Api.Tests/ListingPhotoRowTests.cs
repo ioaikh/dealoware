@@ -114,16 +114,16 @@ public class ListingPhotoRowTests
     {
         [(typeof(ListingPhoto), nameof(ListingPhoto.Uploaded))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Uploaded(now)),
         [(typeof(ListingPhoto), nameof(ListingPhoto.Delete))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Delete(now)),
-        [(typeof(ListingHold), nameof(ListingHold.Renew))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => { h.Renew(Doubt, now); return true; }),
+        [(typeof(ListingHold), nameof(ListingHold.SetFindings))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => { h.SetFindings(Doubt, told: true, now); return true; }),
         [(typeof(ListingHold), nameof(ListingHold.End))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => h.End(ListingHold.EndedByOperator, now)),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Change))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => { e.Change("two", null, ProhibitedOutcome.Hold, now); return true; }),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Delete))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => e.Delete(now)),
     };
 
-    private static readonly ListingDoubt Doubt = new(ListingHold.SourcePhotoCheck, "photo", "text");
+    private static readonly ListingHoldFindings Doubt = ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourcePhotoCheck, "photo", "text"));
 
     /// <summary>The methods that only read.</summary>
-    private static readonly string[] Reads = [nameof(ListingPhoto.Counts)];
+    private static readonly string[] Reads = [nameof(ListingPhoto.Counts), nameof(ListingHold.ReadFindings), nameof(ListingHold.IsTold)];
 
     private static object Did<T>(T row, Func<T, bool> write) where T : class
     {

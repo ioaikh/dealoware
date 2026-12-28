@@ -48,7 +48,7 @@ public sealed class ProhibitedList
             _terms.Add((term, category, outcome));
         }
 
-        _matcher = new FieldTextMatcher(words);
+        _matcher = FieldTextMatcher.OfNumbered(words);
     }
 
     /// <summary>Every match in a text as it was written, in the order of where it begins.</summary>

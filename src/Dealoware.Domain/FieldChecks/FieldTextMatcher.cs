@@ -51,15 +51,18 @@ public sealed class FieldTextMatcher
     /// in the words of the form its caller compares (<see cref="WordsOfForm"/>), for
     /// <see cref="FindEvery"/>. An entry without a word is left out. A number may stand on several.
     /// </summary>
-    public FieldTextMatcher(IEnumerable<(int Number, string Words)> entries)
+    public static FieldTextMatcher OfNumbered(IEnumerable<(int Number, string Words)> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
+        var matcher = new FieldTextMatcher(Array.Empty<(string, string, string)>());
         foreach (var (number, words) in entries)
         {
-            var node = NodeOf(words);
-            if (node != _root)
+            var node = matcher.NodeOf(words);
+            if (node != matcher._root)
                 (node.Numbers ??= []).Add(number);
         }
+
+        return matcher;
     }
 
     /// <summary>The place of these words in the tree, made when it is not there; the root for no word.</summary>

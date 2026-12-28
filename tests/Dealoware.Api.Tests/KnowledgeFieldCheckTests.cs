@@ -76,7 +76,8 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
         await using (var scope = _host.Services.CreateAsyncScope())
         {
             Assert.Equal(
-                [typeof(PassingPublicKnowledgeCheck), typeof(PublicKnowledgeFieldCheck)],
+                // T23: the prohibited list before it, so that no outside call is made for a text the list refuses.
+                [typeof(PassingPublicKnowledgeCheck), typeof(PublicKnowledgeProhibitedCheck), typeof(PublicKnowledgeFieldCheck)],
                 scope.ServiceProvider.GetServices<IPublicKnowledgeCheck>().Select(c => c.GetType()));
         }
 

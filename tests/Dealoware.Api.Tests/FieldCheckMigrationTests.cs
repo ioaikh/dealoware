@@ -202,7 +202,7 @@ public class FieldCheckMigrationTests
         }
 
         // One open hold for a listing, any number of ended ones.
-        var doubt = new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed);
+        var doubt = ListingHoldFindings.Of(new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed));
         await SavesAsync(options, db =>
         {
             foreach (var minutes in new[] { 1, 2 })
