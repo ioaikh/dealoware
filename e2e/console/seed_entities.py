@@ -15,6 +15,7 @@ Called by e2e/console/entities.ts with one JSON object on standard input:
             (e2e/console/field-checks.spec.ts), listed under HOLD ROWS below
     words   optional, true: also a listing on hold for listed words
             (e2e/console/held-listings.spec.ts), WORD HOLD below
+    photos  optional, true: also three photos of a listing (the same file), PHOTOS below
 
 Every run starts from the same rows: the four tables (and the subject
 entities of artifacts, the listings' reservations and holds, and the reports)
@@ -113,6 +114,11 @@ WORD_FINDINGS = [
 ]
 WORDS_LEFT_OUT = 3
 
+# PHOTOS, only with "photos" (T23): the rows of this many shown photos of this listing, a minute apart.
+# The run has no photo store, so the engine has no picture of them: a test gives them itself.
+PHOTOS_OF = "Red bicycle"
+PHOTOS = 3
+
 BULK = 200
 OFFERS = 1234
 BASE = datetime(2026, 11, 20, 15, 0, 0, tzinfo=timezone.utc)
@@ -160,6 +166,7 @@ def main() -> None:
     reports = request.get("reports") is True
     holds = request.get("holds") is True
     words = request.get("words") is True
+    photos = request.get("photos") is True
     if not empty <= MAY_BE_EMPTIED:
         sys.exit("empty may name Participants, Artifacts, Negotiations and Offers only")
 
@@ -386,6 +393,17 @@ def main() -> None:
                      json.dumps({"entries": WORD_FINDINGS, "leftOut": WORDS_LEFT_OUT}),
                      stamp(BASE - timedelta(hours=3)), stamp(BASE - timedelta(hours=3))),
                 )
+
+            if photos:
+                out["photos"] = []
+                for i in range(PHOTOS):
+                    pid, at = new_id(), stamp(BASE - timedelta(hours=5) + timedelta(minutes=i))
+                    con.execute(
+                        """INSERT INTO ListingPhotos (Id, ArtifactId, RequestedBySub, CreatedAt, ShownAt, Width, Height, UpdatedAt, Version)
+                           VALUES (?, ?, ?, ?, ?, 1200, 600, ?, 1)""",
+                        (pid, things[PHOTOS_OF], sub["Alex Rivera"], at, at, at),
+                    )
+                    out["photos"].append(pid.lower())
 
             if empty & {"Offers", "Negotiations", "Artifacts"}:
                 con.execute("DELETE FROM ListingReservations")

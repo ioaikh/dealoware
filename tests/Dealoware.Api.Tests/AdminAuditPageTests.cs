@@ -181,7 +181,7 @@ public partial class AdminAuditPageTests
             + "<option value=\"Report\">Report</option>"
             + "<option value=\"FieldCheckChain\">FieldCheckChain</option><option value=\"FieldCheckTerm\">FieldCheckTerm</option>"
             + "<option value=\"FieldTermProposal\">FieldTermProposal</option>"
-            + "<option value=\"ProhibitedEntry\">ProhibitedEntry</option></select>",
+            + "<option value=\"ProhibitedEntry\">ProhibitedEntry</option><option value=\"ListingPhoto\">ListingPhoto</option></select>",
             html,
             StringComparison.Ordinal);
         Assert.Contains("<label for=\"from\">From</label><input type=\"date\" id=\"from\" name=\"from\" value=\"\">", html, StringComparison.Ordinal);

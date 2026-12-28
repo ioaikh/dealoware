@@ -1,20 +1,22 @@
 import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
 import { expectNoSeriousAxeFindings } from './axe';
-import { seedEntities, type ReportsSeeded } from './entities';
+import { seedEntities, type PhotosSeeded, type ReportsSeeded } from './entities';
 import { authenticatorCode, seedOwner, type Owner } from '../sign-in/owner';
 import { answerCloudflare } from '../signed-out/cloudflare';
 
 /**
  * The listings on hold (T23e; A2; task document 3.10 and T23-63) on S-B2 and S-B7, against the real
  * app and its API, signed in through the real pages, over the rows seed_entities.py writes (WORD
- * HOLD and REPORT ROWS). Start it with e2e/console/run.sh.
+ * HOLD, REPORT ROWS and PHOTOS). Start it with e2e/console/run.sh.
  *
  * What the server writes into the pages, and every rule of the removal, is proven by the .NET tests
  * (AdminHeldListingsTests, AdminListingRemovalTests); these prove what the browser adds: Held
  * listings in the nav; a listing's findings with their words, as text; Remove listing beside
  * Release, its dialog with the server's numbers, its token in a header only, the sentence under the
  * reason box, a listing changed in another tab, the list again with "Listing removed.", the keyboard
- * alone, axe on each state, and 320 px. Release itself is field-checks.spec.ts's.
+ * alone, axe on each state, and 320 px. Release itself is field-checks.spec.ts's. And the listing's
+ * photos: drawn with no image loaded, one that does not come, and Remove photo. The run's engine has
+ * no photo store, so the tests answer for the pictures; the removal is the engine's own.
  */
 
 const ORIGIN = 'https://admin.core.dealoware.com';
@@ -30,8 +32,15 @@ const WHY = 'The listing offers what is not there.';
 const REVIEW = 'Something about this listing changed, or this took more than five minutes. Nothing was removed. Check the numbers again, then remove it.';
 const CONFLICT = 'This record changed after you opened it. Reload it and try again.';
 
+/** The address of one picture; and the seeded photos' pictures, 48 by 24, red and green: the third does not come. */
+const PICTURE = /^\/admin\/api\/photos\/[0-9a-f-]{36}$/;
+const PICTURES = [
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYADADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUG/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AngE5swAAAAAAAAAH/9k=',
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAYADADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCQAkIQAAAAAAAAAD//2Q==',
+];
+
 let owner: Owner;
-let seeded: ReportsSeeded;
+let seeded: ReportsSeeded & PhotosSeeded;
 let cspMessages: string[] = [];
 let pageErrors: string[] = [];
 
@@ -102,7 +111,7 @@ async function patch(page: Page, path: string, data: object): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
-  seeded = seedEntities({ reports: true, words: true }) as ReportsSeeded;
+  seeded = seedEntities({ reports: true, words: true, photos: true }) as ReportsSeeded & PhotosSeeded;
   owner = seedOwner({ enrolled: true });
   cspMessages = [];
   pageErrors = [];
@@ -116,6 +125,12 @@ test.beforeEach(async ({ page }) => {
   });
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await answerCloudflare(page, { token: PASS_TOKEN });
+  await page.route((url) => PICTURE.test(url.pathname), async (route) => {
+    const picture = PICTURES[seeded.photos.indexOf(new URL(route.request().url()).pathname.split('/').pop()!)];
+    await route.fulfill(picture
+      ? { status: 200, contentType: 'image/jpeg', body: Buffer.from(picture, 'base64') }
+      : { status: 503, contentType: 'application/json', body: '{"error":"Try again shortly."}' });
+  });
 });
 
 test.afterEach(() => {
@@ -291,4 +306,95 @@ test('keyboard only, and nothing else starts while the numbers are asked for: th
   await expect(confirmOf(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(live(page)).toHaveText('Listing removed.');
+});
+
+// ---- The listing's photos ----
+
+const photoOf = (page: Page, number: number): Locator => page.locator('#photos .photo').nth(number - 1);
+const photoButton = (page: Page, number: number): Locator => page.getByRole('button', { name: `Remove photo ${number}`, exact: true });
+const photoDialog = (page: Page): Locator => page.locator('#report-photo-dialog');
+const confirmPhoto = (page: Page): Locator => photoDialog(page).getByRole('button', { name: 'Remove photo', exact: true });
+
+/** The colour in the middle of a drawn photo. */
+async function colourOf(photo: Locator): Promise<'red' | 'green' | 'neither'> {
+  const [r, g] = await photo.locator('canvas').evaluate((c: HTMLCanvasElement) =>
+    Array.from(c.getContext('2d')!.getImageData(c.width / 2, c.height / 2, 1, 1).data));
+  if (r > 150 && g < 80) return 'red';
+  return g > 100 && r < 80 ? 'green' : 'neither';
+}
+
+test('A listing\'s photos on its page: drawn in their order, the first the cover, with no image loaded; one that does not come says so and can be removed all the same; axe; 320 px', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  const photos = page.getByRole('region', { name: 'Photos', exact: true });
+  await expect(photos.locator('.photo[data-drawn]')).toHaveCount(2);
+  await expect(photos.getByRole('img')).toHaveCount(2);
+  await expect(photoOf(page, 1).getByRole('img', { name: 'Photo 1 of 3, the cover', exact: true })).toBeVisible();
+  await expect(photoOf(page, 2).getByRole('img', { name: 'Photo 2 of 3', exact: true })).toBeVisible();
+  expect(await colourOf(photoOf(page, 1))).toBe('red');
+  expect(await colourOf(photoOf(page, 2))).toBe('green');
+  await expect(photoOf(page, 3)).toContainText('This photo could not be loaded. Reload the page to try again.');
+  await expect(photoOf(page, 3).locator('canvas')).toBeHidden();
+  await expect(photos.locator('img')).toHaveCount(0);
+  for (const number of [1, 2, 3]) await expect(photoButton(page, number)).toBeVisible();
+  await expectNoSeriousAxeFindings(page, 'listing_photos');
+  await shot(page, 'listing_photos');
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await shot(page, 'listing_photos_320');
+});
+
+test('Remove photo with the keyboard alone: one confirmation, Escape gives the focus back; one POST; "Photo removed."; the next one is the cover; the listing stays on hold; axe', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  const sent: Request[] = [];
+  page.on('request', (r) => { if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith('/admin/api/photos/')) sent.push(r); });
+
+  await photoButton(page, 1).focus();
+  await expect.poll(() => photoButton(page, 1).evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Enter');
+  await expect(photoDialog(page)).toBeVisible();
+  await expect(photoDialog(page)).toHaveAccessibleName('Remove this photo?');
+  await expect(page.locator('#report-photo-about')).toHaveText('Photo 1 of 3, the cover');
+  await expect(photoDialog(page).getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'photo_remove_dialog');
+  await shot(page, 'photo_remove_dialog');
+  await page.keyboard.press('Escape');
+  await expect(photoDialog(page)).toBeHidden();
+  await expect(photoButton(page, 1)).toBeFocused();
+  expect(sent).toHaveLength(0);
+
+  await page.keyboard.press('Space');
+  await expect(photoDialog(page)).toBeVisible();
+  await confirmPhoto(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(live(page)).toHaveText('Photo removed.');
+  await expect(page).toHaveURL(new RegExp(`/admin/artifacts/${bicycle()}$`));
+  await expect(page.locator('#main')).toBeFocused();
+  expect(sent.map((r) => new URL(r.url()).pathname)).toEqual([`/admin/api/photos/${seeded.photos[0]}/remove`]);
+  expect((await sent[0].allHeaders())['if-match']).toBeUndefined();
+
+  await expect(page.locator('#photos .photo-name')).toHaveText(['Photo 1 of 2, the cover', 'Photo 2 of 2']);
+  await expect(photoOf(page, 1)).toHaveAttribute('data-drawn', '');
+  expect(await colourOf(photoOf(page, 1))).toBe('green');
+  await expect(page.locator('#hold-why')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Release listing', exact: true })).toBeVisible();
+});
+
+test('Remove photo with no clear answer: a sentence and Reload, and the page shows what is there; axe', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  await page.route((url) => url.pathname.endsWith('/remove'), (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+  await photoButton(page, 2).click();
+  await confirmPhoto(page).click();
+  await expect(page.locator('#report-photo-alert')).toHaveText("We couldn't confirm this. Reload the page to see whether it went through.");
+  await expect(confirmPhoto(page)).toBeHidden();
+  const reload = photoDialog(page).getByRole('button', { name: 'Reload', exact: true });
+  await expect(reload).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'photo_remove_error');
+  await reload.click();
+  await expectStyled(page);
+  await expect(photoDialog(page)).toBeHidden();
+  await expect(page.locator('#photos .photo-name')).toHaveCount(3);
 });

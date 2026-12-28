@@ -405,8 +405,9 @@ public partial class AdminRouteDenialTests
         var row = Row(key);
         var seed = await SeedAsync();
         var session = await NewSessionAsync();
-        // The delete of an entry of a word list reads no body, so it goes through: that entry and nothing else.
-        var taken = IsTermDelete(row) ? seed.Term : (Guid?)null;
+        // The delete of an entry of a word list reads no body, so it goes through: that entry and nothing
+        // else. T23: so does the removal of a photo.
+        var taken = IsTermDelete(row) ? seed.Term : TypeOf(row) == "photos" ? seed.Photo : (Guid?)null;
         var tables = await EntityTablesAsync(taken);
         var probe = "probe" + Guid.NewGuid().ToString("N");
         // A write that takes an edit token gets the record's real one, so that the refusal can
@@ -477,6 +478,8 @@ public partial class AdminRouteDenialTests
             return 400; // the generic refusal: a field the owner may not write, or a value that breaks its rule
         if (pattern == AdminFieldChecksEndpoints.TermsPath + "/{id:guid}")
             return 204; // reads no body and takes no token: the entry is deleted
+        if (pattern == AdminListingPhotoEndpoints.BasePath + "/{id:guid}/remove")
+            return 204; // reads no body and takes no token: the photo is marked deleted
         if (method == "DELETE")
             return 428; // no confirm token: refused before anything is read
         if (pattern.StartsWith(AdminFieldChecksEndpoints.ProposalsPath + "/", StringComparison.Ordinal))
