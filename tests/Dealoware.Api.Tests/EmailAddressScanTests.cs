@@ -49,6 +49,31 @@ public class EmailAddressScanTests
     }
 
     [Fact]
+    public void TD_ADM_150_AnAllowedFile_IsLeftOutOnlyWithItsExactContent_AndUnderItsOwnName()
+    {
+        var dir = Directory.CreateTempSubdirectory("dealoware-scan-");
+        try
+        {
+            foreach (var name in EmailAddressScan.AllowedFiles.Keys)
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(RepoRoot(), name));
+                File.WriteAllBytes(Path.Combine(dir.FullName, name), bytes);
+                File.WriteAllBytes(Path.Combine(dir.FullName, "other.txt"), bytes);
+                Assert.Empty(EmailAddressScan.Scan(dir.FullName, [name]));
+                // An entry that is not needed any more is taken out.
+                Assert.NotEmpty(EmailAddressScan.Scan(dir.FullName, ["other.txt"]));
+
+                File.WriteAllBytes(Path.Combine(dir.FullName, name), [.. bytes, (byte)'\n']);
+                Assert.NotEmpty(EmailAddressScan.Scan(dir.FullName, [name]));
+            }
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void TD_ADM_150_AddressScan_SkipsBinaryFiles()
     {
         var dir = Directory.CreateTempSubdirectory("dealoware-scan-");

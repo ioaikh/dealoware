@@ -121,7 +121,7 @@ public partial class AdminSecuritySettingsPageTests
         Assert.DoesNotContain("name=\"referrer\"", html, StringComparison.Ordinal);
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"(?: aria-current=\"page\")?>([^<]+)</a></li>");
         Assert.Equal(
-            new[] { "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit", "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/prohibited-list", PagePath },
+            new[] { "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/artifacts?onHold=true", "/admin/audit", "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/prohibited-list", PagePath },
             links.Select(m => m.Groups[1].Value).ToArray());
         Assert.Equal(
             new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Held listings", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },

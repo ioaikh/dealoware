@@ -4,3 +4,5 @@ tests/assistant-sets/** text eol=lf
 contracts/** text eol=lf
 # T61: the field check examples are hashed in FieldCheckSetTests, so they are LF on every checkout.
 tests/field-check-sets/** text eol=lf
+# T23: the licences of others are hashed in EmailAddressScan, so they are LF on every checkout.
+THIRD-PARTY-NOTICES.txt text eol=lf

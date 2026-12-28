@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -52,6 +53,18 @@ public static class EmailAddressScan
             // Made-up fixtures under a name that is not a real domain.
             ["seller@login.secret"] = "StageBContactOnAcceptTests fixture",
             ["buyer@login.secret"] = "StageBContactOnAcceptTests fixture"
+        };
+
+    /// <summary>
+    /// The only files not read for addresses, each only while its content is exactly the one with this
+    /// SHA-256: any other content is read like every file. For the licences of others, which must be
+    /// kept word for word, their authors' published addresses included.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> AllowedFiles =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            // T23: SkiaSharp's licence and the notices of its native library, from its packages.
+            ["THIRD-PARTY-NOTICES.txt"] = "25f0d75e3932f4c75de2cba23ca228898176f796b472b766d54ab94238b3a74b"
         };
 
     /// <summary>
@@ -148,7 +161,7 @@ public static class EmailAddressScan
                 continue; // deleted in the working tree but still in the index
 
             var bytes = File.ReadAllBytes(path);
-            if (LooksBinary(bytes))
+            if (LooksBinary(bytes) || IsAllowedFile(relative, bytes))
                 continue;
 
             var text = Encoding.UTF8.GetString(bytes);
@@ -192,6 +205,9 @@ public static class EmailAddressScan
 
         return files;
     }
+
+    private static bool IsAllowedFile(string relativePath, byte[] bytes)
+        => AllowedFiles.TryGetValue(relativePath, out var hash) && Convert.ToHexStringLower(SHA256.HashData(bytes)) == hash;
 
     private static bool LooksBinary(byte[] bytes)
     {
