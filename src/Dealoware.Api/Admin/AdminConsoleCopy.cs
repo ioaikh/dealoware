@@ -396,6 +396,8 @@ public static class AdminConsoleCopy
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Capped => "the calls of the day were used up",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Locked => "the outside service is off or has no key",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.NotAsked => "the outside service was not asked",
+        // T23: a new hold never has it; one a release before T23 made keeps its words.
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
         _ => code
     };
 

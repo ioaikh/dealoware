@@ -326,9 +326,9 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
     [Fact]
     public void T61_18_EveryReasonOfAHold_IsSaidInWords()
     {
-        // The others are an allow or a deny (T23: a contact detail is an allow).
+        // The others are an allow or a deny. A contact detail is an allow since T23, but a hold stored before it keeps its words.
         foreach (var code in FieldCheckReasons.All.Except(
-                     [FieldCheckReasons.AcceptedWord, FieldCheckReasons.Fits, FieldCheckReasons.Always, FieldCheckReasons.RefusedWord, FieldCheckReasons.ContactDetails, FieldCheckReasons.WrongKind]))
+                     [FieldCheckReasons.AcceptedWord, FieldCheckReasons.Fits, FieldCheckReasons.Always, FieldCheckReasons.RefusedWord, FieldCheckReasons.WrongKind]))
         {
             var why = AdminConsoleCopy.HoldWhy(ListingHold.SourceFieldCheck, FieldKinds.Subject, code);
             Assert.StartsWith("Field check, Name: ", why, StringComparison.Ordinal);

@@ -211,7 +211,13 @@ public class FieldCheckRunnerTests
         bench.Outside(Model, _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence));
         bench.Chain(FieldKinds.Description, endRule, TermsStep, Step(Jev), Step(Model));
 
-        foreach (var text in new[] { "seller@example.com", "202-555-0143", "see www.example.com" })
+        // Also an address in full-width letters, and a number with a zero-width space in it.
+        foreach (var text in new[]
+                 {
+                     "seller@example.com", "202-555-0143", "see www.example.com",
+                     "\uFF53\uFF45\uFF4C\uFF4C\uFF45\uFF52\uFF20\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45\uFF0E\uFF43\uFF4F\uFF4D",
+                     "call 202-55\u200B5-0143"
+                 })
         {
             var result = await bench.CheckAsync(Text(FieldKinds.Description, text));
             Assert.Equal((false, null), (result.IsRefused, result.Doubt));
@@ -224,9 +230,50 @@ public class FieldCheckRunnerTests
         Assert.Equal([Jev, Model], bench.Calls.Select(c => c.Adapter));
         Assert.All(bench.Calls, c => Assert.Equal(["A steel frame"], c.Call.Texts.Select(t => t.Text)));
 
-        // The term list reads it first: a refused word refuses it.
+    }
+
+    /// <summary>T23-81: the word lists read a text with a contact detail wherever they stand in the chain, though the service's allow ends it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task T23_81_ARefusedWordBesideAContactDetail_IsRefused_WithTheListsBeforeTheServiceAndAfterIt(bool listsFirst)
+    {
+        var bench = new Bench();
         bench.Entries.Add((FieldKinds.Every, FieldTermLists.Refuse, "whatsapp"));
-        Assert.True((await bench.CheckAsync(Text(FieldKinds.Description, "whatsapp 202-555-0143"))).IsRefused);
+        bench.Entries.Add((FieldKinds.Subject, FieldTermLists.Refuse, "frame"));
+        bench.Outside(Jev);
+        bench.Chain(FieldKinds.Description, Hold, listsFirst ? [TermsStep, Step(Jev)] : [Step(Jev), TermsStep]);
+
+        var refused = await bench.CheckAsync(Text(FieldKinds.Description, "whatsapp 202-555-0143"));
+        var refusal = Assert.Single(refused.Refusals);
+        Assert.Equal((FieldCheckReasons.RefusedWord, "description 0 cannot contain \"whatsapp\"."), (refusal.Reason, refusal.Message));
+
+        // A word refused for another kind of field refuses nothing here.
+        var fine = await bench.CheckAsync(Text(FieldKinds.Description, "A frame, 202-555-0143"));
+        Assert.Equal((false, null), (fine.IsRefused, fine.Doubt));
+        Assert.Empty(bench.Calls);
+    }
+
+    /// <summary>T23-81: a daily cap of 0 stops the service as its switch does: a text has the same outcome with an address and without.</summary>
+    [Theory]
+    [InlineData(Allow)]
+    [InlineData(Hold)]
+    [InlineData(Refuse)]
+    public async Task T23_81_WithADailyCapOf0_TheSameTextWithAndWithoutAContactDetail_HasOneOutcome(string endRule)
+    {
+        var bench = new Bench();
+        bench.Outside(Jev);
+        bench.Settings[FieldCheckSetting.DailyCallsKey] = "0";
+        bench.Chain(FieldKinds.Description, endRule, TermsStep, Step(Jev));
+
+        foreach (var text in new[] { "A steel frame", "A steel frame, seller@example.com" })
+        {
+            var result = await bench.CheckAsync(Text(FieldKinds.Description, text));
+            Assert.Equal(endRule == Hold ? new FieldDoubt(FieldKinds.Description, FieldCheckReasons.Capped) : null, result.Doubt);
+            Assert.Equal(endRule == Refuse ? [FieldCheckReasons.Capped] : [], result.Refusals.Select(r => r.Reason));
+        }
+
+        Assert.Empty(bench.Calls);
     }
 
     /// <summary>
@@ -563,6 +610,28 @@ public class FieldCheckRunnerTests
             });
     }
 
+    /// <summary>T23: a setting's value that is not allowed is read as the default, and said once a minute however many writes meet it.</summary>
+    [Fact]
+    public async Task T23_80_ABadSettingValue_IsWarnedOfOnceAMinute()
+    {
+        var bench = new Bench();
+        bench.Settings[FieldCheckSetting.JevKey] = "zyxwvalue";
+        for (var i = 0; i < 3; i++)
+            await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        var warning = Assert.Single(bench.Warnings);
+        Assert.Contains(FieldCheckSetting.JevKey, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("zyxwvalue", warning, StringComparison.Ordinal);
+
+        bench.Time.Pass(TimeSpan.FromSeconds(59));
+        await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Single(bench.Warnings);
+
+        bench.Time.Pass(TimeSpan.FromSeconds(1));
+        for (var i = 0; i < 3; i++)
+            await bench.CheckAsync(Text(FieldKinds.Subject, "Bike"));
+        Assert.Equal([warning, warning], bench.Warnings);
+    }
+
     // ---- The chain's own rules ----------------------------------------------------------------------
 
     [Fact]
@@ -613,7 +682,7 @@ public class FieldCheckRunnerTests
 
         public Bench()
         {
-            _warnings = new FieldCheckWarnings(TimeProvider.System, this);
+            _warnings = new FieldCheckWarnings(Time, this);
         }
 
         public List<(string Kind, string List, string Term)> Entries { get; } = [];
@@ -627,7 +696,7 @@ public class FieldCheckRunnerTests
         /// <summary>The word the AI model's fake proposes.</summary>
         public ProposedWord? Proposal { get; set; }
 
-        /// <summary>The time the runner measures the calls by; it stands still unless a fake moves it.</summary>
+        /// <summary>The time the runner measures the calls by, and the warnings' minute; it stands still unless a fake moves it.</summary>
         public StillClock Time { get; } = new();
 
         public int Reads { get; private set; }
@@ -710,7 +779,7 @@ public class FieldCheckRunnerTests
             }
         }
 
-        /// <summary>A clock whose measured time moves only when told to.</summary>
+        /// <summary>A clock whose time moves only when told to.</summary>
         public sealed class StillClock : TimeProvider
         {
             private long _timestamp;
@@ -718,6 +787,8 @@ public class FieldCheckRunnerTests
             public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
             public override long GetTimestamp() => _timestamp;
+
+            public override DateTimeOffset GetUtcNow() => new DateTimeOffset(2026, 12, 28, 12, 0, 0, TimeSpan.Zero).AddTicks(_timestamp);
 
             public void Pass(TimeSpan time) => _timestamp += time.Ticks;
         }

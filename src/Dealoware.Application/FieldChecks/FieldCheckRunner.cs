@@ -80,7 +80,7 @@ public sealed class FieldCheckRunner
             TakeOwnSteps(paths, matcher);
             var waiting = paths.Where(p => p.Adapter == adapter).ToList();
             if (waiting.Count > 0)
-                await AskAsync(adapter, waiting, outside, cancellationToken);
+                await AskAsync(adapter, waiting, outside, matcher, cancellationToken);
         }
 
         TakeOwnSteps(paths, matcher);
@@ -139,13 +139,16 @@ public sealed class FieldCheckRunner
 
     /// <summary>
     /// The one call of a write to an outside adapter. Never sent: an intent of the table, which is
-    /// allowed here; any text while the adapter is locked, or when the write would be refused anyway;
-    /// a text in which the engine's rules find a contact detail, which is allowed here (T23, task
-    /// document 3.14), but only at an adapter that is on: a locked one says of it what it says of any
-    /// text, so an email address never gets a text past the end rule. The call is filled in the kinds'
-    /// order with whole texts, and one that does not fit is not sent.
+    /// allowed here; any text while the adapter is locked or its daily cap is 0, or when the write would
+    /// be refused anyway; a text in which the engine's rules find a contact detail (T23, task document
+    /// 3.14). That one is allowed here, unless word lists that stand later in its chain refuse it: an
+    /// allow may end the chain before they are read. It is so at every adapter the operator lets the
+    /// engine ask, also on a used-up day, in a pause and for a text too long for a call; one that is
+    /// never asked, locked or with a cap of 0, says of it what it says of any text, so there an email
+    /// address gets no text past the end rule. The call is filled in the kinds' order with whole
+    /// texts, and one that does not fit is not sent.
     /// </summary>
-    private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, CancellationToken cancellationToken)
+    private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, FieldTextMatcher matcher, CancellationToken cancellationToken)
     {
         var switches = outside.Switches;
         var toSend = new List<TextPath>();
@@ -167,9 +170,20 @@ public sealed class FieldCheckRunner
             return;
         }
 
+        if (switches.DailyCalls <= 0)
+        {
+            TakeAll(toSend, FieldCheckReasons.Capped);
+            return;
+        }
+
         var kept = toSend.Where(p => ListingContactRules.FindsInForm(p.Form)).ToList();
         foreach (var path in kept)
-            path.Take(FieldFinding.Allow(FieldCheckReasons.ContactDetails));
+        {
+            path.Take(path.HasListsLater && matcher.FindInForm(path.Text.Kind, path.Form) is { Answer: FieldAnswer.Deny } refused
+                ? refused
+                : FieldFinding.Allow(FieldCheckReasons.ContactDetails));
+        }
+
         toSend = toSend.Except(kept).ToList();
         if (toSend.Count == 0)
             return;
@@ -333,6 +347,9 @@ public sealed class FieldCheckRunner
 
         /// <summary>The adapter of the step the text waits at; null once its chain has ended.</summary>
         public string? Adapter => _stopped is null && _step < steps.Count ? steps[_step].Adapter : null;
+
+        /// <summary>Whether the word lists are a step after the one the text waits at.</summary>
+        public bool HasListsLater => steps.Skip(_step + 1).Any(step => step.Adapter == FieldCheckAdapters.Terms);
 
         /// <summary>The answer of the step the text waits at.</summary>
         public void Take(FieldFinding finding)
