@@ -378,6 +378,7 @@ public partial class AdminRouteDenialTests
         "artifacts" => """{"name":"Renamed"}""",
         "negotiations" => """{"endsAt":"2031-01-01T00:00:00+00:00"}""",
         "platform-defaults" => """{"name":"Renamed"}""",
+        "prohibited-list" => """{"text":"renamed"}""",
         _ => """{"status":"Cancelled"}"""
     };
 
@@ -477,7 +478,7 @@ public partial class AdminRouteDenialTests
             return 409; // reads no body; the token is not the proposal's
         if (pattern is AdminFieldChecksEndpoints.TermsPath or AdminFieldChecksEndpoints.ChainsPath + "/{kind}")
             return 400; // a member no rule names, the generic refusal
-        if (pattern == AdminPlatformDefaultsEndpoints.BasePath)
+        if (pattern is AdminPlatformDefaultsEndpoints.BasePath or AdminProhibitedListEndpoints.BasePath)
             return 400; // the create: a member no rule names, the generic refusal
         if (pattern.EndsWith("/delete-intent", StringComparison.Ordinal))
             return pattern.StartsWith("/admin/api/artifacts/", StringComparison.Ordinal)

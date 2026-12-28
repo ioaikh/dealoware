@@ -655,6 +655,7 @@ app.MapAdminSecuritySettings();
 app.MapAdminEngineSettings();
 app.MapAdminPlatformDefaults();
 app.MapAdminFieldChecks();
+app.MapAdminProhibitedList();
 app.MapAdminRecoveryNotice();
 app.MapAdminConsolePages();
 app.MapAdminAuditPages();

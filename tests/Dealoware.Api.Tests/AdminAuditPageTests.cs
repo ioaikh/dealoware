@@ -154,10 +154,10 @@ public partial class AdminAuditPageTests
             html,
             StringComparison.Ordinal);
 
-        // TD-ADM-UI-na-X03: the nav lists Audit log, between Reports (T24) and the settings (T10 adds Engine settings, T63 Default strategies, T61 Field checks), and marks it.
+        // TD-ADM-UI-na-X03: the nav lists Audit log, between Reports (T24) and the settings (T10 adds Engine settings, T63 Default strategies, T61 Field checks, T23 Prohibited list), and marks it.
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"( aria-current=\"page\")?>([^<]+)</a></li>");
         Assert.Equal(
-            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Security settings" },
+            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },
             links.Select(m => m.Groups[3].Value).ToArray());
         Assert.Equal("/admin/audit", Assert.Single(links, m => m.Groups[2].Success).Groups[1].Value);
 
@@ -180,7 +180,8 @@ public partial class AdminAuditPageTests
             + "<option value=\"EngineSetting\">EngineSetting</option><option value=\"PlatformDefaultStrategy\">PlatformDefaultStrategy</option>"
             + "<option value=\"Report\">Report</option>"
             + "<option value=\"FieldCheckChain\">FieldCheckChain</option><option value=\"FieldCheckTerm\">FieldCheckTerm</option>"
-            + "<option value=\"FieldTermProposal\">FieldTermProposal</option></select>",
+            + "<option value=\"FieldTermProposal\">FieldTermProposal</option>"
+            + "<option value=\"ProhibitedEntry\">ProhibitedEntry</option></select>",
             html,
             StringComparison.Ordinal);
         Assert.Contains("<label for=\"from\">From</label><input type=\"date\" id=\"from\" name=\"from\" value=\"\">", html, StringComparison.Ordinal);
