@@ -10,7 +10,11 @@ namespace Dealoware.Api.Photos;
 /// </summary>
 public sealed record PhotoUploadTimes(TimeSpan All, TimeSpan Turn, TimeSpan LookAgain)
 {
-    public static readonly PhotoUploadTimes Default = new(TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1));
+    /// <summary>The longest wait for the turn. With the decoder's own limit and the store's calls it has to fit in the 45 seconds.</summary>
+    public const int TurnSeconds = 10;
+
+    public static readonly PhotoUploadTimes Default =
+        new(All: TimeSpan.FromSeconds(45), Turn: TimeSpan.FromSeconds(TurnSeconds), LookAgain: TimeSpan.FromSeconds(1));
 }
 
 /// <summary>What became of an "uploaded".</summary>

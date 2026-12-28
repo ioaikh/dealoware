@@ -248,7 +248,7 @@ public partial class NegotiationDealAdminTests
         // "private additions wait" (AdminKnowledgeSettingTests), and since T61 the five of the field
         // checks (AdminFieldChecksPageTests; T61 task document 3.3).
         var records = 2 + Dealoware.Domain.Speed.SpeedLimit.Keys.Count + AssistantSetting.Keys.Count + FieldCheckSetting.Keys.Count;
-        Assert.Equal(18, records);
+        Assert.Equal(19, records);
         Assert.Equal(records, Regex.Matches(html, "<div class=\"edit\" hidden>").Count);
         Assert.Equal(Enumerable.Repeat("value", records).ToArray(), Regex.Matches(html, "data-key=\"([A-Za-z]+)\"").Select(m => m.Groups[1].Value).ToArray());
 
