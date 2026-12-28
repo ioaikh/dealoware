@@ -118,7 +118,7 @@ For the listing's owner, by session, by a pass or by a full API key; an empty 40
 | Route | Answer |
 |-------|--------|
 | `POST /artifacts/{id}/photos` `{ "contentType": "image/jpeg" }` | 201 `{ photoId, upload: { url, fields, expiresAt } }`; 400 another type; 409 `This listing already has 10 photos.`; 409 the status; 429 the daily limit; 503 `Photos are not available on this engine.` |
-| `POST /artifacts/{id}/photos/{photoId}/uploaded` | 200 the photo, as in the list below, the same again when repeated; 404 when the photo was refused or deleted before; 400 `not-an-image` or `too-large` with its sentence (3.5); 409 `The photo did not arrive. Send it again.`; 409 `This upload has expired. Ask for a new one.`; 429 with `Retry-After` when the turn is taken (3.5); 503 when the store does not answer or the 45 seconds are over, and the slot stays open |
+| `POST /artifacts/{id}/photos/{photoId}/uploaded` | 200 the photo, as in the list below, the same again when repeated; 404 when the photo was refused or deleted before; 400 `not-an-image`, `too-large` or `took-too-long` with its sentence (3.5); 409 `The photo did not arrive. Send it again.`; 409 `This upload has expired. Ask for a new one.`; 429 with `Retry-After` when the turn is taken (3.5); 503 when the store does not answer or the 45 seconds are over, and the slot stays open |
 | `GET /artifacts/{id}/photos` | 200, the shown photos, each: `photoId`, `cover`, `large`, `small` (address, width, height), `expiresAt` |
 | `DELETE /artifacts/{id}/photos/{photoId}` | 204, also when repeated |
 | `GET /artifacts/{id}`, `GET /artifacts`, create, edit | as built, and `photos` for the owner; T61's `hold` gains `findings` (field and word) and `findingsLeftOut` |
@@ -148,8 +148,9 @@ For the listing's owner, by session, by a pass or by a full API key; an empty 40
 |--------|----------|
 | `not-an-image` | This file could not be read as a photo. Use a JPEG, PNG or WebP picture. |
 | `too-large` | This photo has too many pixels. Make it smaller and add it again. |
+| `took-too-long` | This photo took too long to prepare. Please add it again, or use a smaller picture. |
 
-**The decoder still runs apart**, in a short-lived process of the same image, with none of the engine's settings or keys, at low priority, the first to be stopped when memory runs out, for at most 20 seconds. A stop or a crash refuses the photo `not-an-image`. It keeps its place without an image check: it guards the engine against a file built to crash the decoder or fill the memory, which has nothing to do with what a photo shows. It is built and proven (T23c).
+**The decoder still runs apart**, in a short-lived process of the same image, with none of the engine's settings or keys, at low priority, the first to be stopped when memory runs out, for at most 20 seconds. A crash or a stop for memory refuses the photo `not-an-image`; a stop at the 20 seconds refuses it `took-too-long`. It keeps its place without an image check: it guards the engine against a file built to crash the decoder or fill the memory, which has nothing to do with what a photo shows. It is built and proven (T23c).
 
 **What no longer earns its place, and goes:** the worker, the states `checking`, `held` and `refused`, leases, attempts, turns between people, tries later, the 5 MB and the 80 pixel rules (the image check's own limits), the check again at an edit, and **the self-check at start**. The self-check proved mainly that the image check answered. The store is proven with a real photo on the test copy, which uses the same code and the same kind of permission; on production a wrong store name would show as a 503 at the first photo, and the release's own checks read the permission before.
 

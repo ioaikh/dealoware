@@ -1714,6 +1714,7 @@ For the listing's owner, with a participant key, a `full` bot key, a token of ei
 |----------|---------|------|
 | `not-an-image` | `This file could not be read as a photo. Use a JPEG, PNG or WebP picture.` | The content is no JPEG, PNG or WebP, whatever the name and the type say; it is cut off or broken; or it stops its decoder |
 | `too-large` | `This photo has too many pixels. Make it smaller and add it again.` | A side over 10,000 pixels, or more than 25 million pixels in a JPEG, 12 million in a PNG or a WebP |
+| `took-too-long` | `This photo took too long to prepare. Please add it again, or use a smaller picture.` | Preparing it took more than 20 seconds |
 
 #### What is shown
 

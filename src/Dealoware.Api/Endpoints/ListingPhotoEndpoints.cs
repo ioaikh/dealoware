@@ -59,6 +59,7 @@ public static class ListingPhotoEndpoints
     public static string RefusalOf(string reason) => reason switch
     {
         PhotoFileRefusals.TooLarge => "This photo has too many pixels. Make it smaller and add it again.",
+        PhotoFileRefusals.TookTooLong => "This photo took too long to prepare. Please add it again, or use a smaller picture.",
         _ => "This file could not be read as a photo. Use a JPEG, PNG or WebP picture."
     };
 

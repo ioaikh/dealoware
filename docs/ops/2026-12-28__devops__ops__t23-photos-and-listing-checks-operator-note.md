@@ -85,7 +85,7 @@ What stays private until an accept is what the account holds: the name, the logi
 | Line | What it means |
 |------|---------------|
 | `[Photos] On, store: s3` or `[Photos] Off` | At start: whether this copy has a store |
-| `[Photos] <photo ID>: <outcome>, <n> ms` | One for each "uploaded": `shown`; `not-an-image` or `too-large`, the file was refused; `not-arrived`, no file in the store; `expired`, the place was over 20 minutes old; `listing-status`, the listing takes no photo; `busy`, another photo had the turn |
+| `[Photos] <photo ID>: <outcome>, <n> ms` | One for each "uploaded": `shown`; `not-an-image`, `too-large` or `took-too-long` (over 20 seconds), the file was refused; `not-arrived`, no file in the store; `expired`, the place was over 20 minutes old; `listing-status`, the listing takes no photo; `busy`, another photo had the turn |
 | Warning `[Photos] <photo ID>: unavailable (<code>), <n> ms` | The store or the decoder did not answer, or the 45 seconds were over (`time-over`). The person was asked to try again |
 | Warning `[Photos] No address could be signed (<code>); the answer has no photos` | The engine had no working credentials of its role at that moment |
 | Warning `[Photos] The clean-up failed ...` | Some files were not deleted. The next pass, 10 minutes later, tries again |
