@@ -1077,10 +1077,10 @@ public static class AdminListPages
             scripts.Add(AdminSignedOutPage.DomScriptPath);
         if (edit is not null)
             scripts.Add(AdminEditPage.ScriptPath);
-        if (deletable)
-            scripts.Add(AdminDeletePage.ScriptPath);
         if (removal is not null)
             scripts.Add(AdminReportsPage.ScriptPath);
+        if (deletable)
+            scripts.Add(AdminDeletePage.ScriptPath);
         return AdminSignedInPage.Render(http, antiforgery, new AdminSignedInPageContent
         {
             Title = AdminConsoleCopy.Title(list.DetailScreen),
