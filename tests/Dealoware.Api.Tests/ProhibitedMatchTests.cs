@@ -67,6 +67,79 @@ public class ProhibitedMatchTests
     public void T23_23_AWordMatches(string entry, string text, bool found)
         => Assert.Equal(found ? [entry] : [], WordsIn(ListOf((entry, ProhibitedOutcome.Block)), text));
 
+    /// <summary>The first and the last of each group of characters that nobody sees.</summary>
+    public static TheoryData<int> Unseen => new()
+    {
+        0x0000, 0x0001, 0x0008, 0x000E, 0x001F, 0x007F, 0x0080, 0x0084, 0x0086, 0x009F, 0x00AD, 0x034F, 0x061C,
+        0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180F, 0x200B, 0x200F, 0x202E, 0x2060, 0x2065, 0x206F, 0x20E3, 0x3164,
+        0xFE00, 0xFE0F, 0xFEFF, 0xFFA0, 0xFFF0, 0xFFF8, 0xFFF9, 0xE0000, 0xE0001, 0xE007F, 0xE0080, 0xE0100, 0xE01EF, 0xE0FFF
+    };
+
+    /// <summary>Such a character hides no word: not in a text, also one that is ASCII otherwise, and not in an entry.</summary>
+    [Theory]
+    [MemberData(nameof(Unseen))]
+    public void T23_23_ACharacterNobodySees_HidesNoWord(int value)
+    {
+        var unseen = char.ConvertFromUtf32(value);
+        var hidden = $"{unseen}co{unseen}{unseen}caine{unseen}";
+        Assert.Equal(["cocaine"], WordsIn(ListOf(("cocaine", ProhibitedOutcome.Block)), $"Fresh {hidden}, 5 g"));
+        Assert.Equal(["cocaine"], WordsIn(ListOf(("cocaine", ProhibitedOutcome.Block)), $"Fr\u00EAsh {hidden}, 5 g"));
+        // What an entry stores; one with U+0000 is refused.
+        Assert.Equal("cocaine", ProhibitedForm.WordsOf(hidden));
+
+        var form = ProhibitedForm.Of($"Fr\u00EAsh {hidden}, 5 g");
+        Assert.Equal("Fresh cocaine, 5 g", form);
+        Assert.Equal(form, ProhibitedForm.Of(form));
+    }
+
+    /// <summary>A tab and a line break are seen: they end a word.</summary>
+    [Theory]
+    [InlineData("\t")]
+    [InlineData("\n")]
+    [InlineData("\r")]
+    [InlineData("\r\n")]
+    public void T23_23_ATabAndALineBreak_StandBetweenWords(string between)
+    {
+        foreach (var first in new[] { "ghost", "gh\u00F6st", "gh\u0001ost" })
+        {
+            Assert.Equal(["ghost gun"], WordsIn(ListOf(("ghost gun", ProhibitedOutcome.Block)), $"A {first}{between}gun"));
+            Assert.Equal("ghost gun", ProhibitedForm.WordsOf($"{first}{between}gun"));
+        }
+    }
+
+    /// <summary>
+    /// The starting rows are plain words: dropping unseen characters changed none of their stored
+    /// forms, which migration 34 has written.
+    /// </summary>
+    [Fact]
+    public void T23_23_TheStartingRowsForms_AreTheirWordsInLowerCase()
+        => Assert.All(ProhibitedListStart.Rows, row =>
+        {
+            Assert.True(System.Text.Ascii.IsValid(row.Text) && !row.Text.Any(char.IsControl), row.Text);
+            Assert.Equal(FieldTextMatcher.MatchingForm(row.Text), ProhibitedForm.WordsOf(row.Text));
+        });
+
+    /// <summary>Unseen characters between marks do not let a long run of marks through to the slow conversion.</summary>
+    [Fact]
+    public void T23_26_ALongRunOfMarks_CutByUnseenCharacters_IsStillShort()
+    {
+        // A spacing mark that is sorted in form KC and that the form does not drop.
+        var marks = string.Concat(Enumerable.Repeat(string.Concat(Enumerable.Repeat("\U0001D165\U0001D16D", 10)) + "\u0001", 2_000));
+        var watch = Stopwatch.StartNew();
+        var form = ProhibitedForm.Of("co" + marks + "caine");
+        watch.Stop();
+        Assert.True(form.Length < 200, $"{form.Length} characters are left");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{watch.Elapsed}");
+    }
+
+    [Fact]
+    public void AnEntryWithU0000_IsRefused()
+    {
+        Assert.Equal(ProhibitedListProblem.NulInText, ProhibitedListRules.ShapeProblem("term", "co\0caine", null, "block"));
+        Assert.Equal(ProhibitedListProblem.NulInText, ProhibitedListRules.ShapeProblem("category", "\0", null, "block"));
+        Assert.Null(ProhibitedListRules.ShapeProblem("term", "cocaine", null, "block"));
+    }
+
     /// <summary>A Korean entry, composed or as separate letters, is one form with the same word in a text, also with a plural of the list's kind beside it.</summary>
     [Fact]
     public void T23_23_AKoreanEntry_MatchesTheSameWord_AndItsStoredFormIsTheTexts()
