@@ -61,13 +61,14 @@ public sealed record ArtifactResponse
 }
 
 /// <summary>
-/// T61 (task document 2.6): a listing's open hold, as its owner sees it. The reason is always
-/// <c>not-sure</c>: the stored code tells whether a service was off or over its cap, and is the
-/// operator's.
+/// T61 (task document 2.6), T23 (task document 3.2, 3.4): a listing's open hold, as its owner sees it:
+/// the source, the field and the reason of the newest doubt, since when, and every doubt in
+/// <see cref="Findings"/>. The field check's reason is always <c>not-sure</c>: the stored code tells
+/// whether a service was off or over its cap, and is the operator's.
 /// </summary>
 public sealed record ListingHoldDto
 {
-    /// <summary>Which check: <c>field-check</c>.</summary>
+    /// <summary>Which check: <c>field-check</c>, <c>prohibited-list</c> or <c>photo-check</c>.</summary>
     [JsonPropertyName("source")]
     public string Source { get; init; } = string.Empty;
 
@@ -81,6 +82,36 @@ public sealed record ListingHoldDto
     /// <summary>Since when the listing waits.</summary>
     [JsonPropertyName("since")]
     public DateTimeOffset Since { get; init; }
+
+    /// <summary>T23: every doubt, the newest first. Empty when an edit took the last one away: the listing still waits for the operator.</summary>
+    [JsonPropertyName("findings")]
+    public List<ListingFindingDto> Findings { get; init; } = [];
+
+    /// <summary>T23: how many more listed words there are than <see cref="Findings"/> names.</summary>
+    [JsonPropertyName("findingsLeftOut")]
+    public int FindingsLeftOut { get; init; }
+}
+
+/// <summary>
+/// T23 (task document 3.2, 3.4): one doubt about a listing, as its owner sees it: the check, the kind
+/// of field, and the reason; for a listed word the word as listed, for a photo its ID.
+/// </summary>
+public sealed record ListingFindingDto
+{
+    [JsonPropertyName("source")]
+    public string Source { get; init; } = string.Empty;
+
+    [JsonPropertyName("field")]
+    public string Field { get; init; } = string.Empty;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = string.Empty;
+
+    [JsonPropertyName("word")]
+    public string? Word { get; init; }
+
+    [JsonPropertyName("photoId")]
+    public Guid? PhotoId { get; init; }
 }
 
 /// <summary>T10: a US location in three parts; city and ZIP may be null.</summary>

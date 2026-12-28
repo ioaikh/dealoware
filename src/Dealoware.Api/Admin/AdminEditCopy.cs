@@ -46,6 +46,10 @@ public static class AdminEditCopy
     public const string TextHasRefusedWord =
         "This text holds a word on the refused list of the field checks. Take the word off the list first, or write the text another way.";
 
+    /// <summary>T23 (task document 3.7): a word that the prohibited list blocks.</summary>
+    public const string TextHasProhibitedWord =
+        "This text holds a word that the prohibited list blocks. Change the list first, or write the text another way.";
+
     /// <summary>T61: any other refusal by the chain.</summary>
     public const string TextNotAccepted = "The field check did not accept this text. Write it another way.";
 

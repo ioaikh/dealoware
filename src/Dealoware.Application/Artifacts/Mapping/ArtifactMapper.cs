@@ -109,17 +109,35 @@ public static class ArtifactMapper
                     City = artifact.LocationCity,
                     Zip = artifact.LocationZip
                 },
-            Hold = openHold is null
-                ? null
-                : new ListingHoldDto
-                {
-                    Source = openHold.Source,
-                    Field = openHold.Field,
-                    Reason = ListingHold.OwnerReasonNotSure,
-                    Since = openHold.HeldAt
-                }
+            Hold = openHold is null ? null : ToHold(openHold)
         };
     }
+
+    /// <summary>T61 (task document 2.6), T23 (task document 3.2): the open hold as the listing's owner reads it.</summary>
+    private static ListingHoldDto ToHold(ListingHold hold)
+    {
+        var findings = hold.ReadFindings();
+        return new ListingHoldDto
+        {
+            Source = hold.Source,
+            Field = hold.Field,
+            Reason = OwnerReason(hold.Source, hold.Reason),
+            Since = hold.HeldAt,
+            Findings = findings.Entries.Select(e => new ListingFindingDto
+            {
+                Source = e.Source,
+                Field = e.Field,
+                Reason = OwnerReason(e.Source, e.Reason),
+                Word = e.Word,
+                PhotoId = e.PhotoId
+            }).ToList(),
+            FindingsLeftOut = findings.LeftOut
+        };
+    }
+
+    /// <summary>The field check's codes are the operator's; a listed word and a photo's reason are the owner's to read.</summary>
+    private static string OwnerReason(string source, string reason)
+        => source is ListingHold.SourceProhibitedList or ListingHold.SourcePhotoCheck ? reason : ListingHold.OwnerReasonNotSure;
 
     public static List<ArtifactResponse> ToResponseList(
         IEnumerable<Artifact> artifacts,

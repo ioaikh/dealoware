@@ -22,7 +22,7 @@ public sealed class ListingHold
     /// <summary>The source of a hold made by the field check; also the reason of its event.</summary>
     public const string SourceFieldCheck = "field-check";
 
-    /// <summary>What the owner is told, whatever the stored code: the check was not sure.</summary>
+    /// <summary>What the owner is told of the field check's doubt, whatever the stored code: the check was not sure.</summary>
     public const string OwnerReasonNotSure = "not-sure";
 
     public const string EndedByOperator = "operator";
@@ -51,7 +51,7 @@ public sealed class ListingHold
 
     public Guid ArtifactId { get; private set; }
 
-    /// <summary>Which check was in doubt last.</summary>
+    /// <summary>Which check was in doubt last. T23: this, the field and the reason repeat the newest of <see cref="Findings"/>.</summary>
     public string Source { get; private set; } = string.Empty;
 
     /// <summary>The kind of field in doubt.</summary>
@@ -74,56 +74,74 @@ public sealed class ListingHold
     /// <summary>
     /// T23 (task document 3.2): every doubt of the hold, as JSON. Null on a row made before T23 or by
     /// the release before it: it is then read as the one doubt of <see cref="Source"/>,
-    /// <see cref="Field"/> and <see cref="Reason"/>. T23a adds the column; T23b writes and reads it.
+    /// <see cref="Field"/> and <see cref="Reason"/> (<see cref="ReadFindings"/>).
     /// </summary>
     public string? Findings { get; private set; }
 
     /// <summary>
     /// T23 (task document 3.2, 3.7): the hash of the listing's checked text at the operator's
     /// release, so that an edit which leaves that text as it was is not held for the same words
-    /// again. T23a adds the column; T23b writes and reads it.
+    /// again (<see cref="ListingTextHash"/>).
     /// </summary>
     public string? ReleasedTextHash { get; private set; }
 
     private ListingHold() { }
 
-    public static ListingHold Open(Guid artifactId, ListingDoubt doubt, DateTimeOffset now)
+    public static ListingHold Open(Guid artifactId, ListingHoldFindings findings, DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(doubt);
-        var at = now.ToUniversalTime();
-        return new ListingHold
-        {
-            Id = Guid.NewGuid(),
-            ArtifactId = artifactId,
-            Source = doubt.Source,
-            Field = doubt.Field,
-            Reason = doubt.Reason,
-            HeldAt = at,
-            UpdatedAt = at
-        };
+        ArgumentNullException.ThrowIfNull(findings);
+        if (findings.Entries.Count == 0)
+            throw new ArgumentException("A hold opens with a doubt.", nameof(findings));
+        var hold = new ListingHold { Id = Guid.NewGuid(), ArtifactId = artifactId, HeldAt = now.ToUniversalTime() };
+        hold.SetFindings(findings, told: true, now);
+        return hold;
     }
 
-    /// <summary>A new doubt on a listing already on hold: the hold names it, and keeps its start.</summary>
-    public void Renew(ListingDoubt doubt, DateTimeOffset now)
+    /// <summary>T23 (task document 3.2): every doubt of the hold, the newest first.</summary>
+    public ListingHoldFindings ReadFindings() => Read().Findings;
+
+    /// <summary>
+    /// T23 (task document 3.9): whether the owner was sent this hold's <c>listing-held</c>, for a listing
+    /// now in this status. Since T23 the opening sends it, whatever the status. A hold opened before T23
+    /// on a Paused listing was not told until the listing became Held.
+    /// </summary>
+    public bool IsTold(ListingStatus status) => status == ListingStatus.Held || !Read().NotTold;
+
+    /// <summary>
+    /// T23 (task document 3.2): the doubts as they are now. The hold keeps its start.
+    /// <see cref="Source"/>, <see cref="Field"/> and <see cref="Reason"/> become the newest one's, and
+    /// stay as they were when none is left. <paramref name="told"/>: whether its owner knows of the hold.
+    /// </summary>
+    public void SetFindings(ListingHoldFindings findings, bool told, DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(doubt);
-        Source = doubt.Source;
-        Field = doubt.Field;
-        Reason = doubt.Reason;
+        ArgumentNullException.ThrowIfNull(findings);
+        if (findings.Entries.Count > 0)
+        {
+            var newest = findings.Entries[0];
+            Source = newest.Source;
+            Field = newest.Field;
+            Reason = newest.Reason;
+        }
+
+        Findings = findings.Write(new ListingDoubt(Source, Field, Reason), notTold: !told);
         UpdatedAt = now.ToUniversalTime();
     }
 
-    /// <summary>Ends the hold: true once, while it is open.</summary>
-    public bool End(string endedBy, DateTimeOffset now)
+    private (ListingHoldFindings Findings, bool NotTold) Read()
+        => ListingHoldFindings.Read(Findings, new ListingDoubt(Source, Field, Reason));
+
+    /// <summary>
+    /// Ends the hold: true once, while it is open. T23: <paramref name="releasedText"/> is the hash of
+    /// the listing's text that the operator released (<see cref="ReleasedTextHash"/>).
+    /// </summary>
+    public bool End(string endedBy, DateTimeOffset now, string? releasedText = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(endedBy);
         if (EndedAt is not null)
             return false;
         EndedAt = UpdatedAt = now.ToUniversalTime();
         EndedBy = endedBy;
+        ReleasedTextHash = releasedText;
         return true;
     }
 }
-
-/// <summary>T61 (task document 2.6): a check's doubt about a listing: which check, which kind of field, and its reason code.</summary>
-public sealed record ListingDoubt(string Source, string Field, string Reason);
