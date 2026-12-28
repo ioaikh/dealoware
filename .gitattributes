@@ -1,3 +1,6 @@
+# The image build compares this file's checksum, so it is LF on every checkout. Without this, a
+# checkout on Windows (core.autocrlf=true) could not build the image.
+certs/*.pem text eol=lf
 # T53: the assistant test sets are hashed in AssistantTestSetTests, so they are LF on every checkout.
 tests/assistant-sets/** text eol=lf
 # T25e: the Platform contract's examples are compared byte for byte, so they are LF on every checkout.

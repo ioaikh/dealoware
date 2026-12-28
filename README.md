@@ -1894,4 +1894,4 @@ The optional `Dockerfile` is for local `docker build`/`docker run` only — not 
 
 [Apache License 2.0](LICENSE)
 
-The engine's photos are written with SkiaSharp and its native library. Their licence and the notices of the software inside them are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which the image carries too.
+The libraries in a copy of the engine, their licences and their notices are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which the image carries too, beside the engine's own licence.
