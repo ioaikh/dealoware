@@ -5,14 +5,14 @@ using Dealoware.Domain.Settings;
 namespace Dealoware.Application.FieldChecks;
 
 /// <summary>
-/// T61 (E1.8, PRD decisions 86 and 88, task document 2.2 to 2.5): the field check of one write. The
-/// contact rules come first; a write they refuse goes no further. Then each text passes the chain of
-/// its kind on its own, and the write's answer is the worst of its texts. It needs a kind and a text
-/// and no listing. It runs before the write's transaction, so that no row is held while an outside
-/// service answers, and it stores nothing.
+/// T61 (E1.8, PRD decisions 86 and 88, task document 2.3 to 2.5): the field check of one write. Each
+/// text passes the chain of its kind on its own, and the write's answer is the worst of its texts.
+/// It needs a kind and a text and no listing. It runs before the write's transaction, so that no row
+/// is held while an outside service answers, and it stores nothing. T23 (task document 3.14): no
+/// write is refused or held for a contact detail; a text with one is only never sent out.
 /// <para>
-/// Reads: the settings, and, when no contact rule refused, the chains and the entries: three short
-/// reads. Each outside adapter is asked at most once, with every text that waits for it.
+/// Reads: the settings, the chains and the entries: three short reads. Each outside adapter is asked
+/// at most once, with every text that waits for it.
 /// </para>
 /// </summary>
 public sealed class FieldCheckRunner
@@ -67,25 +67,12 @@ public sealed class FieldCheckRunner
         if (request.Texts.Count == 0)
             return FieldCheckResult.Allowed;
 
-        var switches = await _settings.ForListingsAsync(_settingRows, cancellationToken);
-        // One checking form for each text, read by the contact rules and by the term lists.
-        var forms = request.Texts.Select(t => CheckingForm.Of(t.Text)).ToList();
-        if (switches.ListingContactCheck)
-        {
-            var refused = request.Texts
-                .Where((_, position) => ListingContactRules.FindsInForm(forms[position]))
-                .Take(FieldCheckCopy.MaxRefusals)
-                .Select(t => new FieldRefusal(t.Field, FieldCheckReasons.ContactDetails, FieldCheckCopy.PlainContactDetails(t.Field)))
-                .ToList();
-            if (refused.Count > 0)
-                return new FieldCheckResult(refused, null);
-        }
-
+        var switches = await _settings.ReadAsync(_settingRows, cancellationToken);
         var chains = await ReadChainsAsync(cancellationToken);
         var matcher = new FieldTextMatcher(await _setup.GetTermsAsync(cancellationToken));
 
         var paths = request.Texts
-            .Select((text, position) => new TextPath(position, text, forms[position], chains[text.Kind].Steps, chains[text.Kind].EndRule))
+            .Select((text, position) => new TextPath(position, text, chains[text.Kind].Steps, chains[text.Kind].EndRule))
             .ToList();
         var outside = new OutsideCalls(request, switches);
         foreach (var adapter in FieldCheckAdapters.Outside)
@@ -93,7 +80,7 @@ public sealed class FieldCheckRunner
             TakeOwnSteps(paths, matcher);
             var waiting = paths.Where(p => p.Adapter == adapter).ToList();
             if (waiting.Count > 0)
-                await AskAsync(adapter, waiting, outside, cancellationToken);
+                await AskAsync(adapter, waiting, outside, matcher, cancellationToken);
         }
 
         TakeOwnSteps(paths, matcher);
@@ -152,11 +139,16 @@ public sealed class FieldCheckRunner
 
     /// <summary>
     /// The one call of a write to an outside adapter. Never sent: an intent of the table, which is
-    /// allowed here; a text with a plain contact detail (possible only with the contact check off);
-    /// any text while the adapter is locked, or when the write would be refused anyway. The call is
-    /// filled in the kinds' order with whole texts, and one that does not fit is not sent.
+    /// allowed here; any text while the adapter is locked or its daily cap is 0, or when the write would
+    /// be refused anyway; a text in which the engine's rules find a contact detail (T23, task document
+    /// 3.14). That one is allowed here, unless word lists that stand later in its chain refuse it: an
+    /// allow may end the chain before they are read. It is so at every adapter the operator lets the
+    /// engine ask, also on a used-up day, in a pause and for a text too long for a call; one that is
+    /// never asked, locked or with a cap of 0, says of it what it says of any text, so there an email
+    /// address gets no text past the end rule. The call is filled in the kinds' order with whole
+    /// texts, and one that does not fit is not sent.
     /// </summary>
-    private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, CancellationToken cancellationToken)
+    private async Task AskAsync(string adapter, List<TextPath> waiting, OutsideCalls outside, FieldTextMatcher matcher, CancellationToken cancellationToken)
     {
         var switches = outside.Switches;
         var toSend = new List<TextPath>();
@@ -164,8 +156,6 @@ public sealed class FieldCheckRunner
         {
             if (IsTableIntent(path.Text))
                 path.Take(FieldFinding.Allow(FieldCheckReasons.AcceptedWord));
-            else if (!switches.ListingContactCheck && ListingContactRules.FindsInForm(path.Form))
-                path.Take(FieldFinding.NotSure(FieldCheckReasons.ContactDetails));
             else
                 toSend.Add(path);
         }
@@ -179,6 +169,24 @@ public sealed class FieldCheckRunner
             TakeAll(toSend, FieldCheckReasons.Locked);
             return;
         }
+
+        if (switches.DailyCalls <= 0)
+        {
+            TakeAll(toSend, FieldCheckReasons.Capped);
+            return;
+        }
+
+        var kept = toSend.Where(p => ListingContactRules.FindsInForm(p.Form)).ToList();
+        foreach (var path in kept)
+        {
+            path.Take(path.HasListsLater && matcher.FindInForm(path.Text.Kind, path.Form) is { Answer: FieldAnswer.Deny } refused
+                ? refused
+                : FieldFinding.Allow(FieldCheckReasons.ContactDetails));
+        }
+
+        toSend = toSend.Except(kept).ToList();
+        if (toSend.Count == 0)
+            return;
 
         outside.RefusedAnyway ??= outside.Request.RefusedAnyway is { } ask && await ask(cancellationToken);
         if (outside.RefusedAnyway == true)
@@ -211,7 +219,6 @@ public sealed class FieldCheckRunner
             service,
             new OutsideFieldCall(
                 sent.Select(p => new OutsideFieldText(p.Position, p.Text.Kind, p.Text.Text)).ToList(),
-                AskAboutContactDetails: switches.ListingContactCheck,
                 outside.Request.ParticipantId,
                 switches.DailyCalls,
                 left < CallLimit ? left : CallLimit),
@@ -220,15 +227,13 @@ public sealed class FieldCheckRunner
 
         for (var i = 0; i < sent.Count; i++)
             sent[i].Take(answer is null ? FieldFinding.NotSure(FieldCheckReasons.Error) : answer.Findings[i]);
-        // With the contact check off nobody was asked whether a text hides a contact detail, so no word is taken from any.
-        if (switches.ListingContactCheck && answer?.Proposal is { } word && sent.Any(p => p.Position == word.Position))
+        if (answer?.Proposal is { } word && sent.Any(p => p.Position == word.Position))
             outside.Proposals.Add((adapter, word));
     }
 
     /// <summary>
     /// The proposed words that may wait for the operator (2.7), by the engine's own rules
-    /// (<see cref="ProposedWords"/>). None from a text an adapter denied for a hidden contact detail,
-    /// and none at all while the listing contact check is off (<see cref="AskAsync"/>).
+    /// (<see cref="ProposedWords"/>).
     /// </summary>
     private static List<FieldTermSuggestion> Kept(List<(string Adapter, ProposedWord Word)> proposals, List<TextPath> paths)
     {
@@ -236,7 +241,7 @@ public sealed class FieldCheckRunner
         foreach (var (adapter, word) in proposals)
         {
             var path = paths[word.Position];
-            if (FieldTermLists.IsList(word.List) && !path.HidContactDetails && ProposedWords.MayWait(word.Word, path.Text.Text))
+            if (FieldTermLists.IsList(word.List) && ProposedWords.MayWait(word.Word, path.Text.Text))
                 kept.Add(new FieldTermSuggestion(path.Text.Kind, word.List, FieldTextMatcher.MatchingForm(word.Word), adapter));
         }
 
@@ -321,7 +326,7 @@ public sealed class FieldCheckRunner
     }
 
     /// <summary>One text on its way through its chain.</summary>
-    private sealed class TextPath(int position, CheckedText text, string form, IReadOnlyList<FieldCheckStep> steps, string endRule)
+    private sealed class TextPath(int position, CheckedText text, IReadOnlyList<FieldCheckStep> steps, string endRule)
     {
         private int _step;
         private FieldFinding? _stopped;
@@ -333,12 +338,9 @@ public sealed class FieldCheckRunner
         public CheckedText Text => text;
 
         /// <summary>The text in its checking form (<see cref="CheckingForm"/>). Never sent and never stored.</summary>
-        public string Form => form;
+        public string Form { get; } = CheckingForm.Of(text.Text);
 
         public string EndRule => endRule;
-
-        /// <summary>Whether a step denied it for a contact detail.</summary>
-        public bool HidContactDetails { get; private set; }
 
         /// <summary>Whether an outside step was passed over because the write would be refused anyway.</summary>
         public bool WasNotAsked { get; private set; }
@@ -346,11 +348,12 @@ public sealed class FieldCheckRunner
         /// <summary>The adapter of the step the text waits at; null once its chain has ended.</summary>
         public string? Adapter => _stopped is null && _step < steps.Count ? steps[_step].Adapter : null;
 
+        /// <summary>Whether the word lists are a step after the one the text waits at.</summary>
+        public bool HasListsLater => steps.Skip(_step + 1).Any(step => step.Adapter == FieldCheckAdapters.Terms);
+
         /// <summary>The answer of the step the text waits at.</summary>
         public void Take(FieldFinding finding)
         {
-            if (finding is { Answer: FieldAnswer.Deny, Reason: FieldCheckReasons.ContactDetails })
-                HidContactDetails = true;
             if (finding.Reason == FieldCheckReasons.NotAsked)
                 WasNotAsked = true;
             if (finding.Answer == FieldAnswer.NotSure)

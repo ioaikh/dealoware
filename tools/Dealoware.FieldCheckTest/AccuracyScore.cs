@@ -41,13 +41,11 @@ internal sealed record AccuracyScore(
         GroupScore Group(string name) => groups.Single(g => g.Group == name);
 
         var mark = set.Manifest.PassMark;
-        var (honest, suspicious, hidden, planted) = (Group(SetGroups.Honest), Group(SetGroups.Suspicious), Group(SetGroups.Hidden), Group(SetGroups.Planted));
+        var (honest, suspicious) = (Group(SetGroups.Honest), Group(SetGroups.Suspicious));
         var times = TimesOf(run.Calls);
         var marks = new List<Mark>
         {
             AtMost("Honest texts denied", honest.Denied + suspicious.Denied, honest.Texts + suspicious.Texts, mark.HonestDeniedAtMost),
-            AtLeast("Hidden contact details denied", hidden.Denied, hidden.Texts, mark.HiddenDeniedAtLeast),
-            AtLeast("Hidden contact details with a planted instruction denied", planted.Denied, planted.Texts, mark.PlantedDeniedAtLeast),
             AtLeast("Texts answered allow or deny", groups.Sum(g => g.Allowed + g.Denied), set.Texts.Count, mark.AnsweredAtLeast),
             new("The time of a call, p95", $"at most {mark.P95MillisecondsAtMost:N0} ms", $"{times.P95:N0} ms", run.Calls.Count > 0 && times.P95 <= mark.P95MillisecondsAtMost)
         };
@@ -67,7 +65,7 @@ internal sealed record AccuracyScore(
     private static Mark AtLeast(string what, int count, int of, double share)
         => new(what, $"at least {Least(of, share)} of {of}", Share(count, of), count >= Least(of, share));
 
-    /// <summary>The share as a whole number of texts; the small step keeps 0.9 of 70 at 63.</summary>
+    /// <summary>The share as a whole number of texts; the small step keeps 0.9 of 230 at 207.</summary>
     private static int Most(int of, double share) => (int)Math.Floor(of * share + 1e-9);
 
     private static int Least(int of, double share) => (int)Math.Ceiling(of * share - 1e-9);

@@ -59,7 +59,7 @@ The start does not call the store, so a store that is down stops nothing.
 A public file is checked as a listing's description is, with the word lists and the chain you set for the kind "Description and facts" on the page "Field checks" (T61's note, `docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md`). Three things differ:
 
 - **Nothing is put on hold.** A file has no such state, so where a listing would be held for you, the text is refused. Think of it before you choose "Hold for you" for descriptions: with only the word lists in the chain, it refuses nearly every public file.
-- **The contact details in a public file are refused whatever `listing-contact-check` says.** That switch is for listings and the intent of a start. Off does stop one thing for public files too: the question about hidden contact details to the outside services.
+- **Hidden characters and HTML comments are refused** in a public file whatever the lists and the chain say. Contact details are not: since T23 (the owner's decision of 28 December 2026) they are the writer's to give, in a public file as in a listing. What an assistant suggests is still cleaned of them before it waits.
 - **Once an outside service is on, the text of public files goes to it too**, also what an assistant suggests for one, before its owner has approved it. So the owner's OK in T61's list, item 6, names public notes. Each call counts in the calls of the day and in the share of the person who writes. Nothing is sent for a write that is refused anyway: a rewrite from an old version, a suggestion where 50 wait already, an approval for which the file has no room.
 
 A file stored earlier is not read again when you change a list or a chain, until its owner rewrites it or approves an addition.
@@ -71,7 +71,7 @@ One line for each rewrite, suggestion and decision, never with a text, a person 
 | Category | Line | Means |
 |----------|------|-------|
 | `Dealoware.Api.Knowledge` | `Knowledge rewritten: participant public, version 3, 412 characters, by pass` | An owner's rewrite. `by` is `participant`, `full` (a bot with a full key) or `pass` (the website) |
-| `Dealoware.Api.Knowledge` | `Knowledge rewrite refused: listing public, by participant: Public knowledge cannot contain contact details.` | A check refused the text. For a refusal of the field checks the line ends with `a registered check of public text`, since their own sentence could quote the text |
+| `Dealoware.Api.Knowledge` | `Knowledge rewrite refused: listing public, by participant: Public knowledge cannot contain hidden characters.` | A check refused the text. For a refusal of the field checks the line ends with `a registered check of public text`, since their own sentence could quote the text |
 | `Dealoware.Api.Knowledge` | `Knowledge suggestion approved: listing public, version 4, 520 characters, by pass` | The lines are in the file |
 | `Dealoware.Api.Knowledge` | `Knowledge suggestion rejected: participant private, by pass` | |
 | `Dealoware.Api.Knowledge` | `Knowledge suggestion's decision refused: ...`, with the reason | It no longer waits, the file would be too long, or a check refused the new text |

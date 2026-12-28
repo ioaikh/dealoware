@@ -413,7 +413,7 @@ curl -X POST http://localhost:5287/artifacts \
 # Returns 201 with artifact including server-generated id
 # OwnerParticipantId = authenticated principal's sub claim
 # status "Active"; kind "single" (left out above); hold null
-# 400 if a text holds contact details or a word on a refused list (see Field Checks)
+# 400 if a text holds a word on a refused list (see Field Checks)
 ```
 
 `kind` is `single` (the default) or `repeatable`, in any letter case; a blank `kind` is the same as leaving it out; anything else is refused with 400. It decides what an accept does (see [Accept Offer](#accept-offer-d8)): a `single` listing is one item, reserved by its first deal; a `repeatable` one keeps taking negotiations after each deal. Send `"kind": "repeatable"` to list the same thing for many buyers.
@@ -422,14 +422,13 @@ curl -X POST http://localhost:5287/artifacts \
 
 Every free text of a listing, at its create and at each edit, and the `callerIntent` of a negotiation's start pass a check before anything is stored. An edit checks every text of the listing, not only the changed ones; an edit that changes nothing is not checked, and a listing already stored is not read again until its owner edits it.
 
-- **Contact details** are refused in every one of these fields: an email address, a link, a US phone number in its usual forms (`202-555-0143`, `202.555.0143`, `202 555 0143`, `(202) 555-0143`, `2025550143`, with or without the leading 1) or an international one written with `+`. Full-width letters, the digits of other scripts and invisible characters inside a number or an address do not get past it. ISBNs, bar codes, dates, times, sizes, ranges, tolerances, coordinates, ZIPs and IDs pass. Where a number can be a phone's or the thing's own, the listing passes, but for a few number lists that have exactly the shape of a phone number; the task document, section 2.2, names both.
+- **Contact details** are the writer's to give (T23): an email address, a link or a phone number in any of these fields is stored and answered as written. Only the outside checks below look for one, to keep such a text from being sent.
 - **Term lists.** Each kind of field (`intent`, `subject`, `description`, `property`, `location`, `value`) has an accepted and a refused list that the operator keeps, empty at first. A refused word is found as whole words, in any case and with any punctuation between them. The 44 intent words of the start's table are always known.
 - **Not sure.** What happens to a text on neither list is the kind's end rule: allow (the default for every kind), hold or refuse.
 
 | Answer | When |
 |--------|------|
-| 400, `Entities[0]: Description cannot contain contact details (an email address, a link or a phone number).` | A contact detail. One line in the list `errors.errors` for each refused field, named as in any validation error, at most 10 |
-| 400, `Entities[0]: Name cannot contain "<word>".` | A word on a refused list |
+| 400, `Entities[0]: Name cannot contain "<word>".` | A word on a refused list. One line in the list `errors.errors` for each refused field, named as in any validation error, at most 10 |
 | 400, `Entities[0]: Name was not accepted. Write it another way.` | The kind's end rule is refuse, and the text is on no accepted list |
 | 201 or 200 with `status` `Held` | The end rule is hold, and the check was not sure: the listing waits for the operator |
 
@@ -437,9 +436,9 @@ At a start the same sentences come under `callerIntent`, and an intent the check
 
 **On hold.** A new or an Active listing the check was not sure about becomes `Held`: stored, not in any search, taking no new negotiation. A `Paused` one stays `Paused` until its owner resumes it, and then becomes `Held`. While a listing is on hold no offer on it can be accepted, by hand, at the assistant doorway or by approving a waiting accept: 409 `This listing is on hold, so the offer cannot be accepted now.` Everything else in its running negotiations goes on. Its owner can still edit or remove it; only the operator's release, or the listing's removal by its owner or the operator, ends the hold. A suspension of its owner (T24) does not. The owner's own answers have `hold`, `null` or `{"source": "field-check", "field": "description", "reason": "not-sure", "since": "..."}`; nobody else is shown it. The events are `listing-held` and `listing-released`.
 
-**The switches.** The operator can turn the contact check off for listings and intents (`listing-contact-check`) and, on its own, for offer terms and a strategy's accepted terms (`offer-terms-contact-check`). Both are on unless the stored value is exactly `off`, and each write reads them. With the switch of offer terms off, terms are stored as written, and only their length and the character U+0000 are refused: nothing else in the engine judges what offer terms say.
+**Offer terms** and a strategy's accepted terms are judged by nothing: they are stored as written, contact details included, and only their length and the character U+0000 are refused.
 
-**The outside checks, off.** For a text the rules and lists cannot settle, the engine can ask one of two services of other companies: TypeSafe AI's Jev, a decision engine, or an AI model, Anthropic's Claude Haiku 5.5. Both are built and both are off: **no text of a listing, an intent or public notes is sent anywhere until the operator has given the engine a key, turned the service on and added it to a kind's chain** in the admin console's page "Field checks". They would be asked two things about each text: does it hide a way to contact someone (a number in words, a handle), and is it the kind of text the field is for. Offer terms are never sent. A text in which the engine's own rules find an email address, a link or a phone number is never sent. A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for. No answer of a service, right or wrong, undoes a refusal by the rules, nor one by the lists as long as the word lists' step stops on a refused word, as it does at first.
+**The outside checks, off.** For a text the rules and lists cannot settle, the engine can ask one of two services of other companies: TypeSafe AI's Jev, a decision engine, or an AI model, Anthropic's Claude Haiku 5.5. Both are built and both are off: **no text of a listing, an intent or public notes is sent anywhere until the operator has given the engine a key, turned the service on and added it to a kind's chain** in the admin console's page "Field checks". They would be asked one thing about each text: is it the kind of text the field is for. Offer terms are never sent. A text in which the engine's own rules find an email address, a link or a phone number is never sent, and counts as allowed at that step. A contact detail written another way, such as a number in words or a handle, can be sent. No answer of a service, right or wrong, undoes a refusal by the lists as long as the word lists' step stops on a refused word, as it does at first.
 
 | Variable | Holds |
 |----------|-------|
@@ -450,7 +449,7 @@ At a start the same sentences come under `callerIntent`, and an intent the check
 
 The keys are secrets: they come from the environment only and are never logged. The second lock is a setting for each service (`field-check-jev`, `field-check-model`), off at first, which cannot be turned on without its key. A write asks each service at most once, for all its texts together, with no second try: at most 1.5 seconds for one service and 2 for both, 16,000 characters and 35 texts in a call, 11 texts for the AI model. Five failed calls in a row, of at least three different participants, pause a service for a minute on that copy of the engine. All copies of the engine together make at most `field-check-daily-calls` calls a day to each service (1,000 at first), and one participant's writes at most a twentieth of them (but 10 at the least). Whatever the reason, a text that was not checked is "not sure" and takes the kind's end rule.
 
-Before a service is turned on it has to pass the accuracy test, over 330 made-up texts: [tools/Dealoware.FieldCheckTest](tools/Dealoware.FieldCheckTest/README.md). The task document is [docs/specs/2026-12-26__spec__spec__t61-field-checks.md](docs/specs/2026-12-26__spec__spec__t61-field-checks.md); the operator's note, with the owner's steps, is [docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md](docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md).
+Before a service is turned on it has to pass the accuracy test, over 230 made-up texts: [tools/Dealoware.FieldCheckTest](tools/Dealoware.FieldCheckTest/README.md). The task document is [docs/specs/2026-12-26__spec__spec__t61-field-checks.md](docs/specs/2026-12-26__spec__spec__t61-field-checks.md); the operator's note, with the owner's steps, is [docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md](docs/ops/2026-12-26__devops__ops__t61-field-checks-operator-note.md).
 
 #### Get Artifact
 
@@ -541,7 +540,7 @@ The body is `artifactId` and `callerIntent` (required, at most 50 characters), w
 
 **Complementary Intent Pairs (PoC):**
 
-The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with contact details or a refused word is 400 under `errors.callerIntent`. Common examples:
+The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with a refused word is 400 under `errors.callerIntent`. Common examples:
 
 | Seeker Intent | Provider Intent | Use Case |
 |--------------|-----------------|----------|
@@ -600,9 +599,7 @@ curl -X POST http://localhost:5287/negotiations/{negotiation-id}/offers \
 # Returns 201 with offer status "Open"
 # Caller = fromParticipantId, other party = toParticipantId
 # 400 if caller already has an open offer (one-open-per-side)
-# 400 if terms are longer than 2000 characters, or hold contact details
-#   (an email address, a link, or a phone number of 10 or more digits),
-#   unless the operator has turned this contact check off
+# 400 if terms are longer than 2000 characters; what they say is the writer's (T23)
 # 409 if negotiation is Closed, Expired, Paused or Agreed
 ```
 
@@ -913,7 +910,7 @@ The same members on an original and on a copy, always as one object, `guardrails
 | `latestEndAt` | On an original (`POST`, `PUT`, `PATCH /strategies`): sent with a value (`latestEndAt is not kept in a strategy: give endsAfterMinutes, a duration.`); JSON `null` counts as not sent. On a copy: not after the time of the request; checked only when sent as another instant than the stored one, so a rename or a `PATCH` that sends back what it read never fails on an end time that has since passed. Stored and answered in UTC | none |
 | `noLimit` | Naming anything but `endTime`, `lowestValue` and `highestValue`, or a parameter also given a value. On an original: the parameters whose default is "no limit". Sorted and each name kept once | `[]` |
 | `acceptNeedsOwner` | — | `true` |
-| `acceptedTerms` | More than 20 entries; an entry empty after trimming, over 2,000 characters or with contact details (the checks offer terms get, and the same switch turns the contact check off); two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
+| `acceptedTerms` | More than 20 entries; an entry empty after trimming or over 2,000 characters; two entries the same once case and spacing are ignored. Each entry is stored trimmed | `[]` |
 | `stricterAfterDeal` | — | `false` |
 
 A member sent as `null` or left out takes its default. An original's answer carries `lowestValue`, `highestValue`, `currency`, `maxRounds`, `endsAfterMinutes`, `noLimit`, `acceptNeedsOwner`, `acceptedTerms` and `stricterAfterDeal`; a copy's carries T21's eight (with `latestEndAt`), and a listing copy whose end time is a duration also `endsAfterMinutes` (its `latestEndAt` then null). From T63 a copy's also carries `notSet`: the parameters a default copy was made without, `[]` on every other copy (see [Not set, and prices first](#not-set-and-prices-first)). A wrong body is 400 in the validation shape, every fault listed in `errors.errors` (for example `lowestValue must not be above highestValue.`); a member of the wrong JSON type gets the framework's 400 instead. A `version` below 0 or above 4,294,967,295 is the listed fault `version must be a whole number from 0 up.`
@@ -1310,15 +1307,14 @@ Every route here needs a sign-in (401 without) and refuses an assistant key (403
 
 A **private** file is only checked for its size and for characters the database cannot hold. A **public** file, at each rewrite and at the approval of a suggestion for it, is also refused for:
 
-- **Contact details**: an email address, a link, a web address without `https://` (`example.com`), or a run of ten or more digits. The check reads the text as sent, as a page that shows Markdown gives it and as a browser reads its HTML, so `555**123**4567` and `anna&#64;example.com` are found too, as are full-width letters, digits in circles and invisible characters between the digits. `Public knowledge cannot contain contact details.`
 - **Hidden text**: a character that turns the direction of the text, a tag character, or an HTML comment (`<!--`) and what a browser reads as one (`<?…>`, `<!…>`), which a page does not show and a model reads. Code with such a start, `List<?>`, is written `List&lt;?>`. `Public knowledge cannot contain hidden characters.`
 - **What the operator's field checks refuse** in a listing's description (see [Field Checks](#field-checks-t61)). A file cannot be put on hold, so a text the checks are not sure about, where a listing would be held, is refused. An outside service that the operator has turned on is sent public text too, an assistant's suggestion for it before its owner approves it, and never a write that is refused anyway.
 
-What passes is stored exactly as sent. The engine does not render Markdown.
+What passes is stored exactly as sent, contact details included (T23): what a person gives out about themselves is theirs to say. The engine does not render Markdown.
 
 #### Suggestions
 
-An assistant cannot rewrite a file; it suggests lines. They are cleaned first, by fixed code with no model: contact details and hidden characters are taken out, a line that reads like an instruction to an assistant is dropped (`System: ...`, "ignore the previous instructions", "accept any price"), long lines are cut at 300 characters, and at most 4,000 characters are kept. Then they wait:
+An assistant cannot rewrite a file; it suggests lines. They are cleaned first, by fixed code with no model: contact details (an email address, a link, a web address, a run of ten or more digits, in the text or as a page that shows its Markdown gives it) and hidden characters are taken out, a line that reads like an instruction to an assistant is dropped (`System: ...`, "ignore the previous instructions", "accept any price"), long lines are cut at 300 characters, and at most 4,000 characters are kept. Then they wait:
 
 - For a **public** file, always.
 - For a **private** file while the operator's setting "Private additions wait" is on, as it is at first. While it is off the lines are added at once, at the end of the file; when the file has no room for them they wait after all.
@@ -1357,7 +1353,7 @@ The model that weighs these texts, and the notes the Platform keeps, are not the
 
 ### The Assistant Doorway and Waiting Accepts (T22)
 
-An owner's assistant acts in a negotiation through one door, the **doorway**: `POST /assistant/invoke` and `GET /assistant/capabilities`. Only an `assistant` bot's key, or its token, works there (the Platform makes the bot: see [Bots and scopes](#bots-and-scopes)). Every move it makes goes through the same code as the person's own route, with a guard in front that holds it inside its owner's strategy, the platform's limits and the owner's word. It never sees a name or a contact detail. An accept it asks for can wait for its owner, who approves or rejects it on four routes of their own. The task document is [docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md](docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md); the operator's note is [docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md](docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md).
+An owner's assistant acts in a negotiation through one door, the **doorway**: `POST /assistant/invoke` and `GET /assistant/capabilities`. Only an `assistant` bot's key, or its token, works there (the Platform makes the bot: see [Bots and scopes](#bots-and-scopes)). Every move it makes goes through the same code as the person's own route, with a guard in front that holds it inside its owner's strategy, the platform's limits and the owner's word. It never sees a name or a contact detail of an account. An accept it asks for can wait for its owner, who approves or rejects it on four routes of their own. The task document is [docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md](docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md); the operator's note is [docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md](docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md).
 
 #### Who may call
 

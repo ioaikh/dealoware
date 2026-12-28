@@ -9,10 +9,10 @@ namespace Dealoware.Domain.Knowledge;
 /// <summary>
 /// T47 (E9.1, E9.6, S7, task document 2.6): the checks on a knowledge file's body. Every body:
 /// no U+0000 and no lone surrogate (PostgreSQL can store neither), at most
-/// <see cref="MaxLength"/> characters. A public body also: no contact details, found on
-/// normalised copies (<see cref="Normalize"/>) of the text as sent and as a page that shows
-/// Markdown gives it (<see cref="MarkdownText"/>), and no hidden characters. The stored body is
+/// <see cref="MaxLength"/> characters. A public body also: no hidden characters. The stored body is
 /// never changed. The listing checks of a public body go through <see cref="IPublicKnowledgeCheck"/>.
+/// Contact details are the owner's to write (T23, task document 3.14); what finds them here is for
+/// <see cref="KnowledgeFilter"/>, which takes them out of what a model suggested.
 /// </summary>
 public static partial class KnowledgeText
 {
@@ -23,8 +23,6 @@ public static partial class KnowledgeText
 
     /// <summary>A lone surrogate: half of a pair, which a JSON <c>\uD800</c> escape can carry.</summary>
     public const string NotValidText = "Body must be valid text.";
-
-    public const string ContactDetails = "Public knowledge cannot contain contact details.";
 
     public const string HiddenCharacters = "Public knowledge cannot contain hidden characters.";
 
@@ -50,14 +48,12 @@ public static partial class KnowledgeText
         // Private: read by its owner and their own assistant alone (KNO-3).
         if (audience == KnowledgeAudience.Private)
             return null;
-        if (HasContactDetails(body))
-            return ContactDetails;
         return HasHiddenCharacters(body) ? HiddenCharacters : null;
     }
 
     /// <summary>Whether a refusal is one of the engine's own sentences above, not a registered check's.</summary>
     public static bool IsOwnRefusal(string refusal)
-        => refusal == HasNul || refusal is NotValidText or TooLong or ContactDetails or HiddenCharacters;
+        => refusal == HasNul || refusal is NotValidText or TooLong or HiddenCharacters;
 
     /// <summary>
     /// An email, the start of a link, a run of ten digits or more (<see cref="OfferTerms"/>' own
@@ -295,8 +291,8 @@ public static partial class KnowledgeText
         return kept.ToString();
     }
 
-    /// <summary>The number or the letter in a filled circle or square, which NFKC leaves as it is; null for any other character.</summary>
-    private static string? InFilledShape(int value) => value switch
+    /// <summary>The number or the letter in a filled circle or square, which NFKC leaves as it is; null for any other character. The prohibited list reads them too (T23).</summary>
+    internal static string? InFilledShape(int value) => value switch
     {
         (>= 0x24EB and <= 0x24FF) or (>= 0x2776 and <= 0x2793) or 0x1F10B or 0x1F10C
             => CharUnicodeInfo.GetNumericValue(char.ConvertFromUtf32(value), 0).ToString(CultureInfo.InvariantCulture),
@@ -306,13 +302,14 @@ public static partial class KnowledgeText
     };
 
     /// <summary>U+FDD0 to U+FDEF and the last two code points of each plane: never a character.</summary>
-    private static bool IsNoncharacter(int value) => value is >= 0xFDD0 and <= 0xFDEF || (value & 0xFFFE) == 0xFFFE;
+    internal static bool IsNoncharacter(int value) => value is >= 0xFDD0 and <= 0xFDEF || (value & 0xFFFE) == 0xFFFE;
 
     /// <summary>
     /// Format characters (Cf), control characters that are no tab or line break, every other
-    /// character Unicode marks as ignorable, and the keycap U+20E3.
+    /// character Unicode marks as ignorable, and the keycap U+20E3. The form in which the prohibited
+    /// list compares (T23, <see cref="Prohibited.ProhibitedForm"/>) drops the same ones.
     /// </summary>
-    private static bool IsNotSeen(Rune rune) => Rune.GetUnicodeCategory(rune) switch
+    internal static bool IsNotSeen(Rune rune) => Rune.GetUnicodeCategory(rune) switch
     {
         UnicodeCategory.Format => true,
         UnicodeCategory.Control => rune.Value is not ((>= 0x09 and <= 0x0D) or 0x85),

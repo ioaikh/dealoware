@@ -17,7 +17,7 @@ namespace Dealoware.Api.Admin;
 /// <see cref="BasePath"/>: the six chains, the entries of the two term lists, and the queue of words
 /// the AI model proposed. Behind the signed-in Core owner's session and, as every POST, PUT and
 /// DELETE under /admin, the Origin gate and the anti-forgery token of
-/// <see cref="AdminSessionMiddleware"/>. The page is <see cref="AdminFieldChecksPage"/>; the five
+/// <see cref="AdminSessionMiddleware"/>. The page is <see cref="AdminFieldChecksPage"/>; the three
 /// settings are the engine settings' (<see cref="AdminEngineSettingsEndpoints"/>), and the release
 /// of a listing is <see cref="AdminListingHoldEndpoints"/>'.
 /// <para>

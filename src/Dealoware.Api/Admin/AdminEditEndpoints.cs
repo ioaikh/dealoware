@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Dealoware.Api.Endpoints;
 using Dealoware.Application.FieldChecks;
+using Dealoware.Application.Prohibited;
 using Dealoware.Domain;
 using Dealoware.Domain.Admin;
 using Dealoware.Domain.Artifacts;
@@ -367,6 +369,7 @@ public static partial class AdminEditEndpoints
         IAdminAuditRecorder recorder,
         IAdminClock clock,
         IStrategyCopyRepository strategyCopies,
+        ProhibitedListCheck prohibitedList,
         FieldCheckRunner fieldCheck,
         FieldTermIntake proposals,
         TimeProvider engineClock,
@@ -475,6 +478,17 @@ public static partial class AdminEditEndpoints
             newTexts.Add(new CheckedText(FieldKinds.Subject, "name", name!));
         if (request.Has("description") && !string.IsNullOrWhiteSpace(description) && description != subject!.Description)
             newTexts.Add(new CheckedText(FieldKinds.Description, "description", description));
+        // T23 (task document 3.7): the prohibited list just before it, on the same texts; a word that
+        // only holds passes too.
+        var listed = await prohibitedList.CheckAsync(newTexts, cancellationToken);
+        if (listed.IsRefused)
+        {
+            prohibitedList.Log(ArtifactEndpoints.ListingName(id), listed);
+            db.ChangeTracker.Clear();
+            return AdminDeny.ValidationResult(
+                listed.Refusals.DistinctBy(r => r.Field).ToDictionary(r => r.Field, _ => AdminEditCopy.TextHasProhibitedWord));
+        }
+
         var check = await fieldCheck.CheckAsync(new FieldCheckRequest(newTexts), cancellationToken);
         if (check.IsRefused)
         {
@@ -605,7 +619,6 @@ public static partial class AdminEditEndpoints
     /// <summary>T61: the fixed sentence of a refused text; the text and the word are not repeated (Spec §5).</summary>
     private static string FieldCheckRefusal(FieldRefusal refusal) => refusal.Reason switch
     {
-        FieldCheckReasons.ContactDetails => AdminEditCopy.TextHasContactDetails,
         FieldCheckReasons.RefusedWord => AdminEditCopy.TextHasRefusedWord,
         _ => AdminEditCopy.TextNotAccepted
     };

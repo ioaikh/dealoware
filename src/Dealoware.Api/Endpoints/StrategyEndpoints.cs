@@ -1,10 +1,8 @@
 using Dealoware.Api.Auth;
-using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Strategies.Dtos;
 using Dealoware.Application.Strategies.Mapping;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Participants;
-using Dealoware.Domain.Settings;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
@@ -158,8 +156,6 @@ public static class StrategyEndpoints
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
-        IEngineSettingRepository settings,
-        FieldCheckSettings fieldChecks,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -178,8 +174,7 @@ public static class StrategyEndpoints
         var now = StrategyRules.ToStoredInstant(clock.GetUtcNow());
         // T62 (task document 2.14, 3.3): the end time's default only as a duration; "no limit" defaults.
         var (guardrails, endsAfterMinutes, noLimit, guardrailErrors) = StrategyRules.ValidateDefaults(
-            StrategyMapper.ToInput(request.Guardrails),
-            await fieldChecks.OfferTermsContactCheckAsync(settings, cancellationToken));
+            StrategyMapper.ToInput(request.Guardrails));
         var errors = StrategyRules.NameAndBodyFaults(request.Name, request.StrategyBody).Concat(guardrailErrors).ToList();
         if (errors.Count > 0)
             return Invalid(errors);
@@ -270,13 +265,11 @@ public static class StrategyEndpoints
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
-        IEngineSettingRepository settings,
-        FieldCheckSettings fieldChecks,
         TimeProvider clock,
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: true,
-            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, settings, fieldChecks, clock, cancellationToken);
+            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// Patches a strategy (partial update).
@@ -296,13 +289,11 @@ public static class StrategyEndpoints
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
-        IEngineSettingRepository settings,
-        FieldCheckSettings fieldChecks,
         TimeProvider clock,
         CancellationToken cancellationToken)
         => EditAsync(
             context, id, request, replace: false,
-            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, settings, fieldChecks, clock, cancellationToken);
+            strategyRepository, copyRepository, choices, participantRepository, apiKeyRepository, fieldPolicy, jwtService, unitOfWork, clock, cancellationToken);
 
     /// <summary>
     /// T21 (question 7 (a), task document 2.8, 3.1, 3.3, 3.4): the edit of an original. The checks,
@@ -328,8 +319,6 @@ public static class StrategyEndpoints
         IFieldPolicy fieldPolicy,
         JwtService jwtService,
         IEngineUnitOfWork unitOfWork,
-        IEngineSettingRepository settings,
-        FieldCheckSettings fieldChecks,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -363,8 +352,7 @@ public static class StrategyEndpoints
         {
             // T62 (task document 2.14, 3.3): the end time's default only as a duration.
             var (checkedGuardrails, checkedMinutes, checkedNoLimit, guardrailErrors) = StrategyRules.ValidateDefaults(
-                StrategyMapper.ToInput(request.Guardrails),
-                await fieldChecks.OfferTermsContactCheckAsync(settings, cancellationToken));
+                StrategyMapper.ToInput(request.Guardrails));
             errors.AddRange(guardrailErrors);
             guardrails = checkedGuardrails ?? guardrails;
             endsAfterMinutes = checkedMinutes;

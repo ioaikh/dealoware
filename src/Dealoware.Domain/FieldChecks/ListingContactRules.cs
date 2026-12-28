@@ -3,14 +3,15 @@ using System.Text.RegularExpressions;
 namespace Dealoware.Domain.FieldChecks;
 
 /// <summary>
-/// T61 (E1.8's first layer, task document 2.2): whether a listing's text, or the intent of a start,
-/// has a plain contact detail: an email address, a link or a phone number. The email and link
-/// patterns are those of offer terms (<see cref="Negotiations.OfferTerms"/>). The phone rule is
-/// narrower, since the offers' rule would refuse honest listings (a date with a time, an ISBN, a
-/// bar code; deviation D5): a US number, or <c>+</c> and 8 to 15 digits, with neither a letter nor a
-/// digit right before or after it. Where a number could be both, the listing passes: the forms given
-/// up for that are named in the task document. The text is read in its checking form
-/// (<see cref="CheckingForm"/>). The rules only find; they never change a text.
+/// T61 (task document 2.2), T23 (task document 3.14): whether a listing's text, the intent of a start
+/// or a public note has a plain contact detail: an email address, a link or a phone number. Nothing is
+/// refused or held for one: a text these rules find one in is never sent to an outside service, and a
+/// proposed word with one is not kept (<see cref="ProposedWords"/>). The email and link patterns are
+/// those of <see cref="Negotiations.OfferTerms"/>. The phone rule is narrower, since that one would
+/// take a date with a time, an ISBN or a bar code for a phone: a US number, or <c>+</c> and 8 to 15
+/// digits, with neither a letter nor a digit right before or after it. Where a number could be both,
+/// it is not taken for a phone. The text is read in its checking form (<see cref="CheckingForm"/>).
+/// The rules only find; they never change a text.
 /// </summary>
 public static partial class ListingContactRules
 {

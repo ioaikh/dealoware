@@ -41,6 +41,9 @@ public static class AdminConsoleCopy
     /// <summary>T61 (A6, task document 3.3): screen S-E3's nav entry, title and heading.</summary>
     public const string NavFieldChecks = "Field checks";
 
+    /// <summary>T23e (A5, task document 3.11): screen S-E4's nav entry, title and heading.</summary>
+    public const string NavProhibitedList = "Prohibited list";
+
     public const string SignOut = "Sign out";
 
     // ---- S-B1 Stats (Spec §6) ----
@@ -395,8 +398,9 @@ public static class AdminConsoleCopy
         Dealoware.Domain.FieldChecks.FieldCheckReasons.OverLimit => "the text did not fit in the call to the outside service",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Capped => "the calls of the day were used up",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Locked => "the outside service is off or has no key",
-        Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.NotAsked => "the outside service was not asked",
+        // T23: a new hold never has it; one a release before T23 made keeps its words.
+        Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
         _ => code
     };
 
@@ -528,8 +532,6 @@ public static class AdminConsoleCopy
     /// <summary>T61: each field check setting's name on S-E1, by its key.</summary>
     public static string FieldCheckSettingName(string key) => key switch
     {
-        Dealoware.Domain.Settings.FieldCheckSetting.OfferTermsContactCheckKey => "Contact check of offer terms",
-        Dealoware.Domain.Settings.FieldCheckSetting.ListingContactCheckKey => "Contact check of listings",
         Dealoware.Domain.Settings.FieldCheckSetting.JevKey => "Ask Jev (TypeSafe AI)",
         Dealoware.Domain.Settings.FieldCheckSetting.ModelKey => "Ask the AI model (Anthropic)",
         Dealoware.Domain.Settings.FieldCheckSetting.DailyCallsKey => "Outside calls in a day",
@@ -538,8 +540,7 @@ public static class AdminConsoleCopy
 
     /// <summary>
     /// T61 (task document 2.4): what goes to an outside service with the words, and which of them stay
-    /// here. Only what <c>ListingContactRules</c> finds stays; a hidden contact detail is what the
-    /// service is there to find, so it goes. T47: the text of a public knowledge file goes too, an
+    /// here. Only what <c>ListingContactRules</c> finds stays. T47: the text of a public knowledge file goes too, an
     /// assistant's suggestion for one before its owner has approved it.
     /// </summary>
     private const string WhatIsSent =
@@ -550,22 +551,14 @@ public static class AdminConsoleCopy
         "What an assistant suggests for public notes is sent before its owner approves it. "
         + "Nothing of the account, no price and no date is sent with them. "
         + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
-        + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.";
+        + "A contact detail written another way, such as a number in words or a handle, can be sent.";
 
     /// <summary>
-    /// T61 (task document 2.2, 2.4, 3.3): what each field check setting does, beside it on S-E1: for an
-    /// outside service, what is sent and to whom; for the listings' check, that off also turns off
-    /// the search for hidden contact details.
+    /// T61 (task document 2.4, 3.3): what each field check setting does, beside it on S-E1: for an
+    /// outside service, what is sent and to whom.
     /// </summary>
     public static string FieldCheckSettingAbout(string key) => key switch
     {
-        Dealoware.Domain.Settings.FieldCheckSetting.OfferTermsContactCheckKey =>
-            "When on, an offer's terms and a strategy's accepted terms cannot hold an email address, a link or a phone number. A change acts on the next offer.",
-        Dealoware.Domain.Settings.FieldCheckSetting.ListingContactCheckKey =>
-            "When on, a listing's texts and the intent of a start cannot hold an email address, a link or a phone number. "
-            + "Off also turns off the search for hidden contact details by the outside services, in public notes too. "
-            + "Public notes themselves can never hold an email address, a link or a phone number, whatever this says. "
-            + "A change acts on the next listing, start or change of public notes.",
         Dealoware.Domain.Settings.FieldCheckSetting.JevKey =>
             "When on, a chain on the Field checks page can ask Jev. " + WhatIsSent + "TypeSafe AI, another company. "
             + WhatIsNotSent,

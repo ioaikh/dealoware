@@ -10,6 +10,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
+using Dealoware.Domain.Prohibited;
 using Dealoware.Domain.Reports;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
@@ -328,7 +329,9 @@ public partial class AdminRouteDenialTests
         Guid Term,
         Guid DeletedTerm,
         Guid Proposal,
-        Guid GoneProposal)
+        Guid GoneProposal,
+        Guid Prohibited,
+        Guid DeletedProhibited)
     {
         /// <summary>Strings that are record data: names, both e-mail addresses, the terms, and every id.</summary>
         public IEnumerable<string> RecordData =>
@@ -341,6 +344,7 @@ public partial class AdminRouteDenialTests
             PlatformDefault.ToString("D"), DeletedPlatformDefault.ToString("D"),
             Report.ToString("D"),
             Term.ToString("D"), DeletedTerm.ToString("D"), Proposal.ToString("D"), GoneProposal.ToString("D"),
+            Prohibited.ToString("D"), DeletedProhibited.ToString("D"),
             Party.Sub
         ];
 
@@ -359,6 +363,8 @@ public partial class AdminRouteDenialTests
             // T61: an entry of a word list, and a proposed word that waits.
             "terms" => Term,
             "proposals" => Proposal,
+            // T23: a word of the prohibited list, with no category.
+            "prohibited-list" => Prohibited,
             _ => AdminRouteTable.NoSuchId
         };
 
@@ -377,6 +383,7 @@ public partial class AdminRouteDenialTests
             "reports" => Guid.NewGuid(),
             "terms" => DeletedTerm,
             "proposals" => GoneProposal,
+            "prohibited-list" => DeletedProhibited,
             _ => throw new ArgumentOutOfRangeException(nameof(row))
         };
 
@@ -385,7 +392,7 @@ public partial class AdminRouteDenialTests
 
     private static string TypeOf(AdminRoute row)
     {
-        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports", "terms", "proposals" })
+        foreach (var type in new[] { "participants", "artifacts", "negotiations", "offers", "audit", "platform-defaults", "reports", "terms", "proposals", "prohibited-list" })
         {
             if (row.Pattern.Contains($"/{type}/{{id:guid}}", StringComparison.Ordinal))
                 return type;
@@ -427,8 +434,8 @@ public partial class AdminRouteDenialTests
         var (deletedNegotiation, _) = Negotiation.Create(artifact.Id, party.Sub, other.Sub, "sell", "buy", null, null);
         db.Negotiations.AddRange(open!, deletedNegotiation!);
 
-        var (openOffer, _) = Offer.Create(open!.Id, party.Sub, other.Sub, 123.45m, "usd", $"{tag}-terms", checkContact: true);
-        var (deletedOffer, _) = Offer.Create(deletedNegotiation!.Id, party.Sub, other.Sub, 9m, "usd", $"{tag}-old-terms", checkContact: true);
+        var (openOffer, _) = Offer.Create(open!.Id, party.Sub, other.Sub, 123.45m, "usd", $"{tag}-terms");
+        var (deletedOffer, _) = Offer.Create(deletedNegotiation!.Id, party.Sub, other.Sub, 9m, "usd", $"{tag}-old-terms");
         db.Offers.AddRange(openOffer!, deletedOffer!);
         await db.SaveChangesAsync();
 
@@ -463,6 +470,16 @@ public partial class AdminRouteDenialTests
         await db.FieldCheckTerms.Where(t => t.Id == deletedTerm.Id).ExecuteDeleteAsync();
         await db.FieldTermProposals.Where(p => p.Id == goneProposal.Id).ExecuteDeleteAsync();
 
+        // T23: two words of the prohibited list, one live, one soft-deleted. The words of the tests before
+        // this one go first: every test here seeds its own, and the list has a largest number of live rows.
+        await db.ProhibitedEntries.Where(e => e.DeletedAt == null && e.Text.StartsWith("rec"))
+            .ExecuteUpdateAsync(s => s.SetProperty(e => e.DeletedAt, at));
+        var prohibited = ProhibitedEntry.Term($"{tag} word", null, ProhibitedOutcome.Hold, at);
+        var deletedProhibited = ProhibitedEntry.Term($"{tag} old word", null, ProhibitedOutcome.Hold, at);
+        deletedProhibited.Delete(at);
+        db.ProhibitedEntries.AddRange(prohibited, deletedProhibited);
+        await db.SaveChangesAsync();
+
         // One audit entry about the live participant, written by a real edit.
         var session = await NewSessionAsync();
         var etag = await ETagAsync($"/admin/api/participants/{party.Id}", session);
@@ -480,7 +497,8 @@ public partial class AdminRouteDenialTests
 
         return new Seed(
             tag, party, other, deletedParty, artifact, deletedArtifact, open, deletedNegotiation, openOffer!, deletedOffer!, audit,
-            platformDefault.Id, deletedPlatformDefault.Id, report.Id, term.Id, deletedTerm.Id, proposal.Id, goneProposal.Id);
+            platformDefault.Id, deletedPlatformDefault.Id, report.Id, term.Id, deletedTerm.Id, proposal.Id, goneProposal.Id,
+            prohibited.Id, deletedProhibited.Id);
     }
 
     /// <summary>
@@ -489,7 +507,7 @@ public partial class AdminRouteDenialTests
     /// </summary>
     private async Task<string> EditTokenAsync(AdminRoute row, Seed seed, Guid session)
     {
-        if (TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults" or "reports")
+        if (TypeOf(row) is "participants" or "artifacts" or "negotiations" or "offers" or "platform-defaults" or "reports" or "prohibited-list")
             return await ETagAsync($"/admin/api/{TypeOf(row)}/{seed.LiveId(row)}", session);
         if (row.Pattern is AdminEngineSettingsEndpoints.ListingLimitPath or AdminEngineSettingsEndpoints.PauseLimitPath
             || AdminEngineSettingsEndpoints.FieldCheckPaths.Values.Contains(row.Pattern))
@@ -534,8 +552,8 @@ public partial class AdminRouteDenialTests
 
     /// <summary>
     /// Every row of the four entity tables, of the engine settings, of the
-    /// platform default strategies (T63c), of the reports (T24) and of the field
-    /// checks and the listings' holds (T61), every
+    /// platform default strategies (T63c), of the reports (T24), of the field
+    /// checks and the listings' holds (T61) and of the prohibited list (T23), every
     /// column the admin can see or change, as one string. Equal strings:
     /// nothing in them changed.
     /// </summary>
@@ -577,9 +595,10 @@ public partial class AdminRouteDenialTests
         var terms = (await db.FieldCheckTerms.AsNoTracking().ToListAsync()).Where(t => t.Id != withoutTerm).OrderBy(t => t.Id);
         var proposals = (await db.FieldTermProposals.AsNoTracking().ToListAsync()).OrderBy(p => p.Id);
         var holds = (await db.ListingHolds.AsNoTracking().ToListAsync()).OrderBy(h => h.Id);
+        var prohibited = (await db.ProhibitedEntries.AsNoTracking().ToListAsync()).OrderBy(e => e.Id);
         return JsonSerializer.Serialize(new
         {
-            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds
+            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited
         });
     }
 

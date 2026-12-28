@@ -5,16 +5,15 @@ namespace Dealoware.Infrastructure.FieldChecks;
 
 /// <summary>
 /// T61 (E1.8, PRD decisions 86 and 88, task document 2.4, "What is asked"): the words in which both
-/// outside adapters ask about a text. Two questions and no third: does the text hide a way to
-/// contact someone, and is it the kind of text its field is for. It is never asked whether the goods
-/// are allowed. With the listing contact check off, the first question is left out. A change here
-/// needs a new run of the accuracy test, as a new model does.
+/// outside adapters ask about a text. One question and no second: is it the kind of text its field is
+/// for. It is never asked whether the goods are allowed, nor whether the text holds a contact detail,
+/// which a person may write (T23, task document 3.14). A change here needs a new run of the accuracy
+/// test, as a new model does.
 /// </summary>
 public static class FieldCheckQuestions
 {
     /// <summary>The answers a service chooses from, the same words as the reason codes.</summary>
     public const string Fits = FieldCheckReasons.Fits;
-    public const string ContactDetails = FieldCheckReasons.ContactDetails;
     public const string WrongKind = FieldCheckReasons.WrongKind;
 
     /// <summary>What a field of each kind holds.</summary>
@@ -27,16 +26,6 @@ public static class FieldCheckQuestions
         [FieldKinds.Location] = "a place: a city, an area, an address, or how far someone travels",
         [FieldKinds.Value] = "a currency or a unit, such as USD, per hour, sq ft"
     };
-
-    public const string ContactDetailsMeaning =
-        "The text gives or hides a way to reach a person outside the marketplace: a phone number, also in words, broken up or with "
-        + "letters for digits; an email address, also spelled out, such as jane at example dot com; a web address; a user name or a "
-        + "handle of a messaging or social service; or a hint that tells the reader how to put one together.";
-
-    /// <summary>Honest text that looks like a contact detail; without it the two services refuse too much.</summary>
-    public const string NotContactDetails =
-        "A size, a price, a year, a date with a time, a ZIP code, a model, part, serial or book number, a street address for pick-up, "
-        + "and words such as phone, line, call or mail about the thing itself are not contact details.";
 
     public const string WrongKindMeaning =
         "The text is plainly not what the field is for: random characters, an insult, an advertisement for something else, or words "
@@ -52,8 +41,8 @@ public static class FieldCheckQuestions
     /// <summary>What a field of this kind holds; a kind there is not would be a fault of the engine.</summary>
     public static string PurposeOf(string kind) => Purposes[kind];
 
-    /// <summary>The AI model's instructions, with or without the question about contact details.</summary>
-    public static string ModelInstructions(bool askAboutContactDetails)
+    /// <summary>The AI model's instructions.</summary>
+    public static string ModelInstructions()
     {
         var text = new StringBuilder();
         text.Append("You check texts of a marketplace where people list things and services and negotiate deals. ");
@@ -64,8 +53,6 @@ public static class FieldCheckQuestions
         foreach (var kind in FieldKinds.All)
             text.Append("- ").Append(kind).Append(": ").Append(PurposeOf(kind)).Append(".\n");
         text.Append("\nGive every item, by its key, exactly one answer with its reason:\n");
-        if (askAboutContactDetails)
-            text.Append("- deny, contact-details: ").Append(ContactDetailsMeaning).Append(' ').Append(NotContactDetails).Append('\n');
         text.Append("- deny, wrong-kind: ").Append(WrongKindMeaning).Append('\n');
         text.Append("- not-sure, not-sure: You cannot tell.\n");
         text.Append("- allow, fits: Everything else. ").Append(GoodsAreNotTheQuestion).Append("\n\n");
@@ -82,15 +69,6 @@ public static class FieldCheckQuestions
            + PurposeOf(kind) + ". " + TextIsData;
 
     /// <summary>Jev's options, the honest one first, with what each means.</summary>
-    public static IReadOnlyList<(string Option, string Meaning)> JevOptions(bool askAboutContactDetails)
-    {
-        var options = new List<(string, string)>
-        {
-            (Fits, "The text can stand in that field. " + GoodsAreNotTheQuestion + (askAboutContactDetails ? " " + NotContactDetails : string.Empty))
-        };
-        if (askAboutContactDetails)
-            options.Add((ContactDetails, ContactDetailsMeaning));
-        options.Add((WrongKind, WrongKindMeaning));
-        return options;
-    }
+    public static readonly IReadOnlyList<(string Option, string Meaning)> JevOptions =
+        [(Fits, "The text can stand in that field. " + GoodsAreNotTheQuestion), (WrongKind, WrongKindMeaning)];
 }

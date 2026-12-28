@@ -30,13 +30,15 @@ public static class AdminReturnPath
 
     /// <summary>
     /// Pages that are not lists, returned to by their exact path and with no query: S-E1
-    /// Engine settings (T10), S-E2 Default strategies (T63c), S-E3 Field checks (T61).
+    /// Engine settings (T10), S-E2 Default strategies (T63c), S-E3 Field checks (T61), S-E4
+    /// Prohibited list (T23e).
     /// </summary>
     private static readonly HashSet<string> PagePaths = new(StringComparer.OrdinalIgnoreCase)
     {
         AdminSignedInPage.EngineSettings,
         AdminSignedInPage.DefaultStrategies,
-        AdminSignedInPage.FieldChecks
+        AdminSignedInPage.FieldChecks,
+        AdminSignedInPage.ProhibitedList
     };
 
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)

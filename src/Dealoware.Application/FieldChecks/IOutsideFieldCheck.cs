@@ -30,13 +30,11 @@ public sealed record OutsideFieldText(int Position, string Kind, string Text);
 /// <paramref name="DailyCalls"/> are for the counters.
 /// </summary>
 /// <param name="Texts">The texts, at most <see cref="FieldCheckRunner.MaxCallTexts"/> (<see cref="FieldCheckRunner.MaxModelCallTexts"/> for the AI model) and <see cref="FieldCheckRunner.MaxCallCharacters"/> characters together.</param>
-/// <param name="AskAboutContactDetails">False with the listing contact check off: only whether the text fits its field is asked.</param>
 /// <param name="ParticipantId">Whose write it is, for that participant's share of the daily cap and for the pause, which one participant alone does not cause; null for the operator's.</param>
 /// <param name="DailyCalls">The daily cap in force.</param>
 /// <param name="TimeLimit">The time the whole call may take, the counters included; none left means no call.</param>
 public sealed record OutsideFieldCall(
     IReadOnlyList<OutsideFieldText> Texts,
-    bool AskAboutContactDetails,
     string? ParticipantId,
     int DailyCalls,
     TimeSpan TimeLimit);

@@ -29,8 +29,8 @@ public static class FieldCheckReasons
     public const string RefusedWord = "refused-word";
 
     /// <summary>
-    /// Deny: an outside adapter found a hidden contact detail. Not sure: the contact rules found a
-    /// plain one with their switch off, so the text was never sent.
+    /// Allow: the engine's rules found a contact detail, which a person may write, so the text was
+    /// not sent to the outside service (T23, task document 3.14).
     /// </summary>
     public const string ContactDetails = "contact-details";
 

@@ -84,7 +84,7 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
         public static ProviderAnswer Good(string outcome = ProviderAnswer.Answered)
             => new([FieldFinding.Allow(FieldCheckReasons.Fits), FieldFinding.Deny(FieldCheckReasons.WrongKind)], "a-model", 210, 9, outcome);
 
-        public Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, bool askAboutContactDetails, CancellationToken cancellationToken)
+        public Task<ProviderAnswer> AskAsync(IReadOnlyList<OutsideFieldText> texts, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
             return Answers(cancellationToken);
@@ -124,7 +124,7 @@ public class FieldCheckLimitTests : IClassFixture<FieldCheckHost>, IAsyncLifetim
     }
 
     private static OutsideFieldCall Call(string? who = Ana, int cap = 1_000, TimeSpan? time = null)
-        => new(Texts, AskAboutContactDetails: true, who, cap, time ?? Plenty);
+        => new(Texts, who, cap, time ?? Plenty);
 
     private static async Task<string> ReasonAsync(OutsideFieldCheck copy, OutsideFieldCall call)
     {

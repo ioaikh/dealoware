@@ -150,6 +150,7 @@ public static class AdminRouteTable
         Page(AdminSignedInPage.DefaultStrategies, "S-E2"),
         Page(AdminSignedInPage.Reports, "S-F1"),
         Page(AdminSignedInPage.FieldChecks, "S-E3"),
+        Page(AdminSignedInPage.ProhibitedList, "S-E4"),
 
         // ---- Signed in: the JSON routes ----
         Api(Get, "/admin/api/me"),
@@ -223,12 +224,8 @@ public static class AdminRouteTable
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/suspend"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent"),
         Api(Post, AdminReportEndpoints.BasePath + "/{id:guid}/remove"),
-        // T61 (task document 2.4, 2.7, 3.3): the field checks' five settings, and the chains, the
+        // T61 (task document 2.4, 2.7, 3.3): the field checks' three settings, and the chains, the
         // entries of the word lists and the queue of proposed words.
-        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
-        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["listing-contact-check"]),
-        Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
-        Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["offer-terms-contact-check"]),
         Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
         Api(Patch, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-jev"]),
         Api(Get, AdminEngineSettingsEndpoints.FieldCheckPaths["field-check-model"]),
@@ -243,6 +240,13 @@ public static class AdminRouteTable
         Api(Get, AdminFieldChecksEndpoints.ProposalsPath),
         Api(Post, AdminFieldChecksEndpoints.ProposalsPath + "/{id:guid}/approve"),
         Api(Post, AdminFieldChecksEndpoints.ProposalsPath + "/{id:guid}/reject"),
+        // T23 (task document 3.11): the prohibited list.
+        Api(Get, AdminProhibitedListEndpoints.BasePath),
+        Api(Post, AdminProhibitedListEndpoints.BasePath),
+        Api(Get, AdminProhibitedListEndpoints.BasePath + "/{id:guid}"),
+        Api(Patch, AdminProhibitedListEndpoints.BasePath + "/{id:guid}"),
+        Api(Delete, AdminProhibitedListEndpoints.BasePath + "/{id:guid}"),
+        Api(Post, AdminProhibitedListEndpoints.BasePath + "/{id:guid}/delete-intent"),
 
         // ---- Test only: Development and Testing; gone in Production ----
         new(AdminCsrfProbeEndpoint.Path, [Post], AdminRouteClass.TestOnly),
@@ -262,8 +266,9 @@ public static class AdminRouteTable
     /// Engine settings (T10 spec §8.3). Each screen is a page row of the
     /// table, or says here why it has no route of its own. T63 adds S-E2,
     /// the platform default strategies (task document 2.5), T24 S-F1, the
-    /// reports queue (task document 4.3), and T61 S-E3, the field checks
-    /// (task document 3.3).
+    /// reports queue (task document 4.3), T61 S-E3, the field checks
+    /// (task document 3.3), and T23 S-E4, the prohibited list (task
+    /// document 3.11).
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string?> SpecScreens = new Dictionary<string, string?>
     {
@@ -277,6 +282,6 @@ public static class AdminRouteTable
         ["S-D1"] = null, ["S-D2"] = null,
         ["S-D3"] = "We can't find that page: the answer to a signed-in GET of a page path no route answers (UseAdminPageNotFound).",
         ["S-D4"] = "You can't do that: not built; no signed-in page is refused (T08 architecture step, question 2).",
-        ["S-E1"] = null, ["S-E2"] = null, ["S-E3"] = null, ["S-F1"] = null
+        ["S-E1"] = null, ["S-E2"] = null, ["S-E3"] = null, ["S-E4"] = null, ["S-F1"] = null
     };
 }

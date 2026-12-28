@@ -48,7 +48,7 @@ public sealed class Offer
     public string? Currency { get; private set; }
 
     /// <summary>
-    /// Optional terms string. NO contact/PII.
+    /// Optional terms string, as written.
     /// </summary>
     public string? Terms { get; private set; }
 
@@ -93,7 +93,6 @@ public sealed class Offer
         decimal? amount,
         string? currency,
         string? terms,
-        bool checkContact,
         uint? artifactVersion = null)
     {
         var errors = new List<string>();
@@ -125,7 +124,7 @@ public sealed class Offer
         if (StoredText.HasNul(currency))
             errors.Add(StoredText.NulFault("Currency"));
 
-        if (OfferTerms.Refusal(terms, checkContact) is { } termsRefusal)
+        if (OfferTerms.Refusal(terms) is { } termsRefusal)
             errors.Add(termsRefusal);
         else if (StoredText.HasNul(terms))
             errors.Add(OfferTerms.HasNul);

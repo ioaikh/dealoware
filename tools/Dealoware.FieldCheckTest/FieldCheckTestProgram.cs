@@ -120,7 +120,7 @@ internal static class FieldCheckTestCommand
             }
 
             key = given;
-            output.WriteLine("Sending the set. It takes about five minutes.");
+            output.WriteLine("Sending the set. It takes about three minutes.");
         }
 
         var started = DateTimeOffset.UtcNow;

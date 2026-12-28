@@ -26,7 +26,7 @@ public sealed class KnowledgeSuggestionTests : IClassFixture<KnowledgeHost>
 {
     private const string NoLongerWaiting = "This suggestion is no longer waiting.";
     private const string FileTooLong = "Adding this suggestion would make the file longer than 16,000 characters. Shorten the file first.";
-    private const string ContactDetails = "Public knowledge cannot contain contact details.";
+    private const string HiddenCharacters = "Public knowledge cannot contain hidden characters.";
     private const string BadStatus = "status must be waiting or all.";
     private const string BadCursor = "cursor is not valid.";
 
@@ -450,18 +450,18 @@ public sealed class KnowledgeSuggestionTests : IClassFixture<KnowledgeHost>
         using var client = ListingTestHarness.ClientOf(host, owner.Party.Person);
         var file = $"{OwnFiles}/public";
 
-        // Neither text holds a number of ten digits; the file with the lines added would.
-        await WriteOkAsync(client, file, "We restore old bicycles. 07700");
-        var number = await StoreAsync(_host, owner.ForOwn("900123 is the frame's own number.", Public));
+        // Neither text holds what a browser reads as a comment; the file with the lines added, one block of HTML, would.
+        await WriteOkAsync(client, file, "<p>We restore old bicycles.");
+        var weight = await StoreAsync(_host, owner.ForOwn("Weight <! 5 kg", Public));
         asked.Clear();
-        await AssertRefusedAsync(ApproveAsync(client, number.Id), ContactDetails);
+        await AssertRefusedAsync(ApproveAsync(client, weight.Id), HiddenCharacters);
         Assert.Empty(asked);
-        await AssertStillWaitsAsync(client, number.Id);
+        await AssertStillWaitsAsync(client, weight.Id);
 
         // A registered check: asked with the whole new body, with no transaction open; its reason is the answer and no log's.
         var fireworks = await StoreAsync(_host, owner.ForOwn("We also sell fireworks.", Public));
         _host.LogCollector.Clear();
-        const string joined = "We restore old bicycles. 07700\nWe also sell fireworks.";
+        const string joined = "<p>We restore old bicycles.\nWe also sell fireworks.";
         await AssertRefusedAsync(ApproveAsync(client, fireworks.Id), $"Not allowed: \"{joined}\"");
         Assert.Equal([(joined, false)], asked);
         await AssertStillWaitsAsync(client, fireworks.Id);
@@ -474,12 +474,42 @@ public sealed class KnowledgeSuggestionTests : IClassFixture<KnowledgeHost>
         // Its owner rewrites the file, and approves what may stand there now. A private file is not asked.
         asked.Clear();
         await WriteOkAsync(client, file, "We restore old bicycles.", version: 1);
-        var (_, written) = await ApproveOkAsync(client, number.Id);
-        Assert.Equal("We restore old bicycles.\n900123 is the frame's own number.", written.GetProperty("body").GetString());
+        var (_, written) = await ApproveOkAsync(client, weight.Id);
+        Assert.Equal("We restore old bicycles.\nWeight <! 5 kg", written.GetProperty("body").GetString());
         asked.Clear();
         var own = await StoreAsync(_host, owner.ForOwn("We also sell fireworks. 07700\n900123"));
         await ApproveOkAsync(client, own.Id);
         Assert.Empty(asked);
+    }
+
+    /// <summary>
+    /// T23-80: a public file with contact details takes an approved suggestion and keeps them, also
+    /// where the lines added make a number whole. What the assistant itself sent still loses its own
+    /// contact details before it waits (T47-10, T47-13).
+    /// </summary>
+    [Fact]
+    public async Task T23_80_AtTheApproval_ThePersonsOwnContactDetailsStay_AndTheAssistantsNeverWaited()
+    {
+        var owner = await OwnerAsync();
+        const string file = $"{OwnFiles}/public", own = "Write to anna@example.com, call 202-555-0143 or see www.example.org. 07700";
+        await WriteOkAsync(owner.Client, file, own);
+
+        var number = await StoreAsync(_host, owner.ForOwn("900123 is the frame's own number.", Public));
+        var (_, joined) = await ApproveOkAsync(owner.Client, number.Id);
+        const string both = own + "\n900123 is the frame's own number.";
+        Assert.Equal(both, joined.GetProperty("body").GetString());
+
+        var sent = await DoorwayKnowledgeSupport.WaitsAsync(DoorwayKnowledgeSupport.SuggestAsync(
+            owner.Party.Assistant, KnowledgeSubjectKind.Participant, Public, "Collection on weekdays.\nWrite to bert@example.net\nor call 202-555-0177"));
+        var (suggestion, approved) = await ApproveOkAsync(owner.Client, sent.Id);
+        var body = approved.GetProperty("body").GetString()!;
+        Assert.StartsWith(both + "\nCollection on weekdays.", body, StringComparison.Ordinal);
+        foreach (var text in new[] { suggestion.GetProperty("lines").GetRawText(), body })
+        {
+            Assert.DoesNotContain("bert", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("example.net", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("0177", text, StringComparison.Ordinal);
+        }
     }
 
     [Theory]

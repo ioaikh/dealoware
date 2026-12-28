@@ -24,7 +24,7 @@ public class OfferWithdrawTests
     public void TD_ADM_063_Withdraw_MakerOnly_SetsWithdrawn()
     {
         var negotiationId = Guid.NewGuid();
-        var (offer, errors) = Offer.Create(negotiationId, "maker-sub", "counter-sub", 10m, "USD", null, checkContact: true);
+        var (offer, errors) = Offer.Create(negotiationId, "maker-sub", "counter-sub", 10m, "USD", null);
         Assert.Empty(errors);
         Assert.NotNull(offer);
 
@@ -39,7 +39,7 @@ public class OfferWithdrawTests
     [Fact]
     public void TD_ADM_063_Withdraw_RejectedWhenNotOpen()
     {
-        var (offer, _) = Offer.Create(Guid.NewGuid(), "maker-sub", "counter-sub", 10m, "USD", null, checkContact: true);
+        var (offer, _) = Offer.Create(Guid.NewGuid(), "maker-sub", "counter-sub", 10m, "USD", null);
         Assert.True(offer!.Accept("counter-sub"));
         Assert.False(offer.Withdraw("maker-sub"));
         Assert.Equal(OfferStatus.Accepted, offer.Status);

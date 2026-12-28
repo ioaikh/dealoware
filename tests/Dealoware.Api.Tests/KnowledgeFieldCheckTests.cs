@@ -18,15 +18,15 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T47-09 (E9.6, E1.8, task document 2.6, D3; T61's task document, section 1): T61's field check
-/// behind the seam of public knowledge, as the engine registers it. The whole text passes the listing
-/// contact rules and the chain of descriptions, and no other kind's; a refused word, an end rule that
+/// behind the seam of public knowledge, as the engine registers it. The whole text passes the
+/// chain of descriptions, and no other kind's; a refused word, an end rule that
 /// refuses and one that would hold a listing are each a refusal with the check's own sentence, and no
 /// hold is made; with the starting setup an ordinary text passes. An outside service is asked once
 /// with the text as it is, within the share of the participant whose request it is, and a word the AI
 /// model proposes waits for the operator. At the owner's rewrite a refusal is 400 with that sentence,
-/// and nothing is written. The engine's own contact check of public knowledge
-/// (<c>KnowledgeText</c>) comes before the seam and has no switch. Runs on SQLite, and in the
-/// PostgreSQL CI job, which runs this class by its name.
+/// and nothing is written. T23-80, T23-81: a contact detail refuses nothing, and a text in which the
+/// engine's own rules find one is sent to no outside service. Runs on SQLite, and in the PostgreSQL CI
+/// job, which runs this class by its name.
 /// </summary>
 [Collection("WebAppTests")]
 public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLifetime
@@ -76,7 +76,8 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
         await using (var scope = _host.Services.CreateAsyncScope())
         {
             Assert.Equal(
-                [typeof(PassingPublicKnowledgeCheck), typeof(PublicKnowledgeFieldCheck)],
+                // T23: the prohibited list before it, so that no outside call is made for a text the list refuses.
+                [typeof(PassingPublicKnowledgeCheck), typeof(PublicKnowledgeProhibitedCheck), typeof(PublicKnowledgeFieldCheck)],
                 scope.ServiceProvider.GetServices<IPublicKnowledgeCheck>().Select(c => c.GetType()));
         }
 
@@ -123,15 +124,27 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
         Assert.Null(await ReasonAsync(_host, Text));
     }
 
-    [Fact]
-    public async Task T47_09_TheListingContactRules_ReadThePublicText_WhileTheirSwitchIsOn_TheEnginesOwnCheckHasNone()
+    /// <summary>
+    /// T23-80, T23-81: with the starting setup, and with a service on that would refuse every text,
+    /// one with a contact detail passes and is not sent. The end rule does not judge it either.
+    /// </summary>
+    [Theory]
+    [InlineData("Write to anna@example.com")]
+    [InlineData("call 202-555-0143 after six")]
+    [InlineData("see www.example.org")]
+    public async Task T23_80_AContactDetail_RefusesNoPublicText_AndIsSentToNoService(string contact)
     {
-        const string contact = "Write to anna@example.com";
-        Assert.Equal("Public knowledge cannot contain contact details (an email address, a link or a phone number).", await ReasonAsync(_host, contact));
-
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
         Assert.Null(await ReasonAsync(_host, contact));
-        Assert.Equal(KnowledgeText.ContactDetails, KnowledgeText.Refusal(contact, KnowledgeAudience.Public));
+
+        var services = new FakeServices { Says = _ => "wrong-kind" };
+        await using var copy = WithKeys(_host, services, jev: false);
+        await SetChainAsync(_host, FieldKinds.Description, FieldCheckEndRules.Refuse, Step(FieldCheckAdapters.Model));
+        await SetAsync(_host, FieldCheckSetting.ModelKey, FieldCheckSetting.On);
+        var owner = await RegisterAsync(_host, "owner");
+        Assert.Null(await ReasonAsync(copy, contact, owner.Sub));
+        Assert.Empty(services.Sent);
+        Assert.Equal(NotAccepted, await ReasonAsync(copy, Text, owner.Sub));
+        Assert.Single(services.Sent);
     }
 
     [Fact]
@@ -158,10 +171,6 @@ public class KnowledgeFieldCheckTests : IClassFixture<FieldCheckHost>, IAsyncLif
         Assert.Equal((FieldKinds.Description, FieldTermLists.Refuse, "old bicycles", FieldTermProposal.Pending), (word.Kind, word.List, word.Term, word.State));
 
         // Its deny is a refusal in the engine's own words; its doubt too, since a file cannot be held.
-        services.Says = _ => "contact-details";
-        Assert.Equal(
-            "Public knowledge cannot contain contact details in any form (an email address, a link or a phone number).",
-            await ReasonAsync(copy, "Find me where the bird sings, under the name of the shop", owner.Sub));
         foreach (var says in new[] { "wrong-kind", "not-sure" })
         {
             services.Says = _ => says;

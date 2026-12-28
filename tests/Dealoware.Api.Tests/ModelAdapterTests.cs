@@ -34,8 +34,8 @@ public sealed class ModelAdapterTests : IDisposable
 
     public void Dispose() => _model.Dispose();
 
-    private Task<ProviderAnswer> AskAsync(bool contact = true, params OutsideFieldText[] texts)
-        => _model.AskAsync(texts.Length == 0 ? Two : texts, contact, CancellationToken.None);
+    private Task<ProviderAnswer> AskAsync(params OutsideFieldText[] texts)
+        => _model.AskAsync(texts.Length == 0 ? Two : texts, CancellationToken.None);
 
     private void Answers(params object[] items) => _services.Answer = (_, _) => Task.FromResult(Json(ModelBody(items)));
 
@@ -70,14 +70,14 @@ public sealed class ModelAdapterTests : IDisposable
             Two.Select(t => (t.Position.ToString(), t.Kind, t.Text)),
             items.Select(i => (i.GetProperty("key").GetString()!, i.GetProperty("kind").GetString()!, i.GetProperty("text").GetString()!)));
         var system = body.GetProperty("system").GetString()!;
-        Assert.Equal(FieldCheckQuestions.ModelInstructions(askAboutContactDetails: true), system);
+        Assert.Equal(FieldCheckQuestions.ModelInstructions(), system);
         Assert.All(FieldKinds.All, kind => Assert.Contains($"- {kind}: {FieldCheckQuestions.Purposes[kind]}.", system, StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task T61_20_WithTheContactCheckOff_TheContactQuestionIsLeftOut()
+    public async Task T23_81_NoQuestionIsAboutContactDetails()
     {
-        await AskAsync(contact: false);
+        await AskAsync();
         var body = Assert.Single(_services.Sent).Json;
         var system = body.GetProperty("system").GetString()!;
         Assert.DoesNotContain("contact-details", system, StringComparison.Ordinal);
@@ -85,27 +85,24 @@ public sealed class ModelAdapterTests : IDisposable
         Assert.DoesNotContain("contact-details", body.GetProperty("output_config").GetRawText(), StringComparison.Ordinal);
 
         _services.Says = _ => "contact-details";
-        Assert.All((await AskAsync(contact: false)).Findings, f => Assert.Equal(FieldFinding.NotSure(FieldCheckReasons.Error), f));
+        Assert.All((await AskAsync()).Findings, f => Assert.Equal(FieldFinding.NotSure(FieldCheckReasons.Error), f));
     }
 
     /// <summary>
     /// The accuracy test is of these words. Whoever changes one of them runs that test again, as for
-    /// a new version of the model (task document 2.4, 5), and then these two hashes.
+    /// a new version of the model (task document 2.4, 5), and then this hash.
     /// </summary>
     [Fact]
     public void T61_20_TheWordsOfTheInstructions_AreTheOnesTheAccuracyTestIsRunWith()
     {
-        static string Hash(bool contact) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            FieldCheckQuestions.ModelInstructions(contact) + JsonSerializer.Serialize(ModelFieldCheck.Schema(contact)))));
-        var (full, withoutContact) = (Hash(contact: true), Hash(contact: false));
-        Assert.True(
-            (full, withoutContact) == ("a5511f2080180ce147e6222715eeac3d44f0f77ddbf06cf7b7744d06b2cac915", "eb417712345860ce866e364e4a42903b54ef935b114743ec0e04037f6dd2e3bf"),
-            $"The words are now {full} and, without the contact question, {withoutContact}.");
+        var words = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            FieldCheckQuestions.ModelInstructions() + JsonSerializer.Serialize(ModelFieldCheck.Schema()))));
+        Assert.True(words == "eb417712345860ce866e364e4a42903b54ef935b114743ec0e04037f6dd2e3bf", $"The words are now {words}.");
     }
 
     [Theory]
     [InlineData("allow", "fits", FieldAnswer.Allow, "fits")]
-    [InlineData("deny", "contact-details", FieldAnswer.Deny, "contact-details")]
+    [InlineData("deny", "contact-details", FieldAnswer.NotSure, "error")]
     [InlineData("deny", "wrong-kind", FieldAnswer.Deny, "wrong-kind")]
     [InlineData("not-sure", "not-sure", FieldAnswer.NotSure, "low-confidence")]
     [InlineData("not-sure", "wrong-kind", FieldAnswer.NotSure, "low-confidence")]
@@ -127,7 +124,7 @@ public sealed class ModelAdapterTests : IDisposable
         Answers(Item("3", "fits"));
         Assert.Equal([FieldFinding.Allow(FieldCheckReasons.Fits), FieldFinding.NotSure(FieldCheckReasons.Error)], (await AskAsync()).Findings);
 
-        Answers(Item("0", "fits"), Item("3", "wrong-kind"), Item("0", "fits"), Item("7", "contact-details"));
+        Answers(Item("0", "fits"), Item("3", "wrong-kind"), Item("0", "fits"), Item("7", "wrong-kind"));
         Assert.Equal([FieldFinding.Deny(FieldCheckReasons.WrongKind), FieldFinding.NotSure(FieldCheckReasons.Error)], (await AskAsync()).Findings);
     }
 
@@ -189,7 +186,7 @@ public sealed class ModelAdapterTests : IDisposable
     {
         _services.Answer = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); throw new InvalidOperationException(); };
         using var limit = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _model.AskAsync(Two, true, limit.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _model.AskAsync(Two, limit.Token));
         Assert.Single(_services.Sent);
     }
 
@@ -214,7 +211,7 @@ public sealed class ModelAdapterTests : IDisposable
             foreach (var (name, value) in variables)
                 Environment.SetEnvironmentVariable(name, value);
             using var model = new ModelFieldCheck(ModelKey, ModelFieldCheck.DefaultModel, _services);
-            await model.AskAsync(Two, true, CancellationToken.None);
+            await model.AskAsync(Two, CancellationToken.None);
         }
         finally
         {

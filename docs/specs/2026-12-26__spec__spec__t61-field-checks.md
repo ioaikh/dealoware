@@ -1,5 +1,7 @@
 # T61 — Task document: field checks at create and update for listings and negotiations
 
+> **Changed by T23 (the owner's decision of 28 December 2026):** contact details in what a user writes are allowed. The refusal of them and its two switches, `listing-contact-check` and `offer-terms-contact-check`, are gone; where this document describes them, it is history.
+
 | Field | Value |
 |-------|-------|
 | Step | T61 of the General Plan, version 19 (Stage 2, engine): rules first, then a decision model |
@@ -137,7 +139,7 @@ Listings already stored are not read again until someone edits them, the rule A5
 ### 2.6 Hold and release
 
 - **Into Held.** A new listing, or an edited Active one, is stored and moved to Held in the same transaction, with a row in `ListingHolds` and the event `listing-held`.
-- **A Paused listing** whose edit is doubtful stays Paused with an open hold. Its owner's resume then makes it Active and at once Held, in one transaction. So `ListingMoves` does not change, and nobody's pause is undone.
+- **A Paused listing** whose edit is doubtful stays Paused with an open hold, and its owner is sent `listing-held` at once (changed by T23, its task document 3.9; T61 sent it at the resume). Its owner's resume then makes it Active and at once Held, in one transaction, with no second event. So `ListingMoves` does not change, and nobody's pause is undone.
 - **Resume and reopen** claim the listing's row first and read the open hold after that claim, inside the transaction. A release at the same moment therefore comes wholly before or wholly after. A reopen should never find an open hold, since a listing on hold takes no accept; if it finds one, the listing becomes Held too.
 - **An edit of a Held listing** is checked as any other: refused text is refused, otherwise it is stored and the listing stays Held (T10's rule). Only the operator ends a hold, or the listing's removal: a removal, by the owner, from the reports queue (T24) or by the console's delete, ends the open hold in its own transaction (`EndedBy` `removal`).
 - **A new doubt** updates the open hold if there is one, in every status, and adds a row otherwise.
@@ -194,7 +196,7 @@ Four new tables, nothing else: no change to an existing table, no seeded row, no
 | Accept while the listing is on hold | 409 `This listing is on hold, so the offer cannot be accepted now.` |
 | A write that was not checked because it would have been refused, and no longer would be (2.4) | 409 `The record was changed by another request. Read it again and retry.` |
 
-**Events:** `listing-held` (actor the engine, `reason` the hold's source) and `listing-released` (actor the operator), to the listing's owner only, with the listing's ID and no text and no field name. A listing that stays Paused sends neither until it is Held.
+**Events:** `listing-held` (actor the engine, `reason` the hold's source) and `listing-released` (actor the operator), to the listing's owner only, with the listing's ID and no text and no field name. A listing that stays Paused sends both too: `listing-held` when the hold opens and `listing-released` at the release (changed by T23, its task document 3.9; as T61 built it, such a listing sent neither until it was Held, and a hold opened before T23 keeps to that).
 
 ### 3.3 The admin console
 

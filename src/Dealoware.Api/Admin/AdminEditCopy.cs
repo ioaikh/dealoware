@@ -38,13 +38,13 @@ public static class AdminEditCopy
     public const string DescriptionHasNul = "Enter a description without the character U+0000.";
     public const string OwnerNotChosen = "Choose an existing participant.";
 
-    /// <summary>T61 (task document 2.5): the contact rules' refusal of a name or a description.</summary>
-    public const string TextHasContactDetails =
-        "This text cannot contain contact details (an email address, a link or a phone number).";
-
-    /// <summary>T61: the refused list's, which the operator keeps, so the way out is there.</summary>
+    /// <summary>T61 (task document 2.5): the refused list's refusal of a name or a description, which the operator keeps, so the way out is there.</summary>
     public const string TextHasRefusedWord =
         "This text holds a word on the refused list of the field checks. Take the word off the list first, or write the text another way.";
+
+    /// <summary>T23 (task document 3.7): a word that the prohibited list blocks.</summary>
+    public const string TextHasProhibitedWord =
+        "This text holds a word that the prohibited list blocks. Change the list first, or write the text another way.";
 
     /// <summary>T61: any other refusal by the chain.</summary>
     public const string TextNotAccepted = "The field check did not accept this text. Write it another way.";
@@ -79,7 +79,7 @@ public static class AdminEditCopy
         => $"This limit must be a whole number from {Dealoware.Domain.Settings.AssistantSetting.MinOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} "
            + $"to {Dealoware.Domain.Settings.AssistantSetting.MaxOf(key).ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.";
 
-    /// <summary>T61 (task document 2.2, 2.4): each of the four field check switches takes on or off.</summary>
+    /// <summary>T61 (task document 2.4): each of the two field check switches takes on or off.</summary>
     public const string FieldCheckSwitchInvalid = "This setting must be on or off.";
 
     /// <summary>T61 (task document 2.4): the rule of the daily cap of outside calls.</summary>

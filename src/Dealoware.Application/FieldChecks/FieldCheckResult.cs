@@ -62,12 +62,6 @@ public static class FieldCheckCopy
     /// <summary>The most refused fields one answer names.</summary>
     public const int MaxRefusals = 10;
 
-    public static string PlainContactDetails(string field)
-        => $"{field} cannot contain contact details (an email address, a link or a phone number).";
-
-    public static string HiddenContactDetails(string field)
-        => $"{field} cannot contain contact details in any form (an email address, a link or a phone number).";
-
     public static string RefusedWord(string field, string word) => $"{field} cannot contain \"{word}\".";
 
     public static string NotAccepted(string field) => $"{field} was not accepted. Write it another way.";
@@ -75,7 +69,6 @@ public static class FieldCheckCopy
     internal static string For(string field, FieldFinding finding) => finding switch
     {
         { Reason: FieldCheckReasons.RefusedWord, Word: { } word } => RefusedWord(field, word),
-        { Answer: FieldAnswer.Deny, Reason: FieldCheckReasons.ContactDetails } => HiddenContactDetails(field),
         _ => NotAccepted(field)
     };
 }

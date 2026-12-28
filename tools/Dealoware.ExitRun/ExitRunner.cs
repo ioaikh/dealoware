@@ -630,14 +630,11 @@ internal sealed class ExitRunner : IDisposable
         var buyerO1 = G(toBuyer[0], "id")!.Value;
         Should(buyerO1 == _o1, "C09", "The buyer's read of N1 names another offer.", "GetNegotiation", 200);
 
-        // C10: terms holding an email address are refused, and nothing comes of it.
-        Expect(await DealAsync(9, "C10", _buyer, "CounterOffer", $"/offers/{buyerO1}/counter",
-            Body(("amount", 36m), ("currency", "USD"), ("terms", $"TEST terms G terms-{RunId}@example.com")), ct), 400, "C10");
-        var after = Object(Expect(await SendAsync(9, "C10", _buyer, "GetNegotiation", Get, $"/negotiations/{_n1}", ct: ct), 200, "C10"), "C10");
-        Should(OffersOf(after).Count() == 1, "C10", "An offer came of the refused counter.", "GetNegotiation", 200);
-
-        var o2 = Object(Expect(await DealAsync(9, "C09", _buyer, "CounterOffer", $"/offers/{buyerO1}/counter",
-            Body(("amount", 35m), ("currency", "USD"), ("terms", "TEST terms B")), ct), 201, "C09"), "C09");
+        // C10: terms holding an email address are taken, and answered as written.
+        var terms = DealChecks.AcceptedTerms(RunId);
+        var o2 = Object(Expect(await DealAsync(9, "C10", _buyer, "CounterOffer", $"/offers/{buyerO1}/counter",
+            Body(("amount", 35m), ("currency", "USD"), ("terms", terms)), ct), 201, "C10"), "C10");
+        Should(S(o2, "terms") == terms, "C10", "The counter's terms, with an email address, are not answered as written.", "CounterOffer", 201);
         _o2 = G(o2, "id") ?? throw new StepFailure("C09", 9, "O2's answer holds no ID.", "CounterOffer", 201);
         _buyer.Known["o2"] = _o2.Value;
         Record.Id("o2", _o2.Value.ToString("D"));
@@ -672,6 +669,8 @@ internal sealed class ExitRunner : IDisposable
         var sellerO2 = OneOf(sellerOffers.Where(e => G(e, "negotiationId") == _seller.Known["n1"]
             && S(e, "toParticipantId") == _seller.Sub && S(e, "status") == "Open"), "open offers to it in N1", "ListOffers");
         var sellerP2 = OneOf(sellerOffers.Where(e => G(e, "negotiationId") == _seller.Known["n2"] && S(e, "status") == "Open"), "open offers in N2", "ListOffers");
+        Should(S(sellerOffers.Single(e => G(e, "id") == sellerO2), "terms") == DealChecks.AcceptedTerms(RunId), "C10",
+            "The seller does not read the counter's terms as the buyer wrote them.", "ListOffers", 200);
         _seller.Known["n0"] = sellerN0;
         _seller.Known["o2"] = sellerO2;
         Should(sellerN0 == _n0 && sellerN0Offer == _n0Offer && sellerO2 == _o2 && sellerP2 == _p2, "C11",
@@ -782,7 +781,7 @@ internal sealed class ExitRunner : IDisposable
         await WaitForAsync(10, "C13", expected, ct);
         await CheckAddressesAsync(10, "C13", expected, ct);
         // C10: N1's messages before the accept are the table's (T63f: negotiation-started,
-        // parameters-needed, offer-placed, offer-countered), none from the refused counter.
+        // parameters-needed, offer-placed, offer-countered).
         foreach (var role in new[] { "seller", "buyer" })
         {
             var want = expected[role].Count(e => e.GroupId == _n1);

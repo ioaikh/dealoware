@@ -179,7 +179,7 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
     // ---- S-E1 ------------------------------------------------------------------------------------------
 
     [Fact]
-    public async Task T61_18_TheEngineSettingsPage_HasTheFiveUnderFieldChecks_WithWhatIsSentAndToWhom()
+    public async Task T61_18_TheEngineSettingsPage_HasTheThreeUnderFieldChecks_WithWhatIsSentAndToWhom()
     {
         var session = await AdminSessionAsync(_host);
 
@@ -199,7 +199,7 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
             Assert.Contains($"<dt>{AdminConsoleCopy.FieldCheckSettingName(key)}</dt>", html, StringComparison.Ordinal);
         }
 
-        // What each outside service is sent, and to whom, and what turning the listings' check off also turns off.
+        // What each outside service is sent, and to whom.
         foreach (var (key, company) in new[] { (FieldCheckSetting.JevKey, "TypeSafe AI"), (FieldCheckSetting.ModelKey, "Anthropic") })
         {
             var about = AdminConsoleCopy.FieldCheckSettingAbout(key);
@@ -213,38 +213,28 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
             Assert.EndsWith(
                 "Nothing of the account, no price and no date is sent with them. "
                 + "A text in which the engine's own rules find an email address, a link or a phone number is never sent. "
-                + "A contact detail written another way, such as a number in words or a handle, can be sent, because finding it is what the service is for.",
+                + "A contact detail written another way, such as a number in words or a handle, can be sent.",
                 about,
                 StringComparison.Ordinal);
         }
 
-        Assert.Contains(
-            "Off also turns off the search for hidden contact details by the outside services, in public notes too. "
-            + "Public notes themselves can never hold an email address, a link or a phone number, whatever this says.",
-            AdminConsoleCopy.FieldCheckSettingAbout(FieldCheckSetting.ListingContactCheckKey),
-            StringComparison.Ordinal);
-
-        // The contact checks are on and the services off, with no row; the cap is 1,000.
-        foreach (var (key, on) in new[]
-                 {
-                     (FieldCheckSetting.OfferTermsContactCheckKey, true), (FieldCheckSetting.ListingContactCheckKey, true),
-                     (FieldCheckSetting.JevKey, false), (FieldCheckSetting.ModelKey, false)
-                 })
+        // The services are off with no row; the cap is 1,000.
+        foreach (var key in new[] { FieldCheckSetting.JevKey, FieldCheckSetting.ModelKey })
         {
             var x = AdminEngineSettingsPage.FieldCheckSuffix(key);
-            Assert.Contains($"<div class=\"view\">{(on ? "On" : "Off")}</div>", DetailsOf(html, x), StringComparison.Ordinal);
-            Assert.Contains($"id=\"edit-value-{(on ? "on" : "off")}{x}\" name=\"value{x}\" value=\"{(on ? "on" : "off")}\" checked", html, StringComparison.Ordinal);
-            Assert.Contains($"the default, {(on ? "on" : "off")}, is in use", html, StringComparison.Ordinal);
+            Assert.Contains("<div class=\"view\">Off</div>", DetailsOf(html, x), StringComparison.Ordinal);
+            Assert.Contains($"id=\"edit-value-off{x}\" name=\"value{x}\" value=\"off\" checked", html, StringComparison.Ordinal);
+            Assert.Contains("the default, off, is in use", html, StringComparison.Ordinal);
         }
 
         Assert.Contains("<div class=\"view\">1,000</div>", DetailsOf(html, AdminEngineSettingsPage.FieldCheckSuffix(FieldCheckSetting.DailyCallsKey)), StringComparison.Ordinal);
 
         // Stored, the page shows what is in force and says nothing of a default.
-        await SetAsync(_host, FieldCheckSetting.ListingContactCheckKey, FieldCheckSetting.Off);
+        await SetAsync(_host, FieldCheckSetting.JevKey, FieldCheckSetting.On);
         html = await PageAsync(AdminSignedInPage.EngineSettings, session);
-        var listing = AdminEngineSettingsPage.FieldCheckSuffix(FieldCheckSetting.ListingContactCheckKey);
-        Assert.Contains("<div class=\"view\">Off</div>", DetailsOf(html, listing), StringComparison.Ordinal);
-        Assert.DoesNotContain($"id=\"field-check-missing{listing}\"", html, StringComparison.Ordinal);
+        var jev = AdminEngineSettingsPage.FieldCheckSuffix(FieldCheckSetting.JevKey);
+        Assert.Contains("<div class=\"view\">On</div>", DetailsOf(html, jev), StringComparison.Ordinal);
+        Assert.DoesNotContain($"id=\"field-check-missing{jev}\"", html, StringComparison.Ordinal);
     }
 
     // ---- The listings ----------------------------------------------------------------------------------
@@ -336,6 +326,7 @@ public class AdminFieldChecksPageTests : IClassFixture<FieldCheckHost>, IAsyncLi
     [Fact]
     public void T61_18_EveryReasonOfAHold_IsSaidInWords()
     {
+        // The others are an allow or a deny. A contact detail is an allow since T23, but a hold stored before it keeps its words.
         foreach (var code in FieldCheckReasons.All.Except(
                      [FieldCheckReasons.AcceptedWord, FieldCheckReasons.Fits, FieldCheckReasons.Always, FieldCheckReasons.RefusedWord, FieldCheckReasons.WrongKind]))
         {

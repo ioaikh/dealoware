@@ -4,11 +4,11 @@ using System.Text;
 namespace Dealoware.Domain.FieldChecks;
 
 /// <summary>
-/// T61 (task document 2.2, "The checking form"): the copy of a text that the listing's contact rules
+/// T61 (task document 2.2, "The checking form"): the copy of a text that the contact rules
 /// and the word matcher read. Format characters (Unicode category Cf: zero-width characters, the
 /// soft hyphen) are dropped, the text is put in Unicode form KC, and every decimal digit of any
 /// script becomes 0 to 9. So full-width digits or a zero-width space hide nothing. It is for
-/// checking only: what is stored is the text as sent. The rule of offer terms does not use it.
+/// checking only: what is stored is the text as sent. <c>OfferTerms</c> does not use it.
 /// <para>
 /// Its time grows with the text only. Form KC sorts each run of combining marks, in a time that grows
 /// with the square of the run, so of a longer run only the first <see cref="MaxMarksInARow"/> are

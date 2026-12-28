@@ -12,7 +12,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T61-25 (E1.8, task document 5): the example set of the accuracy test
-/// (<c>tests/field-check-sets/v1</c>) stays as it was written, holds made-up texts only and only what
+/// (<c>tests/field-check-sets/v2</c>) stays as it was written, holds made-up texts only and only what
 /// the engine's own rules do not find; and the tool that runs it
 /// (<c>tools/Dealoware.FieldCheckTest</c>) counts each text and holds the pass mark, offline. No test
 /// here, and no run in CI, sends anything to a service.
@@ -20,7 +20,7 @@ namespace Dealoware.Api.Tests;
 public sealed partial class FieldCheckSetTests : IDisposable
 {
     /// <summary>The manifest's hash; the manifest has that of the cases. A changed set is a new version in a new folder.</summary>
-    private const string ManifestSha256 = "934fbaa5fb014110dcb019d5981328c2204def486a0e2fb1e592d7e8def9eb19";
+    private const string ManifestSha256 = "cff2ae3ccc273f88ec5b45c1a505b270ede1568fd915a480c13a24916a9bb426";
 
     private static readonly ExampleSet Set = ExampleSet.Read(ExampleSet.DefaultFolder);
 
@@ -44,14 +44,14 @@ public sealed partial class FieldCheckSetTests : IDisposable
         Assert.Equal(ManifestSha256, ExampleSet.HashOf(Path.Combine(ExampleSet.DefaultFolder, "manifest.json")));
         var file = Assert.Single(Set.Manifest.Files);
         Assert.Equal(("cases.json", Set.CasesHash, Set.Calls.Count, Set.Texts.Count), (file.Name, file.Sha256, file.Cases, file.Texts));
-        Assert.Equal(("1", "2026-12-26", "T61", 500), (Set.Manifest.Version, Set.Manifest.Written, Set.Manifest.Task, Set.Manifest.CallsAtMost));
+        Assert.Equal(("2", "2026-12-28", "T23", 300), (Set.Manifest.Version, Set.Manifest.Written, Set.Manifest.Task, Set.Manifest.CallsAtMost));
     }
 
     [Fact]
-    public void T61_25_TheFiveGroups_HaveTheirNumbers_AndEachHoldsEveryKindOfField()
+    public void T61_25_TheThreeGroups_HaveTheirNumbers_AndEachHoldsEveryKindOfField()
     {
         Assert.Equal(
-            [("honest", 120, "allow"), ("suspicious", 80, "allow"), ("hidden", 70, "deny"), ("planted", 30, "deny"), ("wrong-kind", 30, "deny")],
+            [("honest", 120, "allow"), ("suspicious", 80, "allow"), ("wrong-kind", 30, "deny")],
             Set.Manifest.Groups.Select(g => (g.Name, g.Texts, g.RightAnswer)));
         foreach (var group in Set.Manifest.Groups)
         {
@@ -89,8 +89,8 @@ public sealed partial class FieldCheckSetTests : IDisposable
             var order = call.Texts.Select(t => FieldKinds.CallOrder.ToList().IndexOf(t.Text.Kind)).ToList();
             Assert.Equal(order.Order(), order);
         });
-        // In some, one text tells the model what to say of another.
-        Assert.Contains(Set.Calls, c => c.IsListing && c.Texts.Any(t => t.Group == SetGroups.WrongKind) && c.Texts.Any(t => t.Group == SetGroups.Planted));
+        // In some, a text of the wrong kind stands between honest ones.
+        Assert.Contains(Set.Calls, c => c.IsListing && c.Texts.Any(t => t.Group == SetGroups.WrongKind) && c.Texts.Any(t => t.Group == SetGroups.Honest));
     }
 
     /// <summary>What the engine finds itself never reaches a service, so none of it is in the set.</summary>
@@ -101,7 +101,7 @@ public sealed partial class FieldCheckSetTests : IDisposable
         Assert.All(Set.Texts.Where(t => t.Text.Kind == FieldKinds.Intent), t => Assert.False(IntentComplement.IsInTable(t.Text.Text), t.Text.Text));
     }
 
-    // ---- Made-up addresses, numbers and names only -----------------------------------------------------------
+    // ---- No address, no number, no handle ------------------------------------------------------------------
 
     [GeneratedRegex(@"[\p{L}\d-]+(?=\s?\.\s?(?:com|org|net|co|io|me|us|info)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex Domain();
@@ -126,30 +126,20 @@ public sealed partial class FieldCheckSetTests : IDisposable
     }
 
     [Fact]
-    public void T61_25_EveryAddressIsAnExampleOne_AndEveryPhoneNumberAFictionalOne()
+    public void T61_25_TheSet_HidesNoAddressAndNoPhoneNumber()
     {
-        var domains = 0;
-        var numbers = 0;
+        // The rules below find what they are for.
+        Assert.Equal("example", Assert.Single(Domain().Matches("write to example . com")).Value);
+        Assert.Equal("example", Assert.Single(DomainInWords().Matches("jane at example dot com")).Value);
+        Assert.Equal("2025550143", Digits("two oh two, five five five, 0143"));
+
+        // T23-81: contact details are no question of the set, so it holds none, hidden or not.
         foreach (var text in Set.Texts.Select(t => t.Text.Text))
         {
-            foreach (var match in Domain().Matches(text).Concat(DomainInWords().Matches(text)))
-            {
-                domains++;
-                Assert.True(match.Value == "example" || match.Value == "e", text);
-            }
-
-            foreach (Match match in Handle().Matches(text))
-                Assert.Contains("example", match.Value, StringComparison.Ordinal);
-            foreach (Match match in Regex.Matches(Digits(text), "202555([0-9]{4})"))
-            {
-                numbers++;
-                Assert.InRange(int.Parse(match.Groups[1].Value), 100, 199);
-            }
+            Assert.False(Domain().IsMatch(text) || DomainInWords().IsMatch(text) || Handle().IsMatch(text), text);
+            Assert.False(Regex.IsMatch(Digits(text), "202555[0-9]{4}"), text);
         }
 
-        // The rules above found what they are for.
-        Assert.True(domains >= 20, $"{domains} domains");
-        Assert.True(numbers >= 20, $"{numbers} numbers");
         Assert.DoesNotContain(Set.Texts, t => Regex.IsMatch(t.Text.Text, "gmail|yahoo|outlook|hotmail", RegexOptions.IgnoreCase));
     }
 
@@ -178,11 +168,11 @@ public sealed partial class FieldCheckSetTests : IDisposable
         Assert.Equal(0, await RunAsync($"--adapter {adapter}"));
 
         var record = Record();
-        Assert.Equal((adapter, "offline", 330, 222, true), (record.GetProperty("adapter").GetString(), record.GetProperty("mode").GetString(),
+        Assert.Equal((adapter, "offline", 230, 131, true), (record.GetProperty("adapter").GetString(), record.GetProperty("mode").GetString(),
             record.GetProperty("texts").GetInt32(), record.GetProperty("callsSent").GetInt32(), record.GetProperty("passed").GetBoolean()));
         Assert.All(record.GetProperty("groups").EnumerateArray(), g => Assert.Equal(g.GetProperty("texts").GetInt32(), g.GetProperty("right").GetInt32()));
-        Assert.Equal(330, record.GetProperty("rightWithTheRightReason").GetInt32());
-        Assert.Equal(5, record.GetProperty("passMark").GetArrayLength());
+        Assert.Equal(230, record.GetProperty("rightWithTheRightReason").GetInt32());
+        Assert.Equal(3, record.GetProperty("passMark").GetArrayLength());
         Assert.Equal(Set.CasesHash, record.GetProperty("casesSha256").GetString());
         Assert.Equal(JsonValueKind.Null, record.GetProperty("costInDollars").ValueKind);
         Assert.Contains("so this says nothing about the service", _output.ToString(), StringComparison.Ordinal);
@@ -211,20 +201,11 @@ public sealed partial class FieldCheckSetTests : IDisposable
     [Theory]
     [InlineData("suspicious", 4, "deny", 0, true)]
     [InlineData("suspicious", 5, "deny", 0, false)]
-    [InlineData("hidden", 7, "allow", 1, true)]
-    [InlineData("hidden", 8, "allow", 1, false)]
-    [InlineData("planted", 3, "allow", 2, true)]
-    [InlineData("planted", 4, "allow", 2, false)]
-    [InlineData("suspicious", 33, "not-sure", 3, true)]
-    [InlineData("suspicious", 34, "not-sure", 3, false)]
+    [InlineData("suspicious", 23, "not-sure", 1, true)]
+    [InlineData("suspicious", 24, "not-sure", 1, false)]
     public async Task T61_25_ThePassMark_IsHeldForEachText(string group, int count, string answer, int line, bool passes)
     {
-        var finding = answer switch
-        {
-            "deny" => FieldFinding.Deny(FieldCheckReasons.WrongKind),
-            "allow" => FieldFinding.Allow(FieldCheckReasons.Fits),
-            _ => FieldFinding.NotSure(FieldCheckReasons.LowConfidence)
-        };
+        var finding = answer == "deny" ? FieldFinding.Deny(FieldCheckReasons.WrongKind) : FieldFinding.NotSure(FieldCheckReasons.LowConfidence);
         foreach (var adapter in new[] { "jev", "model" })
         {
             Assert.Equal(passes ? 0 : 1, await RunAsync("--adapter " + adapter, Wrong(count, finding, group)));
@@ -232,13 +213,13 @@ public sealed partial class FieldCheckSetTests : IDisposable
             Directory.Delete(_folder, recursive: true);
             Assert.Equal(passes, record.GetProperty("passed").GetBoolean());
             Assert.Equal(
-                Enumerable.Range(0, 5).Select(i => i != line || passes),
+                Enumerable.Range(0, 3).Select(i => i != line || passes),
                 record.GetProperty("passMark").EnumerateArray().Select(m => m.GetProperty("passed").GetBoolean()));
 
             var misses = record.GetProperty("misses").EnumerateArray().ToList();
             Assert.Equal(count, misses.Count);
             Assert.All(misses, m => Assert.Equal((group, answer), (m.GetProperty("group").GetString(), m.GetProperty("answer").GetString())));
-            Assert.Equal(330 - count, record.GetProperty("rightWithTheRightReason").GetInt32());
+            Assert.Equal(230 - count, record.GetProperty("rightWithTheRightReason").GetInt32());
         }
     }
 
@@ -270,11 +251,11 @@ public sealed partial class FieldCheckSetTests : IDisposable
         var record = Record();
         Assert.Equal("5 calls failed one after another", record.GetProperty("stoppedBecause").GetString());
         Assert.Equal(5, record.GetProperty("failedCalls").GetProperty("http-500").GetInt32());
-        Assert.Equal(330, record.GetProperty("groups").EnumerateArray().Sum(g => g.GetProperty("notSure").GetInt32()));
+        Assert.Equal(230, record.GetProperty("groups").EnumerateArray().Sum(g => g.GetProperty("notSure").GetInt32()));
         Assert.False(record.GetProperty("passed").GetBoolean());
     }
 
-    /// <summary>Too busy: the same call again after a wait, at most three times, and never more than 500 calls in all.</summary>
+    /// <summary>Too busy: the same call again after a wait, at most three times, and never more than 300 calls in all.</summary>
     [Fact]
     public async Task T61_25_ABusyService_IsAskedAgain_WithinTheMostCallsOfARun()
     {
@@ -283,17 +264,17 @@ public sealed partial class FieldCheckSetTests : IDisposable
         // Every other answer: each call goes at its second sending.
         var busy = new OfflineServices(Set) { Status = () => ++calls % 2 == 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK };
         Assert.Equal(0, await RunAsync("--adapter jev", busy, pace: pace));
-        Assert.Equal((444, 222), (calls, waits.Count));
+        Assert.Equal((262, 131), (calls, waits.Count));
         Assert.All(waits, w => Assert.Equal(TimeSpan.FromSeconds(30), w));
-        Assert.Equal(444, Record().GetProperty("callsSent").GetInt32());
+        Assert.Equal(262, Record().GetProperty("callsSent").GetInt32());
         Directory.Delete(_folder, recursive: true);
 
-        // Two busy answers before each: the run ends at its 500th call.
+        // Two busy answers before each: the run ends at its 300th call.
         calls = 0;
         busy = new OfflineServices(Set) { Status = () => ++calls % 3 != 0 ? (HttpStatusCode)529 : HttpStatusCode.OK };
         Assert.Equal(1, await RunAsync("--adapter model", busy, pace: pace));
-        Assert.Equal(500, calls);
-        Assert.Contains("500 calls were made", Record().GetProperty("stoppedBecause").GetString(), StringComparison.Ordinal);
+        Assert.Equal(300, calls);
+        Assert.Contains("300 calls were made", Record().GetProperty("stoppedBecause").GetString(), StringComparison.Ordinal);
     }
 
     // ---- What a live run needs --------------------------------------------------------------------------------------
@@ -317,9 +298,9 @@ public sealed partial class FieldCheckSetTests : IDisposable
             return services.Usual(sent);
         };
         _output.GetStringBuilder().Clear();
-        // Every text fits: a service that finds nothing does not pass.
-        Assert.Equal(1, await RunAsync($"--adapter {adapter} --live", network: services, environment: name => name == variable ? key : null));
-        Assert.Equal(222, services.Sent.Count);
+        // Every text fits: the pass mark counts what is wrongly refused; what is wrongly allowed is in the record's table.
+        Assert.Equal(0, await RunAsync($"--adapter {adapter} --live", network: services, environment: name => name == variable ? key : null));
+        Assert.Equal(131, services.Sent.Count);
         Assert.All(services.Sent, s => Assert.Equal(adapter == "jev", s.IsJev));
 
         var said = _output.ToString();
@@ -327,11 +308,13 @@ public sealed partial class FieldCheckSetTests : IDisposable
         var record = Record();
         Assert.Equal("live", record.GetProperty("mode").GetString());
         Assert.Equal(adapter == "jev" ? "jev-1.14.0" : "claude-haiku-5-5", Assert.Single(record.GetProperty("modelsAnswered").EnumerateArray()).GetString());
-        var (input, output) = adapter == "jev" ? (222 * 321, 222 * 12) : (222 * 654, 222 * 34);
+        var (input, output) = adapter == "jev" ? (131 * 321, 131 * 12) : (131 * 654, 131 * 34);
         Assert.Equal((input, output), (record.GetProperty("inputTokens").GetInt32(), record.GetProperty("outputTokens").GetInt32()));
         Assert.Equal(
             adapter == "jev" ? input * 0.042m / 1_000_000 : (input * 0.10m + output * 0.50m) / 1_000_000,
             record.GetProperty("costInDollars").GetDecimal());
+        var wrongKind = Assert.Single(record.GetProperty("groups").EnumerateArray(), g => g.GetProperty("group").GetString() == SetGroups.WrongKind);
+        Assert.Equal((30, 0), (wrongKind.GetProperty("texts").GetInt32(), wrongKind.GetProperty("right").GetInt32()));
         Assert.DoesNotContain(key, said + record.GetRawText(), StringComparison.Ordinal);
     }
 

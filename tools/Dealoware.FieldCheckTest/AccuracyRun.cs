@@ -109,7 +109,7 @@ internal static class AccuracyRun
         limit.CancelAfter(callLimit);
         try
         {
-            var answer = await provider.AskAsync(call.Texts.Select(t => t.Text).ToList(), askAboutContactDetails: true, limit.Token);
+            var answer = await provider.AskAsync(call.Texts.Select(t => t.Text).ToList(), limit.Token);
             // An answer the model stopped early has a finding for each text, all not sure.
             return (answer, answer.Outcome == ProviderAnswer.Answered ? null : answer.Outcome);
         }

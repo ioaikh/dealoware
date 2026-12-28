@@ -738,7 +738,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
         var participant = Participant.Create("P");
         var artifact = Artifact.Create(participant.Sub, [SubjectEntity.Create("A", "d")], "sell");
         var (negotiation, _) = Negotiation.Create(artifact.Id, participant.Sub, "participant:other", "sell", "buy");
-        var (offer, _) = Offer.Create(negotiation!.Id, participant.Sub, "participant:other", 12.5m, "usd", TermsAsSent, checkContact: true);
+        var (offer, _) = Offer.Create(negotiation!.Id, participant.Sub, "participant:other", 12.5m, "usd", TermsAsSent);
 
         Assert.True(participant.SoftDelete(at));
         Assert.True(artifact.SoftDelete(at));
@@ -909,7 +909,7 @@ public partial class AdminDeleteApiTests : IClassFixture<DeleteWebApplicationFac
 
     private static Offer NewOffer(Negotiation negotiation, Participant from, Participant to, decimal amount)
     {
-        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent, checkContact: true);
+        var (offer, errors) = Offer.Create(negotiation.Id, from.Sub, to.Sub, amount, "usd", TermsAsSent);
         Assert.Empty(errors);
         return offer!;
     }
