@@ -64,7 +64,7 @@ public static class EmailAddressScan
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             // The licences and notices of the libraries in a copy of the engine, from their packages.
-            ["THIRD-PARTY-NOTICES.txt"] = "2fae3ab60f19e0de3aa6c7d544eb59568de7aa381d2db6ce7280204ba31449dd"
+            ["THIRD-PARTY-NOTICES.txt"] = "8231e64526cec9b37e81c23505e03fad5d38fe47842b8d25a0cf4c2eb74860ee"
         };
 
     /// <summary>

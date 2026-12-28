@@ -6251,6 +6251,7 @@ format
 The package holds no licence file. Its package.json names the MIT License, the
 author Sami Samhuri and the address
 https://github.com/samsonjs/format.git.
+Its file format.js says: Copyright 2010 - 2013 Sami Samhuri, MIT License.
 The text of the MIT License is in Part 3.
 
 --------------------------------------------------------------------------------
