@@ -38,9 +38,9 @@ public sealed class AdminSpeedSettingsTests
     }
 
     [Fact]
-    public async Task T18_24_WithNoRow_EachReadsItsDefault_AtVersion0_AndThePageShowsTheFiveWithTheirDefaults()
+    public async Task T18_24_WithNoRow_EachReadsItsDefault_AtVersion0_AndThePageShowsThemWithTheirDefaults()
     {
-        await using var host = await HostAsync(Limits(key: 600, address: 3000, changes: 120, searches: 30, starts: 100));
+        await using var host = await HostAsync(Limits(key: 600, address: 3000, changes: 120, searches: 30, starts: 100, photos: 200));
         try
         {
             var session = await AdminSessionAsync(host);
@@ -49,6 +49,8 @@ public sealed class AdminSpeedSettingsTests
                 [SpeedLimit.KeyPerMinuteKey] = 600, [SpeedLimit.AddressPerMinuteKey] = 3000,
                 [SpeedLimit.ParticipantChangesPerMinuteKey] = 120, [SpeedLimit.ParticipantSearchesPerMinuteKey] = 30,
                 [SpeedLimit.StartsPerDayKey] = 100,
+                // T23: the photos a participant can begin to add in 24 hours.
+                [SpeedLimit.PhotoSlotsPerDayKey] = 200,
             };
             foreach (var (key, value) in expected)
             {
@@ -168,6 +170,7 @@ public sealed class AdminSpeedSettingsTests
     [InlineData(SpeedLimit.ParticipantChangesPerMinuteKey, "9")]
     [InlineData(SpeedLimit.ParticipantSearchesPerMinuteKey, "4")]
     [InlineData(SpeedLimit.StartsPerDayKey, "0")]
+    [InlineData(SpeedLimit.PhotoSlotsPerDayKey, "0")]
     public async Task T18_24_AValueOutOfRange_Is400WithTheMessage_NothingStored(string key, string value)
     {
         await using var host = await HostAsync();

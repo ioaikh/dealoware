@@ -54,16 +54,19 @@ public class ListingPhotoRowTests
     }
 
     [Fact]
-    public void T23_02_WhatCountsForTheLimit_IsASlotYoungerThan20Minutes_AndAShownPhoto()
+    public void T23_02_WhatCountsForTheLimit_IsASlotYoungerThan21Minutes_AndAShownPhoto()
     {
         Assert.Equal(
-            (10, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(20)),
-            (ListingPhoto.MaxPerListing, ListingPhoto.UploadAddressLifetime, ListingPhoto.SlotLifetime));
+            (10, TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(21)),
+            (ListingPhoto.MaxPerListing, ListingPhoto.UploadAddressLifetime, ListingPhoto.SlotLifetime, ListingPhoto.SlotCounts));
 
         var end = At.AddMinutes(20);
         var photo = ListingPhoto.Slot(Guid.NewGuid(), Sub, At);
         Assert.True(photo.IsOpen(end.AddTicks(-1)) && photo.Counts(end.AddTicks(-1)));
-        Assert.False(photo.IsOpen(end) || photo.Counts(end));
+        // An "uploaded" of the last second is still at work: the place is free a minute later.
+        Assert.False(photo.IsOpen(end));
+        Assert.True(photo.Counts(end) && photo.Counts(end.AddMinutes(1).AddTicks(-1)));
+        Assert.False(photo.Counts(end.AddMinutes(1)));
 
         Assert.True(photo.Show(1, 1, At.AddMinutes(1)));
         Assert.False(photo.IsOpen(At.AddMinutes(2)));
@@ -89,6 +92,20 @@ public class ListingPhotoRowTests
             (photo.ShownAt, photo.DeletedAt, photo.UpdatedAt, photo.SweptAt, photo.Version));
     }
 
+    [Fact]
+    public void TheCleanUp_MarksThePhotoDeleted_IfItIsNot_AndWorksOnce()
+    {
+        var slot = ListingPhoto.Slot(Guid.NewGuid(), Sub, At);
+        Assert.True(slot.Sweep(At.AddHours(1)));
+        Assert.False(slot.Sweep(At.AddHours(2)));
+        Assert.False(slot.Show(1, 1, At.AddHours(2)));
+        Assert.Equal((At.AddHours(1), At.AddHours(1), At.AddHours(1), 1u), (slot.SweptAt, slot.DeletedAt, slot.UpdatedAt, slot.Version));
+
+        var gone = ListingPhoto.Slot(Guid.NewGuid(), Sub, At);
+        Assert.True(gone.Delete(At.AddMinutes(1)) && gone.Sweep(At.AddMinutes(11)));
+        Assert.Equal((At.AddMinutes(11), At.AddMinutes(1), At.AddMinutes(11), 2u), (gone.SweptAt, gone.DeletedAt, gone.UpdatedAt, gone.Version));
+    }
+
     // ---- UpdatedAt: every write of the three rows ------------------------------------------------
 
     /// <summary>Each writing method, by type and name: the row it is called on and the call, at the time given.</summary>
@@ -97,6 +114,7 @@ public class ListingPhotoRowTests
         [(typeof(ListingPhoto), nameof(ListingPhoto.Show))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Show(2, 1, now)),
         [(typeof(ListingPhoto), nameof(ListingPhoto.Delete))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Delete(now)),
         [(typeof(ListingHold), nameof(ListingHold.SetFindings))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => { h.SetFindings(Doubt, told: true, now); return true; }),
+        [(typeof(ListingPhoto), nameof(ListingPhoto.Sweep))] = now => Did(ListingPhoto.Slot(Guid.NewGuid(), Sub, At), p => p.Sweep(now)),
         [(typeof(ListingHold), nameof(ListingHold.End))] = now => Did(ListingHold.Open(Guid.NewGuid(), Doubt, At), h => h.End(ListingHold.EndedByOperator, now)),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Change))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => { e.Change("two", null, ProhibitedOutcome.Hold, now); return true; }),
         [(typeof(ProhibitedEntry), nameof(ProhibitedEntry.Delete))] = now => Did(ProhibitedEntry.Term("one", null, ProhibitedOutcome.Hold, At), e => e.Delete(now)),

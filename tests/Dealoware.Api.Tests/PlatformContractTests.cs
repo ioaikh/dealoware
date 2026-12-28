@@ -11,6 +11,7 @@ using Dealoware.Domain.Knowledge;
 using Dealoware.Domain.Ratings;
 using Dealoware.Infrastructure.Contracts;
 using Dealoware.Infrastructure.Events;
+using Dealoware.Infrastructure.Photos;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing;
@@ -175,8 +176,12 @@ public class PlatformContractTests
     public async Task T25_22_EachRequestExample_IsAnsweredByTheEngine_WithItsStatus_AndWhatItSaysIsTaken(string name)
     {
         var example = RequestExample.Read(name);
-        await using var host = new PlatformTestHost();
+        await using var host = new PlatformTestHost(more: new Dictionary<string, string?> { [PhotoOptions.BucketSetting] = PhotoOptions.Memory });
         var world = await ContractWorld.MakeAsync(host);
+
+        // T23: the photo the example names; its file only waits where the example says it is there.
+        if (example.Path.Contains("/photos", StringComparison.Ordinal) && example.Body.Length == 0)
+            world = await world.WithPhotoAsync(host, shown: !example.Path.EndsWith("/uploaded", StringComparison.Ordinal));
 
         // T49: feedback is given after an accept, so the example's negotiation is agreed first.
         if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
@@ -951,6 +956,15 @@ public class PlatformContractTests
                         Assert.False(answer.GetProperty("repeat").GetBoolean());
                         break;
                     }
+                    // T23: the type is a field of the upload the answer gives.
+                    case "contentType" when path == $"/artifacts/{world.Listing}/photos":
+                    {
+                        Assert.Equal(member.Value.GetString(), answer.GetProperty("upload").GetProperty("fields").GetProperty("Content-Type").GetString());
+                        var id = answer.GetProperty("photoId").GetGuid();
+                        var slot = await host.ReadAsync(db => db.ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == id));
+                        Assert.Equal((world.Listing, world.Seller.Sub, null), (slot.ArtifactId, slot.RequestedBySub, slot.ShownAt));
+                        break;
+                    }
                     // T24: a report's answer repeats neither its target nor its text.
                     case "listingId" when path == "/reports":
                         Assert.Equal(member.Value.GetString(), (await ReportAsync()).SubjectId);
@@ -1018,6 +1032,18 @@ public class PlatformContractTests
             Assert.True(
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
+        }
+        else if (path.StartsWith($"/artifacts/{world.Listing}/photos", StringComparison.Ordinal))
+        {
+            // T23: shown by "uploaded" and in the list; the delete answers nothing.
+            var photo = await host.ReadAsync(db => db.ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == world.Photo));
+            Assert.NotNull(photo.ShownAt);
+            Assert.Equal(example.Method == "DELETE", photo.DeletedAt is not null);
+            if (example.Method != "DELETE")
+            {
+                var given = answer.ValueKind == JsonValueKind.Array ? Assert.Single(answer.EnumerateArray()) : answer;
+                Assert.Equal((world.Photo, true), (given.GetProperty("photoId").GetGuid(), given.GetProperty("cover").GetBoolean()));
+            }
         }
         else if (path == "/profile/standing")
         {

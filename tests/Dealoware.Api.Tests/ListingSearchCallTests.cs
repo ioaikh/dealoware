@@ -22,7 +22,7 @@ public class ListingSearchCallTests : IClassFixture<ListingSearchWebApplicationF
 {
     private static readonly string[] AnswerFields = ["query", "results", "totalCount", "nextCursor"];
 
-    private static readonly string[] ResultFields = ["id", "entities", "intent", "values", "locations", "timePeriods", "createdAt"];
+    private static readonly string[] ResultFields = ["id", "entities", "intent", "values", "locations", "timePeriods", "createdAt", "cover", "photoCount"];
 
     private readonly ListingSearchWebApplicationFactory _factory;
 

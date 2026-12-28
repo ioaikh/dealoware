@@ -13,6 +13,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
 using Dealoware.Infrastructure.Events;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.PlatformTestSupport;
 
 namespace Dealoware.Api.Tests;
@@ -260,6 +261,12 @@ internal static class PlatformContractExamples
     /// <summary>A placeholder pass: the signature covers the <c>Authorization</c> value, whatever it holds.</summary>
     public const string Pass = "Bearer example-pass-not-a-real-token";
 
+    /// <summary>T23: a placeholder pass of the seller, whose listing the photos are; <see cref="Pass"/> is the buyer's.</summary>
+    public const string SellerPass = "Bearer example-seller-pass-not-a-real-token";
+
+    /// <summary>T23: a photo of the seller's listing.</summary>
+    public static readonly Guid Photo = Id("photo");
+
     /// <summary>
     /// T22h: a placeholder assistant key, as the doorway's caller sends it. An assistant bot's key
     /// works unsigned too; when the Platform signs the call, the signature covers this value.
@@ -420,6 +427,19 @@ internal static class PlatformContractExamples
             "T47: the user rewrites one of their own knowledge files with a pass: here the public file of their profile (participant, bots/{botId} or artifacts/{artifactId}, then public or private). version is the version the user read, 0 for a file never written; the answer is the file with its new version, and 409 with the stored version when it changed in the meantime. The answer never says who wrote a line.",
             "PUT", "/knowledge/participant/public",
             """{"body":"Collection from the workshop, weekdays after five.","version":0}""", Pass, null, 200),
+        new("27-pass-photo-slot",
+            "T23: the listing's owner asks for a place for one photo with a pass: image/jpeg, image/png or image/webp. The answer is the photo's ID and upload: the file goes straight to the photo store, as a multipart/form-data POST to its url with every one of its fields and then the file, last, as file, at most 10 MB and before expiresAt. 409 at 10 photos.",
+            "POST", $"/artifacts/{Listing}/photos",
+            """{"contentType":"image/jpeg"}""", SellerPass, null, 201),
+        new("28-pass-photo-uploaded",
+            "T23: the file is in the store: the engine writes it again as two pictures and answers with the shown photo. It takes a few seconds, at most 45. The same call again answers the same, so ask again after a 429, a 503 or no answer; 409 when no file arrived or the slot is older than 20 minutes; 400 with error and reason (not-an-image or too-large) when the file is refused.",
+            "POST", $"/artifacts/{Listing}/photos/{Photo}/uploaded", "", SellerPass, null, 200),
+        new("29-pass-photos",
+            "T23: a listing's photos in order, the cover first, each with the addresses of its large and its small picture until expiresAt. With the pass of anyone else it answers while a search would show the listing, and 404 otherwise.",
+            "GET", $"/artifacts/{Listing}/photos", "", SellerPass, null, 200),
+        new("30-pass-photo-delete",
+            "T23: the listing's owner deletes a photo with a pass; again is 204 too.",
+            "DELETE", $"/artifacts/{Listing}/photos/{Photo}", "", SellerPass, null, 204),
     ];
 
     /// <summary>
@@ -617,7 +637,8 @@ internal static class PlatformContractExamples
 /// negotiation on it), an assistant bot of the seller's, the seller's open offer in that
 /// negotiation, a pass of the buyer's for a session, and (T22h) an assistant bot of the buyer's
 /// whose accept of that offer waits for the buyer, with fresh references for the
-/// Platform's creates. <see cref="Map"/> puts these in place of the example's fixed values: the
+/// Platform's creates; T23: a pass of the seller's, and the photo the photo examples name, made for them
+/// alone (<see cref="WithPhotoAsync"/>). <see cref="Map"/> puts these in place of the example's fixed values: the
 /// reverse of <see cref="PlatformContractExamples.RealDeal.AsExample"/>.
 /// </summary>
 internal sealed record ContractWorld(
@@ -632,7 +653,9 @@ internal sealed record ContractWorld(
     string ParticipantRef,
     string BotRef,
     string BuyerAssistantKey,
-    Guid WaitingAccept)
+    Guid WaitingAccept,
+    string SellerPass,
+    Guid Photo)
 {
     public static async Task<ContractWorld> MakeAsync(PlatformTestHost host)
     {
@@ -651,7 +674,19 @@ internal sealed record ContractWorld(
         var assistant = await CreateBotAsync(host, buyer.Sub, Dealoware.Domain.Participants.Bot.ScopeAssistant);
         using var assistantClient = KeyClient(host, assistant.ApiKey);
         var waiting = await DoorwayMoveSupport.WaitsOkAsync(assistantClient, offer);
-        return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"), assistant.ApiKey, waiting);
+        return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"), assistant.ApiKey, waiting,
+            await IssuePassAsync(host, seller.Sub, NewSession()), Guid.NewGuid());
+    }
+
+    /// <summary>T23: this world with a photo of the listing whose file is in the store, and shown when asked.</summary>
+    public async Task<ContractWorld> WithPhotoAsync(PlatformTestHost host, bool shown)
+    {
+        var slot = await PhotoTestSupport.SlotAsync(Seller.Client, Listing);
+        var store = Assert.IsType<Dealoware.Infrastructure.Photos.MemoryPhotoStore>(host.Services.GetRequiredService<Dealoware.Domain.Photos.IPhotoStore>());
+        Assert.True(store.Upload(slot.Fields, PhotoTestSupport.Picture()));
+        if (shown)
+            await ListingTestHarness.OkAsync(PhotoTestSupport.UploadedAsync(Seller.Client, slot));
+        return this with { Photo = slot.Photo };
     }
 
     /// <summary>Each fixed value of the examples, with this world's in its place.</summary>
@@ -669,6 +704,8 @@ internal sealed record ContractWorld(
         (PlatformContractExamples.Session, Session),
         (PlatformContractExamples.AssistantKey, $"ApiKey {BuyerAssistantKey}"),
         (PlatformContractExamples.WaitingAccept.ToString("D"), WaitingAccept.ToString("D")),
+        (PlatformContractExamples.SellerPass, $"Bearer {SellerPass}"),
+        (PlatformContractExamples.Photo.ToString("D"), Photo.ToString("D")),
     ];
 
     public string Map(string text)

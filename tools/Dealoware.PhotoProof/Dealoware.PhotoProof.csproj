@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- T23 (task document 7, tests 17 and 18): the proof that the largest photos fit the hosted
+       memory, and that a decoder that goes wrong never takes the engine with it. Run by
+       scripts/photo-proof.sh against the built image; no part of it is in the image. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dealoware.Domain\Dealoware.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Dealoware.Infrastructure\Dealoware.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

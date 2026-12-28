@@ -41,7 +41,7 @@ RUN_MARKER_TEXT = "dealoware e2e run"
 
 # Children first: the reservations hold keys of the listings, negotiations and offers (T13), a hold
 # the key of its listing (T61). A report names what it is about by its identifier, with no key (T24).
-TABLES = ("Reports", "ListingHolds", "ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
+TABLES = ("Reports", "ListingPhotos", "ListingHolds", "ListingReservations", "Offers", "Negotiations", "SubjectEntities", "Artifacts", "Participants")
 MAY_BE_EMPTIED = {"Participants", "Artifacts", "Negotiations", "Offers"}
 
 # Status numbers as the app stores them.
@@ -391,6 +391,7 @@ def main() -> None:
                 con.execute("DELETE FROM ListingReservations")
             if "Artifacts" in empty:
                 con.execute("DELETE FROM ListingHolds")
+                con.execute("DELETE FROM ListingPhotos")
             for table in ("Offers", "Negotiations", "Artifacts", "Participants"):
                 if table in empty:
                     if table == "Artifacts":

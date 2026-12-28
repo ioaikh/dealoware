@@ -7,7 +7,8 @@ namespace Dealoware.Infrastructure.Speed;
 
 /// <summary>
 /// The speed limits as one copy holds them for a minute (T18's five, and T20's Platform limit), and
-/// T22's three assistant limits, read with them (task document 2.9).
+/// T22's three assistant limits, read with them (task document 2.9). T23's photo limit is here for
+/// its default and its warning; each upload address reads its own row (<see cref="SpeedSettings.ValueOf"/>).
 /// </summary>
 public sealed record SpeedLimits(
     int KeyPerMinute,
@@ -18,7 +19,8 @@ public sealed record SpeedLimits(
     int PlatformPerMinute = SpeedLimit.PlatformPerMinuteDefault,
     int RoundLimit = AssistantSetting.RoundLimitDefault,
     int DailyCallLimit = AssistantSetting.DailyCallLimitDefault,
-    int SafetyLimit = AssistantSetting.SafetyLimitDefault)
+    int SafetyLimit = AssistantSetting.SafetyLimitDefault,
+    int PhotoSlotsPerDay = SpeedLimit.PhotoSlotsPerDayDefault)
 {
     public int Of(string key) => key switch
     {
@@ -31,6 +33,7 @@ public sealed record SpeedLimits(
         SpeedLimit.ParticipantSearchesPerMinuteKey => SearchesPerMinute,
         SpeedLimit.StartsPerDayKey => StartsPerDay,
         SpeedLimit.PlatformPerMinuteKey => PlatformPerMinute,
+        SpeedLimit.PhotoSlotsPerDayKey => PhotoSlotsPerDay,
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, "Not a speed limit."),
     };
 }
@@ -82,6 +85,9 @@ public sealed class SpeedSettings
     /// <summary>The default of one key for this copy.</summary>
     public int DefaultOf(string key) => _defaults.Of(key);
 
+    /// <summary>T23: a limit from its row just read, or this copy's default when there is none or it holds no limit.</summary>
+    public int ValueOf(string key, string? stored) => SpeedLimit.Parse(key, stored) ?? _defaults.Of(key);
+
     /// <summary>The engine's defaults, each replaced by a valid value the configuration names.</summary>
     public static SpeedLimits DefaultsFrom(IConfiguration? configuration)
     {
@@ -92,7 +98,8 @@ public sealed class SpeedSettings
             Read(SpeedLimit.ParticipantChangesPerMinuteKey),
             Read(SpeedLimit.ParticipantSearchesPerMinuteKey),
             Read(SpeedLimit.StartsPerDayKey),
-            Read(SpeedLimit.PlatformPerMinuteKey));
+            Read(SpeedLimit.PlatformPerMinuteKey),
+            PhotoSlotsPerDay: Read(SpeedLimit.PhotoSlotsPerDayKey));
     }
 
     /// <summary>The rows one read names: the speed limits' and the assistant's three (T22).</summary>
@@ -168,6 +175,7 @@ public sealed class SpeedSettings
             Value(SpeedLimit.PlatformPerMinuteKey),
             Assistant(AssistantSetting.RoundLimitKey),
             Assistant(AssistantSetting.DailyCallLimitKey),
-            Assistant(AssistantSetting.SafetyLimitKey));
+            Assistant(AssistantSetting.SafetyLimitKey),
+            Value(SpeedLimit.PhotoSlotsPerDayKey));
     }
 }

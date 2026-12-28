@@ -369,7 +369,7 @@ internal static class SpeedTestSupport
 
     public static Dictionary<string, string?> Limits(
         int? key = null, int? address = null, int? changes = null, int? searches = null, int? starts = null,
-        int? register = null, int? token = null, int window = 60)
+        int? register = null, int? token = null, int window = 60, int? photos = null)
     {
         var settings = new Dictionary<string, string?>();
         void Put(string name, int? value)
@@ -379,6 +379,7 @@ internal static class SpeedTestSupport
         }
 
         Put(Dealoware.Domain.Speed.SpeedLimit.KeyPerMinuteKey, key);
+        Put(Dealoware.Domain.Speed.SpeedLimit.PhotoSlotsPerDayKey, photos);
         Put(Dealoware.Domain.Speed.SpeedLimit.AddressPerMinuteKey, address);
         Put(Dealoware.Domain.Speed.SpeedLimit.ParticipantChangesPerMinuteKey, changes);
         Put(Dealoware.Domain.Speed.SpeedLimit.ParticipantSearchesPerMinuteKey, searches);

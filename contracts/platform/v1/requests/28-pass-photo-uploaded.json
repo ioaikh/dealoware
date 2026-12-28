@@ -1,0 +1,15 @@
+{
+  "description": "T23: the file is in the store: the engine writes it again as two pictures and answers with the shown photo. It takes a few seconds, at most 45. The same call again answers the same, so ask again after a 429, a 503 or no answer; 409 when no file arrived or the slot is older than 20 minutes; 400 with error and reason (not-an-image or too-large) when the file is refused.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "cpwSSUslbMYJl5I_hnmV8_v3DlfRRjBo",
+  "method": "POST",
+  "target": "/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282/photos/d9312107-e5ee-4615-bd09-68c02fa0ccab/uploaded",
+  "body": "",
+  "authorization": "Bearer example-seller-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v1\n1798038000\ncpwSSUslbMYJl5I_hnmV8_v3DlfRRjBo\nPOST\n/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282/photos/d9312107-e5ee-4615-bd09-68c02fa0ccab/uploaded\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-seller-pass-not-a-real-token\n",
+  "header": "kid=contract-test,t=1798038000,n=cpwSSUslbMYJl5I_hnmV8_v3DlfRRjBo,sig=Vg6eb81iJAVcU-orCGGplsk36jrUMRjfuXk_SSAEuhU",
+  "expectedStatus": 200
+}

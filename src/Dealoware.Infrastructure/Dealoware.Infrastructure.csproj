@@ -21,6 +21,23 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.0.1" />
   </ItemGroup>
 
+  <!-- T23 (task document 3.5): the picture library (MIT). Its native part comes in packages with
+       every platform's build and, for Windows, the debug symbols: some 500 MB beside each program.
+       So the packages' own copying is off, and the one file of the platform that builds is copied
+       beside the program. Linux takes the build that needs nothing but the C library. -->
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="4.159.0" ExcludeAssets="native" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0" ExcludeAssets="all" GeneratePathProperty="true" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" Version="4.159.0" ExcludeAssets="all" GeneratePathProperty="true" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.159.0" ExcludeAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Condition="$([MSBuild]::IsOSPlatform('Linux'))" Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)/runtimes/$(NETCoreSdkPortableRuntimeIdentifier)/native/libSkiaSharp.so" Link="libSkiaSharp.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    <None Condition="$([MSBuild]::IsOSPlatform('OSX'))" Include="$(PkgSkiaSharp_NativeAssets_macOS)/runtimes/osx/native/libSkiaSharp.dylib" Link="libSkiaSharp.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+    <None Condition="$([MSBuild]::IsOSPlatform('Windows'))" Include="$(PkgSkiaSharp_NativeAssets_Win32)/runtimes/$(NETCoreSdkPortableRuntimeIdentifier)/native/libSkiaSharp.dll" Link="libSkiaSharp.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Dealoware.Application\Dealoware.Application.csproj" />
     <ProjectReference Include="..\Dealoware.Domain\Dealoware.Domain.csproj" />
