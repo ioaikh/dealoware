@@ -31,7 +31,10 @@ public enum ProhibitedListProblem
     ListFull,
 
     /// <summary>A category that still has live words is not deleted.</summary>
-    CategoryHasWords
+    CategoryHasWords,
+
+    /// <summary>The text has U+0000, which the database cannot hold (<see cref="StoredText"/>).</summary>
+    NulInText
 }
 
 /// <summary>
@@ -51,6 +54,8 @@ public static class ProhibitedListRules
             return ProhibitedListProblem.UnknownKind;
         if (string.IsNullOrWhiteSpace(text))
             return ProhibitedListProblem.EmptyText;
+        if (StoredText.HasNul(text))
+            return ProhibitedListProblem.NulInText;
         if (text.Trim().Length > ProhibitedEntry.MaxTextLength)
             return ProhibitedListProblem.LongText;
         switch (ProhibitedForm.WordsOf(text).Length)

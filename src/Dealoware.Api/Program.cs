@@ -14,6 +14,15 @@ using Dealoware.Api.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.OpenApi.Models;
 
+// One-shot photo-decode (T23, task document 3.5): opens one uploaded photo, from its input to its
+// output, apart from the engine, which starts it for each photo. Reads no setting; first, so that
+// nothing else is made ready for it.
+if (Dealoware.Infrastructure.Photos.PhotoDecodeCommand.IsPhotoDecodeArgs(args))
+{
+    Environment.ExitCode = Dealoware.Infrastructure.Photos.PhotoDecodeCommand.Run();
+    return;
+}
+
 // One-shot migrate: same image/binary, separate process. Does not start the web host.
 // Operator injects migrations-capable DB_* into this task only — never into the long-lived API.
 if (DatabaseMigrateCommand.IsMigrateArgs(args))
@@ -128,8 +137,12 @@ builder.Services.AddScoped<Dealoware.Application.FieldChecks.FieldCheckRunner>()
 // given its key. The second lock, its switch, is an engine setting and starts off.
 var fieldCheckAccess = FieldCheckAccess.Read(key => builder.Configuration[key]);
 builder.Services.AddOutsideFieldChecks(fieldCheckAccess);
-// T47 (E9.6, task document 2.6): the same check for a public knowledge text, behind T47's seam.
+// T23 (E1.6, task document 3.7): the prohibited list's check of a listing's texts, before the field check.
+builder.Services.AddScoped<Dealoware.Application.Prohibited.ProhibitedListCheck>();
+// T47 (E9.6, task document 2.6), T23 (task document 3.7): both checks for a public knowledge text,
+// behind T47's seam. They are asked in this order: the list first, which calls no outside service.
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeProhibitedCheck>();
 builder.Services.AddScoped<Dealoware.Domain.Knowledge.IPublicKnowledgeCheck, Dealoware.Api.Knowledge.PublicKnowledgeFieldCheck>();
 
 // T22 (task document 2.2, step 4): the assistant doorway's executor, in place of the Stage C stub.
@@ -260,6 +273,30 @@ catch (InvalidOperationException ex)
 }
 
 builder.Services.AddPlatformKnowledge(platformKnowledge);
+
+// T23 (E1.5, task document 3.12): the photo store. With no store photos are off. A store with a wrong
+// or missing setting, or outside Development the one in memory, exits with 1 when running as the real
+// Dealoware.Api process, with one line saying why.
+Dealoware.Infrastructure.Photos.PhotoOptions photoOptions;
+try
+{
+    photoOptions = Dealoware.Infrastructure.Photos.PhotoOptions.Read(
+        key => builder.Configuration[key], builder.Environment.IsDevelopment());
+}
+catch (InvalidOperationException ex)
+{
+    Console.Error.WriteLine(ex.Message);
+    var entryName = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name;
+    if (string.Equals(entryName, "Dealoware.Api", StringComparison.Ordinal))
+    {
+        Environment.Exit(1);
+    }
+
+    throw;
+}
+
+builder.Services.AddPhotos(photoOptions, typeof(Program).Assembly.Location);
+
 // T47 (E9.2, E9.5, task document 2.3): the one place that says who reads and writes which file.
 builder.Services.AddScoped<Dealoware.Api.Knowledge.KnowledgeAccess>();
 // T47 (E7.1, task document 2.10): tells the owner, once a UTC day, that a suggestion waits.
@@ -432,6 +469,11 @@ if (platformSettings.NoWayToMakeParticipants)
 
 // T47 (task document 2.8): which adapter reads platform knowledge, never the store's address or key.
 app.Logger.LogInformation("[PlatformKnowledge] Adapter: {Adapter}", platformKnowledge.Adapter);
+
+// T23 (task document 3.13): whether photos are on, and with which check; never the store's name.
+app.Logger.LogInformation("{PhotosLine}", photoOptions.StartLine());
+if (photoOptions.Problem is { } photosProblem)
+    app.Logger.LogWarning("[Photos] {Problem}", photosProblem);
 
 // The speed limits, said once at start-up (a JSON log line like every other), T18 (task document
 // §2.1): every limit, the engine settings' five as their defaults on this copy (a settings row

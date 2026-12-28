@@ -27,6 +27,14 @@ public sealed class ListingHoldRepository : IListingHoldRepository
                 .Where(h => h.EndedAt == null && artifactIds.Contains(h.ArtifactId))
                 .ToDictionaryAsync(h => h.ArtifactId, cancellationToken);
 
+    public Task<ListingHold?> GetNewestReleasedAsync(Guid artifactId, CancellationToken cancellationToken = default)
+        => _context.ListingHolds
+            .AsNoTracking()
+            .Where(h => h.ArtifactId == artifactId && h.EndedBy == ListingHold.EndedByOperator)
+            // One hold is open at a time, so the last to open is the last released.
+            .OrderByDescending(h => h.HeldAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
     public void Add(ListingHold hold) => _context.ListingHolds.Add(hold);
 
     public Task<int> EndAtRemovalAsync(Guid artifactId, DateTimeOffset now, CancellationToken cancellationToken = default)

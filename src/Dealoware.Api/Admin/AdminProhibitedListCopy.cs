@@ -89,6 +89,7 @@ public static class AdminProhibitedListCopy
     {
         ProhibitedListProblem.UnknownKind => ("kind", KindUnknown),
         ProhibitedListProblem.EmptyText => ("text", TextEmpty),
+        ProhibitedListProblem.NulInText => ("text", TextUnreadable),
         ProhibitedListProblem.LongText => ("text", TextLong),
         ProhibitedListProblem.Repeated => ("text", TextRepeated),
         ProhibitedListProblem.UnknownOutcome => ("outcome", OutcomeUnknown),
