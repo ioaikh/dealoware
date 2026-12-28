@@ -144,6 +144,7 @@ builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealowar
 builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
 // T24 (A3, task document 3.8): a listing's removal, by its owner or by the operator's reports queue.
 builder.Services.AddScoped<Dealoware.Api.Moves.ListingRemoval>();
+builder.Services.AddScoped<AdminListingRemoval>();
 // T22e1 (task document 2.2, 2.4): the doorway's moves through DealMoves, and the guard.
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayGuard>();
 builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayMoveRunner>();
@@ -643,6 +644,7 @@ app.MapAdminEventEndpoints();
 app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminListingHoldEndpoints();
+app.MapAdminListingRemoval();
 app.MapAdminDeleteEndpoints();
 app.MapAdminReportEndpoints();
 app.MapAdminAuthEndpoints();
