@@ -16,7 +16,7 @@ namespace Dealoware.Api.Tests;
 /// many words a hold keeps, how a hold's row is read, and what the hash of a released text covers.
 /// The routes are in <see cref="ListingProhibitedListTests"/>.
 /// </summary>
-public class ProhibitedListTests
+public class ProhibitedMatchTests
 {
     private static readonly DateTimeOffset At = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
 
