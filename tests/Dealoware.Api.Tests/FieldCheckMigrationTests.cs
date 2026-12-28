@@ -201,6 +201,10 @@ public class FieldCheckMigrationTests
             Assert.Contains("\"EndedAt\" IS NULL", open, StringComparison.Ordinal);
         }
 
+        // The rest of the way: the rows below are written by the model, whose holds have T23's two columns.
+        await using (var db = new DealowareDbContext(options))
+            await db.GetService<IMigrator>().MigrateAsync();
+
         // One open hold for a listing, any number of ended ones.
         var doubt = new ListingDoubt(ListingHold.SourceFieldCheck, FieldKinds.Subject, FieldCheckReasons.NotListed);
         await SavesAsync(options, db =>
