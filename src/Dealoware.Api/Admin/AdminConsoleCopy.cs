@@ -26,6 +26,9 @@ public static class AdminConsoleCopy
     public const string NavParticipants = "Participants";
     public const string NavArtifacts = "Artifacts";
     public const string NavNegotiations = "Negotiations";
+
+    /// <summary>T23e (A2, task document 3.10): the listings with an open hold; the page is Artifacts, filtered.</summary>
+    public const string NavHeldListings = "Held listings";
     public const string NavOffers = "Offers";
     public const string NavSecuritySettings = "Security settings";
 
@@ -381,13 +384,27 @@ public static class AdminConsoleCopy
     public const string Hold = "Hold";
     public const string HoldSince = "since";
 
-    /// <summary>T61 (task document 2.4, 2.6): which check holds the listing, about which kind of field, and why.</summary>
-    public static string HoldWhy(string? source, string? field, string? reason)
+    /// <summary>
+    /// T61 (task document 2.4, 2.6), T23e (A2, task document 3.10): which check holds the listing, about
+    /// which kind of field, and why; of a listed word, the word as the prohibited list has it.
+    /// </summary>
+    public static string HoldWhy(string? source, string? field, string? reason, string? word = null)
     {
-        var by = source == Dealoware.Domain.Artifacts.ListingHold.SourceFieldCheck ? "Field check" : source;
+        var by = source switch
+        {
+            Dealoware.Domain.Artifacts.ListingHold.SourceFieldCheck => "Field check",
+            Dealoware.Domain.Artifacts.ListingHold.SourceProhibitedList => NavProhibitedList,
+            _ => source
+        };
         var about = Dealoware.Domain.FieldChecks.FieldKinds.IsKind(field) ? AdminFieldChecksCopy.KindName(field!) : field;
-        return $"{by}, {about}: {HoldReason(reason)}";
+        return $"{by}, {about}: {(word is null ? HoldReason(reason) : $"“{word}”")}";
     }
+
+    /// <summary>T23e (task document 3.10): under a hold's findings, the listed words it did not keep.</summary>
+    public static string HoldLeftOut(int count) => count == 1 ? "1 more listed word" : count.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-US")) + " more listed words";
+
+    /// <summary>T23e (task document 3.8): an edit took the last finding away; the hold waits for the operator all the same.</summary>
+    public const string HoldNothingLeft = "Nothing matches any more. It stays on hold until you release it.";
 
     private static string? HoldReason(string? code) => code switch
     {
@@ -400,6 +417,7 @@ public static class AdminConsoleCopy
         Dealoware.Domain.FieldChecks.FieldCheckReasons.Locked => "the outside service is off or has no key",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.ContactDetails => "it looks like a contact detail, so it was not sent",
         Dealoware.Domain.FieldChecks.FieldCheckReasons.NotAsked => "the outside service was not asked",
+        Dealoware.Domain.Artifacts.ListingDoubt.ListedWord => "a listed word",
         _ => code
     };
 
@@ -412,6 +430,9 @@ public static class AdminConsoleCopy
     public static string ReleaseKeepsStatusBody(string status) => $"It stays {status} and is no longer on hold. Offers on it can be accepted again.";
     public const string ListingReleased = "Listing released.";
     public static string OfferCancelled(string id) => "Offer " + id + " cancelled.";
+
+    /// <summary>T23e (A2, task document 3.10): under the reason of a removal from the listing's own page.</summary>
+    public const string RemovalReasonHint = "The listing's owner will read this.";
 
     // ---- The listing limit (T10, spec §7 and §8): S-E1 and the participant's own limit ----
     // New copy, to be approved before the release. The rules' sentences are the edit API's own

@@ -152,12 +152,13 @@
   /* ---- What a delete just did, said once the list has loaded anew ---- */
 
   var arrived = history.state && typeof history.state === "object" ? history.state : null;
-  var arrivedByDelete = !!arrived && (arrived.dwDelete === "deleted" || arrived.dwDelete === "missing");
+  var arrivedByDelete = !!arrived && ["deleted", "missing", "removed"].indexOf(arrived.dwDelete) >= 0;
   if (arrivedByDelete) {
-    // Set by this script just before it loaded the list; used once, and gone from the history entry.
+    // Set by this script just before it loaded the list, or by the removal of a listing's own page
+    // (T23e, console-reports.js: "removed"); used once, and gone from the history entry.
     var sentence = arrived.dwDelete === "deleted" && typeof arrived.name === "string"
       ? fill(words("note"), NAME, arrived.name)
-      : words("notFound");
+      : words(arrived.dwDelete === "removed" ? "removed" : "notFound");
     history.replaceState(null, "", location.pathname + location.search + location.hash);
     if (location.pathname === listPath) {
       if (main) main.focus();
@@ -297,7 +298,7 @@
    * disabled is enabled again.
    */
   function lockPage(on) {
-    var controls = document.querySelectorAll("button.delete-open, #edit-button, button.record-action");
+    var controls = document.querySelectorAll("button.delete-open, #edit-button, button.record-action, button.report-remove");
     for (var i = 0; i < controls.length; i += 1) {
       var c = controls[i];
       if (on && !c.disabled) {

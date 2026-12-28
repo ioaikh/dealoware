@@ -1294,6 +1294,18 @@ button.danger {
   margin: 0 0 1.5rem;
 }
 
+/* T23e: the findings of a listing's hold, one under the other; a listed word by its weight. */
+.hold-findings {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+#hold-why mark {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+}
+
 .report-record h2 {
   font-size: 1.2rem;
   line-height: 1.3;

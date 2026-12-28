@@ -39,6 +39,13 @@
  * the backdrop close it otherwise; nothing is sent, and the focus goes back
  * to the button that opened it. Every dialog opens empty.
  *
+ * T23e (A2): a listing's own page has the removal too, for that listing, on
+ * hold or not (AdminReportsPage.RemovalOf): #reports-root is then in the
+ * page's actions, data-api is /admin/api/artifacts and the edit token the
+ * listing's own. Once removed, that page goes to its list (data-return),
+ * which says so (console-delete.js), as after a delete. While the numbers are
+ * asked for, the page's other actions are disabled.
+ *
  * Nothing is stored. Text goes into the page through textContent only.
  */
 (function () {
@@ -62,6 +69,10 @@
   var copy = parse(root.getAttribute("data-copy")) || {};
   var live = el("console-status");
   var main = el("main");
+  // A listing's own page: the list it goes to once the listing is removed; on this site, and nowhere else.
+  var LIST = "/admin/artifacts";
+  var returnTo = root.getAttribute("data-return");
+  if (returnTo !== null && returnTo !== LIST && returnTo.indexOf(LIST + "?") !== 0) returnTo = LIST;
 
   function parse(raw) {
     try {
@@ -85,6 +96,12 @@
 
   function done(note) {
     var state = {};
+    if (returnTo !== null) {
+      state.dwDelete = note;
+      history.replaceState(state, "", returnTo);
+      location.reload();
+      return;
+    }
     state[NOTE_KEY] = note;
     history.replaceState(state, "", location.pathname + location.search);
     location.reload();
@@ -348,14 +365,30 @@
     });
   }
 
+  /** On a listing's own page nothing else starts under the dialog while its numbers are asked for. */
+  function lockPage(on) {
+    var others = document.querySelectorAll("#edit-button, button.record-action, button.delete-open");
+    Array.prototype.forEach.call(others, function (c) {
+      if (on && !c.disabled) {
+        c.disabled = true;
+        c.setAttribute("data-removal-locked", "");
+      } else if (!on && c.hasAttribute("data-removal-locked")) {
+        c.disabled = false;
+        c.removeAttribute("data-removal-locked");
+      }
+    });
+  }
+
   function startRemoval(report, button) {
     if (busy) return;
     busy = true;
     button.disabled = true;
+    lockPage(true);
     send(report, "removal-intent").then(function (reply) {
       if (leaving) return;
       busy = false;
       button.disabled = false;
+      lockPage(false);
       open(remove, report, button, report.name);
       if (showIntent(reply)) return;
       // Nothing to remove, or not as the page shows it: no numbers, no reason to ask for.
@@ -379,7 +412,7 @@
     });
   }
 
-  Array.prototype.forEach.call(root.querySelectorAll(".report-record[data-etag]"), function (record) {
+  Array.prototype.forEach.call(root.querySelectorAll(".report-record[data-etag], .report-listing[data-etag]"), function (record) {
     var suspendButton = record.querySelector(".report-suspend");
     var report = {
       id: record.getAttribute("data-id"),

@@ -124,7 +124,7 @@ public partial class AdminSecuritySettingsPageTests
             new[] { "/admin/", "/admin/participants", "/admin/artifacts", "/admin/negotiations", "/admin/offers", "/admin/reports", "/admin/audit", "/admin/settings/engine", "/admin/settings/default-strategies", "/admin/settings/field-checks", "/admin/prohibited-list", PagePath },
             links.Select(m => m.Groups[1].Value).ToArray());
         Assert.Equal(
-            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },
+            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Held listings", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },
             links.Select(m => WebUtility.HtmlDecode(m.Groups[2].Value)).ToArray());
         Assert.Contains(
             "<form id=\"sign-out-form\" method=\"post\" action=\"/admin/sign-out\""

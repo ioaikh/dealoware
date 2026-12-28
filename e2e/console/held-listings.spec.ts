@@ -1,0 +1,294 @@
+import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
+import { expectNoSeriousAxeFindings } from './axe';
+import { seedEntities, type ReportsSeeded } from './entities';
+import { authenticatorCode, seedOwner, type Owner } from '../sign-in/owner';
+import { answerCloudflare } from '../signed-out/cloudflare';
+
+/**
+ * The listings on hold (T23e; A2; task document 3.10 and T23-63) on S-B2 and S-B7, against the real
+ * app and its API, signed in through the real pages, over the rows seed_entities.py writes (WORD
+ * HOLD and REPORT ROWS). Start it with e2e/console/run.sh.
+ *
+ * What the server writes into the pages, and every rule of the removal, is proven by the .NET tests
+ * (AdminHeldListingsTests, AdminListingRemovalTests); these prove what the browser adds: Held
+ * listings in the nav; a listing's findings with their words, as text; Remove listing beside
+ * Release, its dialog with the server's numbers, its token in a header only, the sentence under the
+ * reason box, a listing changed in another tab, the list again with "Listing removed.", the keyboard
+ * alone, axe on each state, and 320 px. Release itself is field-checks.spec.ts's.
+ */
+
+const ORIGIN = 'https://admin.core.dealoware.com';
+const SIGN_IN = '/admin/sign-in';
+const CODE = '/admin/sign-in/code';
+const HELD = '/admin/artifacts?onHold=true';
+const API = '/admin/api/artifacts';
+const PASS_TOKEN = process.env.CONSOLE_E2E_TURNSTILE_TOKEN ?? '';
+const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
+
+const NOTE = "The listing's owner will read this.";
+const WHY = 'The listing offers what is not there.';
+const REVIEW = 'Something about this listing changed, or this took more than five minutes. Nothing was removed. Check the numbers again, then remove it.';
+const CONFLICT = 'This record changed after you opened it. Reload it and try again.';
+
+let owner: Owner;
+let seeded: ReportsSeeded;
+let cspMessages: string[] = [];
+let pageErrors: string[] = [];
+
+function engine(): string {
+  return test.info().project.name;
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (!ARTIFACTS) return;
+  const before = cspMessages.length;
+  await page.screenshot({ path: `${ARTIFACTS}/${name}.png`, fullPage: true });
+  if (engine() === 'webkit') {
+    await page.waitForTimeout(150);
+    cspMessages = cspMessages.filter((text, index) => index < before || !/apply a stylesheet/i.test(text));
+  }
+}
+
+async function signIn(page: Page): Promise<void> {
+  await page.goto(SIGN_IN);
+  await expect(page.locator('#sign-in-form')).toBeVisible();
+  await page.locator('#email').fill(owner.email);
+  await page.locator('#password').fill(owner.password);
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page).toHaveURL(ORIGIN + CODE, { timeout: 15_000 });
+  await page.locator('#code').fill(authenticatorCode(owner.secret!));
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(ORIGIN + '/admin/');
+  await page.waitForLoadState('load');
+}
+
+/** The page has loaded and its stylesheet applies (a nav link is 2.5rem tall): only then is axe or a size fair. */
+async function expectStyled(page: Page): Promise<void> {
+  await page.waitForLoadState('load');
+  const link = page.getByRole('navigation', { name: 'Admin' }).getByRole('link').first();
+  await expect.poll(() => link.evaluate((el) => getComputedStyle(el).minHeight)).toBe('40px');
+}
+
+async function open(page: Page, address: string): Promise<void> {
+  await page.goto(address);
+  await expectStyled(page);
+}
+
+const live = (page: Page) => page.locator('#console-status');
+const bicycle = () => seeded.artifacts['Red bicycle'];
+const opener = (page: Page): Locator => page.locator('#record-actions').getByRole('button', { name: 'Remove listing', exact: true });
+const dialogOf = (page: Page): Locator => page.locator('#report-remove-dialog');
+const confirmOf = (page: Page): Locator => dialogOf(page).getByRole('button', { name: 'Remove listing', exact: true });
+
+/** Every POST to the artifacts' API the page sends, from here on. */
+function postsOf(page: Page): Request[] {
+  const sent: Request[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.startsWith(API)) sent.push(r);
+  });
+  return sent;
+}
+
+/** The console's API with the page's own tokens, as another tab of the operator would use it. */
+async function patch(page: Page, path: string, data: object): Promise<void> {
+  const read = await page.request.get(path);
+  expect(read.status(), path).toBe(200);
+  const csrf = await page.locator('meta[name="dw-csrf"]').getAttribute('content');
+  const reply = await page.request.patch(path, {
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf ?? '', Origin: ORIGIN, 'If-Match': read.headers()['etag'] },
+    data,
+  });
+  expect(reply.status(), `PATCH ${path}: ${await reply.text()}`).toBe(200);
+}
+
+test.beforeEach(async ({ page }) => {
+  seeded = seedEntities({ reports: true, words: true }) as ReportsSeeded;
+  owner = seedOwner({ enrolled: true });
+  cspMessages = [];
+  pageErrors = [];
+  page.on('console', (message) => {
+    const text = message.text();
+    if (!/content[- ]security[- ]policy/i.test(text)) return;
+    if (text.includes('/favicon.ico')) return;
+    const path = new URL(page.url()).pathname;
+    if (path.startsWith('/admin/api/') || path.startsWith('/admin/assets/')) return;
+    cspMessages.push(text);
+  });
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await answerCloudflare(page, { token: PASS_TOKEN });
+});
+
+test.afterEach(() => {
+  expect(cspMessages).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+// The suites after this one start from the rows without the reports and the hold.
+test.afterAll(() => {
+  seedEntities();
+});
+
+test('Held listings from the nav after Reports: the open holds; a listing\'s findings with their words, as text; Remove listing beside Release; axe; 320 px', async ({ page }) => {
+  await signIn(page);
+  const nav = page.getByRole('navigation', { name: 'Admin' });
+  const labels = await nav.getByRole('link').allTextContents();
+  expect(labels.indexOf('Held listings')).toBe(labels.indexOf('Reports') + 1);
+  await nav.getByRole('link', { name: 'Held listings', exact: true }).click();
+  await expect(page).toHaveURL(ORIGIN + HELD);
+  await expectStyled(page);
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Held listings');
+  await expect(page.getByLabel('Has an open hold', { exact: true })).toBeChecked();
+  await expect(page.locator('#list-table tbody tr')).toHaveCount(1);
+  await expectNoSeriousAxeFindings(page, 'held_listings');
+
+  // Without the filter it is Artifacts again.
+  await page.getByLabel('Has an open hold', { exact: true }).click();
+  await expect(page).toHaveURL(ORIGIN + '/admin/artifacts');
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('Artifacts');
+  await open(page, HELD);
+
+  await page.getByRole('link', { name: 'Red bicycle', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/admin/artifacts/${bicycle()}`));
+  await expectStyled(page);
+  await expect(page.locator('#hold-why li')).toHaveText([
+    'Prohibited list, Name: “made up word”',
+    'Prohibited list, Description and facts: “<b>second</b> word”',
+    'Field check, Location: the text is on no list',
+  ]);
+  await expect(page.locator('#hold-why mark')).toHaveText(['made up word', '<b>second</b> word']);
+  await expect(page.locator('#hold-left-out')).toHaveText('3 more listed words');
+  await expect(page.getByRole('button', { name: 'Release listing', exact: true })).toBeVisible();
+  await expect(opener(page)).toBeVisible();
+  await expectNoSeriousAxeFindings(page, 'listing_on_hold_for_words');
+  await shot(page, 'listing_on_hold_for_words');
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await shot(page, 'listing_on_hold_for_words_320');
+});
+
+test('Remove listing: the numbers, "The listing\'s owner will read this.", a reason; one removal with its token in a header; back on Held listings with "Listing removed."; its reports settled; axe', async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await open(page, HELD);
+  await page.getByRole('link', { name: 'Red bicycle', exact: true }).click();
+  await expectStyled(page);
+  const posts = postsOf(page);
+  const dialog = dialogOf(page);
+
+  const asked = page.waitForResponse((r) => r.url().endsWith('/removal-intent'));
+  await opener(page).click();
+  const intent = await (await asked).json() as { negotiationsEnded: number; offersCancelled: number; dealsKept: number; confirmToken: string };
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAccessibleName('Remove this listing?');
+  await expect(page.locator('#report-remove-about')).toHaveText('Listing: Red bicycle');
+  expect(intent.negotiationsEnded).toBe(2);
+  await expect(page.locator('#report-remove-numbers li')).toHaveText([
+    `Negotiations that end: ${intent.negotiationsEnded}`,
+    `Open offers that are cancelled: ${intent.offersCancelled}`,
+    `Deals that stay as they are: ${intent.dealsKept}`,
+  ]);
+  const reason = dialog.getByLabel('Reason for the removal (required)', { exact: true });
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveAccessibleDescription(NOTE);
+  await expectNoSeriousAxeFindings(page, 'listing_remove_dialog');
+  await shot(page, 'listing_remove_dialog');
+
+  await confirmOf(page).click();
+  await expect(page.locator('#report-remove-error')).toHaveText('Write a reason.');
+  await expect(reason).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'listing_remove_error');
+  await reason.fill(WHY);
+  await confirmOf(page).click();
+
+  await expect(live(page)).toHaveText('Listing removed.');
+  await expect(page).toHaveURL(ORIGIN + HELD);
+  await expect(page.locator('#main')).toBeFocused();
+  await expect(page.locator('#list-miss')).toHaveText('No results match these filters.');
+  expect(posts.map((r) => new URL(r.url()).pathname)).toEqual([
+    `${API}/${bicycle()}/removal-intent`, `${API}/${bicycle()}/remove`, `${API}/${bicycle()}/remove`,
+  ]);
+  expect(posts[2].postDataJSON()).toEqual({ reason: WHY });
+  expect((await posts[2].allHeaders())['x-admin-confirm-token']).toBe(intent.confirmToken);
+  for (const request of posts) expect(request.url()).not.toContain(intent.confirmToken);
+
+  // Said once: the page loaded again says nothing.
+  await page.reload();
+  await expectStyled(page);
+  await expect(live(page)).toHaveText('');
+
+  // Its reports are settled, and the removed listing's page offers nothing.
+  await open(page, `/admin/reports?report=${seeded.reports.bicycle}`);
+  await expect(page.locator('.report-record .badge').first()).toHaveText('Listing removed');
+  await open(page, `/admin/artifacts/${bicycle()}?includeDeleted=true`);
+  await expect(page.locator('main').getByRole('button')).toHaveCount(0);
+});
+
+test('A listing changed in another tab says so with Reload; a negotiation closed after the numbers were shown: they are shown again, the reason stays, and it goes through; axe', async ({ page }) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  await patch(page, `${API}/${bicycle()}`, { name: 'Red bicycle, sold' });
+  await opener(page).click();
+  await expect(page.locator('#report-remove-alert')).toHaveText(CONFLICT);
+  await expect(page.locator('#report-remove-numbers')).toBeHidden();
+  await expect(dialogOf(page).getByRole('textbox')).toHaveCount(0);
+  const reload = dialogOf(page).getByRole('button', { name: 'Reload', exact: true });
+  await expect(reload).toBeFocused();
+  await expectNoSeriousAxeFindings(page, 'listing_remove_conflict');
+  await reload.click();
+  await expect(page.locator('.details')).toContainText('Red bicycle, sold');
+  await expectStyled(page);
+
+  await opener(page).click();
+  await expect(page.locator('#report-remove-negotiations')).toHaveText('2');
+  await patch(page, `/admin/api/negotiations/${seeded.negotiations['second-bicycle']}`, { status: 'Closed' });
+  const reason = dialogOf(page).getByRole('textbox');
+  await reason.fill(WHY);
+  await confirmOf(page).click();
+  await expect(page.locator('#report-remove-alert')).toHaveText(REVIEW);
+  await expect(page.locator('#report-remove-negotiations')).toHaveText('1');
+  await expect(reason).toHaveValue(WHY);
+  await expect(confirmOf(page)).toBeFocused();
+  await confirmOf(page).click();
+  await expect(live(page)).toHaveText('Listing removed.');
+  // From the listing's own address the way back is the whole list.
+  await expect(page).toHaveURL(ORIGIN + '/admin/artifacts');
+});
+
+test('keyboard only, and nothing else starts while the numbers are asked for: the other actions wait; Escape gives the focus back; Enter in the box is a new line; then the removal', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  let letGo!: () => void;
+  const gate = new Promise<void>((resolve) => { letGo = resolve; });
+  await page.route((url) => url.pathname.endsWith('/removal-intent'), async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const others = ['Edit', 'Release listing', 'Delete'].map((name) => page.locator('#record-actions').getByRole('button', { name, exact: true }));
+  await opener(page).focus();
+  await expect.poll(() => opener(page).evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Enter');
+  for (const other of others) await expect(other).toBeDisabled();
+  await expect(dialogOf(page)).toBeHidden();
+  letGo();
+  const reason = dialogOf(page).getByRole('textbox');
+  await expect(reason).toBeFocused();
+  for (const other of others) await expect(other).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(dialogOf(page)).toBeHidden();
+  await expect(opener(page)).toBeFocused();
+
+  await page.keyboard.press('Space');
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveValue('');
+  await page.keyboard.type('Not there.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Twice.');
+  await expect(reason).toHaveValue('Not there.\nTwice.');
+  if (engine() !== 'webkit') await page.keyboard.press('Tab');
+  else await confirmOf(page).focus();
+  await expect(confirmOf(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(live(page)).toHaveText('Listing removed.');
+});

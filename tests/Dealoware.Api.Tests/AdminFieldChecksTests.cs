@@ -636,7 +636,8 @@ public class AdminFieldChecksTests : IClassFixture<FieldCheckHost>, IAsyncLifeti
         using (var record = await AdminSendAsync(_host, HttpMethod.Get, $"/admin/api/artifacts/{held}", session))
         {
             var hold = (await OkAsync(record)).GetProperty("hold");
-            Assert.Equal(["source", "field", "reason", "since"], hold.EnumerateObject().Select(p => p.Name));
+            // T23e: with every finding, and how many were left out.
+            Assert.Equal(["source", "field", "reason", "since", "findings", "findingsLeftOut"], hold.EnumerateObject().Select(p => p.Name));
             Assert.Equal(
                 (ListingHold.SourceFieldCheck, FieldKinds.Location, FieldCheckReasons.NotListed, stored.HeldAt),
                 (hold.GetProperty("source").GetString(), hold.GetProperty("field").GetString(), hold.GetProperty("reason").GetString(), hold.GetProperty("since").GetDateTimeOffset()));

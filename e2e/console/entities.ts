@@ -43,9 +43,10 @@ type Table = 'Participants' | 'Artifacts' | 'Negotiations' | 'Offers';
 
 /**
  * `edit`: also the rows edit.spec.ts changes (seed_entities.py, EDIT ROWS); `reports`: also the
- * REPORT ROWS; `holds`: two listings on hold, for field-checks.spec.ts (HOLD ROWS).
+ * REPORT ROWS; `holds`: two listings on hold, for field-checks.spec.ts (HOLD ROWS); `words`: Red
+ * bicycle on hold for listed words, for held-listings.spec.ts (WORD HOLD).
  */
-export function seedEntities(options: { empty?: Table[]; edit?: boolean; reports?: boolean; holds?: boolean } = {}): Seeded {
+export function seedEntities(options: { empty?: Table[]; edit?: boolean; reports?: boolean; holds?: boolean; words?: boolean } = {}): Seeded {
   if (!DB || !PYTHON) throw new Error('SIGN_IN_E2E_DB and SIGN_IN_E2E_PYTHON are not set: start the suite with e2e/console/run.sh');
   const run = runEntitySeedScript({
     db: DB,
@@ -53,6 +54,7 @@ export function seedEntities(options: { empty?: Table[]; edit?: boolean; reports
     ...(options.edit ? { edit: true } : {}),
     ...(options.reports ? { reports: true } : {}),
     ...(options.holds ? { holds: true } : {}),
+    ...(options.words ? { words: true } : {}),
   });
   if (run.status !== 0) throw new Error(`seeding the entities failed: ${run.stderr}`);
   return JSON.parse(run.stdout) as Seeded;

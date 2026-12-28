@@ -106,7 +106,8 @@ public sealed class AdminReportsPageTests
         Assert.Contains("<h1 id=\"page-heading\">Reports</h1>", html, StringComparison.Ordinal);
         Assert.Single(Regex.Matches(html, "<h1[ >]"));
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"( aria-current=\"page\")?>([^<]+)</a></li>");
-        Assert.Equal(["Offers", "Reports", "Audit log"], links.Select(m => m.Groups[3].Value).Skip(4).Take(3));
+        // T23e's Held listings follow it in the nav.
+        Assert.Equal(["Offers", "Reports", "Held listings"], links.Select(m => m.Groups[3].Value).Skip(4).Take(3));
         Assert.Equal(PagePath, Assert.Single(links, m => m.Groups[2].Success).Groups[1].Value);
 
         Assert.Contains("<p id=\"list-empty\" class=\"report-state\">No open reports.</p>", html, StringComparison.Ordinal);

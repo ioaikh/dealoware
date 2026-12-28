@@ -415,22 +415,47 @@ public static class AdminReportsPage
 
         if (rights.Remove)
         {
-            html.Append(Dialog("remove", AdminReportCopy.RemoveTitle,
-                $"<div id=\"report-remove-body\"><p>{E(AdminReportCopy.RemoveBody)}</p><ul id=\"report-remove-numbers\" class=\"delete-list\">"
-                + $"<li>{E(AdminReportCopy.RemoveEnds)} <span id=\"report-remove-negotiations\"></span></li>"
-                + $"<li>{E(AdminReportCopy.RemoveCancels)} <span id=\"report-remove-offers\"></span></li>"
-                + $"<li>{E(AdminReportCopy.RemoveKeeps)} <span id=\"report-remove-deals\"></span></li></ul></div>",
-                (AdminReportCopy.RemovalReasonLabel, Artifact.RemovalReasonMax), AdminReportCopy.RemoveListing, danger: true));
+            html.Append(RemoveDialog(AdminConsoleCopy.SuspensionReasonHint));
         }
 
         return html.ToString();
+    }
+
+    private static string RemoveDialog(string reasonHint)
+        => Dialog("remove", AdminReportCopy.RemoveTitle,
+            $"<div id=\"report-remove-body\"><p>{E(AdminReportCopy.RemoveBody)}</p><ul id=\"report-remove-numbers\" class=\"delete-list\">"
+            + $"<li>{E(AdminReportCopy.RemoveEnds)} <span id=\"report-remove-negotiations\"></span></li>"
+            + $"<li>{E(AdminReportCopy.RemoveCancels)} <span id=\"report-remove-offers\"></span></li>"
+            + $"<li>{E(AdminReportCopy.RemoveKeeps)} <span id=\"report-remove-deals\"></span></li></ul></div>",
+            (AdminReportCopy.RemovalReasonLabel, Artifact.RemovalReasonMax), AdminReportCopy.RemoveListing, danger: true, reasonHint);
+
+    /// <summary>The removal on a listing's own page: its button, for the page's actions, and its dialog.</summary>
+    internal sealed record ListingRemovalParts(string ButtonHtml, string DialogHtml);
+
+    /// <summary>
+    /// T23e (A2, task document 3.10): the queue's removal on a listing's own page
+    /// (<see cref="AdminListPages"/>), driven by the same script against <see cref="AdminListingRemovalEndpoints"/>:
+    /// the button, hidden until the script shows it, and the same dialog, whose note says that the
+    /// listing's owner reads the reason. Once removed, the page goes to <paramref name="returnTo"/>, the
+    /// list with its state, as after a delete.
+    /// </summary>
+    internal static ListingRemovalParts RemovalOf(Dictionary<string, object?> listing, string editToken, string returnTo)
+    {
+        var name = AdminDeletePage.NameOf(AdminListKind.Artifacts, listing);
+        return new ListingRemovalParts(
+            $"<span id=\"reports-root\" data-api=\"{AdminListingRemovalEndpoints.BasePath}\" data-return=\"{E(returnTo)}\" data-copy=\"{E(JsonSerializer.Serialize(Copy()))}\">"
+            + $"<span class=\"report-listing\" data-id=\"{(Guid)listing["id"]!:D}\" data-etag=\"{E(AdminEditToken.ToHeader(editToken))}\""
+            + $" data-kind=\"{Report.KindListing}\" data-name=\"{E(AdminReportCopy.Heading(true, name))}\">"
+            + $"<span class=\"report-actions\" hidden><button type=\"button\" class=\"secondary report-remove\">{E(AdminReportCopy.RemoveListing)}</button></span></span></span>",
+            RemoveDialog(AdminConsoleCopy.RemovalReasonHint));
     }
 
     /// <summary>
     /// One dialog: its title, whom or what it is about (the script names it), what will happen, the
     /// reason box with the note that the person reads it, and its buttons.
     /// </summary>
-    private static string Dialog(string key, string title, string bodyHtml, (string Label, int Max)? reason, string confirm, bool danger)
+    private static string Dialog(string key, string title, string bodyHtml, (string Label, int Max)? reason, string confirm, bool danger,
+        string reasonHint = AdminConsoleCopy.SuspensionReasonHint)
     {
         var id = "report-" + key;
         var html = new StringBuilder(2048);
@@ -440,7 +465,7 @@ public static class AdminReportsPage
         if (reason is { } box)
         {
             html.Append($"<div id=\"{id}-field\" class=\"edit report-field\"><label for=\"{id}-reason\">{E(box.Label + AdminConsoleCopy.RequiredSuffix)}</label>");
-            html.Append($"<p id=\"{id}-hint\" class=\"hint\">{E(AdminConsoleCopy.SuspensionReasonHint)}</p>");
+            html.Append($"<p id=\"{id}-hint\" class=\"hint\">{E(reasonHint)}</p>");
             html.Append($"<textarea id=\"{id}-reason\" rows=\"4\" maxlength=\"{box.Max}\" autocomplete=\"off\" aria-required=\"true\" aria-describedby=\"{id}-hint {id}-error\"></textarea>");
             html.Append($"<p id=\"{id}-error\" class=\"field-error\"></p></div>");
         }

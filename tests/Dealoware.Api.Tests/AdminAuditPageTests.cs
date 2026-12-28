@@ -157,7 +157,7 @@ public partial class AdminAuditPageTests
         // TD-ADM-UI-na-X03: the nav lists Audit log, between Reports (T24) and the settings (T10 adds Engine settings, T63 Default strategies, T61 Field checks, T23 Prohibited list), and marks it.
         var links = Regex.Matches(html, "<li><a href=\"([^\"]+)\"( aria-current=\"page\")?>([^<]+)</a></li>");
         Assert.Equal(
-            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },
+            new[] { "Stats", "Participants", "Artifacts", "Negotiations", "Offers", "Reports", "Held listings", "Audit log", "Engine settings", "Default strategies", "Field checks", "Prohibited list", "Security settings" },
             links.Select(m => m.Groups[3].Value).ToArray());
         Assert.Equal("/admin/audit", Assert.Single(links, m => m.Groups[2].Success).Groups[1].Value);
 

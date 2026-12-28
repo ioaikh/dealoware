@@ -338,8 +338,8 @@ public partial class AdminRouteDenialTests
                 Session = session,
                 Body = method == "PATCH" ? GoodEditOf(TypeOf(row)) : IsChange(method) ? GoodActionOf(row.Pattern) : null,
                 // T24: every action on a report names the state it was read in, as an edit does; T61: a
-                // listing's release and a decision on a proposed word too.
-                IfMatch = method == "PATCH" || IsRelease(row.Pattern) || TypeOf(row) is "reports" or "proposals" ? etag : null,
+                // listing's release and a decision on a proposed word too; T23e: a listing's removal.
+                IfMatch = method == "PATCH" || IsRelease(row.Pattern) || IsRemoval(row.Pattern) || TypeOf(row) is "reports" or "proposals" ? etag : null,
                 ConfirmToken = method == "DELETE" || row.Pattern.EndsWith("/remove", StringComparison.Ordinal) ? new string('0', 64) : null
             };
             var missing = await SendAsync(method, row.PathFor(AdminRouteTable.NoSuchId), ask);
@@ -364,6 +364,11 @@ public partial class AdminRouteDenialTests
 
     /// <summary>T61's release: a POST with no body that takes the record's edit token.</summary>
     private static bool IsRelease(string pattern) => pattern.EndsWith("/release", StringComparison.Ordinal);
+
+    /// <summary>T23e's removal of a listing, its first step and its second: each takes the record's edit token.</summary>
+    private static bool IsRemoval(string pattern)
+        => pattern.StartsWith(AdminListingRemovalEndpoints.BasePath + "/", StringComparison.Ordinal)
+           && (pattern.EndsWith("/removal-intent", StringComparison.Ordinal) || pattern.EndsWith("/remove", StringComparison.Ordinal));
 
     /// <summary>
     /// T61's delete of an entry of a word list: one word of the operator's own, with no delete intent
@@ -492,6 +497,8 @@ public partial class AdminRouteDenialTests
             AdminReportEndpoints.BasePath + "/{id:guid}/suspend" => 400,        // a member the action does not take
             AdminReportEndpoints.BasePath + "/{id:guid}/removal-intent" => 200, // reads no body: asks for a confirm token, changes no record
             AdminReportEndpoints.BasePath + "/{id:guid}/remove" => 428,         // no confirm token: refused before anything is read
+            AdminListingRemovalEndpoints.BasePath + "/{id:guid}/removal-intent" => 200, // reads no body: asks for a confirm token, changes no record
+            AdminListingRemovalEndpoints.BasePath + "/{id:guid}/remove" => 428,         // no confirm token: refused before anything is read
             AdminSecuritySettingsEndpoints.PasswordPath => 400,
             AdminSecuritySettingsEndpoints.StepUpPath => 400,
             AdminSecuritySettingsEndpoints.RecoveryCodesPath => 400,

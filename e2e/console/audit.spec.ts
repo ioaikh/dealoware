@@ -40,7 +40,7 @@ const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 const DB = process.env.SIGN_IN_E2E_DB ?? '';
 const PYTHON = process.env.SIGN_IN_E2E_PYTHON ?? '';
 
-const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Reports', 'Audit log', 'Engine settings', 'Default strategies', 'Field checks', 'Prohibited list', 'Security settings'];
+const NAV = ['Stats', 'Participants', 'Artifacts', 'Negotiations', 'Offers', 'Reports', 'Held listings', 'Audit log', 'Engine settings', 'Default strategies', 'Field checks', 'Prohibited list', 'Security settings'];
 const COLUMNS = ['Time (ET)', 'Actor', 'Action', 'Entity type', 'Entity ID', 'Outcome'];
 /** The seeded entries of early March 2025, and the day that holds the 130 for paging. */
 const MARCH = 'from=2025-03-01&to=2025-03-31';
