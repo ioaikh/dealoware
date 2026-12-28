@@ -30,6 +30,18 @@ public sealed class ListingHold
     /// <summary>The listing was removed, by its owner or by the operator.</summary>
     public const string EndedByRemoval = "removal";
 
+    /// <summary>T23 (task document 3.2): the index on a listing's holds by their start, the ended ones too.</summary>
+    public const string HistoryIndexName = "IX_ListingHolds_ArtifactId_HeldAt";
+
+    /// <summary>T23 (E1.6, task document 3.2): the source of a doubt from the prohibited list.</summary>
+    public const string SourceProhibitedList = "prohibited-list";
+
+    /// <summary>T23 (E1.6, task document 3.2): the source of a doubt from a photo's check.</summary>
+    public const string SourcePhotoCheck = "photo-check";
+
+    /// <summary>T23 (task document 3.2): the length of <see cref="ReleasedTextHash"/>, a SHA-256 in hexadecimal.</summary>
+    public const int ReleasedTextHashLength = 64;
+
     public const int MaxSourceLength = 20;
     public const int MaxFieldLength = 20;
     public const int MaxReasonLength = 40;
@@ -58,6 +70,20 @@ public sealed class ListingHold
 
     /// <summary><see cref="EndedByOperator"/> or <see cref="EndedByRemoval"/>; null while open.</summary>
     public string? EndedBy { get; private set; }
+
+    /// <summary>
+    /// T23 (task document 3.2): every doubt of the hold, as JSON. Null on a row made before T23 or by
+    /// the release before it: it is then read as the one doubt of <see cref="Source"/>,
+    /// <see cref="Field"/> and <see cref="Reason"/>. T23a adds the column; T23b writes and reads it.
+    /// </summary>
+    public string? Findings { get; private set; }
+
+    /// <summary>
+    /// T23 (task document 3.2, 3.7): the hash of the listing's checked text at the operator's
+    /// release, so that an edit which leaves that text as it was is not held for the same words
+    /// again. T23a adds the column; T23b writes and reads it.
+    /// </summary>
+    public string? ReleasedTextHash { get; private set; }
 
     private ListingHold() { }
 
