@@ -279,7 +279,7 @@ internal static class FieldCheckTestSupport
 /// T61's host for the tests that change the field checks' setup or need the doorway: the Platform's
 /// test host with a PostgreSQL database of its own, so no other class sees a changed switch.
 /// </summary>
-public sealed class FieldCheckHost : DoorwayHost
+public class FieldCheckHost : DoorwayHost
 {
     protected override string? PostgresDatabaseName => "dealoware_ci_field_checks";
 }
