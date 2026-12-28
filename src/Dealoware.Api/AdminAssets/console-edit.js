@@ -563,6 +563,13 @@
       for (var j = 0; j < edits.length; j += 1) AdminDom.show(edits[j], on);
       AdminDom.show(buttonsBox, on);
       AdminDom.show(actions, !on);
+      // T23: removing a photo loads the page anew, and what is typed would be lost.
+      var photoButtons = document.querySelectorAll(on ? ".photo-remove:not([hidden])" : ".photo-remove[data-edit-hidden]");
+      for (var p = 0; p < photoButtons.length; p += 1) {
+        AdminDom.show(photoButtons[p], !on);
+        if (on) photoButtons[p].setAttribute("data-edit-hidden", "");
+        else photoButtons[p].removeAttribute("data-edit-hidden");
+      }
       if (!on) {
         closeOptions();
         clearErrors();

@@ -97,7 +97,7 @@ public static class AdminReportCopy
     public const string RemovePhoto = "Remove photo";
     public const string RemovePhotoTitle = "Remove this photo?";
     public const string RemovePhotoBody =
-        "It is gone for everybody at once, for good. The listing stays as it is, and its owner is not told.";
+        "It disappears from the listing at once, for good. The listing stays as it is, and its owner is not told.";
 
     public const string Cancel = "Cancel";
 

@@ -50,7 +50,7 @@ public static class AdminListingPhotoEndpoints
             return deny!;
         if (!AdminReadProjection.Can(fieldPolicy, AdminReadProjection.CoreOwnerFrom(context), FieldClass.ListingPhoto, FieldAction.Read, Console))
             return AdminDeny.BadRequestResult();
-        if (!await Shown(db, id).AnyAsync(cancellationToken))
+        if (await FindAsync(db, id, cancellationToken) is not { Shown: true })
             return AdminDeny.NotFoundResult();
 
         try
@@ -86,18 +86,19 @@ public static class AdminListingPhotoEndpoints
         if (!AdminReadProjection.Can(fieldPolicy, principal, FieldClass.ListingPhoto, FieldAction.Write, Console))
             return AdminDeny.BadRequestResult();
 
-        if (await db.ListingPhotos.AnyAsync(p => p.Id == id && p.DeletedAt != null, cancellationToken))
+        var photo = await FindAsync(db, id, cancellationToken);
+        if (photo is { Deleted: true })
             return Results.NoContent();
         // A slot that was never shown is on no page: there is nothing to remove yet.
-        if (await Shown(db, id).Select(p => new { p.ArtifactId, p.Version }).FirstOrDefaultAsync(cancellationToken) is not { } photo)
+        if (photo is not { Shown: true })
             return AdminDeny.NotFoundResult();
 
         var now = AdminEditEndpoints.EditTime(clock);
         var email = context.User.FindFirstValue(ClaimTypes.Email) ?? context.User.FindFirstValue(ClaimTypes.Name)!;
         var audit = AdminEditEndpoints.Audit(
             context, principal, email, recorder, fieldPolicy, AuditEntityType, id,
-            Snapshot(photo.ArtifactId, null), photo.Version,
-            Snapshot(photo.ArtifactId, now), photo.Version + 1,
+            Snapshot(photo.Listing, null), photo.Version,
+            Snapshot(photo.Listing, now), photo.Version + 1,
             correlationId: null, now, AdminAuditActions.EntityDelete);
         try
         {
@@ -126,10 +127,16 @@ public static class AdminListingPhotoEndpoints
         return Results.NoContent();
     }
 
-    /// <summary>The photo, while it is shown and its listing is not removed.</summary>
-    private static IQueryable<ListingPhoto> Shown(DealowareDbContext db, Guid photoId)
-        => db.ListingPhotos.AsNoTracking().Where(p => p.Id == photoId && p.ShownAt != null && p.DeletedAt == null
-                                                      && db.Artifacts.Any(a => a.Id == p.ArtifactId && a.DeletedAt == null));
+    /// <summary>A photo's state, in one read: deleted, or shown, which it is while its listing is not removed.</summary>
+    private sealed record State(Guid Listing, uint Version, bool Deleted, bool Shown);
+
+    private static Task<State?> FindAsync(DealowareDbContext db, Guid photoId, CancellationToken cancellationToken)
+        => db.ListingPhotos.AsNoTracking()
+            .Where(p => p.Id == photoId)
+            .Select(p => new State(
+                p.ArtifactId, p.Version, p.DeletedAt != null,
+                p.ShownAt != null && p.DeletedAt == null && db.Artifacts.Any(a => a.Id == p.ArtifactId && a.DeletedAt == null)))
+            .FirstOrDefaultAsync(cancellationToken);
 
     private static Dictionary<FieldClass, object?> Snapshot(Guid listing, DateTimeOffset? deletedAt)
         => new()

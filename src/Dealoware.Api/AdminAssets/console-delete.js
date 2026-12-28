@@ -298,7 +298,7 @@
    * disabled is enabled again.
    */
   function lockPage(on) {
-    var controls = document.querySelectorAll("button.delete-open, #edit-button, button.record-action, button.report-remove");
+    var controls = document.querySelectorAll("button.delete-open, #edit-button, button.record-action, button.report-remove, button.photo-remove");
     for (var i = 0; i < controls.length; i += 1) {
       var c = controls[i];
       if (on && !c.disabled) {
