@@ -4,8 +4,7 @@ namespace Dealoware.Api.Admin;
 
 /// <summary>
 /// T23e (A5, task document 3.11): the words of screen S-E4 "Prohibited list". The task document gives
-/// <see cref="FromNowOn"/>, <see cref="PhotosAlwaysHeld"/> and <see cref="PicturesBlocked"/>; every other sentence is new copy, kept
-/// in one place to be replaced. The 409 of a stale change is the console's
+/// <see cref="FromNowOn"/>; every other sentence is new copy, kept in one place to be replaced. The 409 of a stale change is the console's
 /// (<see cref="AdminEditCopy.Conflict"/>). No sentence repeats what was sent.
 /// </summary>
 public static class AdminProhibitedListCopy
@@ -16,29 +15,8 @@ public static class AdminProhibitedListCopy
 
     /// <summary>The task document's line.</summary>
     public const string FromNowOn =
-        "A change counts for listings created or edited from now on, with their photos. "
-        + "Listings already published are not checked again.";
-
-    /// <summary>The task document's line, beside the categories Weapons and Controlled substances.</summary>
-    public const string PhotosAlwaysHeld = "Photos of these are always held for you.";
-
-    /// <summary>The task document's line, beside the category for pictures while it is set to Block.</summary>
-    public const string PicturesBlocked =
-        "Clear nudity in a photo is refused. Gore, hate symbols and doubtful nudity are always held for you.";
-
-    /// <summary>The same line while that category is set to Hold: clear nudity is held too (task document 3.6).</summary>
-    public const string PicturesHeld =
-        "Clear nudity in a photo is held for you. Gore, hate symbols and doubtful nudity are always held for you.";
-
-    /// <summary>What the photo check does with photos of a category; null for one it does not use.</summary>
-    public static string? PhotosOf(ProhibitedEntry category)
-    {
-        if (category.Id == ProhibitedListStart.Weapons || category.Id == ProhibitedListStart.ControlledSubstances)
-            return PhotosAlwaysHeld;
-        if (category.Id == ProhibitedListStart.SexualGoryOrHatefulPictures)
-            return category.Outcome == ProhibitedOutcome.Block ? PicturesBlocked : PicturesHeld;
-        return null;
-    }
+        "A change counts for listings created or edited from now on. "
+        + "Listings already published are not checked again. Photos are not checked.";
 
     public const string NoCategoryHeading = "Words without a category";
     public const string NoWords = "No words.";
@@ -105,7 +83,6 @@ public static class AdminProhibitedListCopy
     public const string CategoryUnknown = "Choose a category of the list.";
     public const string ListFull = "The list is full: 1,000 words and categories. Delete one before you add another.";
     public const string CategoryHasWords = "This category still has words. Delete them, or move them to another category, first.";
-    public const string CategoryOfThePhotoCheck = "The photo check uses this category, so it cannot be deleted.";
 
     /// <summary>The member of the body a broken rule is about, and its sentence; no member: the whole write is refused (409).</summary>
     public static (string? Member, string Sentence) Of(ProhibitedListProblem problem) => problem switch
@@ -120,7 +97,6 @@ public static class AdminProhibitedListCopy
         ProhibitedListProblem.UnknownCategory => ("categoryId", CategoryUnknown),
         ProhibitedListProblem.ListFull => (null, ListFull),
         ProhibitedListProblem.CategoryHasWords => (null, CategoryHasWords),
-        ProhibitedListProblem.CategoryOfThePhotoCheck => (null, CategoryOfThePhotoCheck),
         _ => throw new ArgumentOutOfRangeException(nameof(problem), problem, null)
     };
 }

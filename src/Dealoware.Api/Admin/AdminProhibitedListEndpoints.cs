@@ -25,8 +25,8 @@ namespace Dealoware.Api.Admin;
 /// that row as the intent saw it, and the <c>DELETE</c> carries it in
 /// <see cref="AdminDeleteEndpoints.ConfirmTokenHeader"/>. The delete is soft, so a starting word the
 /// operator deleted stays deleted. A broken rule (<see cref="ProhibitedListRules"/>) is a 400 with
-/// the member named, or a 409 with a sentence where it is about no member: a full list, a category
-/// that still has words, one the photo check uses.
+/// the member named, or a 409 with a sentence where it is about no member: a full list, or a
+/// category that still has words.
 /// </para>
 /// <para>
 /// Every write runs in <see cref="IAdminAuditUnitOfWork"/>'s transaction, first holds one fixed row
@@ -138,9 +138,8 @@ public static partial class AdminProhibitedListEndpoints
 
     /// <summary>
     /// A row as the operator reads it. <c>outcome</c> is its own, null on a word that takes its
-    /// category's; <c>effectiveOutcome</c> is what a match does; <c>photoCheck</c> says that the photo
-    /// check uses the category, so that it cannot be deleted. The caller has asked the field policy
-    /// for <c>ProhibitedEntry</c>.
+    /// category's; <c>effectiveOutcome</c> is what a match does. The caller has asked the
+    /// field policy for <c>ProhibitedEntry</c>.
     /// </summary>
     private static Dictionary<string, object?> Project(ProhibitedEntry row, ProhibitedEntry? category, IFieldPolicy fieldPolicy, FieldPrincipal principal)
     {
@@ -151,8 +150,7 @@ public static partial class AdminProhibitedListEndpoints
             ["text"] = row.Text,
             ["categoryId"] = row.CategoryId,
             ["outcome"] = row.Outcome,
-            ["effectiveOutcome"] = EffectiveOutcome(row, category),
-            ["photoCheck"] = ProhibitedListStart.PhotoCheckCategories.Contains(row.Id)
+            ["effectiveOutcome"] = EffectiveOutcome(row, category)
         };
         if (AdminReadProjection.Can(fieldPolicy, principal, FieldClass.EntityVersion, FieldAction.Read, Console))
             dto["version"] = row.Version;
@@ -511,8 +509,10 @@ public static partial class AdminProhibitedListEndpoints
 
     /// <summary>
     /// Holds one fixed row until the transaction ends, with an update that changes nothing: so the
-    /// writes of the list queue, and each reads what the one before it stored. The row is a category
-    /// the photo check uses, which is never deleted. A read of the list never waits for it.
+    /// writes of the list queue, and each reads what the one before it stored. The row is the
+    /// starting category Weapons. Its delete is soft, as every delete of the list is, so the row stands
+    /// and holds the writes also when the operator has deleted it; nothing may ever remove it for good.
+    /// A read of the list never waits for it.
     /// </summary>
     private static async Task HoldListAsync(DealowareDbContext db, CancellationToken ct)
     {

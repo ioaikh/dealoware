@@ -39,35 +39,30 @@ public class AdminProhibitedListPageTests : IClassFixture<ProhibitedListHost>, I
     public async Task T23_63_ThePage_ShowsEveryCategoryWithItsWords_TheDocumentsLines_AndTheControls()
     {
         var session = await AdminSessionAsync(_host);
+        var empty = await ProhibitedListSupport.AddOkAsync(_host, session, "Made-up things", outcome: "hold", kind: "category");
 
         var html = await PageAsync(PagePath, session);
 
         Assert.Contains("<title>Prohibited list · Dealoware admin</title>", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         Assert.Contains($"href=\"{PagePath}\" aria-current=\"page\"", html, StringComparison.Ordinal);
         Assert.Contains(
-            "<p id=\"pl-from-now-on\">A change counts for listings created or edited from now on, with their photos. Listings already published are not checked again.</p>",
+            "<p id=\"pl-from-now-on\">A change counts for listings created or edited from now on. Listings already published are not checked again. Photos are not checked.</p>",
             html, StringComparison.Ordinal);
         Assert.Equal(
-            ["Stolen property", "Weapons", "Another person's identity documents", "Controlled substances", "Sexual, gory or hateful pictures", "Words without a category"],
+            ["Stolen property", "Weapons", "Another person's identity documents", "Controlled substances", "Made-up things", "Words without a category"],
             Regex.Matches(html, "<h2 id=\"pl-[^\"]+-heading\"[^>]*>([^<]+)</h2>").Select(m => WebUtility.HtmlDecode(m.Groups[1].Value)));
 
-        // The line on photos: the same beside two categories, one of its own beside the third, none elsewhere.
-        Assert.Equal("Photos of these are always held for you.", PhotosLineOf(html, ProhibitedListStart.Weapons));
-        Assert.Equal("Photos of these are always held for you.", PhotosLineOf(html, ProhibitedListStart.ControlledSubstances));
-        Assert.NotNull(PhotosLineOf(html, ProhibitedListStart.SexualGoryOrHatefulPictures));
-        Assert.Equal(3, Regex.Matches(html, "pl-photos").Count);
-
-        // A word with its own outcome, one with its category's, and a category with none.
+        // A word with its own outcome, one with its category's, and a category with no word.
         Assert.Contains($"<td class=\"pl-text\">rifle</td><td class=\"pl-outcome\">Hold</td>", html, StringComparison.Ordinal);
         Assert.Contains($"<td class=\"pl-text\">pipe bomb</td><td class=\"pl-outcome\">Block <span class=\"sub\">from its category</span></td>", html, StringComparison.Ordinal);
-        Assert.Contains($"<p id=\"{AdminProhibitedListPage.RowId(ProhibitedListStart.SexualGoryOrHatefulPictures)}-words\">No words.</p>", html, StringComparison.Ordinal);
+        Assert.Contains($"<p id=\"{AdminProhibitedListPage.RowId(empty)}-words\">No words.</p>", html, StringComparison.Ordinal);
 
-        // Each row has its token and an Edit; each but the three the photo check uses has a Delete.
+        // Each row has its token, an Edit and a Delete: no category is kept from a delete.
         var (_, etag) = await ProhibitedListSupport.EntryAsync(_host, session, ProhibitedListSupport.StartingId("rifle"));
         Assert.Contains($"data-id=\"{ProhibitedListSupport.StartingId("rifle"):D}\" data-etag=\"{WebUtility.HtmlEncode(etag)}\"", html, StringComparison.Ordinal);
-        var rows = ProhibitedListStart.Rows.Count;
+        var rows = ProhibitedListStart.Rows.Count + 1;
         Assert.Equal(
-            (rows, rows, rows - 3),
+            (rows, rows, rows),
             (Regex.Matches(html, " data-etag=").Count, Regex.Matches(html, "class=\"secondary pl-edit\"").Count, Regex.Matches(html, "class=\"secondary pl-delete\"").Count));
         foreach (var dialog in new[] { "pl-term-dialog", "pl-category-dialog", "pl-delete-dialog" })
             Assert.Contains($"<dialog id=\"{dialog}\"", html, StringComparison.Ordinal);
@@ -75,27 +70,6 @@ public class AdminProhibitedListPageTests : IClassFixture<ProhibitedListHost>, I
         Assert.Equal(rows + 1, Regex.Matches(html, "<div (id=\"pl-add\" )?class=\"[a-z -]*(record|row)-actions[a-z -]*\" hidden>").Count);
         Assert.Contains($"<script src=\"{AdminProhibitedListPage.ScriptPath}\"", html, StringComparison.Ordinal);
         Assert.Contains(LiveRegion("live live-reserved"), html, StringComparison.Ordinal);
-    }
-
-    /// <summary>The line beside the category for pictures says what is true of clear nudity under its outcome.</summary>
-    [Fact]
-    public async Task T23_60_ThePicturesCategory_SaysWhatHappensToClearNudity_UnderBlock_AndUnderHold()
-    {
-        var session = await AdminSessionAsync(_host);
-        var pictures = ProhibitedListStart.SexualGoryOrHatefulPictures;
-        const string always = "Gore, hate symbols and doubtful nudity are always held for you.";
-        Assert.Equal("Clear nudity in a photo is refused. " + always, PhotosLineOf(await PageAsync(PagePath, session), pictures));
-
-        using (var held = await ProhibitedListSupport.PatchAsync(_host, session, pictures, new { outcome = "hold" }, (await ProhibitedListSupport.EntryAsync(_host, session, pictures)).ETag))
-            Assert.Equal(HttpStatusCode.OK, held.StatusCode);
-        var html = await PageAsync(PagePath, session);
-        Assert.Equal("Clear nudity in a photo is held for you. " + always, PhotosLineOf(html, pictures));
-        Assert.DoesNotContain("Clear nudity in a photo is refused", html, StringComparison.Ordinal);
-
-        // Under another name the line stays: it goes with the category, not with its name.
-        using (var renamed = await ProhibitedListSupport.PatchAsync(_host, session, pictures, new { text = "Pictures", outcome = "block" }, (await ProhibitedListSupport.EntryAsync(_host, session, pictures)).ETag))
-            Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
-        Assert.Equal("Clear nudity in a photo is refused. " + always, PhotosLineOf(await PageAsync(PagePath, session), pictures));
     }
 
     [Fact]
@@ -188,16 +162,6 @@ public class AdminProhibitedListPageTests : IClassFixture<ProhibitedListHost>, I
     }
 
     // ---- harness ---------------------------------------------------------------------------------------
-
-    /// <summary>The line on photos in a category's section; null when it has none.</summary>
-    private static string? PhotosLineOf(string html, Guid category)
-    {
-        var start = html.IndexOf($"<section id=\"{AdminProhibitedListPage.RowId(category)}\"", StringComparison.Ordinal);
-        Assert.True(start >= 0, "The page has no such category.");
-        var section = html[start..html.IndexOf("</section>", start, StringComparison.Ordinal)];
-        var line = Regex.Match(section, "<p class=\"hint pl-photos\">([^<]+)</p>");
-        return line.Success ? WebUtility.HtmlDecode(line.Groups[1].Value) : null;
-    }
 
     private static void AssertOnlyText(string html)
     {

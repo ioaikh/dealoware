@@ -345,7 +345,7 @@
       var edit = actions.querySelector(".pl-edit");
       edit.addEventListener("click", function () { forms[kind](edit, row); });
       var remove = actions.querySelector(".pl-delete");
-      if (remove) remove.addEventListener("click", function () { askDelete(remove, row); });
+      remove.addEventListener("click", function () { askDelete(remove, row); });
     });
   }
 

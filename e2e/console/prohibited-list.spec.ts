@@ -33,14 +33,10 @@ const ARTIFACTS = process.env.CONSOLE_E2E_ARTIFACTS;
 
 const HEADINGS = [
   'Stolen property', 'Weapons', 'Another person\'s identity documents', 'Controlled substances',
-  'Sexual, gory or hateful pictures', 'Words without a category',
+  'Words without a category',
 ];
-const PICTURES = 'Sexual, gory or hateful pictures';
 const EDIT_TOKEN = /^"\d+-[0-9a-f]{16}"$/;
-const FROM_NOW_ON = 'A change counts for listings created or edited from now on, with their photos. Listings already published are not checked again.';
-const PHOTOS_HELD = 'Photos of these are always held for you.';
-const NUDITY_REFUSED = 'Clear nudity in a photo is refused. Gore, hate symbols and doubtful nudity are always held for you.';
-const NUDITY_HELD = 'Clear nudity in a photo is held for you. Gore, hate symbols and doubtful nudity are always held for you.';
+const FROM_NOW_ON = 'A change counts for listings created or edited from now on. Listings already published are not checked again. Photos are not checked.';
 const REPEATED = 'This is on the list already. Capitals, accents and punctuation make no difference.';
 const HAS_WORDS = 'This category still has words. Delete them, or move them to another category, first.';
 const NOT_SAVED = 'Your changes were not saved. Check the fields marked.';
@@ -150,7 +146,7 @@ test.afterAll(() => {
   resetList();
 });
 
-test('S-E4 from the nav after Field checks: the categories, their words, the lines on photos; axe; 320 px', async ({ page }) => {
+test('S-E4 from the nav after Field checks: the categories and their words; axe; 320 px', async ({ page }) => {
   await signIn(page);
   const nav = page.getByRole('navigation', { name: 'Admin' });
   const labels = await nav.getByRole('link').allTextContents();
@@ -164,14 +160,9 @@ test('S-E4 from the nav after Field checks: the categories, their words, the lin
 
   await expect(page.locator('#pl-from-now-on')).toHaveText(FROM_NOW_ON);
   await expect(page.locator('#pl-root h2')).toHaveText(HEADINGS);
-  await expect(categoryNamed(page, 'Weapons').locator('.pl-photos')).toHaveText(PHOTOS_HELD);
-  await expect(categoryNamed(page, 'Controlled substances').locator('.pl-photos')).toHaveText(PHOTOS_HELD);
-  await expect(categoryNamed(page, PICTURES).locator('.pl-photos')).toHaveText(NUDITY_REFUSED);
-  await expect(page.locator('.pl-photos')).toHaveCount(3);
   await expect(wordRow(page, 'rifle').locator('.pl-outcome')).toHaveText('Hold');
   await expect(page.getByRole('button', { name: 'Edit Weapons', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Delete Weapons', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Delete Stolen property', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete Weapons', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete rifle', exact: true })).toBeVisible();
   await expectNoSeriousAxeFindings(page, 'prohibited_list_view');
   await shot(page, 'prohibited_list_desktop');
@@ -275,7 +266,7 @@ test('S-E4: Edit sends one PATCH with If-Match; an open page left behind is told
   await behind.close();
 });
 
-test('S-E4: a category: added with its outcome; the one for pictures set to Hold says clear nudity is held; axe', async ({ page }) => {
+test('S-E4: a category: added with its outcome, then set to Hold: its words without one of their own follow; axe', async ({ page }) => {
   await signIn(page);
   await open(page, PAGE);
   const writes = writesOf(page);
@@ -291,16 +282,16 @@ test('S-E4: a category: added with its outcome; the one for pictures set to Hold
   const added = categoryNamed(page, 'Invented things');
   await expect(added.locator('.badge')).toHaveText('Block');
   await expect(added).toContainText('No words.');
-  await expect(added.locator('.pl-photos')).toHaveCount(0);
 
-  await page.getByRole('button', { name: `Edit ${PICTURES}`, exact: true }).click();
+  await expect(wordRow(page, 'pipe bomb').locator('.pl-outcome')).toHaveText('Block from its category');
+  await page.getByRole('button', { name: 'Edit Weapons', exact: true }).click();
   const editing = page.getByRole('dialog', { name: 'Edit a category' });
-  await expect(editing.getByLabel('Name', { exact: true })).toHaveValue(PICTURES);
+  await expect(editing.getByLabel('Name', { exact: true })).toHaveValue('Weapons');
   await editing.getByLabel('Outcome', { exact: true }).selectOption({ label: 'Hold' });
   await editing.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(live(page)).toHaveText(SAVED);
-  await expect(categoryNamed(page, PICTURES).locator('.badge')).toHaveText('Hold');
-  await expect(categoryNamed(page, PICTURES).locator('.pl-photos')).toHaveText(NUDITY_HELD);
+  await expect(categoryNamed(page, 'Weapons').locator('.badge')).toHaveText('Hold');
+  await expect(wordRow(page, 'pipe bomb').locator('.pl-outcome')).toHaveText('Hold from its category');
   expect(writes).toHaveLength(2);
 });
 

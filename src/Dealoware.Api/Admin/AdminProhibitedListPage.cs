@@ -92,15 +92,8 @@ public static class AdminProhibitedListPage
         html.Append($"<section id=\"{id}\" class=\"pl-category pl-entry\" aria-labelledby=\"{id}-heading\"{(editable ? RowData(category) : string.Empty)}>");
         html.Append($"<h2 id=\"{id}-heading\" class=\"pl-text\">{E(category.Text)}</h2>");
         html.Append($"<p class=\"badges\"><span class=\"badge\">{E(AdminProhibitedListCopy.OutcomeName(category.Outcome!))}</span></p>");
-        if (AdminProhibitedListCopy.PhotosOf(category) is { } photos)
-            html.Append($"<p class=\"hint pl-photos\">{E(photos)}</p>");
         if (editable)
-        {
-            // A category the photo check uses is never deleted, so it offers no Delete.
-            html.Append("<div class=\"record-actions pl-actions\" hidden>");
-            html.Append(Actions(category, withDelete: !ProhibitedListStart.PhotoCheckCategories.Contains(category.Id)));
-            html.Append("</div>");
-        }
+            html.Append($"<div class=\"record-actions pl-actions\" hidden>{Actions(category)}</div>");
 
         html.Append(Words(id, category, words, editable));
         return html.Append("</section>").ToString();
@@ -125,7 +118,7 @@ public static class AdminProhibitedListPage
                 html.Append($" <span class=\"sub\">{E(AdminProhibitedListCopy.FromCategory)}</span>");
             html.Append("</td>");
             if (editable)
-                html.Append($"<td><div class=\"row-actions pl-actions\" hidden>{Actions(word, withDelete: true)}</div></td>");
+                html.Append($"<td><div class=\"row-actions pl-actions\" hidden>{Actions(word)}</div></td>");
             html.Append("</tr>");
         }
 
@@ -137,11 +130,11 @@ public static class AdminProhibitedListPage
         => $" data-id=\"{row.Id:D}\" data-etag=\"{E(AdminEditToken.ToHeader(AdminEditToken.For(row)))}\" data-kind=\"{row.Kind}\""
            + $" data-category=\"{row.CategoryId?.ToString("D")}\" data-outcome=\"{row.Outcome}\"";
 
-    private static string Actions(ProhibitedEntry row, bool withDelete)
+    private static string Actions(ProhibitedEntry row)
     {
         var label = $"<span class=\"visually-hidden\"> {E(row.Text)}</span>";
-        var edit = $"<button type=\"button\" class=\"secondary pl-edit\">{E(AdminProhibitedListCopy.Edit)}{label}</button>";
-        return withDelete ? edit + $"<button type=\"button\" class=\"secondary pl-delete\">{E(AdminProhibitedListCopy.Delete)}{label}</button>" : edit;
+        return $"<button type=\"button\" class=\"secondary pl-edit\">{E(AdminProhibitedListCopy.Edit)}{label}</button>"
+               + $"<button type=\"button\" class=\"secondary pl-delete\">{E(AdminProhibitedListCopy.Delete)}{label}</button>";
     }
 
     // ---- The dialogs ----

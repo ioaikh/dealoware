@@ -165,10 +165,10 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
         Assert.Equal(StartingRows, body.GetProperty("total").GetInt32());
         var items = body.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(
-            ["Stolen property", "Weapons", "Another person's identity documents", "Controlled substances", "Sexual, gory or hateful pictures"],
+            ["Stolen property", "Weapons", "Another person's identity documents", "Controlled substances"],
             items.Where(i => i.GetProperty("kind").GetString() == "category").Select(i => i.GetProperty("text").GetString()));
         Assert.Equal(
-            ["id", "kind", "text", "categoryId", "outcome", "effectiveOutcome", "photoCheck", "version", "createdAt", "updatedAt"],
+            ["id", "kind", "text", "categoryId", "outcome", "effectiveOutcome", "version", "createdAt", "updatedAt"],
             items[0].EnumerateObject().Select(p => p.Name));
 
         // A category, then its words by the alphabet, each with its own outcome or its category's.
@@ -181,9 +181,6 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
         Assert.All(items.Skip(1).Take(5), i => Assert.Equal(ProhibitedListStart.StolenProperty, i.GetProperty("categoryId").GetGuid()));
         // The words without a category come last.
         Assert.Equal(["1:1 replica", "counterfeit", "stolen"], items.TakeLast(3).Select(i => i.GetProperty("text").GetString()));
-        Assert.Equal(
-            ProhibitedListStart.PhotoCheckCategories.Order(),
-            items.Where(i => i.GetProperty("photoCheck").GetBoolean()).Select(i => i.GetProperty("id").GetGuid()).Order());
     }
 
     [Fact]
@@ -219,8 +216,8 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
             Assert.Equal($"{ProhibitedListSupport.Base}/{category:D}", response.Headers.Location?.ToString());
             Assert.Equal((await ProhibitedListSupport.EntryAsync(_host, session, category)).ETag, Assert.Single(response.Headers.GetValues("ETag")));
             Assert.Equal(
-                ("category", "Made-up things", "hold", false),
-                (body.GetProperty("kind").GetString(), body.GetProperty("text").GetString(), body.GetProperty("outcome").GetString(), body.GetProperty("photoCheck").GetBoolean()));
+                ("category", "Made-up things", "hold"),
+                (body.GetProperty("kind").GetString(), body.GetProperty("text").GetString(), body.GetProperty("outcome").GetString()));
         }
 
         var created = Assert.Single(await AuditAsync(category));
@@ -493,17 +490,11 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
     }
 
     [Fact]
-    public async Task T23_60_ACategoryWithWords_AndOneThePhotoCheckUses_AreNotDeleted_AnEmptyOneIs()
+    public async Task T23_60_ACategoryWithWords_IsNotDeleted_AnEmptyOneIs()
     {
         var session = await AdminSessionAsync(_host);
         using (var words = await ProhibitedListSupport.IntentAsync(_host, session, ProhibitedListStart.StolenProperty))
             await AssertSentenceAsync(words, AdminProhibitedListCopy.CategoryHasWords);
-        // The third has no word, and is refused all the same.
-        foreach (var used in ProhibitedListStart.PhotoCheckCategories)
-        {
-            using var response = await ProhibitedListSupport.IntentAsync(_host, session, used);
-            await AssertSentenceAsync(response, AdminProhibitedListCopy.CategoryOfThePhotoCheck);
-        }
 
         // Empty when the delete was opened, with a word when it is sent.
         var category = await ProhibitedListSupport.AddOkAsync(_host, session, "Made-up things", outcome: "hold", kind: "category");
@@ -593,12 +584,44 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
         Assert.DoesNotContain(items, i => i.GetProperty("text").GetString() == "rifle");
     }
 
-    // ---- Writes at once ------------------------------------------------------------------------------
-
-    [PostgresOnlyFact]
-    public async Task T23_60_TwoAddsAtOnce_CannotPassTheLimit_NorStoreOneWordTwice()
+    /// <summary>
+    /// No category is kept from a delete, the one whose row holds the list's writes included: its row
+    /// stands, deleted, and an add, a change and a delete go on after it.
+    /// </summary>
+    [Fact]
+    public async Task T23_60_EveryStartingCategory_CanBeDeletedOnceEmpty_AndTheListStillTakesWrites()
     {
         var session = await AdminSessionAsync(_host);
+        var categories = ProhibitedListStart.Rows.Where(r => r.Kind == ProhibitedEntry.KindCategory).Select(r => r.Id).ToList();
+        Assert.Contains(ProhibitedListStart.Weapons, categories);
+        foreach (var category in categories)
+            await EmptyAndDeleteAsync(session, category);
+
+        Assert.NotNull((await ProhibitedListSupport.RowAsync(_host, ProhibitedListStart.Weapons)).DeletedAt);
+        Assert.Equal(3, await ProhibitedListSupport.LiveCountAsync(_host));
+        var id = await ProhibitedListSupport.AddOkAsync(_host, session, "invented thing", outcome: "hold");
+        using (var changed = await ProhibitedListSupport.PatchAsync(_host, session, id, new { outcome = "block" }, (await ProhibitedListSupport.EntryAsync(_host, session, id)).ETag))
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        await ProhibitedListSupport.DeleteOkAsync(_host, session, id);
+        Assert.Equal(3, await ProhibitedListSupport.LiveCountAsync(_host));
+    }
+
+    // ---- Writes at once ------------------------------------------------------------------------------
+
+    /// <summary>The writes queue on the row of the category Weapons, so each race runs with it live and with it deleted.</summary>
+    [PostgresOnlyFact]
+    public Task T23_60_TwoAddsAtOnce_CannotPassTheLimit_NorStoreOneWordTwice()
+        => TwoAddsAtOnceAsync(weaponsDeleted: false);
+
+    [PostgresOnlyFact]
+    public Task T23_60_TwoAddsAtOnce_WithWeaponsDeleted_CannotPassTheLimit_NorStoreOneWordTwice()
+        => TwoAddsAtOnceAsync(weaponsDeleted: true);
+
+    private async Task TwoAddsAtOnceAsync(bool weaponsDeleted)
+    {
+        var session = await AdminSessionAsync(_host);
+        if (weaponsDeleted)
+            await EmptyAndDeleteAsync(session, ProhibitedListStart.Weapons);
         var same = await BothAsync(
             () => ProhibitedListSupport.AddAsync(_host, session, new { kind = "term", text = "invented thing", outcome = "hold" }),
             () => ProhibitedListSupport.AddAsync(_host, session, new { kind = "term", text = "Invented-Thing", outcome = "block" }));
@@ -613,9 +636,18 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
     }
 
     [PostgresOnlyFact]
-    public async Task T23_60_AWordAddedWhileItsCategoryIsDeleted_NeverStandsInADeletedCategory()
+    public Task T23_60_AWordAddedWhileItsCategoryIsDeleted_NeverStandsInADeletedCategory()
+        => AWordAddedWhileItsCategoryIsDeletedAsync(weaponsDeleted: false);
+
+    [PostgresOnlyFact]
+    public Task T23_60_AWordAddedWhileItsCategoryIsDeleted_WithWeaponsDeleted_NeverStandsInADeletedCategory()
+        => AWordAddedWhileItsCategoryIsDeletedAsync(weaponsDeleted: true);
+
+    private async Task AWordAddedWhileItsCategoryIsDeletedAsync(bool weaponsDeleted)
     {
         var session = await AdminSessionAsync(_host);
+        if (weaponsDeleted)
+            await EmptyAndDeleteAsync(session, ProhibitedListStart.Weapons);
         for (var round = 0; round < 5; round++)
         {
             var category = await ProhibitedListSupport.AddOkAsync(_host, session, $"Made-up things {round}", outcome: "hold", kind: "category");
@@ -636,6 +668,15 @@ public class AdminProhibitedListTests : IClassFixture<ProhibitedListHost>, IAsyn
     /// <summary>The audit rows this test left about a row of the list.</summary>
     private async Task<List<AdminAuditEntry>> AuditAsync(Guid id)
         => (await ProhibitedListSupport.AuditAsync(_host, id)).Where(a => !_earlierAudits.Contains(a.Id)).ToList();
+
+    /// <summary>Deletes a starting category through the console: its words first, then itself.</summary>
+    private async Task EmptyAndDeleteAsync(Guid session, Guid category)
+    {
+        foreach (var word in ProhibitedListStart.Rows.Where(r => r.CategoryId == category))
+            await ProhibitedListSupport.DeleteOkAsync(_host, session, word.Id);
+        await ProhibitedListSupport.DeleteOkAsync(_host, session, category);
+        Assert.NotNull((await ProhibitedListSupport.RowAsync(_host, category)).DeletedAt);
+    }
 
     /// <summary>Two requests at once: their statuses, the lower one first.</summary>
     private static async Task<HttpStatusCode[]> BothAsync(Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)
