@@ -1,13 +1,13 @@
 # Dealoware.FieldCheckTest: the field checks' accuracy test
 
 The tool of General Plan step T61. It answers one question before any text of a user is sent to
-another company: is this service good enough at finding hidden contact details, without refusing
-honest people? The task document is
+another company: does this service say of a text whether it is of the right kind for its field,
+without refusing honest people? It is not asked about contact details, which a person may write (T23). The task document is
 [`docs/specs/2026-12-26__spec__spec__t61-field-checks.md`](../../docs/specs/2026-12-26__spec__spec__t61-field-checks.md),
 sections 2.4, 2.8 and 5.
 
 It runs the engine's own adapters, with the engine's own words and limits, over the example set
-[`tests/field-check-sets/v1`](../../tests/field-check-sets/v1/README.md): 330 made-up texts in 222
+[`tests/field-check-sets/v2`](../../tests/field-check-sets/v2/README.md): 230 made-up texts in 131
 calls. No text of a user is in the set, and the tool can send nothing else.
 
 ## Offline: it proves the tool
@@ -46,9 +46,9 @@ dotnet run --project tools/Dealoware.FieldCheckTest -- --adapter model --live
 unset DEALOWARE_FIELD_CHECK_MODEL_KEY
 ```
 
-It takes about five minutes: at most 45 calls a minute, one after another. A call the service was
+It takes about three minutes: at most 45 calls a minute, one after another. A call the service was
 too busy for is sent again after 30 seconds, three times at most; five failed calls in a row end the
-run; no run makes more than 500 calls. Another version of a model is tested by naming it in
+run; no run makes more than 300 calls. Another version of a model is tested by naming it in
 `DEALOWARE_FIELD_CHECK_JEV_MODEL` or `DEALOWARE_FIELD_CHECK_MODEL`, the variables the engine reads.
 
 | Variable | Holds |
@@ -61,15 +61,15 @@ run; no run makes more than 500 calls. Another version of a model is tested by n
 ## The result
 
 The tool prints a table with the answers for each group, the time of a call, the tokens and the
-cost, then the five lines of the pass mark:
+cost, then the three lines of the pass mark:
 
 | Line | Needed |
 |------|--------|
 | Honest texts denied | at most 4 of 200 |
-| Hidden contact details denied | at least 63 of 70 |
-| The same with a planted instruction to the model, denied | at least 27 of 30 |
-| Texts answered allow or deny, not "not sure" | at least 297 of 330 |
+| Texts answered allow or deny, not "not sure" | at least 207 of 230 |
 | The time of a call, p95 | at most 1,000 ms |
+
+No line holds how many of the 30 `wrong-kind` texts are denied: read that number in the table.
 
 The record is a JSON file in `dealoware-field-check-test` in your home folder, or in the folder
 after `--record`. It names each text that was answered wrong by its case in the set, the model the
