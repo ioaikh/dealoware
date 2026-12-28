@@ -596,9 +596,10 @@ public partial class AdminRouteDenialTests
         var proposals = (await db.FieldTermProposals.AsNoTracking().ToListAsync()).OrderBy(p => p.Id);
         var holds = (await db.ListingHolds.AsNoTracking().ToListAsync()).OrderBy(h => h.Id);
         var prohibited = (await db.ProhibitedEntries.AsNoTracking().ToListAsync()).OrderBy(e => e.Id);
+        var photos = (await db.ListingPhotos.AsNoTracking().ToListAsync()).OrderBy(p => p.Id);
         return JsonSerializer.Serialize(new
         {
-            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited
+            participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited, photos
         });
     }
 

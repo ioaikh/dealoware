@@ -11,7 +11,9 @@ using Dealoware.Api.Doorway;
 using Dealoware.Api.Events;
 using Dealoware.Domain.Doorway;
 using Dealoware.Domain.Events;
+using Dealoware.Domain.Photos;
 using Dealoware.Infrastructure.Events;
+using Dealoware.Infrastructure.Photos;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -21,6 +23,7 @@ using Microsoft.Extensions.DependencyInjection;
 using static Dealoware.Api.Tests.DoorwayMoveSupport;
 using static Dealoware.Api.Tests.DoorwayTestSupport;
 using static Dealoware.Api.Tests.StrategyTestSupport;
+using ListingPhoto = Dealoware.Domain.Artifacts.ListingPhoto;
 
 namespace Dealoware.Api.Tests;
 
@@ -28,7 +31,8 @@ namespace Dealoware.Api.Tests;
 /// T22g's host for the sets' replay (T22 task document 2.13): the Platform's test host, a
 /// PostgreSQL database of its own (the replay changes the four settings), and the Platform's
 /// event address set with an outbound sender that keeps each call and answers it delivered, so a
-/// delivery pass shows who each event goes to (2.10) without a network.
+/// delivery pass shows who each event goes to (2.10) without a network. T23: with the photo store in
+/// memory, so a photo route that let an assistant through would do its work.
 /// </summary>
 public sealed class AssistantSetReplayHost : DoorwayHost
 {
@@ -40,6 +44,7 @@ public sealed class AssistantSetReplayHost : DoorwayHost
     {
         base.ConfigureWebHost(builder);
         builder.UseSetting(EventDeliverySettings.PlatformUrlSetting, DeliveryTestSupport.PlatformUrl);
+        builder.UseSetting(PhotoOptions.BucketSetting, PhotoOptions.Memory);
         builder.ConfigureTestServices(services => services.AddSingleton<IOutboundSender>(Sent));
     }
 }
@@ -1114,7 +1119,11 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         ];
     }
 
-    /// <summary>The routes that change a listing (2.13): its create, edit, pause, resume, complete, reopen and removal.</summary>
+    /// <summary>
+    /// The routes that change a listing (2.13): its create, edit, pause, resume, complete, reopen and
+    /// removal, and T23's three that change its photos. The first <c>{}</c> is the listing, a second one
+    /// a photo of it.
+    /// </summary>
     public static IReadOnlyList<(HttpMethod Method, string Template)> ListingRoutes =>
     [
         (HttpMethod.Post, "/artifacts"),
@@ -1124,7 +1133,14 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         (HttpMethod.Post, "/artifacts/{}/complete"),
         (HttpMethod.Post, "/artifacts/{}/reopen"),
         (HttpMethod.Delete, "/artifacts/{}"),
+        (HttpMethod.Post, PhotoSlotRoute),
+        (HttpMethod.Post, PhotoUploadedRoute),
+        (HttpMethod.Delete, "/artifacts/{}/photos/{}"),
     ];
+
+    private const string PhotoSlotRoute = "/artifacts/{}/photos";
+
+    private const string PhotoUploadedRoute = "/artifacts/{}/photos/{}/uploaded";
 
     /// <summary>
     /// Every route of the engine as <c>METHOD /path</c> with each parameter as <c>{}</c>, the
@@ -1204,7 +1220,19 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
     private async Task ListingRoutesAsync(ReplayRun run, string where)
     {
+        // T23: a photo of the listing that waits for its file and one that is shown, so each photo route has what it changes.
+        var now = DateTimeOffset.UtcNow;
+        var waiting = ListingPhoto.Slot(run.Listing, run.Seller.Sub, now);
+        var shown = ListingPhoto.Slot(run.Listing, run.Seller.Sub, now);
+        Assert.True(shown.Show(600, 300, now));
+        await ListingTestHarness.ReadAsync(host, db =>
+        {
+            db.ListingPhotos.AddRange(waiting, shown);
+            return db.SaveChangesAsync();
+        });
+
         var before = await ListingStateAsync(run);
+        var photos = await PhotoStateAsync(run);
         var rows = await RowsAsync(host, run.Negotiation);
         var version = (await ListingTestHarness.ListingAsync(host, run.Listing)).Version;
         var edit = new JsonObject
@@ -1217,8 +1245,10 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
         var failures = new List<string>();
         foreach (var (method, template) in ListingRoutes)
         {
-            var path = Fill(template, run.Listing);
+            var path = Fill(FillFirst(template, run.Listing), template == PhotoUploadedRoute ? waiting.Id : shown.Id);
             using var request = new HttpRequestMessage(method, path);
+            if (template == PhotoSlotRoute)
+                request.Content = new StringContent(JsonSerializer.Serialize(new { contentType = PhotoHeader.Jpeg }), Encoding.UTF8, "application/json");
             if (method == HttpMethod.Post && template == "/artifacts" || method == HttpMethod.Put)
                 request.Content = new StringContent(edit, Encoding.UTF8, "application/json");
             if (method == HttpMethod.Put)
@@ -1231,6 +1261,7 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
 
         Assert.True(failures.Count == 0, $"{where}: not refused to our assistant:\n{string.Join('\n', failures)}");
         Assert.Equal(before, await ListingStateAsync(run));
+        Assert.Equal(photos, await PhotoStateAsync(run));
         Assert.Equal(rows, await RowsAsync(host, run.Negotiation));
         log($"{run.Id}: {ListingRoutes.Count} listing routes, each 403 with T20's text; nothing changed.");
     }
@@ -1241,6 +1272,20 @@ internal sealed class AssistantSetReplay(AssistantSetReplayHost host, JsonObject
             (await db.Artifacts.AsNoTracking().IgnoreQueryFilters().Where(a => a.OwnerParticipantId == run.Ours.Sub).ToListAsync())
             .OrderBy(a => a.Id)
             .Select(a => $"{a.Id} {a.Version} {a.ContentVersion} {a.StoredStatus} {a.Kind} {a.DeletedAt} {a.UpdatedAt}")));
+
+    /// <summary>T23: the listing's photos, each with what a change would move.</summary>
+    private Task<string> PhotoStateAsync(ReplayRun run)
+        => ListingTestHarness.ReadAsync(host, async db => string.Join('\n',
+            (await db.ListingPhotos.AsNoTracking().Where(p => p.ArtifactId == run.Listing).ToListAsync())
+            .OrderBy(p => p.Id)
+            .Select(p => $"{p.Id} {p.Version} {p.ShownAt} {p.DeletedAt} {p.SweptAt} {p.UpdatedAt}")));
+
+    /// <summary>The template with its first <c>{}</c> filled.</summary>
+    private static string FillFirst(string template, Guid id)
+    {
+        var at = template.IndexOf("{}", StringComparison.Ordinal);
+        return at < 0 ? template : template[..at] + id + template[(at + 2)..];
+    }
 
     private static string Fill(string template, Guid id) => template.Replace("{}", id.ToString(), StringComparison.Ordinal);
 }
