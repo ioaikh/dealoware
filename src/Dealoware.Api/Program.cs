@@ -693,6 +693,7 @@ app.MapAdminPlatformUseEndpoints();
 app.MapAdminEditEndpoints();
 app.MapAdminListingHoldEndpoints();
 app.MapAdminListingRemoval();
+app.MapAdminListingPhotos();
 app.MapAdminDeleteEndpoints();
 app.MapAdminReportEndpoints();
 app.MapAdminAuthEndpoints();

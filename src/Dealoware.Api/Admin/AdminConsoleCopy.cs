@@ -434,6 +434,14 @@ public static class AdminConsoleCopy
     /// <summary>T23e (A2, task document 3.10): under the reason of a removal from the listing's own page.</summary>
     public const string RemovalReasonHint = "The listing's owner will read this.";
 
+    // ---- T23 (A2, task document 3.10): the photos on a listing's own page ----
+
+    public const string Photos = "Photos";
+    public const string NoPhotos = "This listing has no photos.";
+    public const string PhotoNotLoaded = "This photo could not be loaded. Reload the page to try again.";
+    public static string PhotoName(int number, int count) => $"Photo {number} of {count}" + (number == 1 ? ", the cover" : string.Empty);
+    public static string RemovePhotoNumber(int number) => $"{AdminReportCopy.RemovePhoto} {number}";
+
     // ---- The listing limit (T10, spec §7 and §8): S-E1 and the participant's own limit ----
     // New copy, to be approved before the release. The rules' sentences are the edit API's own
     // (AdminEditCopy); "listing limit setting" is the name they give the setting.

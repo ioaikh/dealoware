@@ -93,12 +93,19 @@ public static class AdminReportCopy
     public const string RemovalReasonLabel = "Reason for the removal";
     public const string Removing = "Removing…";
 
+    /// <summary>T23 (A2): one photo of a listing, on the listing's own page.</summary>
+    public const string RemovePhoto = "Remove photo";
+    public const string RemovePhotoTitle = "Remove this photo?";
+    public const string RemovePhotoBody =
+        "It is gone for everybody at once, for good. The listing stays as it is, and its owner is not told.";
+
     public const string Cancel = "Cancel";
 
     /// <summary>What the page says once an action has loaded it anew.</summary>
     public const string Dismissed = "Report dismissed.";
     public const string Suspended = "Participant suspended.";
     public const string Removed = "Listing removed.";
+    public const string PhotoRemoved = "Photo removed.";
 
     /// <summary>The removal's numbers were asked for again: the first ones no longer held.</summary>
     public const string ReviewAgain =

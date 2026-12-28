@@ -44,7 +44,9 @@
  * page's actions, data-api is /admin/api/artifacts and the edit token the
  * listing's own. Once removed, that page goes to its list (data-return),
  * which says so (console-delete.js), as after a delete. While the numbers are
- * asked for, the page's other actions are disabled.
+ * asked for, the page's other actions are disabled. Its photos (T23) each have
+ * a Remove photo: one dialog, no reason, POST /admin/api/photos/{id}/remove
+ * with no edit token, 204; then the same page anew, with the next photo first.
  *
  * Nothing is stored. Text goes into the page through textContent only.
  */
@@ -56,7 +58,7 @@
   var GATE_DENIED = "Unauthorized";
   var TOKEN_HEADER = "X-Admin-Confirm-Token";
   var NOTE_KEY = "dwReportsNote";
-  var NOTES = ["dismissed", "suspended", "removed"];
+  var NOTES = ["dismissed", "suspended", "removed", "photoRemoved"];
 
   var root = document.getElementById("reports-root");
   if (!root) return;
@@ -96,7 +98,8 @@
 
   function done(note) {
     var state = {};
-    if (returnTo !== null) {
+    // Only a listing that is gone leaves its page.
+    if (returnTo !== null && note === "removed") {
       state.dwDelete = note;
       history.replaceState(state, "", returnTo);
       location.reload();
@@ -119,14 +122,16 @@
     return meta ? meta.getAttribute("content") || "" : "";
   }
 
-  /** One POST about a report. Resolves with { status, body }; with status 0 when there was no reply. */
+  /** One POST about a report, or about a photo, which has its own address and no edit token. Resolves with { status, body }; with status 0 when there was no reply. */
   function send(report, action, payload, confirmToken) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
-    var headers = { "X-CSRF-TOKEN": csrfToken(), "If-Match": report.etag };
+    var headers = report.etag
+      ? { "X-CSRF-TOKEN": csrfToken(), "If-Match": report.etag }
+      : { "X-CSRF-TOKEN": csrfToken() };
     if (payload) headers["Content-Type"] = "application/json";
     if (confirmToken) headers[TOKEN_HEADER] = confirmToken;
-    return fetch(api + "/" + report.id + "/" + action, {
+    return fetch((report.api || api) + "/" + report.id + "/" + action, {
       method: "POST",
       headers: headers,
       body: payload ? JSON.stringify(payload) : undefined,
@@ -289,7 +294,7 @@
     }
   }
 
-  /** Sends the dialog's action once; otherwise(reply) takes an answer that is not a 200. */
+  /** Sends the dialog's action once; otherwise(reply) takes an answer that is neither a 200 nor a 204. */
   function run(d, action, payload, busyLabel, note, otherwise) {
     if (busy || !d.report) return;
     AdminDom.setText(d.part("alert"), "");
@@ -298,7 +303,7 @@
     send(d.report, action, payload, d.token).then(function (reply) {
       if (leaving) return;
       // Busy until the page goes: a second click sends nothing.
-      if (reply.status === 200) {
+      if (reply.status === 200 || reply.status === 204) {
         done(note);
         return;
       }
@@ -307,7 +312,7 @@
     });
   }
 
-  /* ---- The three actions ---- */
+  /* ---- The actions ---- */
 
   var dismiss = dialogOf("dismiss");
   if (dismiss) {
@@ -321,6 +326,13 @@
     suspend.act.addEventListener("click", function () {
       if (!suspend.report) return;
       run(suspend, "suspend", { reason: suspend.reason.value, participantId: suspend.report.participant }, copy.suspending, "suspended");
+    });
+  }
+
+  var photo = dialogOf("photo");
+  if (photo) {
+    photo.act.addEventListener("click", function () {
+      run(photo, "remove", null, copy.removing, "photoRemoved");
     });
   }
 
@@ -367,7 +379,7 @@
 
   /** On a listing's own page nothing else starts under the dialog while its numbers are asked for. */
   function lockPage(on) {
-    var others = document.querySelectorAll("#edit-button, button.record-action, button.delete-open");
+    var others = document.querySelectorAll("#edit-button, button.record-action, button.delete-open, button.photo-remove");
     Array.prototype.forEach.call(others, function (c) {
       if (on && !c.disabled) {
         c.disabled = true;
@@ -432,5 +444,15 @@
     });
     var actions = record.querySelector(".report-actions");
     AdminDom.show(actions, !!actions.querySelector("button"));
+  });
+
+  /* ---- A listing's photos, on its own page ---- */
+
+  Array.prototype.forEach.call(document.querySelectorAll(".photo-remove"), function (button) {
+    var about = { id: button.getAttribute("data-id"), api: button.getAttribute("data-api"), name: button.getAttribute("data-name") || "" };
+    wire(button, photo, function () {
+      open(photo, about, button, about.name);
+    });
+    AdminDom.show(button, true);
   });
 })();

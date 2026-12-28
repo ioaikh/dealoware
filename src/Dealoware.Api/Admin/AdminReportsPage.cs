@@ -450,6 +450,11 @@ public static class AdminReportsPage
             RemoveDialog(AdminConsoleCopy.RemovalReasonHint));
     }
 
+    /// <summary>T23 (A2, task document 3.10): the one confirmation of Remove photo, on a listing's own page.</summary>
+    internal static string RemovePhotoDialog()
+        => Dialog("photo", AdminReportCopy.RemovePhotoTitle,
+            $"<p id=\"report-photo-body\">{E(AdminReportCopy.RemovePhotoBody)}</p>", null, AdminReportCopy.RemovePhoto, danger: true);
+
     /// <summary>
     /// One dialog: its title, whom or what it is about (the script names it), what will happen, the
     /// reason box with the note that the person reads it, and its buttons.
@@ -487,6 +492,7 @@ public static class AdminReportsPage
         ["dismissed"] = AdminReportCopy.Dismissed,
         ["suspended"] = AdminReportCopy.Suspended,
         ["removed"] = AdminReportCopy.Removed,
+        ["photoRemoved"] = AdminReportCopy.PhotoRemoved,
         ["changed"] = AdminReportCopy.Changed,
         ["review"] = AdminReportCopy.ReviewAgain,
         ["refused"] = AdminConsoleCopy.EditRefused,
