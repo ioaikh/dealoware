@@ -43,4 +43,11 @@ RUN echo "fe45bbebf92ad3e27a583bbb2ddd1553c521ed4d49af5514dc0a40372ea5395c  /app
 # travel with every copy of them.
 COPY --chmod=0444 LICENSE THIRD-PARTY-NOTICES.txt /app/
 
+# The engine runs as the .NET image's own user "app", not as root. The files above stay root's and
+# cannot be changed by it. In Development the engine makes its SQLite file in /app, so the folder
+# takes new files; the sticky bit (the 1 in 1777) keeps the files already there from being
+# replaced or removed.
+RUN chmod 1777 /app
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "Dealoware.Api.dll"]
