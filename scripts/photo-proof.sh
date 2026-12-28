@@ -49,7 +49,9 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 curl --silent --fail --max-time 5 "$address/health" >/dev/null || fail "the engine did not start"
-docker logs "$name" 2>&1 | grep -q "\[Photos\] On, store: memory, image check: set-answers" || fail "the start line on photos is missing"
+# Into a file first: under pipefail a grep that stops at its match fails the command before it.
+docker logs "$name" >"$work/log" 2>&1
+grep -q "\[Photos\] On, store: memory, image check: set-answers" "$work/log" || fail "the start line on photos is missing"
 engine="$(docker inspect "$name" --format '{{ .State.Pid }}')"
 
 kills() { docker exec "$name" sh -c "sed -n 's/^oom_kill //p' /sys/fs/cgroup/memory.events"; }
