@@ -152,6 +152,16 @@ public static partial class AdminEditToken
             deletedAt: null,
             [proposal.Kind, proposal.List, proposal.TermHash, proposal.State]);
 
+    /// <summary>T23e (A5, task document 3.11): a row of the prohibited list: a category or a word, with its version, times and values.</summary>
+    public static string For(Dealoware.Domain.Prohibited.ProhibitedEntry entry)
+        => Build(
+            "prohibited-entry",
+            entry.Id,
+            entry.Version,
+            entry.UpdatedAt,
+            entry.DeletedAt,
+            [entry.Kind, entry.Text, entry.CategoryId?.ToString("N"), entry.Outcome]);
+
     /// <summary>The token as an <c>ETag</c> header value: a strong validator, in quotes.</summary>
     public static string ToHeader(string token) => $"\"{token}\"";
 
