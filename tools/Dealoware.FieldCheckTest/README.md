@@ -69,7 +69,9 @@ cost, then the three lines of the pass mark:
 | Texts answered allow or deny, not "not sure" | at least 207 of 230 |
 | The time of a call, p95 | at most 1,000 ms |
 
-No line holds how many of the 30 `wrong-kind` texts are denied: read that number in the table.
+**Read the table too: a pass alone does not show that the service finds anything.** No line of the
+pass mark counts how many of the 30 `wrong-kind` texts are denied, so a service that allows every
+text passes. That number is in the table, and a service that denies only a few of them is of no use.
 
 The record is a JSON file in `dealoware-field-check-test` in your home folder, or in the folder
 after `--record`. It names each text that was answered wrong by its case in the set, the model the

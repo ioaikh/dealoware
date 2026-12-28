@@ -1032,7 +1032,7 @@
 								"offers"
 							]
 						},
-						"description": "POST /negotiations/{id}/offers — place an offer. Auth: ApiKey {{sellerApiKey}}. Body CreateOfferRequest: amount, currency, terms (no contact PII). Response OfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed. Captures offerId. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it.",
+						"description": "POST /negotiations/{id}/offers — place an offer. Auth: ApiKey {{sellerApiKey}}. Body CreateOfferRequest: amount, currency, terms (as written, at most 2,000 characters). Response OfferResponse: id, negotiationId, from/toParticipantId, status, amount, currency, terms, createdAt, identitySealed. Captures offerId. Optional header Idempotency-Key (T16), disabled here: 13-Request-Keys-and-History sends it.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"amount\": 22000.00,\n  \"currency\": \"USD\",\n  \"terms\": \"Cash only, as-is condition\"\n}"

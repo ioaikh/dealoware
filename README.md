@@ -540,7 +540,7 @@ The body is `artifactId` and `callerIntent` (required, at most 50 characters), w
 
 **Complementary Intent Pairs (PoC):**
 
-The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with contact details or a refused word is 400 under `errors.callerIntent`. Common examples:
+The engine's table holds 44 intent words in 24 pairs: 20 directional pairs, such as those below, plus `rent in` and `lease in` as further partners of `rent out` and `lease out`, and `exchange` and `swap`, each its own partner. When the listing's intent is in the table, `callerIntent` must be one of its partners; when it is not, the caller's own intent is taken. The intent also passes the [field checks](#field-checks-t61): one with a refused word is 400 under `errors.callerIntent`. Common examples:
 
 | Seeker Intent | Provider Intent | Use Case |
 |--------------|-----------------|----------|
@@ -1353,7 +1353,7 @@ The model that weighs these texts, and the notes the Platform keeps, are not the
 
 ### The Assistant Doorway and Waiting Accepts (T22)
 
-An owner's assistant acts in a negotiation through one door, the **doorway**: `POST /assistant/invoke` and `GET /assistant/capabilities`. Only an `assistant` bot's key, or its token, works there (the Platform makes the bot: see [Bots and scopes](#bots-and-scopes)). Every move it makes goes through the same code as the person's own route, with a guard in front that holds it inside its owner's strategy, the platform's limits and the owner's word. It never sees a name or a contact detail. An accept it asks for can wait for its owner, who approves or rejects it on four routes of their own. The task document is [docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md](docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md); the operator's note is [docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md](docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md).
+An owner's assistant acts in a negotiation through one door, the **doorway**: `POST /assistant/invoke` and `GET /assistant/capabilities`. Only an `assistant` bot's key, or its token, works there (the Platform makes the bot: see [Bots and scopes](#bots-and-scopes)). Every move it makes goes through the same code as the person's own route, with a guard in front that holds it inside its owner's strategy, the platform's limits and the owner's word. It never sees a name or a contact detail of an account. An accept it asks for can wait for its owner, who approves or rejects it on four routes of their own. The task document is [docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md](docs/specs/2026-12-23__spec__spec__t22-assistant-doorway-actions.md); the operator's note is [docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md](docs/ops/2026-12-24__devops__ops__t22-assistant-doorway-operator-note.md).
 
 #### Who may call
 

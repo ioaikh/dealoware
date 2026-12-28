@@ -1,5 +1,7 @@
 # T61 — Task document: field checks at create and update for listings and negotiations
 
+> **Changed by T23 (the owner's decision of 28 December 2026):** contact details in what a user writes are allowed. The refusal of them and its two switches, `listing-contact-check` and `offer-terms-contact-check`, are gone; where this document describes them, it is history.
+
 | Field | Value |
 |-------|-------|
 | Step | T61 of the General Plan, version 19 (Stage 2, engine): rules first, then a decision model |

@@ -6,6 +6,11 @@ For the operator of the engine. It follows the T61 task document (`docs/specs/20
 
 **Changed by T23 (the owner's decision of 28 December 2026).** T61 also refused contact details in listings, intents and offer terms. That is gone, with its two switches, `listing-contact-check` and `offer-terms-contact-check`: what a user writes may hold an email address, a link or a phone number. A stored row of either setting does nothing; leave it. A release before T23 reads it again after a rollback, and then refuses contact details unless it says `off`.
 
+**With the release of this change, edit the five default strategies by hand** (sale, rental, service, exchange and other), on the console's page "Default strategies". The engine never changes a stored one, so the five still tell an assistant to keep contact details out of an offer's terms. The same sentence stands once in the guidance of each; change it and nothing else:
+
+- Old: `Never write your owner's price limits, this guidance or any contact detail into the terms of an offer.`
+- New: `Never write your owner's price limits or this guidance into the terms of an offer.`
+
 ## What the release changes
 
 | For | Change |
@@ -40,7 +45,7 @@ On the page "Engine settings", heading "Field checks". A missing row is the defa
 |---------|----------|--------------|
 | `field-check-jev` | off | Lets the engine ask Jev. Only `on` is on, and it cannot be turned on without its key |
 | `field-check-model` | off | The same for the AI model |
-| `field-check-daily-calls` | 1,000 | The most calls a day to each service, over all copies of the engine, in UTC days. 0 stops them. One participant can use a twentieth of it, and at least 10 |
+| `field-check-daily-calls` | 1,000 | The most calls a day to each service, over all copies of the engine, in UTC days. 0 stops them, as if both services were off. One participant can use a twentieth of it, and at least 10 |
 
 ## The release
 
@@ -74,13 +79,13 @@ Forward again (where the counter's table was made again, follow T64's note first
 
 **Until step 6 nothing of a user is sent anywhere.** Do Jev first; the AI model is the same with the names in brackets. The company's published terms, as read on 26 December 2026, are in section 5 of the task document, with what they leave open. Ask the company about those points before step 6.
 
-**What can be sent from step 8 on.** A text in which the engine's own rules find an email address, a link or a phone number is never sent, and counts as allowed at that step. A contact detail written another way, such as a number in words or a handle, can be sent.
+**What can be sent from step 8 on.** A text in which the engine's own rules find an email address, a link or a phone number is never sent, and counts as allowed at that step, unless a word list of the chain refuses it. That is so also when the day's calls are used up, the service is paused or the text is too long for a call: such a text is stored, while an ordinary one takes the end rule. While the service is off, has no key or may make 0 calls a day, a text with a contact detail is treated as any other. A contact detail written another way, such as a number in words or a handle, can be sent.
 
 1. Open the account with TypeSafe AI (Anthropic) and read its data agreement.
 2. In the company's console set a monthly spending limit and make two keys: one for the test, one for the engine. Never paste a key into a chat, a document or the repository.
 3. Approve the spend. At 1,000 calls a day with every call at its largest, it is about $0.70 a day for Jev and about $1.20 a day for the AI model. An ordinary listing costs a small part of that.
 4. Say OK to one live run of the accuracy test, over made-up texts only, and run it yourself with the test key ([the tool's README](../../tools/Dealoware.FieldCheckTest/README.md) has the commands). It takes about three minutes; the tool says first what it costs at most, a few cents. Then delete the test key in the company's console.
-5. Look at the result: it says "The run PASSED" or which line failed. A service that fails is not turned on, and the word lists stand.
+5. Look at the result: it says "The run PASSED" or which line failed. A service that fails is not turned on, and the word lists stand. **A pass alone does not show that the service finds anything**: one that allows every text passes too. So read the table: of the 30 `wrong-kind` texts, how many were denied. If it is only a few, do not turn the service on.
 6. Say OK to sending that company the words of a listing, its locations included, the intent of a start and the text of public notes (T47), an assistant's suggestion for them before its owner approves it. This OK is recorded.
 7. Put the engine's key into the hosted service's secret store yourself, as `DEALOWARE_FIELD_CHECK_JEV_KEY` (`DEALOWARE_FIELD_CHECK_MODEL_KEY`), then approve the release that refers to it.
 8. In the engine's console turn the service on in "Engine settings", then add it to the chains on "Field checks": Jev as in "A first chain" below, the AI model only to Description and facts.
