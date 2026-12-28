@@ -305,6 +305,11 @@
 			"type": "string"
 		},
 		{
+			"key": "heldArtifactETag",
+			"value": "",
+			"type": "string"
+		},
+		{
 			"key": "photoArtifactId",
 			"value": "",
 			"type": "string"
@@ -12370,6 +12375,8 @@
 									"pm.test(\"Active, not on hold\", function () {",
 									"    var jsonData = pm.response.json();",
 									"    pm.collectionVariables.set('heldArtifactId', jsonData.id);",
+									"    pm.collectionVariables.set('heldArtifactETag', pm.response.headers.get('ETag'));",
+									"    pm.expect(pm.response.headers.get('ETag')).to.be.a('string');",
 									"    pm.expect(jsonData.status).to.eql('Active');",
 									"    pm.expect(jsonData.hold).to.be.null;",
 									"});"
@@ -12399,7 +12406,7 @@
 								"artifacts"
 							]
 						},
-						"description": "POST /artifacts: a listing of its own for the prohibited list (T23), removed below. Its texts are read against the list and have no word of it.",
+						"description": "POST /artifacts: a listing of its own for the prohibited list (T23), removed below. Its texts are read against the list and have no word of it. Its `ETag` is kept for the edits.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Pill box\",\n      \"description\": \"An empty box\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
@@ -12438,6 +12445,10 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "If-Match",
+								"value": "{{heldArtifactETag}}"
 							}
 						],
 						"url": {
@@ -12450,7 +12461,7 @@
 								"{{heldArtifactId}}"
 							]
 						},
-						"description": "PUT /artifacts/{id} with a word of the prohibited list whose row blocks (T23): nothing changes. A create with it is refused the same way. One sentence for each field, with the word and its category. The operator can change the list, and this request expects the one a new engine starts with.",
+						"description": "PUT /artifacts/{id} with a word of the prohibited list whose row blocks (T23): nothing changes. An edit sends the listing's `ETag` as `If-Match`. A create with it is refused the same way. One sentence for each field, with the word and its category. The operator can change the list, and this request expects the one a new engine starts with.",
 						"body": {
 							"mode": "raw",
 							"raw": "{\n  \"entities\": [\n    {\n      \"name\": \"Pill box\",\n      \"description\": \"An empty box, once used for cocaine\"\n    }\n  ],\n  \"intent\": \"sell\",\n  \"values\": [\n    {\n      \"amount\": 40.0,\n      \"currency\": \"USD\"\n    }\n  ]\n}"
@@ -12495,6 +12506,10 @@
 							{
 								"key": "Authorization",
 								"value": "ApiKey {{sellerApiKey}}"
+							},
+							{
+								"key": "If-Match",
+								"value": "{{heldArtifactETag}}"
 							}
 						],
 						"url": {
