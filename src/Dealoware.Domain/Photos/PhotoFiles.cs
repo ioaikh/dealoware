@@ -10,7 +10,7 @@ public static class PhotoFiles
 {
     /// <summary>
     /// The folder of the uploaded originals. It is never served, and a rule of the store empties it
-    /// after a day, so nothing else may be put there.
+    /// after a day, so nothing that has to stay may be put there.
     /// </summary>
     public const string UploadFolder = "uploads/";
 
