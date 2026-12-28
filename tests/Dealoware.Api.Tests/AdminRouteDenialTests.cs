@@ -1,8 +1,11 @@
 using System.Reflection;
 using Dealoware.Api.Admin;
+using Dealoware.Domain.Photos;
+using Dealoware.Infrastructure.Photos;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Dealoware.Api.Tests;
@@ -19,11 +22,15 @@ public sealed class DenialWebApplicationFactory : IsolatedWebApplicationFactory
     /// <summary>An engine access token, issued once for this host (registration is rate limited).</summary>
     public string? EngineToken { get; set; }
 
+    /// <summary>T23: the photo store, in memory: the console's read of a photo answers its picture from it.</summary>
+    internal MemoryPhotoStore Photos { get; } = new(TimeProvider.System);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("CoreOwner:Email", OwnerEmail);
         builder.UseSetting(AdminTestExceptionEndpoint.ConfigKey, "true");
         base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services => services.AddSingleton<IPhotoStore>(Photos));
     }
 }
 

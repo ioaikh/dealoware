@@ -11,6 +11,7 @@ using Dealoware.Domain.FieldChecks;
 using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Prohibited;
+using Dealoware.Domain.Photos;
 using Dealoware.Domain.Reports;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Admin;
@@ -491,6 +492,8 @@ public partial class AdminRouteDenialTests
         photo.Show(600, 300, at);
         gonePhoto.Show(600, 300, at);
         db.ListingPhotos.AddRange(photo, gonePhoto);
+        foreach (var shown in new[] { photo, gonePhoto })
+            await _factory.Photos.PutAsync(PhotoFiles.Small(shown.Id), PhotoTestSupport.Picture(60, 30));
         await db.SaveChangesAsync();
 
         // One audit entry about the live participant, written by a real edit.
@@ -614,6 +617,12 @@ public partial class AdminRouteDenialTests
         {
             participants, artifacts, negotiations, offers, engineSettings, platformDefaults, reports, chains, terms, proposals, holds, prohibited, photos
         });
+    }
+
+    private async Task<DateTimeOffset?> PhotoDeletedAtAsync(Guid photo)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<DealowareDbContext>().ListingPhotos.AsNoTracking().SingleAsync(p => p.Id == photo)).DeletedAt;
     }
 
     private async Task<int> AuditCountAsync()

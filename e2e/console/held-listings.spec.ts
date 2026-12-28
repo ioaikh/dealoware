@@ -382,6 +382,21 @@ test('Remove photo with the keyboard alone: one confirmation, Escape gives the f
   await expect(page.getByRole('button', { name: 'Release listing', exact: true })).toBeVisible();
 });
 
+test('In edit mode there is no Remove photo, whose reload would lose what is typed; the photos stay in sight, and Cancel brings the buttons back', async ({ page }) => {
+  await signIn(page);
+  await open(page, `/admin/artifacts/${bicycle()}`);
+  const removals = page.locator('#photos').getByRole('button');
+  await expect(removals).toHaveCount(3);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+  await expect(removals).toHaveCount(0);
+  await expect(photoOf(page, 1).locator('canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(removals).toHaveCount(3);
+  await photoButton(page, 1).click();
+  await expect(photoDialog(page)).toBeVisible();
+});
+
 test('Remove photo with no clear answer: a sentence and Reload, and the page shows what is there; axe', async ({ page }) => {
   await signIn(page);
   await open(page, `/admin/artifacts/${bicycle()}`);

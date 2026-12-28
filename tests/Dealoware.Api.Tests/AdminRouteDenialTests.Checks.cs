@@ -463,8 +463,11 @@ public partial class AdminRouteDenialTests
         }
 
         Assert.Equal(tables, await EntityTablesAsync(taken));
-        if (taken is not null)
+        if (IsTermDelete(row))
             Assert.Equal(tables, await EntityTablesAsync());
+        // A photo is marked deleted, and its row stays.
+        if (TypeOf(row) == "photos")
+            Assert.NotNull(await PhotoDeletedAtAsync(seed.Photo));
     }
 
     /// <summary>

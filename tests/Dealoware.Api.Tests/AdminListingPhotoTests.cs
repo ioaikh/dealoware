@@ -131,6 +131,32 @@ public sealed class AdminListingPhotoTests(PhotoHost host) : IClassFixture<Photo
         Assert.Contains($"<span class=\"id\">{first:D}</span> <span class=\"badge", await entry.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>The owner deletes the photo between the operator's check and the write.</summary>
+    [Fact]
+    public async Task T23_55_AnOwnersDelete_BetweenTheCheckAndTheWrite_Is204_AndWritesNoAuditRow()
+    {
+        var session = await ListingTestHarness.AdminSessionAsync(host);
+        var owner = await RegisterAsync(host, "owner");
+        var listing = await CreateIdAsync(owner.Client, Body("Road bike"));
+        var photo = await AddAsync(host, owner.Client, listing);
+        ListingPhoto? byOwner = null;
+        await using var hooked = ReportTestSupport.WithAdminBeforeWrite(host, async () =>
+        {
+            using var deleted = await DeleteAsync(owner.Client, listing, photo);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+            byOwner = await RowAsync(host, photo);
+        });
+
+        using (var response = await RemoveAsync(session, photo, hooked))
+            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+
+        // The write was reached, and the row is as the owner's delete left it.
+        Assert.NotNull(byOwner?.DeletedAt);
+        var row = await RowAsync(host, photo);
+        Assert.Equal((byOwner!.DeletedAt, byOwner.UpdatedAt, byOwner.Version), (row.DeletedAt, row.UpdatedAt, row.Version));
+        Assert.Empty(await AuditAsync(photo, listing));
+    }
+
     [Fact]
     public async Task T23_55_WhatIsNoShownPhoto_AQuery_AndAMissingRight_RemoveNothing()
     {
@@ -244,7 +270,7 @@ public sealed class AdminListingPhotoTests(PhotoHost host) : IClassFixture<Photo
         Assert.Single(Regex.Matches(html, "<dialog id=\"report-photo-dialog\""));
         Assert.Contains(
             "<h2 id=\"report-photo-title\">Remove this photo?</h2><p id=\"report-photo-about\" class=\"delete-id\"></p>"
-            + "<p id=\"report-photo-body\">It is gone for everybody at once, for good. The listing stays as it is, and its owner is not told.</p>",
+            + "<p id=\"report-photo-body\">It disappears from the listing at once, for good. The listing stays as it is, and its owner is not told.</p>",
             html, StringComparison.Ordinal);
         foreach (var script in new[] { AdminReportsPage.ScriptPath, AdminListPages.PhotosScriptPath })
             Assert.Contains($"<script src=\"{script}\"", html, StringComparison.Ordinal);
