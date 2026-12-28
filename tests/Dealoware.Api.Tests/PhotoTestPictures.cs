@@ -80,7 +80,7 @@ internal static class PhotoTestPictures
             at += 2 + BinaryPrimitives.ReadUInt16BigEndian(jpeg.AsSpan(at + 2));
         }
 
-        return (markers, jpeg.AsSpan().IndexOf([(byte)0xFF, 0xD9]) == jpeg.Length - 2);
+        return (markers, jpeg.AsSpan().IndexOf(new byte[] { 0xFF, 0xD9 }) == jpeg.Length - 2);
     }
 
     private static byte[] Segment(byte marker, byte[] content)
