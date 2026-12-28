@@ -285,7 +285,8 @@ public class EventWriteTests
                 break;
             }
             // T61-15 (task document 2.6, 3.2): the hold is the engine's, with its source as the
-            // reason; the release the operator's. A listing that stays Paused writes neither.
+            // reason; the release the operator's. T23 (task document 3.9): a listing that stays Paused
+            // writes both, the first at the hold's opening and not again at the resume.
             case "hold-at-create":
             {
                 var owner = await RegisterAsync(_factory, "owner");
@@ -318,7 +319,7 @@ public class EventWriteTests
                 var listing = await CreateIdAsync(owner.Client, Body());
                 await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/pause", null));
                 await FieldCheckTestSupport.HoldByEditAsync(_factory, owner.Client, listing);
-                Assert.Empty(await EventsOfListingAsync(_factory, listing));
+                AssertEvents(await EventsOfListingAsync(_factory, listing), Held(listing));
                 await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/resume", null));
                 AssertEvents(await EventsOfListingAsync(_factory, listing), Held(listing));
                 break;
@@ -334,12 +335,15 @@ public class EventWriteTests
                     await EventsOfListingAsync(_factory, listing, mark),
                     new Ev(EngineEvent.ListingReleased, null, null, listing, null, EngineEvent.ActorOperator));
 
-                // A Paused listing's hold ended: its status stays, so its owner is told nothing.
+                // A Paused listing's hold ended: its status stays, and its owner, who was told of the
+                // hold, is told of its end (T23, task document 3.9).
                 await OkAsync(owner.Client.PostAsync($"/artifacts/{listing}/pause", null));
                 await FieldCheckTestSupport.HoldByEditAsync(_factory, owner.Client, listing);
                 mark = await MarkAsync(_factory);
                 await FieldCheckTestSupport.ReleaseOkAsync(_factory, listing);
-                Assert.Empty(await EventsOfListingAsync(_factory, listing, mark));
+                AssertEvents(
+                    await EventsOfListingAsync(_factory, listing, mark),
+                    new Ev(EngineEvent.ListingReleased, null, null, listing, null, EngineEvent.ActorOperator));
                 break;
             }
             default:

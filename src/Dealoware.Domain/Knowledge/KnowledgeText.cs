@@ -310,9 +310,10 @@ public static partial class KnowledgeText
 
     /// <summary>
     /// Format characters (Cf), control characters that are no tab or line break, every other
-    /// character Unicode marks as ignorable, and the keycap U+20E3.
+    /// character Unicode marks as ignorable, and the keycap U+20E3. The form in which the prohibited
+    /// list compares (T23, <see cref="Prohibited.ProhibitedForm"/>) drops the same ones.
     /// </summary>
-    private static bool IsNotSeen(Rune rune) => Rune.GetUnicodeCategory(rune) switch
+    internal static bool IsNotSeen(Rune rune) => Rune.GetUnicodeCategory(rune) switch
     {
         UnicodeCategory.Format => true,
         UnicodeCategory.Control => rune.Value is not ((>= 0x09 and <= 0x0D) or 0x85),
