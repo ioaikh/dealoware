@@ -485,7 +485,7 @@ public class PlatformRatingTests : IClassFixture<PlatformRatingHost>
 
         // The use's columns: none is a score's, a level's or a reason's.
         Assert.Equal(
-            ["ArtifactId", "At", "BotId", "Id", "Nonce", "Outcome", "ParticipantId", "PassJti", "PlatformKeyId", "Power", "RequestId"],
+            ["ArtifactId", "At", "BotId", "Id", "NegotiationId", "Nonce", "Outcome", "ParticipantId", "PassJti", "PlatformKeyId", "Power", "RequestId"],
             await host.ReadAsync(db => Task.FromResult(db.Model.FindEntityType(typeof(PlatformUse))!.GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray())));
     }
 
