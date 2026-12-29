@@ -1,3 +1,5 @@
+using Dealoware.Domain.Participants;
+
 namespace Dealoware.Domain.Negotiations;
 
 /// <summary>
@@ -115,6 +117,31 @@ public interface INegotiationRepository
     /// daily limit's event and the rejection. Returns the rows matched, 1 or 0.
     /// </summary>
     Task<int> HoldAnyStatusAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E6.1): as <see cref="HoldAnyStatusAsync"/>, where the participant is a party. Returns the
+    /// rows matched, 1 or 0.
+    /// </summary>
+    Task<int> HoldForPartyAsync(Guid id, string participantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28: status, end time and the contact email of the party's own side, as stored now. The caller
+    /// holds the row (<see cref="HoldForPartyAsync"/>).
+    /// </summary>
+    Task<NegotiationContactState> GetContactStateAsync(Guid id, string participantId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E4.3): the contact emails of both sides, as stored now, also of a negotiation marked
+    /// deleted; null when there is no such row.
+    /// </summary>
+    Task<NegotiationContacts?> GetContactsAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28: writes the contact email of the party's side, the address and its mark together, and, with
+    /// <paramref name="updatedAt"/>, the time of change. <c>Version</c> does not move: the other side is
+    /// not told, and what it does with the version it read still succeeds. The caller holds the row.
+    /// </summary>
+    Task SetContactAsync(Guid id, string participantId, VerifiedContact contact, DateTimeOffset? updatedAt, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// T13 (spec §6.1): a party's close, one conditional statement: its ID, the status

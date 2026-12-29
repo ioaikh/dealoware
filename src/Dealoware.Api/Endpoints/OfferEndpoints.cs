@@ -147,6 +147,7 @@ public static class OfferEndpoints
         Guid id,
         IOfferRepository offerRepository,
         IAcceptGrantRepository acceptGrantRepository,
+        INegotiationRepository negotiationRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -168,7 +169,7 @@ public static class OfferEndpoints
         if (offer.Status == OfferStatus.Accepted)
         {
             var released = await ContactRelease.ForAcceptedOfferAsync(
-                acceptGrantRepository, participantRepository, fieldPolicy, offer.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
+                acceptGrantRepository, negotiationRepository, participantRepository, fieldPolicy, offer.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
             if (released.Allowed)
                 NegotiationMapper.ReleaseContact(response, released.ContactEmail, released.Verified);
         }
@@ -200,6 +201,7 @@ public static class OfferEndpoints
         Guid id,
         DealMoves moves,
         IAcceptGrantRepository acceptGrantRepository,
+        INegotiationRepository negotiationRepository,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
@@ -221,7 +223,7 @@ public static class OfferEndpoints
         var json = DealIdempotency.JsonOf(context);
         if (DealIdempotency.Begin(
                 context, sub, null, receipts, out var key,
-                (prior, ct) => AcceptReplayBodyAsync(prior, sub, acceptGrantRepository, participantRepository, fieldPolicy, verifiedEmailRule, json, ct)) is { } badKey)
+                (prior, ct) => AcceptReplayBodyAsync(prior, sub, acceptGrantRepository, negotiationRepository, participantRepository, fieldPolicy, verifiedEmailRule, json, ct)) is { } badKey)
         {
             return badKey;
         }
@@ -269,6 +271,7 @@ public static class OfferEndpoints
         RequestReceipt prior,
         string callerSub,
         IAcceptGrantRepository grants,
+        INegotiationRepository negotiations,
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,
         bool verifiedEmailRule,
@@ -282,7 +285,7 @@ public static class OfferEndpoints
             return prior.Body;
         }
 
-        var released = await ContactRelease.ForAcceptedOfferAsync(grants, participants, fieldPolicy, offerId, callerSub, verifiedEmailRule, cancellationToken);
+        var released = await ContactRelease.ForAcceptedOfferAsync(grants, negotiations, participants, fieldPolicy, offerId, callerSub, verifiedEmailRule, cancellationToken);
         body[SealedMember] = !released.Allowed;
         body[IncludesMember] = released.Allowed;
         body[ContactEmailMember] = released.Allowed ? released.ContactEmail : null;

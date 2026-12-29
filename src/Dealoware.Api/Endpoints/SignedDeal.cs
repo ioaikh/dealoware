@@ -15,6 +15,7 @@ namespace Dealoware.Api.Endpoints;
 /// offer is accepted and the two grants are made, signed with the current key and staged with
 /// the <c>deal</c> event. Each party's contact email is the one T14's rule releases to the
 /// other, read from the grants in hand (<see cref="ContactRelease.ForGrantAsync"/>), or null.
+/// T28: the one of its side of the negotiation, as the accept fixed it.
 /// It never holds a callback address, a login email or a display name.
 /// </summary>
 internal static class SignedDeal
@@ -31,12 +32,13 @@ internal static class SignedDeal
         bool verifiedEmailRule,
         Accepted accepted,
         IReadOnlyList<AcceptGrant> grants,
+        NegotiationContacts? contacts,
         CancellationToken cancellationToken)
     {
         async Task<ContactRelease.Released> ReleasedOfAsync(string grantor)
         {
             var grant = grants.Single(g => g.GrantorSub == grantor);
-            var released = await ContactRelease.ForGrantAsync(participants, fieldPolicy, grant, verifiedEmailRule, cancellationToken);
+            var released = await ContactRelease.ForGrantAsync(participants, fieldPolicy, grant, contacts, verifiedEmailRule, cancellationToken);
             return released.Allowed ? released : default;
         }
 

@@ -440,6 +440,19 @@ public static class NegotiationEndpoints
                     return false;
                 }
 
+                // T28 (E4.1): under the verified-email rule each side starts with its participant's
+                // contact email, "the address used last", read as stored now: the caller's row is held,
+                // and the copy of it the sign-in loaded may be older. The answer and its receipt never
+                // hold either.
+                if (verifiedEmailRule)
+                {
+                    foreach (var party in new[] { sub, listing.OwnerParticipantId })
+                    {
+                        if (await participantRepository.GetVerifiedContactAsync(party, ct) is { } contact)
+                            negotiation!.SetContact(party, contact);
+                    }
+                }
+
                 await negotiationRepository.AddAsync(negotiation!, ct);
 
                 // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
@@ -728,9 +741,19 @@ public static class NegotiationEndpoints
 
         var response = await answers.OfOneAsync(negotiation, sub, cancellationToken);
         var released = await ContactRelease.ForNegotiationAsync(
-            acceptGrantRepository, participantRepository, fieldPolicy, negotiation.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
+            acceptGrantRepository, negotiationRepository, participantRepository, fieldPolicy, negotiation.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
         if (released.Allowed)
             NegotiationMapper.ReleaseContact(response, released.ContactEmail, released.Verified);
+
+        // T28 (E4.1): what the other side gets, or would get, from the caller, so always a verified
+        // address: only under the verified-email rule, and only here.
+        if (platform.VerifiedEmailRuleApplies
+            && fieldPolicy.Evaluate(FieldPrincipal.User(sub), FieldClass.ContactEmail, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub)))
+        {
+            var own = negotiation.Contacts().Of(sub) ?? await participantRepository.GetVerifiedContactAsync(sub, cancellationToken);
+            response.MyContactEmail = own?.Email;
+        }
+
         return Results.Ok(response);
     }
 

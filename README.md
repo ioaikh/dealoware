@@ -257,7 +257,8 @@ Each needs a signed call with no `Authorization` header. A participant in a path
 | Route | Body | Answer |
 |-------|------|--------|
 | `POST /platform/participants` | `{"platformRef","contactEmail","displayName"?}` | 201 with the participant, its contact email marked verified; 200 with only its sub and creation time when the `platformRef` exists; 409 when that participant is deleted |
-| `PUT /platform/participants/{sub}/contact` | `{"contactEmail"}` | 200, the email and its mark set together |
+| `PUT /platform/participants/{sub}/contact` | `{"contactEmail"}` | 200, the email and its mark set together. The participant's next negotiations start with it; those it has keep theirs |
+| `PUT /platform/participants/{sub}/negotiations/{id}/contact` | `{"contactEmail"}` | [The contact email of one negotiation](#the-contact-email-of-a-negotiation-t28): 200 `{"participant","negotiationId","contactEmail","contactEmailVerified","contactEmailVerifiedAt","repeat"}`; 404 when the participant is no party of it; 409 when it is over or the participant is suspended |
 | `POST /platform/participants/{sub}/bots` | `{"platformRef","name","scope"}` (`full` or `assistant`) | 201 with the bot's key, shown once; at most 50 bots per participant |
 | `POST /platform/bots/{botId}/key` | none | 200 with a new key, shown once; the old key stops at once |
 | `POST /platform/bots/{botId}/cancel` | none | 200; the bot's key stops; the same answer on a repeat |
@@ -267,7 +268,7 @@ Each needs a signed call with no `Authorization` header. A participant in a path
 | `PUT /platform/bots/{botId}/rating` | the same | 200 `{"botId","score","level","repeat"}`; 409 above its participant's level, or when the bot is cancelled |
 | `PUT /platform/listings/{id}/rating` | the same | 200 `{"listingId","score","level","repeat"}` |
 
-The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, never with an email, key, pass, session or rating.
+The operator reads the newest 200 uses at `GET /admin/api/platform-uses` (optionally `?participant=<sub>`). Every use is recorded with its outcome, and a contact email set for one negotiation with its `negotiationId`; never with an email, key, pass, session or rating.
 
 #### Bots and scopes
 
@@ -284,6 +285,24 @@ A pass acts for its participant for five minutes, and only on a call the Platfor
 With a Platform identity set, a participant needs a verified contact email (the Platform's mark) to start a negotiation (403 without it) or accept an offer (403); a listing whose owner has no mark answers as one that takes no negotiations, and an offer whose maker has no mark cannot be accepted (409). Only verified emails are released at the accept. `PATCH /profile` with `contactEmail` is 403: the Platform sets the email.
 
 New answer members: `GET /profile` has `contactEmailVerified` and `contactEmailVerifiedAt`; the negotiation and offer reads and the accept's answer have `counterpartyContactEmailVerified` beside `counterpartyContactEmail` (present only with `includesContactEmail`); in the signed deal each party has `contactEmailVerified` (format version still 1). With no Platform identity every email is marked not verified.
+
+##### The contact email of a negotiation (T28)
+
+Under this rule each side of a negotiation has its own contact email, the one the other side gets after a deal. A negotiation starts with the two participants' emails of that moment. The Platform can then change one side's, which also becomes the address that participant's next negotiations start with:
+
+```bash
+PUT /platform/participants/{sub}/negotiations/{id}/contact   {"contactEmail":"sales@example.com"}
+# 200 {"participant","negotiationId","contactEmail","contactEmailVerified":true,"contactEmailVerifiedAt","repeat"}
+# 400 a wrong address; 401 as every signed call
+# 404 (no body) no such participant or negotiation, or the participant is no party of it: one answer for all
+# 409 {"error":"The participant is not active."}
+# 409 {"error":"The contact email of this negotiation can no longer be changed.","status":"Agreed"}   (or Closed, Expired)
+```
+
+- An `Open` or `Paused` negotiation takes a change, until its `endsAt`. The address the side already has is `repeat: true` in any status and changes nothing, so a call can be signed and sent again after a lost answer.
+- The other side is not told, and the negotiation's `version` does not move.
+- The accept fixes both addresses. From then on the negotiation and offer reads, the accept's answer and its repeat, and the signed deal give them, whatever a participant uses elsewhere later. While a participant is suspended its address is held back; a deleted participant's is not given.
+- `GET /negotiations/{id}` has `myContactEmail`: the address the other side gets, or would get, from the caller. No other answer has it. It is left out while the caller has no verified address, and always on an engine with no Platform identity, where each side's address is the participant's own, as before T28.
 
 #### The contract (T25e)
 
@@ -673,7 +692,8 @@ Both lists were a bare JSON array before T15. A list only reads: it never expire
 ```bash
 curl http://localhost:5287/negotiations/{negotiation-id} \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
-# Returns 200 with negotiation + embedded offers (if party), its listing and its standing (T28)
+# Returns 200 with negotiation + embedded offers (if party), its listing and its standing (T28),
+#   and with a Platform myContactEmail, the caller's own address in this negotiation
 # Returns 404 if not found or not a party (no leak)
 ```
 
@@ -703,7 +723,8 @@ One open offer per party per negotiation is kept by the database too: when two o
 curl -X POST http://localhost:5287/offers/{offer-id}/accept \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
 # Returns 200 with offer status "Accepted", and the counterparty's contact
-#   (counterpartyContactEmail, counterpartyDisplayName, includesContactEmail)
+#   (counterpartyContactEmail, counterpartyDisplayName, includesContactEmail);
+#   the email is the one of its side of this negotiation (T28)
 # The negotiation → "Agreed"; its other open offers → Cancelled
 # Caller must be offer's toParticipantId (recipient)
 ```
@@ -961,7 +982,7 @@ curl -X DELETE http://localhost:5287/callbacks/<id> -H "Authorization: ApiKey <a
 - The body: `kind` (`dealoware.event`), `id` (ignore a repeat by it), `eventId`, `type`, `formatVersion`, `time`, `recipient` (the receiver's own sub), `by` (`you`, `other-party`, `engine` or `operator`), `botId` (T64: only beside `by` `you`, on a move made at the assistant doorway: the recipient's own assistant bot that made it), and as the type uses them `negotiationId`, `offerId`, `replacesOfferId`, `listingId`, `reason`, `endsAt`, `amount`, `currency` (on every offer message that has an amount), `wentThrough` and `thumb` (on `deal-feedback`). A member may be added under the same `formatVersion`, so skip a member you do not know. Never the other party's identity before the accept, never text a user wrote, except in the signed deal below.
 - The types: `negotiation-started`, `offer-placed`, `offer-countered`, `offer-accepted`, `offer-declined`, `offer-withdrawn`, `offer-cancelled`, `negotiation-closed`, `negotiation-expired`, `negotiation-expiring`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `listing-completed`, `listing-reopened`, `listing-removed`, `listing-held` and `listing-released` (T61: to the listing's owner, `listing-held` with reason `field-check` or, since T23, `prohibited-list`; see [Field Checks](#field-checks-t61)), `deal`, the assistant's `doorway-stopped`, `approval-needed` and `approval-answered` (see [the doorway's events](#events): `approval-needed`, `approval-answered` and the daily and safety stops go to one owner only), `parameters-needed` (T63: a default copy was made with a parameter not set; to that side's owner only, see [Default Strategies](#default-strategies-t63)), `deal-feedback` (T49: a side of an agreed negotiation gave its feedback; `by` is always `you`, with `negotiationId`, `listingId`, and the giver's own `wentThrough`, `true` or `false`, and `thumb`, `up` or `down`; to the giver only, so the other party is not told, see [Feedback after a deal](#feedback-after-a-deal)), `participant-suspended` (T24: the operator suspended the recipient; `by` `operator`, with no other ID and no reason text; to that person only), and `knowledge-waiting` (T47: something the recipient's own assistant suggested for their [knowledge files](#knowledge-files-t47) waits for them; `by` `you`, with no other ID and no text; to that person only, once a UTC day at most).
 - **A suspended recipient (T24)** is sent two events only: `participant-suspended`, and a `listing-removed` made by the operator, to the listing's owner. Every other message to them is dropped, not kept for later; the other party's go out as always. Lifting a suspension sends nothing.
-- `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
+- `deal` carries the signed deal (`kind: "dealoware.deal"`: both parties' subs and contact emails of this negotiation as released at the accept, the offer with its terms, and a copy of the listing) as its exact text in `deal`, with `dealSignature` and `dealKeyId`, so a receiver can keep and check it on its own. It is the one message with user-written text: it exists only after the accept and goes only to the two parties' proved callback addresses and the Platform.
 - Order is kept per negotiation (or listing) and destination. Tries go on for 24 hours: after 1, 2, 4, 8, 16, then every 30 minutes. Any 2xx within 10 seconds counts as delivered; redirects are not followed.
 - The Platform's messages go first in each round of sends, before any callback address takes its turn, and again within a round once the callback addresses have had 2 seconds of send time; new events are expanded before each of the Platform's places. So a receiver that answers slowly holds them back by at most one of its sends. With a backlog, each of the Platform's places lasts at most twice the others' send time since its last place (at least 4 seconds), so every callback address still sends once in each round (T25f).
 
@@ -1816,7 +1837,7 @@ The identity-seal feature protects counterparty contact information until a deal
 
 - **Opaque IDs only**: All Negotiation/Offer responses expose participant identifiers in opaque format (`participant:{uuid}`). No phone, address or login email ever; the only contact field is the other party's contact email after an accept (below)
 - **`identitySealed`**: Negotiation and Offer responses carry `identitySealed: true` until an accept. The accept's answer, and a later read of that negotiation or of the accepted offer, carry `false` and the other party's contact email
-- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release, no PII. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`. Afterwards either party can read the other's contact email on `GET /negotiations/{id}` and on `GET /offers/{id}` for the accepted offer. The login email is never included. A list, and any offer that was not accepted, stay sealed. If the other party has no contact email set, or is suspended (T24), `includesContactEmail` is `true` and the address is absent; if the other party's account was deleted, the read stays sealed
+- **State-only responses**: Decline/Counter/Close return offer/negotiation state only — no contact release, no PII. Accept returns the counterparty's contact (`counterpartyContactEmail`, `counterpartyDisplayName`, `includesContactEmail`) with `identitySealed: false`. Afterwards either party can read the other's contact email on `GET /negotiations/{id}` and on `GET /offers/{id}` for the accepted offer: with a Platform, the one of the other side in this negotiation, fixed by the accept ([T28](#the-contact-email-of-a-negotiation-t28)). The login email is never included. A list, and any offer that was not accepted, stay sealed. If the other party has no contact email set, or is suspended (T24), `includesContactEmail` is `true` and the address is absent; if the other party's account was deleted, the read stays sealed
 - **Leak-proof design**: the contact field is filled only when an accept grant names the caller; tests verify no PII leaks on any other flow
 
 #### Example Response
@@ -1904,7 +1925,7 @@ When `DB_HOST` is set, the API builds a PostgreSQL connection from environment v
 **Schema evolution (H3):**
 
 - **Long-lived API** — uses DML-capable credentials via the same `DB_*` / connection-string path. It does **not** run migrations at startup. Outside Development it does **not** call `EnsureCreated`.
-- **Migrate one-shot** — run schema migrations in a separate process with the same binary (34 migrations; T23's adds the tables `ListingPhotos` and `ProhibitedEntries`, the list's 60 starting rows and two columns of `ListingHolds`, and changes nothing that was there). Photos are never in the database:
+- **Migrate one-shot** — run schema migrations in a separate process with the same binary (35 migrations; T23's adds the tables `ListingPhotos` and `ProhibitedEntries`, the list's 60 starting rows and two columns of `ListingHolds`, T28's four columns of `Negotiations` and one of `PlatformUses`, all empty, and neither changes anything that was there). Photos are never in the database:
 
 ```bash
 dotnet run --project src/Dealoware.Api -- migrate

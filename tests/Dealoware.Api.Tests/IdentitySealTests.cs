@@ -560,16 +560,19 @@ public class IdentitySealTests
     /// <summary>
     /// T20-21 (S7, task document 2.7): under the verified-email rule, with both parties marked, a
     /// party acting through a bot and the other through a pass, the start, the offer and the reads
-    /// before an accept hold no email, no verified member, no bot ID and no pass.
+    /// before an accept hold no email, no verified member, no bot ID and no pass. T28: but each
+    /// party's read holds its own email, once, as <c>myContactEmail</c>.
     /// </summary>
     [Fact]
     public async Task T20_21_UnderTheRule_BeforeAnAccept_NoMarkBotOrPassInAnyAnswer()
     {
         await using var host = new PlatformTestHost();
-        var (ownerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host);
+        var ownerEmail = PlatformTestSupport.NewEmail();
+        var buyerEmail = PlatformTestSupport.NewEmail();
+        var (ownerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host, email: ownerEmail);
         var ownerBot = await PlatformTestSupport.CreateBotAsync(host, ownerSub);
         using var owner = PlatformTestSupport.KeyClient(host, ownerBot.ApiKey);
-        var (buyerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host);
+        var (buyerSub, _) = await PlatformTestSupport.CreateParticipantAsync(host, email: buyerEmail);
         var pass = await PlatformTestSupport.IssuePassAsync(host, buyerSub, PlatformTestSupport.NewSession());
 
         var listing = await ListingTestHarness.CreateIdAsync(owner);
@@ -588,18 +591,26 @@ public class IdentitySealTests
                    new CreateOfferRequest { Amount = 900m, Currency = "USD" }))
             answers.Add(("offer", await place.Content.ReadAsStringAsync()));
         using (var asOwner = await owner.GetAsync($"/negotiations/{negotiation}"))
-            answers.Add(("owner's read", await asOwner.Content.ReadAsStringAsync()));
+            answers.Add(("owner's read", WithoutTheReadersOwn(await asOwner.Content.ReadAsStringAsync(), ownerEmail)));
         using (var asBuyer = await PlatformTestSupport.WithPassAsync(host, pass, HttpMethod.Get, $"/negotiations/{negotiation}"))
-            answers.Add(("buyer's read", await asBuyer.Content.ReadAsStringAsync()));
+            answers.Add(("buyer's read", WithoutTheReadersOwn(await asBuyer.Content.ReadAsStringAsync(), buyerEmail)));
 
         foreach (var (context, json) in answers)
         {
             AssertNoContactPiiInJson(json, context);
             AssertIdentitySealedFlag(json, context);
+            Assert.DoesNotContain("myContactEmail", json, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("verified", json, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(ownerBot.BotId.ToString(), json, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("botId", json, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(pass, json, StringComparison.Ordinal);
+        }
+
+        static string WithoutTheReadersOwn(string json, string email)
+        {
+            var own = $",\"myContactEmail\":\"{email}\"";
+            Assert.Contains(own, json, StringComparison.Ordinal);
+            return json.Remove(json.IndexOf(own, StringComparison.Ordinal), own.Length);
         }
     }
 

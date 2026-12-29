@@ -176,6 +176,7 @@ public static class WaitingAcceptEndpoints
         DealowareDbContext db,
         IEngineEventLog eventLog,
         IAcceptGrantRepository grants,
+        INegotiationRepository negotiations,
         IParticipantRepository participants,
         IFieldPolicy fieldPolicy,
         IRequestReceiptRepository receipts,
@@ -192,7 +193,7 @@ public static class WaitingAcceptEndpoints
         var json = DealIdempotency.JsonOf(context);
         if (DealIdempotency.Begin(
                 context, sub, null, receipts, out var key,
-                (prior, ct) => OfferEndpoints.AcceptReplayBodyAsync(prior, sub, grants, participants, fieldPolicy, verifiedEmailRule, json, ct)) is { } badKey)
+                (prior, ct) => OfferEndpoints.AcceptReplayBodyAsync(prior, sub, grants, negotiations, participants, fieldPolicy, verifiedEmailRule, json, ct)) is { } badKey)
         {
             return badKey;
         }

@@ -1,4 +1,5 @@
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Participants;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -68,6 +69,13 @@ public class NegotiationEntityConfiguration : IEntityTypeConfiguration<Negotiati
         builder.Property(n => n.EndsAt);
         builder.Property(n => n.CreatedAt).IsRequired();
         builder.Property(n => n.UpdatedAt);
+
+        // T28 (E4.1): each side's contact email with its mark; nullable, no default, so every existing
+        // row and every insert of the previous release has none, and the participant's counts.
+        builder.Property(n => n.PartyAContactEmail).HasMaxLength(Participant.ContactEmailMax);
+        builder.Property(n => n.PartyAContactEmailVerifiedAt);
+        builder.Property(n => n.PartyBContactEmail).HasMaxLength(Participant.ContactEmailMax);
+        builder.Property(n => n.PartyBContactEmailVerifiedAt);
 
         builder.HasMany(n => n.Offers)
             .WithOne()

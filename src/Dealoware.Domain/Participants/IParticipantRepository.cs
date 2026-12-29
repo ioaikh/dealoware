@@ -40,4 +40,10 @@ public interface IParticipantRepository
     /// its contact email, read as stored now.
     /// </summary>
     Task<bool> HasVerifiedContactEmailAsync(string sub, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E4.1): the participant's contact email with its verified mark, read as stored now and never
+    /// from a copy the request loaded before; null with no mark, no address or no such participant.
+    /// </summary>
+    Task<VerifiedContact?> GetVerifiedContactAsync(string sub, CancellationToken cancellationToken = default);
 }

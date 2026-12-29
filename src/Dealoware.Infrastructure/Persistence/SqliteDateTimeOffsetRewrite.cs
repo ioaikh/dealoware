@@ -129,6 +129,8 @@ public static class SqliteDateTimeOffsetRewrite
         ("Negotiations", "CreatedAt"),
         ("Negotiations", "DeletedAt"),
         ("Negotiations", "EndsAt"),
+        ("Negotiations", "PartyAContactEmailVerifiedAt"),
+        ("Negotiations", "PartyBContactEmailVerifiedAt"),
         ("Negotiations", "PausedAt"),
         ("Negotiations", "StartsAt"),
         ("Negotiations", "UpdatedAt"),

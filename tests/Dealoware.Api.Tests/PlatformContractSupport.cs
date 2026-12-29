@@ -467,6 +467,10 @@ internal static class PlatformContractExamples
         new("33-pass-listing-edit",
             "T28: the owner's edit of a listing with a pass. ifMatch is the version the person read, and version 2 signs it and the Content-Type exactly as sent; a call of version 1 with an If-Match is 401. 409 when the listing changed since.",
             "PUT", $"/artifacts/{Listing}", ListingEditJson, SellerPass, null, 200, SignatureVersion: 2, ContentType: "application/json", IfMatch: ListingETag),
+        new("34-set-negotiation-contact",
+            "T28, power 1: set the contact email a participant gives after a deal in one of its negotiations, while that is open or paused. It is also the address its next negotiations start with. The same address again is a repeat, in any status; signed with version 1, as every power's example.",
+            "PUT", $"/platform/participants/{SellerSub}/negotiations/{Negotiation}/contact",
+            """{"contactEmail":"bikes@example.com"}""", null, null, 200),
     ];
 
     /// <summary>

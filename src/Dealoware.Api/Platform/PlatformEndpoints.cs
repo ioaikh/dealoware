@@ -8,9 +8,11 @@ using Dealoware.Api.Auth;
 using Dealoware.Api.Doorway;
 using Dealoware.Domain;
 using Dealoware.Domain.FieldAcl;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Domain.Platform;
 using Dealoware.Domain.Ratings;
+using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Auth;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +39,10 @@ namespace Dealoware.Api.Platform;
 /// T49 (E6.1 power 4, E10.1, E10.4, T49 task document 2.3): the three <c>PUT .../rating</c> routes set
 /// the rating of a participant, a bot or a listing, in the same way.
 /// </para>
+/// <para>
+/// T28 (E4.1, E6.1 power 1): <c>PUT .../negotiations/{id}/contact</c> sets the contact email a
+/// participant gives after a deal in one of its negotiations.
+/// </para>
 /// </summary>
 public static partial class PlatformEndpoints
 {
@@ -45,6 +51,7 @@ public static partial class PlatformEndpoints
     public const string BotPlatformRefUsed = "A bot with this platformRef exists.";
     public const string MostBots = "The participant has the most bots allowed.";
     public const string BotCancelled = "The bot is cancelled.";
+    public const string ContactCanNoLongerChange = "The contact email of this negotiation can no longer be changed.";
     public const string NotThePlatformsField = "The Platform may not write this field.";
 
     /// <summary>T49 (E10.4): a bot's rating above its participant's, refused and not lowered.</summary>
@@ -89,6 +96,7 @@ public static partial class PlatformEndpoints
 
         group.MapPost("/participants", CreateParticipantAsync).WithName("PlatformCreateParticipant");
         group.MapPut("/participants/{sub}/contact", SetContactAsync).WithName("PlatformSetContact");
+        group.MapPut("/participants/{sub}/negotiations/{id}/contact", SetNegotiationContactAsync).WithName("PlatformSetNegotiationContact");
         group.MapPost("/participants/{sub}/bots", CreateBotAsync).WithName("PlatformCreateBot");
         group.MapPost("/bots/{botId}/key", ReplaceBotKeyAsync).WithName("PlatformReplaceBotKey");
         group.MapPost("/bots/{botId}/cancel", CancelBotAsync).WithName("PlatformCancelBot");
@@ -183,7 +191,7 @@ public static partial class PlatformEndpoints
 
     private static async Task<IResult> SetContactAsync(HttpContext context, string sub, Power power)
     {
-        if (await power.BeginAsync<ContactBody>(context, PlatformUse.ContactSet, Validate, ContactWrites) is { } early)
+        if (await power.BeginAsync<ContactBody>(context, PlatformUse.ContactSet, ContactErrors, ContactWrites) is { } early)
             return early.Answer;
 
         var email = power.Body<ContactBody>().ContactEmail!;
@@ -210,12 +218,96 @@ public static partial class PlatformEndpoints
                 PlatformUse.Done,
                 ParticipantId: id);
         });
+    }
 
-        static Dictionary<string, string[]> Validate(ContactBody body)
+    private static Dictionary<string, string[]> ContactErrors(ContactBody body)
+    {
+        var errors = new Dictionary<string, string[]>();
+        CheckContactEmail(body.ContactEmail, errors);
+        return errors;
+    }
+
+    /// <summary>
+    /// T28 (E4.1, E4.3, E6.1 power 1): the contact email of the participant's side of one negotiation,
+    /// with its verified mark. In this order: the participant found (404) and its row held while it is
+    /// active (409); the negotiation's row held, in any status, where it is a party and it is not
+    /// removed (404); then its side as stored now. The address it holds already is a repeat in any
+    /// status, and writes nothing, so a call sent again after a lost answer is right also when the deal
+    /// was made in between. Otherwise only an open or paused negotiation takes it (409): the side is
+    /// written, and the participant's own contact email with it, "the address used last", which its
+    /// next negotiations start with.
+    /// <para>
+    /// The other side is not told: no event, no entry in a history, and the negotiation's
+    /// <c>Version</c> does not move. Participant, then negotiation, is T21's lock order; an accept never
+    /// waits for a participant's row, so the two cannot block each other for ever.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> SetNegotiationContactAsync(
+        HttpContext context,
+        string sub,
+        string id,
+        Power power,
+        IParticipantRepository participants,
+        INegotiationRepository negotiations,
+        TimeProvider clock)
+    {
+        if (await power.BeginAsync<ContactBody>(context, PlatformUse.NegotiationContactSet, ContactErrors, ContactWrites) is { } early)
+            return early.Answer;
+
+        var email = power.Body<ContactBody>().ContactEmail!;
+        Guid? named = Guid.TryParse(id, out var parsed) ? parsed : null;
+
+        return await power.RunAsync(async (_, ct) => await SetAsync(ct) with { NegotiationId = named });
+
+        async Task<Outcome> SetAsync(CancellationToken ct)
         {
-            var errors = new Dictionary<string, string[]>();
-            CheckContactEmail(body.ContactEmail, errors);
-            return errors;
+            if (await power.PlatformParticipantIdAsync(sub, ct) is not { } participantId)
+                return Outcome.NotFound();
+
+            if (await participants.ClaimForNewListingAsync(sub, ct) == 0)
+            {
+                return await power.PlatformParticipantIdAsync(sub, ct) is null
+                    ? Outcome.NotFound()
+                    : Outcome.Refused(Results.Conflict(new { error = ParticipantNotActive }), participantId);
+            }
+
+            if (named is not { } negotiationId || await negotiations.HoldForPartyAsync(negotiationId, sub, ct) == 0)
+                return Outcome.NotFound(participantId);
+
+            Outcome Set(DateTimeOffset verifiedAt, bool repeat) => new(
+                Results.Ok(new
+                {
+                    participant = sub,
+                    negotiationId,
+                    contactEmail = email,
+                    contactEmailVerified = true,
+                    contactEmailVerifiedAt = verifiedAt,
+                    repeat
+                }),
+                repeat ? PlatformUse.Repeat : PlatformUse.Done,
+                ParticipantId: participantId);
+
+            var state = await negotiations.GetContactStateAsync(negotiationId, sub, ct);
+            if (state.Contact is { } stored && stored.Email == email)
+                return Set(stored.VerifiedAt, repeat: true);
+
+            // The time after the holds, which may have waited; as stored, so a repeat answers the same.
+            var at = StrategyRules.ToStoredInstant(clock.GetUtcNow());
+            if (state.EndedAs(at) is { } ended)
+                return Outcome.Refused(Results.Conflict(new { error = ContactCanNoLongerChange, status = ended.ToString() }), participantId);
+
+            await negotiations.SetContactAsync(negotiationId, sub, new VerifiedContact(email, at), at, ct);
+
+            DateTimeOffset? mark = at;
+            await power.Db.Participants
+                .Where(p => p.Id == participantId && (p.ContactEmail != email || p.ContactEmailVerifiedAt == null))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.ContactEmail, email)
+                    .SetProperty(p => p.ContactEmailVerifiedAt, mark)
+                    .SetProperty(p => p.Version, p => p.Version + 1u)
+                    .SetProperty(p => p.UpdatedAt, mark), ct);
+
+            return Set(at, repeat: false);
         }
     }
 
@@ -672,7 +764,8 @@ public static partial class PlatformEndpoints
         Guid? BotId = null,
         string? PassJti = null,
         Action? AfterCommit = null,
-        Guid? ArtifactId = null)
+        Guid? ArtifactId = null,
+        Guid? NegotiationId = null)
     {
         public bool Commits => Kind is PlatformUse.Done or PlatformUse.Repeat;
 
@@ -880,7 +973,7 @@ public static partial class PlatformEndpoints
             var requestId = Activity.Current?.TraceId.ToHexString() ?? _context!.TraceIdentifier;
             if (requestId.Length > PlatformUse.RequestIdMax)
                 requestId = requestId[..PlatformUse.RequestIdMax];
-            return PlatformUse.Record(_power, outcome.Kind, call.KeyId, call.Nonce, now, outcome.ParticipantId, outcome.BotId, outcome.PassJti, requestId, outcome.ArtifactId);
+            return PlatformUse.Record(_power, outcome.Kind, call.KeyId, call.Nonce, now, outcome.ParticipantId, outcome.BotId, outcome.PassJti, requestId, outcome.ArtifactId, outcome.NegotiationId);
         }
 
         private Early Replay()

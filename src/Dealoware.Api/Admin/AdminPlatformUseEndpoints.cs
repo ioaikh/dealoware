@@ -9,7 +9,8 @@ namespace Dealoware.Api.Admin;
 /// newest <see cref="MostListed"/>, optionally of one participant (its sub). A read: no audit row.
 /// No console page. The rows hold no email, key, pass, signature or session reference. T49: a
 /// rating's set names its participant, its bot or its listing (<c>listingId</c>), never its score,
-/// level or reasons.
+/// level or reasons. T28: a contact email's set names the negotiation (<c>negotiationId</c>), never
+/// the address.
 /// </summary>
 public static class AdminPlatformUseEndpoints
 {
@@ -63,6 +64,7 @@ public static class AdminPlatformUseEndpoints
                 Sub = db.Participants.Where(p => p.Id == u.ParticipantId).Select(p => p.Sub).FirstOrDefault(),
                 u.BotId,
                 u.ArtifactId,
+                u.NegotiationId,
                 u.PassJti,
                 u.PlatformKeyId,
                 u.RequestId
@@ -80,6 +82,7 @@ public static class AdminPlatformUseEndpoints
                 participant = r.Sub,
                 botId = r.BotId,
                 listingId = r.ArtifactId,
+                negotiationId = r.NegotiationId,
                 passJti = r.PassJti,
                 platformKeyId = r.PlatformKeyId,
                 requestId = r.RequestId

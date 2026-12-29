@@ -1,3 +1,5 @@
+using Dealoware.Domain.Participants;
+
 namespace Dealoware.Domain.Negotiations;
 
 /// <summary>
@@ -109,6 +111,20 @@ public sealed class Negotiation
     /// T62's marker cannot serve: every open negotiation holds it already. Never shown.
     /// </summary>
     public bool StrategyDefaultsGiven { get; private set; }
+
+    /// <summary>
+    /// T28 (E4.1, E4.3): the contact email party A gives after a deal here, and when the Platform
+    /// verified it: both set or both null. Null: the participant's own contact email counts. Set at
+    /// the start, by the Platform's route and by the accept, under the verified-email rule only.
+    /// </summary>
+    public string? PartyAContactEmail { get; private set; }
+
+    public DateTimeOffset? PartyAContactEmailVerifiedAt { get; private set; }
+
+    /// <summary>Party B's, as <see cref="PartyAContactEmail"/>.</summary>
+    public string? PartyBContactEmail { get; private set; }
+
+    public DateTimeOffset? PartyBContactEmailVerifiedAt { get; private set; }
 
     /// <summary>
     /// Navigation property for Offers in this negotiation.
@@ -282,6 +298,25 @@ public sealed class Negotiation
             return PartyAParticipantId;
         return null;
     }
+
+    /// <summary>T28: sets the contact email of one party's side, the address and its mark together.</summary>
+    public void SetContact(string participantId, VerifiedContact contact)
+    {
+        ArgumentNullException.ThrowIfNull(contact);
+        if (participantId == PartyAParticipantId)
+            (PartyAContactEmail, PartyAContactEmailVerifiedAt) = (contact.Email, contact.VerifiedAt.ToUniversalTime());
+        else if (participantId == PartyBParticipantId)
+            (PartyBContactEmail, PartyBContactEmailVerifiedAt) = (contact.Email, contact.VerifiedAt.ToUniversalTime());
+        else
+            throw new ArgumentException("Not a party.", nameof(participantId));
+    }
+
+    /// <summary>T28: the contact email of each side, as stored.</summary>
+    public NegotiationContacts Contacts() => new(
+        PartyAParticipantId,
+        PartyBParticipantId,
+        PartyAContactEmail is { } a && PartyAContactEmailVerifiedAt is { } atA ? new VerifiedContact(a, atA) : null,
+        PartyBContactEmail is { } b && PartyBContactEmailVerifiedAt is { } atB ? new VerifiedContact(b, atB) : null);
 
     /// <summary>
     /// Checks if the negotiation has expired based on endsAt.

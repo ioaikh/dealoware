@@ -14,7 +14,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T64-09 (E7.1; T64 task document 2.7, 2.8): migration 28, <c>T64DoorwayMoveMark</c>, is the 28th,
-/// followed only by T49's (migration 29), T24's (migration 30), T61's (migration 31), the counter's drop (migration 32), T47's (migration 33) and T23's (migration 34), and sorts after T63's; it is one addition, the nullable column
+/// followed only by T49's (migration 29), T24's (migration 30), T61's (migration 31), the counter's drop (migration 32), T47's (migration 33), T23's (migration 34) and T28's (migration 35), and sorts after T63's; it is one addition, the nullable column
 /// <c>EngineEvents.DoorwayBotId</c>, with no default, no index, no key, no raw SQL and no data, and
 /// passes the release check; no list of the grants, the database check or the SQLite time columns
 /// changes for it. On both databases, from T63's schema with events in it: every event keeps
@@ -32,20 +32,21 @@ public class MoveMarkMigrationTests
     private const string Column = "DoorwayBotId";
 
     [Fact]
-    public void T64_09_TheMigration_Is28th_FollowedOnlyByT49sT24sT61sTheCountersDropT47sAndT23s_SortsAfterT63s_IsOneNullableColumn_AndPassesTheReleaseCheck()
+    public void T64_09_TheMigration_Is28th_FollowedOnlyByT49sT24sT61sTheCountersDropT47sT23sAndT28s_SortsAfterT63s_IsOneNullableColumn_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T49's migration (29), T24's (30), T61's (31), the counter's drop (32), T47's (33) and T23's (34) come after it.
-        Assert.Equal(34, ordered.Count);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^1]);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^2]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^3]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^4]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^5]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^6]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^7]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^8]);
+        // T49's migration (29), T24's (30), T61's (31), the counter's drop (32), T47's (33), T23's (34) and T28's (35) come after it.
+        Assert.Equal(35, ordered.Count);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^3]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^4]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^5]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^6]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^7]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^8]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^9]);
         Assert.EndsWith("_T64DoorwayMoveMark", T64DoorwayMoveMark.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();

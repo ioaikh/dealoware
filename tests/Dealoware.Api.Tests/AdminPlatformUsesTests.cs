@@ -38,7 +38,7 @@ public class AdminPlatformUsesTests
         var items = body.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(3, items.Count);
         Assert.All(items, i => Assert.Equal(
-            ["id", "at", "power", "outcome", "participant", "botId", "listingId", "passJti", "platformKeyId", "requestId"],
+            ["id", "at", "power", "outcome", "participant", "botId", "listingId", "negotiationId", "passJti", "platformKeyId", "requestId"],
             i.EnumerateObject().Select(p => p.Name).ToArray()));
         Assert.Equal([PlatformUse.BotCancel, PlatformUse.BotCreate, PlatformUse.ParticipantCreate], items.Select(i => i.GetProperty("power").GetString()).ToArray());
         Assert.All(items, i => Assert.Equal(sub, i.GetProperty("participant").GetString()));
