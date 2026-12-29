@@ -2542,6 +2542,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("PartyAContactEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PartyAContactEmailVerifiedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("PartyAIntent")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -2550,6 +2557,13 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<string>("PartyAParticipantId")
                         .IsRequired()
                         .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PartyBContactEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("PartyBContactEmailVerifiedAt")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("PartyBIntent")
@@ -3115,6 +3129,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<Guid?>("BotId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("NegotiationId")
                         .HasColumnType("TEXT");
 
                     b.Property<string>("Nonce")

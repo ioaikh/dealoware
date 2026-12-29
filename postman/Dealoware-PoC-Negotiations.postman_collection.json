@@ -13237,7 +13237,7 @@
 		},
 		{
 			"name": "24-Website-Reads",
-			"description": "The reads a website's pages need (T28; README \"Read Somebody Else's Listing (T28)\", \"List Own Artifacts\" and \"List Negotiations and Offers (T15)\").\n\nThe folder makes a listing of its own. The buyer reads it, its owner gets 404 at the same address and sees it in the short list. The buyer starts a negotiation and makes an offer; both sides then read the negotiation's listing and where it stands. The listing is paused, which its party still reads, then removed, which nobody does.\n\nNot covered here: photos (an engine without a photo store shows none; 23-Prohibited-Words-and-Photos), and version 2 of the Platform's signature, which needs the Platform's secret (contracts/platform/v1). Requires the seller and buyer ApiKeys and sellerSub from 01-Auth.",
+			"description": "The reads a website's pages need (T28; README \"Read Somebody Else's Listing (T28)\", \"List Own Artifacts\" and \"List Negotiations and Offers (T15)\").\n\nThe folder makes a listing of its own. The buyer reads it, its owner gets 404 at the same address and sees it in the short list. The buyer starts a negotiation and makes an offer; both sides then read the negotiation's listing and where it stands. The listing is paused, which its party still reads, then removed, which nobody does.\n\nNot covered here: photos (an engine without a photo store shows none; 23-Prohibited-Words-and-Photos), and version 2 of the Platform's signature, which needs the Platform's secret (contracts/platform/v1), as does the change of a negotiation's contact email. Requires the seller and buyer ApiKeys and sellerSub from 01-Auth.",
 			"item": [
 				{
 					"name": "Create the Listing to Read",
@@ -13459,7 +13459,7 @@
 									"pm.test(\"Without the two members of the reads\", function () {",
 									"    var jsonData = pm.response.json();",
 									"    pm.collectionVariables.set('readNegotiationId', jsonData.id);",
-									"    pm.expect(jsonData).to.not.have.any.keys('listing', 'standing');",
+									"    pm.expect(jsonData).to.not.have.any.keys('listing', 'standing', 'myContactEmail');",
 									"});"
 								],
 								"type": "text/javascript"
@@ -13565,6 +13565,11 @@
 									"    var jsonData = pm.response.json();",
 									"    pm.expect(jsonData.listing).to.eql({ name: 'Blue kayak', cover: null, mine: false });",
 									"    pm.expect(jsonData.standing).to.eql({ myOpenOffer: { amount: 280, currency: 'USD' }, theirOpenOffer: null, agreed: null });",
+									"});",
+									"",
+									"pm.test(\"The buyer's own contact email in it, where a Platform verified one\", function () {",
+									"    var jsonData = pm.response.json();",
+									"    if ('myContactEmail' in jsonData) { pm.expect(jsonData.myContactEmail).to.be.a('string').that.includes('@'); }",
 									"});"
 								],
 								"type": "text/javascript"
@@ -13589,7 +13594,7 @@
 								"{{readNegotiationId}}"
 							]
 						},
-						"description": "GET /negotiations/{id}: with listing and standing (T28)."
+						"description": "GET /negotiations/{id}: with listing and standing (T28). myContactEmail, the caller's own address in this negotiation, is there only on an engine with a Platform identity, and on this read alone."
 					},
 					"response": []
 				},
@@ -13611,6 +13616,7 @@
 									"    var mine = jsonData.items.filter(function (n) { return n.id === pm.collectionVariables.get('readNegotiationId'); })[0];",
 									"    pm.expect(mine.listing).to.eql({ name: 'Blue kayak', cover: null, mine: true });",
 									"    pm.expect(mine.standing).to.eql({ myOpenOffer: null, theirOpenOffer: { amount: 280, currency: 'USD' }, agreed: null });",
+									"    jsonData.items.forEach(function (n) { pm.expect(n).to.not.have.property('myContactEmail'); });",
 									"});"
 								],
 								"type": "text/javascript"

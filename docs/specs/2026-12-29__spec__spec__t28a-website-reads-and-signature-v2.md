@@ -5,7 +5,7 @@
 | Step | T28 of the General Plan (Stage 3), its engine part, first pull request |
 | Implements | High Level Specification: **E2.1** (one listing of somebody else; the owner's short list), **E3.10** (a negotiation names its listing and where it stands), **P1.2** (what a signed call protects), and the engine's side of **X13** (the contract). Constraints it keeps: **E7.3** and **S7** (no identity before an accept), **S6** (an assistant key works only at the doorway) |
 | Depends on | T11, T15, T20, T23, T25e, T61. Written at `main` `4061ecf4` |
-| Status | Written and built on 29 December 2026 on `claude/t28a-reads`. The contact email of a negotiation is this part's second pull request and is not here |
+| Status | Written and built on 29 December 2026 on `claude/t28a-reads`. The contact email of a negotiation is this part's second pull request: `2026-12-29__spec__spec__t28-negotiation-contact-email.md` |
 | Where it is kept | In the public engine repository. The private plan documents are cited by item number only |
 
 ## 1. Scope

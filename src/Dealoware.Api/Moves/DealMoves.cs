@@ -467,6 +467,10 @@ public sealed class DealMoves
                     if (await _negotiations.AgreeAsync(negotiationId, negotiationVersion, now, ct) != 1)
                         return false;
 
+                    // T28 (E4.1, E4.3): the row is held, so no change of a side's contact email comes
+                    // after this read; one that came first is seen. From here on these are the deal's.
+                    var contacts = await FixContactsAsync(negotiationId, verifiedEmailRule, ct);
+
                     // T22b: the decision hook, right after AgreeAsync holds the negotiation (task
                     // document 2.6, 2.12).
                     if (await origin.AcceptDecision(point, ct) is { } decision)
@@ -538,6 +542,7 @@ public sealed class DealMoves
                             negotiationId, id, artifactId, now, amount, currency, terms,
                             partyA, partyB, listing.OwnerParticipantId, sub),
                         [acceptorToOfferor, offerorToAcceptor],
+                        contacts,
                         ct);
 
                     // T22b: the approval's final write, in the accept's transaction after its
@@ -555,7 +560,7 @@ public sealed class DealMoves
                     // assistant).
                     var routeAnswer = origin.IsDoorway
                         ? AcceptedOffer(offer)
-                        : await AcceptAnswerAsync(offer, verifiedEmailRule, ct);
+                        : await AcceptAnswerAsync(offer, contacts, verifiedEmailRule, ct);
                     answer = Fill(origin, new MoveAnswer(point, StatusCodes.Status200OK, routeAnswer, null, negotiationId, id), OfferEndpoints.WithoutContactEmail);
                     return true;
                 },
@@ -605,6 +610,29 @@ public sealed class DealMoves
             ? MoveResult.Conflict(OfferEndpoints.ListingOnHold)
             : null;
 
+    /// <summary>
+    /// T28 (E4.1, E4.3): the contact email of each side as the deal fixes it, read while the accept
+    /// holds the negotiation. Under the verified-email rule a side that is empty, of a negotiation
+    /// started before T28, is filled first, from its participant as stored now: the copy the request
+    /// loaded before may hold an older address.
+    /// </summary>
+    private async Task<NegotiationContacts?> FixContactsAsync(Guid negotiationId, bool verifiedEmailRule, CancellationToken cancellationToken)
+    {
+        var contacts = await _negotiations.GetContactsAsync(negotiationId, cancellationToken);
+        if (contacts is null || !verifiedEmailRule)
+            return contacts;
+
+        foreach (var party in new[] { contacts.PartyA, contacts.PartyB })
+        {
+            if (contacts.Of(party) is not null || await _participants.GetVerifiedContactAsync(party, cancellationToken) is not { } own)
+                continue;
+            await _negotiations.SetContactAsync(negotiationId, party, own, updatedAt: null, cancellationToken);
+            contacts = contacts.With(party, own);
+        }
+
+        return contacts;
+    }
+
     /// <summary>The read copy of the offer shown Accepted: the accept's answer when the other party is not read.</summary>
     private static OfferResponse AcceptedOffer(Offer offer)
     {
@@ -618,7 +646,7 @@ public sealed class DealMoves
     /// so nothing saves it again), with the other party's contact as the field policy allows. A
     /// deleted other party gives the offer's own answer, sealed.
     /// </summary>
-    private async Task<object> AcceptAnswerAsync(Offer offer, bool verifiedEmailRule, CancellationToken cancellationToken)
+    private async Task<object> AcceptAnswerAsync(Offer offer, NegotiationContacts? contacts, bool verifiedEmailRule, CancellationToken cancellationToken)
     {
         var counterparty = await _participants.GetBySubAsync(offer.FromParticipantId, cancellationToken);
         if (counterparty is null)
@@ -627,7 +655,7 @@ public sealed class DealMoves
         var response = NegotiationMapper.ToAcceptOfferResponse(offer, counterparty, _fieldPolicy, hasAcceptGrant: true);
         response.Status = nameof(OfferStatus.Accepted);
         // T20 (task document 2.7, 3.5): the email by T20's release rule, with its verified member.
-        var released = ContactRelease.ForGrantor(_fieldPolicy, offer.ToParticipantId, counterparty, verifiedEmailRule);
+        var released = ContactRelease.ForGrantor(_fieldPolicy, offer.ToParticipantId, counterparty, contacts, verifiedEmailRule);
         if (response.IncludesContactEmail)
         {
             response.CounterpartyContactEmail = released.Allowed ? released.ContactEmail : null;

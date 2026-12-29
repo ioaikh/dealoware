@@ -15,7 +15,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T23-70 and T23-62 (E1.5, E1.6, A5, task document 3.2, 4): migration 34,
-/// <c>T23PhotosAndProhibitedList</c>, is the newest and only adds: two tables, two nullable columns
+/// <c>T23PhotosAndProhibitedList</c>, is followed only by T28's (migration 35) and only adds: two tables, two nullable columns
 /// and an index on the holds, and the list's starting rows. Column by column it is the model, and it
 /// passes the release check; the grants, the database check's lists and the SQLite time columns hold
 /// the two tables. On both databases: the release before it writes a listing and a hold as it did;
@@ -34,20 +34,21 @@ public class PhotosAndProhibitedListMigrationTests
     private static readonly DateTimeOffset At = new(2027, 1, 5, 14, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public void T23_70_TheMigration_IsThe34thAndNewest_OnlyAdds_AndPassesTheReleaseCheck()
+    public void T23_70_TheMigration_IsThe34th_FollowedOnlyByT28s_OnlyAdds_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(34, ordered.Count);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^1]);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^2]);
+        Assert.Equal(35, ordered.Count);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^3]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
             ? string.Empty
             : File.ReadAllText(Path.Combine(root, ReleaseMigrationRules.MigrationsFolder, T23PhotosAndProhibitedList.MigrationId + ".cs"));
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
-            ordered.SkipLast(1).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+            ordered.SkipLast(2).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         var migration = ReleaseMigrationRules.Read(T23PhotosAndProhibitedList.MigrationId, source, migrations[T23PhotosAndProhibitedList.MigrationId]);
         Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
 

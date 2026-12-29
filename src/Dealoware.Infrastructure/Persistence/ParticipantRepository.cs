@@ -60,4 +60,14 @@ public class ParticipantRepository : IParticipantRepository
         => _context.Participants
             .AsNoTracking()
             .AnyAsync(p => p.Sub == sub && p.DeletedAt == null && p.ContactEmailVerifiedAt != null, cancellationToken);
+
+    public async Task<VerifiedContact?> GetVerifiedContactAsync(string sub, CancellationToken cancellationToken = default)
+    {
+        var row = await _context.Participants
+            .AsNoTracking()
+            .Where(p => p.Sub == sub && p.DeletedAt == null)
+            .Select(p => new { p.ContactEmail, p.ContactEmailVerifiedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        return row is { ContactEmail: { } email, ContactEmailVerifiedAt: { } at } ? new VerifiedContact(email, at) : null;
+    }
 }

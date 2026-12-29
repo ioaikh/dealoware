@@ -156,12 +156,21 @@ public class VerifiedEmailRuleTests
         var listing = await CreateIdAsync(owner.Client);
         var side = await SideAsync(owner, buyer, listing);
 
-        // T20-27: before the accept, no verified member and no email in the answers.
+        // T20-27: before the accept, no verified member and no email in the answers. T28: but the
+        // caller's own, once, as myContactEmail of the negotiation it reads.
         foreach (var (client, path) in new[] { (buyer.Client, $"/negotiations/{side.Negotiation}"), (owner.Client, $"/offers/{side.Offer}") })
         {
             using var before = await client.GetAsync(path);
             var text = await before.Content.ReadAsStringAsync();
             Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+            if (path.StartsWith("/negotiations/", StringComparison.Ordinal))
+            {
+                var own = $",\"myContactEmail\":\"{buyerEmail}\"";
+                Assert.Contains(own, text);
+                text = text.Remove(text.IndexOf(own, StringComparison.Ordinal), own.Length);
+            }
+
+            Assert.DoesNotContain("myContactEmail", text);
             Assert.DoesNotContain("counterpartyContactEmailVerified", text);
             Assert.DoesNotContain(ownerEmail, text);
             Assert.DoesNotContain(buyerEmail, text);

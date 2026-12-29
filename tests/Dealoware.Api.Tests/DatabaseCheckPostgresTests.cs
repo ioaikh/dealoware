@@ -94,7 +94,7 @@ public class DatabaseCheckPostgresTests
 
         Assert.Equal(a.ToJson(), b.ToJson());
         Assert.Equal(DatabaseCheck.CreatedColumns.Count, a.Tables.Count);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, a.Migration);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, a.Migration);
         var participants = a.Tables.Single(t => t.Table == "Participants");
         Assert.Equal(2, participants.Rows);
         Assert.Equal(2, participants.Known.Count);
@@ -219,6 +219,49 @@ public class DatabaseCheckPostgresTests
         Assert.NotEqual(
             Assert.Single(lb.Known).RowSha256,
             Assert.Single((await CheckAsync(DatabaseA)).Tables.Single(t => t.Table == "EventDeliveryLease").Known).RowSha256);
+    }
+
+    /// <summary>
+    /// CE-14: a negotiation whose contact email the Platform changed after the cutoff is left out of the
+    /// live side's known records, and the use's row is after the cutoff; one not changed has the same
+    /// hash on both sides, its two addresses in it. Neither address is in the output.
+    /// </summary>
+    [PostgresOnlyFact]
+    public async Task CE_14_DbCheck_ANegotiationsContactSetAfterTheCutoff_LeavesNoDifference()
+    {
+        await NewDatabasesAsync();
+        var (kept, changed) = (Guid.NewGuid(), Guid.NewGuid());
+        foreach (var database in new[] { DatabaseA, DatabaseB })
+        {
+            foreach (var id in new[] { kept, changed })
+            {
+                await ExecAsync(database,
+                    "INSERT INTO \"Negotiations\" (\"Id\", \"ArtifactId\", \"PartyAParticipantId\", \"PartyBParticipantId\", \"PartyAIntent\", \"PartyBIntent\", \"Status\", \"CreatedAt\", " +
+                    "\"PartyAContactEmail\", \"PartyAContactEmailVerifiedAt\", \"PartyBContactEmail\", \"PartyBContactEmailVerifiedAt\") VALUES " +
+                    $"('{id}', '{Artifact}', 'old-sub', '{MarkerSub}', 'buy', 'sell', 0, '2026-11-30T10:00:00Z', 'side.a@example.invalid', '2026-11-29T10:00:00Z', 'side.b@example.invalid', '2026-11-29T11:00:00Z')");
+            }
+        }
+
+        // On A (live), as the route writes it: the side, its mark and the time of change, and the use.
+        await ExecAsync(DatabaseA,
+            "UPDATE \"Negotiations\" SET \"PartyBContactEmail\" = 'side.later@example.invalid', \"PartyBContactEmailVerifiedAt\" = '2026-12-01T10:07:00Z', " +
+            $"\"UpdatedAt\" = '2026-12-01T10:07:00Z' WHERE \"Id\" = '{changed}'");
+        await ExecAsync(DatabaseA,
+            "INSERT INTO \"PlatformUses\" (\"Id\", \"At\", \"Power\", \"Outcome\", \"ParticipantId\", \"NegotiationId\", \"PlatformKeyId\", \"Nonce\") VALUES " +
+            $"('{Guid.NewGuid()}', '2026-12-01T10:07:00Z', 'negotiation-contact-set', 'done', '{ParticipantNewest}', '{changed}', 'k1', 'nonce-after-the-cutoff')");
+
+        var (a, b) = (await CheckAsync(DatabaseA), await CheckAsync(DatabaseB));
+
+        var (na, nb) = (a.Tables.Single(t => t.Table == "Negotiations"), b.Tables.Single(t => t.Table == "Negotiations"));
+        Assert.Equal((2, 2), (na.Rows, nb.Rows));
+        Assert.Equal(2, nb.Known.Count);
+        Assert.Contains(Assert.Single(na.Known), nb.Known);
+        Assert.Equal((0, 0), (a.Tables.Single(t => t.Table == "PlatformUses").Rows, b.Tables.Single(t => t.Table == "PlatformUses").Rows));
+        Assert.DoesNotContain("example.invalid", a.ToJson() + b.ToJson(), StringComparison.OrdinalIgnoreCase);
+
+        // An address that differs without a record of a change is a difference.
+        await ExecAsync(DatabaseB, $"UPDATE \"Negotiations\" SET \"PartyAContactEmail\" = 'wrong@example.invalid' WHERE \"Id\" = '{kept}'");
+        Assert.DoesNotContain(Assert.Single(na.Known), (await CheckAsync(DatabaseB)).Tables.Single(t => t.Table == "Negotiations").Known);
     }
 
     [PostgresOnlyFact]

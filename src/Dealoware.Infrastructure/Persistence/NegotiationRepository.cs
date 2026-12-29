@@ -1,4 +1,5 @@
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Participants;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -280,6 +281,49 @@ public class NegotiationRepository : INegotiationRepository
         => _context.Negotiations
             .Where(n => n.Id == id && n.DeletedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+
+    public Task<int> HoldForPartyAsync(Guid id, string participantId, CancellationToken cancellationToken = default)
+        => _context.Negotiations
+            .Where(n => n.Id == id
+                        && n.DeletedAt == null
+                        && (n.PartyAParticipantId == participantId || n.PartyBParticipantId == participantId))
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Version, n => n.Version), cancellationToken);
+
+    public async Task<NegotiationContactState> GetContactStateAsync(Guid id, string participantId, CancellationToken cancellationToken = default)
+    {
+        var row = await _context.Negotiations.AsNoTracking().FirstAsync(n => n.Id == id, cancellationToken);
+        return new NegotiationContactState(row.Status, row.EndsAt, row.Contacts().Of(participantId));
+    }
+
+    public async Task<NegotiationContacts?> GetContactsAsync(Guid id, CancellationToken cancellationToken = default)
+        => (await _context.Negotiations.AsNoTracking().FirstOrDefaultAsync(n => n.Id == id, cancellationToken))?.Contacts();
+
+    public async Task SetContactAsync(Guid id, string participantId, VerifiedContact contact, DateTimeOffset? updatedAt, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(contact);
+        string? email = contact.Email;
+        DateTimeOffset? at = contact.VerifiedAt.ToUniversalTime();
+        var changed = updatedAt?.ToUniversalTime();
+        var negotiation = _context.Negotiations.Where(n => n.Id == id);
+        var written = await negotiation.Where(n => n.PartyAParticipantId == participantId).ExecuteUpdateAsync(
+            s => s
+                .SetProperty(n => n.PartyAContactEmail, email)
+                .SetProperty(n => n.PartyAContactEmailVerifiedAt, at)
+                .SetProperty(n => n.UpdatedAt, n => changed ?? n.UpdatedAt),
+            cancellationToken);
+        if (written == 0)
+        {
+            written = await negotiation.Where(n => n.PartyBParticipantId == participantId).ExecuteUpdateAsync(
+                s => s
+                    .SetProperty(n => n.PartyBContactEmail, email)
+                    .SetProperty(n => n.PartyBContactEmailVerifiedAt, at)
+                    .SetProperty(n => n.UpdatedAt, n => changed ?? n.UpdatedAt),
+                cancellationToken);
+        }
+
+        if (written != 1)
+            throw new InvalidOperationException("The contact email of a side was not written: no such negotiation of this party.");
+    }
 
     public Task<int> CloseAsync(Guid id, NegotiationStatus statusRead, uint version, DateTimeOffset now, CancellationToken cancellationToken = default)
     {

@@ -14,6 +14,15 @@ public sealed class PartyNegotiationResponse : NegotiationResponse
 
     [JsonPropertyOrder(1)]
     public NegotiationStandingResponse Standing { get; set; } = new(null, null, null);
+
+    /// <summary>
+    /// T28 (E4.1): the contact email the other side gets after a deal, or got, from the caller. On
+    /// <c>GET /negotiations/{id}</c> only, under the verified-email rule, and always a verified
+    /// address; otherwise the member is left out.
+    /// </summary>
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MyContactEmail { get; set; }
 }
 
 /// <summary>T28 (E3.10): the listing of a negotiation, never its owner.</summary>
