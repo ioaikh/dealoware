@@ -248,7 +248,7 @@ Dealoware-Platform: v=2,kid=<key ID>,t=<unix seconds>,n=<nonce, 22 to 64 base64u
 
 A call is refused with 401 (`WWW-Authenticate: Dealoware-Platform`) when the time is more than 60 seconds off, the key ID is unknown, the signature is wrong, the header is malformed or given twice, the request has more than one `Authorization`, `Idempotency-Key`, `Content-Type` or `If-Match`, or the nonce was already used. With no Platform identity, the header is ignored on every route.
 
-**One signature is one call (T28).** Each copy of the engine keeps the nonce of every call it accepted, of both versions, for as long as the call's time would still be accepted, and refuses a second one. So sign every retry again, with a new nonce, also after a 5xx or no answer. A Platform route's nonce is also stored, so no copy takes it twice. A copy holds at most 60,000 nonces and drops none early: while it is full, a version 2 call is 503 (`Retry-After: 5`, `{"error":"Try again shortly."}`) with nothing done, and version 1 goes on.
+**One signature is one call (T28).** Each copy of the engine keeps the nonce of every call it accepted, of both versions, for as long as the call's time would still be accepted, and refuses a second one. So sign every retry again, with a new nonce, also after a 5xx or no answer. An HTTP client can resend a `GET` by itself, below the code that signs: .NET's does when a reused connection drops. The same nonce then comes twice and the caller gets 401: it asks once more, with a new signature. A Platform route's nonce is also stored, so no copy takes it twice. A copy holds at most 60,000 nonces and drops none early: while it is full, a version 2 call is 503 (`Retry-After: 5`, `{"error":"Try again shortly."}`) with nothing done, and version 1 goes on. That is room for the default limit of 30,000 Platform calls a minute; with `speed-platform-per-minute` set far above it, version 2 can be answered 503 below the limit.
 
 #### Routes
 
@@ -664,7 +664,7 @@ Each negotiation in the list, and in the read below, also has these two members 
 ```
 
 - `listing`: its name and the address of its cover, each `null` when it may not be shown to the caller by the rule of [Read Somebody Else's Listing](#read-somebody-elses-listing-t28), and whether the listing is the caller's own (`mine`).
-- `standing`: the caller's open offer, the other side's, and the accepted one, `null` where there is none. An offer of terms only has `amount` and `currency` `null`.
+- `standing`: where the offers stand, not [a person's standing](#a-persons-own-standing): the caller's open offer, the other side's, and the accepted one, `null` where there is none. An offer of terms only has `amount` and `currency` `null`.
 
 Both lists were a bare JSON array before T15. A list only reads: it never expires a negotiation. A background task ends Open and Paused negotiations past their `endsAt` about once a minute (see [Negotiation Expiration](#negotiation-expiration-d10)).
 
