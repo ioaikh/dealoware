@@ -48,6 +48,22 @@ public static class NegotiationMapper
     }
 
     /// <summary>
+    /// T28 (E3.10): the open offer of each side and the accepted one, among a negotiation's offers, as
+    /// <paramref name="sub"/> sees them; the newest, should a side ever have two.
+    /// </summary>
+    public static NegotiationStandingResponse ToStanding(IEnumerable<Offer> offers, string sub)
+    {
+        var newestFirst = offers.OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id).ToList();
+        StandingOfferResponse? First(Func<Offer, bool> which)
+            => newestFirst.FirstOrDefault(which) is { } offer ? new StandingOfferResponse(offer.Amount, offer.Currency) : null;
+
+        return new NegotiationStandingResponse(
+            First(o => o.Status == OfferStatus.Open && o.FromParticipantId == sub),
+            First(o => o.Status == OfferStatus.Open && o.FromParticipantId != sub),
+            First(o => o.Status == OfferStatus.Accepted));
+    }
+
+    /// <summary>
     /// Puts the other party's contact email on a negotiation read, and on the
     /// accepted offer embedded in it. Other offers in the same read stay sealed.
     /// </summary>

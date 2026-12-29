@@ -8,8 +8,11 @@ using Microsoft.Net.Http.Headers;
 
 namespace Dealoware.Api.Platform;
 
-/// <summary>A request the Platform signed: the key ID it signed with and the call's nonce.</summary>
-public sealed record PlatformCall(string KeyId, string Nonce);
+/// <summary>
+/// A request the Platform signed: the key ID it signed with, the call's nonce and, T28, the time and
+/// the version it was signed with.
+/// </summary>
+public sealed record PlatformCall(string KeyId, string Nonce, long Seconds = 0, int Version = 1);
 
 /// <summary>
 /// T20 (question 4 (a), task document 2.3): the Platform's signed call. The Platform holds a
@@ -27,6 +30,13 @@ public sealed record PlatformCall(string KeyId, string Nonce);
 /// the key ID and the time are checked before the body is read and hashed, so a forged header
 /// with an unknown key ID or an old time costs no body hash. Nothing here touches the database.
 /// </para>
+/// <para>
+/// T28 (P1.2): version 2 says so in the header (<c>v=2</c>), its text starts with <c>v2</c> and ends
+/// with two more values, the <c>Content-Type</c> and the <c>If-Match</c> header's value
+/// (<see cref="SignedTextV2"/>). Version 1 is taken as before, but not with an <c>If-Match</c>, which
+/// it does not cover. Neither version may have either header more than once. A second use of an
+/// accepted call's nonce is <see cref="PlatformNonces"/>' to refuse.
+/// </para>
 /// </summary>
 public static partial class PlatformSignature
 {
@@ -42,6 +52,12 @@ public static partial class PlatformSignature
     public const string ItemKey = "Dealoware.PlatformCall";
 
     public const string Version = "v1";
+
+    /// <summary>T28: the first line of version 2's signed text.</summary>
+    public const string VersionTwo = "v2";
+
+    /// <summary>T28: the value of the header's <c>v</c> part, which only version 2 has.</summary>
+    public const string VersionTwoPart = "2";
 
     /// <summary>How far the call's time may be from the engine's clock, either way.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(60);
@@ -91,6 +107,11 @@ public static partial class PlatformSignature
             return (null, Form);
         if (request.Headers.TryGetValue(IdempotencyKeyHeader, out var idempotency) && idempotency.Count > 1)
             return (null, Form);
+        // T28: the two headers version 2 signs, each at most once in either version.
+        if (request.Headers.TryGetValue(HeaderNames.ContentType, out var contentType) && contentType.Count > 1)
+            return (null, Form);
+        if (request.Headers.TryGetValue(HeaderNames.IfMatch, out var ifMatch) && ifMatch.Count > 1)
+            return (null, Form);
 
         var target = RawTargetOf(context);
         if (target is null)
@@ -99,30 +120,39 @@ public static partial class PlatformSignature
         if (Parse(headerValues[0]) is not { } parts)
             return (null, Form);
 
+        // T28: version 1 does not sign If-Match, so a call of version 1 may not have one.
+        if (parts.Version == 1 && ifMatch.Count > 0)
+            return (null, Form);
+
         var secret = settings.SecretOf(parts.KeyId);
         if (secret is null)
             return (null, UnknownKey);
 
         // Compared in whole seconds, before any conversion: a time past the calendar's end (12
         // digits allow it) is simply outside the window, not an error.
-        if (Math.Abs(now.ToUnixTimeSeconds() - parts.Seconds) > (long)Window.TotalSeconds)
+        if (!IsInWindow(parts.Seconds, now))
             return (null, Time);
 
         var bodyHash = await BodyHashAsync(request, cancellationToken);
-        var text = SignedText(
-            parts.Seconds.ToString(CultureInfo.InvariantCulture),
-            parts.Nonce,
-            request.Method,
-            target,
-            bodyHash,
-            authorization.Count == 1 ? authorization[0] : null,
-            idempotency.Count == 1 ? idempotency[0] : null);
+        var seconds = parts.Seconds.ToString(CultureInfo.InvariantCulture);
+        var authorizationValue = authorization.Count == 1 ? authorization[0] : null;
+        var idempotencyValue = idempotency.Count == 1 ? idempotency[0] : null;
+        var text = parts.Version == 2
+            ? SignedTextV2(
+                seconds, parts.Nonce, request.Method, target, bodyHash, authorizationValue, idempotencyValue,
+                contentType.Count == 1 ? contentType[0] : null,
+                ifMatch.Count == 1 ? ifMatch[0] : null)
+            : SignedText(seconds, parts.Nonce, request.Method, target, bodyHash, authorizationValue, idempotencyValue);
         var expected = HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes(text));
         if (!CryptographicOperations.FixedTimeEquals(expected, parts.Signature))
             return (null, Signature);
 
-        return (new PlatformCall(parts.KeyId, parts.Nonce), null);
+        return (new PlatformCall(parts.KeyId, parts.Nonce, parts.Seconds, parts.Version), null);
     }
+
+    /// <summary>Whether a call signed at <paramref name="seconds"/> is within <see cref="Window"/> of <paramref name="now"/>.</summary>
+    public static bool IsInWindow(long seconds, DateTimeOffset now)
+        => Math.Abs(now.ToUnixTimeSeconds() - seconds) <= (long)Window.TotalSeconds;
 
     /// <summary>
     /// The text the signature is over: <c>v1</c>, the time, the nonce, the method upper case, the
@@ -131,6 +161,18 @@ public static partial class PlatformSignature
     /// </summary>
     public static string SignedText(string seconds, string nonce, string method, string target, string bodyHash, string? authorization, string? idempotencyKey)
         => string.Join('\n', Version, seconds, nonce, method.ToUpperInvariant(), target, bodyHash, authorization ?? string.Empty, idempotencyKey ?? string.Empty);
+
+    /// <summary>
+    /// T28: version 2's text: <c>v2</c>, the same seven values as <see cref="SignedText"/>, then the
+    /// <c>Content-Type</c> and the <c>If-Match</c> header's value exactly as sent, each empty when
+    /// there is none.
+    /// </summary>
+    public static string SignedTextV2(
+        string seconds, string nonce, string method, string target, string bodyHash,
+        string? authorization, string? idempotencyKey, string? contentType, string? ifMatch)
+        => string.Join(
+            '\n', VersionTwo, seconds, nonce, method.ToUpperInvariant(), target, bodyHash,
+            authorization ?? string.Empty, idempotencyKey ?? string.Empty, contentType ?? string.Empty, ifMatch ?? string.Empty);
 
     /// <summary>The base64url SHA-256 of a body.</summary>
     public static string BodyHash(ReadOnlySpan<byte> body) => Base64Url.EncodeToString(SHA256.HashData(body));
@@ -145,6 +187,17 @@ public static partial class PlatformSignature
         var text = SignedText(seconds, nonce, method, target, BodyHash(body), authorization, idempotencyKey);
         var signature = Base64Url.EncodeToString(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes(text)));
         return $"kid={keyId},t={seconds},n={nonce},sig={signature}";
+    }
+
+    /// <summary>T28: a version 2 header value as the Platform makes it (used by the tests), over <see cref="SignedTextV2"/>.</summary>
+    public static string HeaderV2(
+        string keyId, byte[] secret, DateTimeOffset at, string nonce, string method, string target, ReadOnlySpan<byte> body,
+        string? authorization, string? idempotencyKey, string? contentType, string? ifMatch)
+    {
+        var seconds = at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        var text = SignedTextV2(seconds, nonce, method, target, BodyHash(body), authorization, idempotencyKey, contentType, ifMatch);
+        var signature = Base64Url.EncodeToString(HMACSHA256.HashData(secret, Encoding.UTF8.GetBytes(text)));
+        return $"v={VersionTwoPart},kid={keyId},t={seconds},n={nonce},sig={signature}";
     }
 
     /// <summary>A fresh nonce: 128 random bits as base64url (22 characters).</summary>
@@ -162,13 +215,13 @@ public static partial class PlatformSignature
         return raw.StartsWith('/') ? raw : null;
     }
 
-    private sealed record Parts(string KeyId, long Seconds, string Nonce, byte[] Signature);
+    private sealed record Parts(string KeyId, long Seconds, string Nonce, byte[] Signature, int Version);
 
     private static Parts? Parse(string? header)
     {
         if (string.IsNullOrEmpty(header))
             return null;
-        string? kid = null, t = null, n = null, sig = null;
+        string? kid = null, t = null, n = null, sig = null, v = null;
         foreach (var part in header.Split(','))
         {
             var equals = part.IndexOf('=');
@@ -182,11 +235,15 @@ public static partial class PlatformSignature
                 case "t" when t is null: t = value; break;
                 case "n" when n is null: n = value; break;
                 case "sig" when sig is null: sig = value; break;
+                case "v" when v is null: v = value; break;
                 default: return null; // unknown, or a part given twice
             }
         }
 
         if (kid is null || t is null || n is null || sig is null)
+            return null;
+        // T28: version 1 has no v part; the part says 2 and nothing else.
+        if (v is not (null or VersionTwoPart))
             return null;
         if (kid.Length is 0 or > PlatformSettings.KeyIdMax)
             return null;
@@ -206,7 +263,7 @@ public static partial class PlatformSignature
             return null;
         }
 
-        return signature.Length == 32 ? new Parts(kid, seconds, n, signature) : null;
+        return signature.Length == 32 ? new Parts(kid, seconds, n, signature, v is null ? 1 : 2) : null;
     }
 
     private static async Task<string> BodyHashAsync(HttpRequest request, CancellationToken cancellationToken)

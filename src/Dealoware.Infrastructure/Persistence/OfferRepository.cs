@@ -327,4 +327,17 @@ public class OfferRepository : IOfferRepository
     {
         await _context.SaveChangesAsync(cancellationToken);
     }
+
+    public async Task<ILookup<Guid, Offer>> GetStandingAsync(IReadOnlyCollection<Guid> negotiationIds, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(negotiationIds);
+        var offers = negotiationIds.Count == 0
+            ? []
+            : await _context.Offers
+                .AsNoTracking()
+                .Where(o => negotiationIds.Contains(o.NegotiationId) && o.DeletedAt == null
+                            && (o.Status == OfferStatus.Open || o.Status == OfferStatus.Accepted))
+                .ToListAsync(cancellationToken);
+        return offers.ToLookup(o => o.NegotiationId);
+    }
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Dealoware.Domain.Ratings;
 using Microsoft.EntityFrameworkCore;
@@ -146,6 +147,63 @@ public class StandingTests
     /// <summary>A member that would name a rating: its score, its level, a standing or its reasons.</summary>
     private static readonly Regex RatingMember = new("\"\\w*(rating|score|level|standing|reasons)\\w*\"\\s*:", RegexOptions.IgnoreCase);
 
+    /// <summary>
+    /// T28: a party's two reads of its negotiations say with <c>standing</c> where the offers stand,
+    /// which is no rating. Such a read without it: it may stand only at the top of the negotiation, or
+    /// of each item of the list, and holds exactly its three offers, each null or an amount and a
+    /// currency. Anything else fails here, or stays in the text for <see cref="RatingMember"/>.
+    /// </summary>
+    private static string WithoutTheOffersStanding(string answer)
+    {
+        var start = answer.IndexOf('{', StringComparison.Ordinal);
+        if (start < 0)
+            return answer;
+
+        var body = JsonNode.Parse(answer[start..])!.AsObject();
+        foreach (var negotiation in body["items"] is JsonArray items ? items.Select(i => i!.AsObject()) : [body])
+        {
+            var standing = Assert.IsType<JsonObject>(negotiation["standing"]);
+            Assert.Equal(["myOpenOffer", "theirOpenOffer", "agreed"], standing.Select(m => m.Key));
+            foreach (var (_, offer) in standing)
+            {
+                if (offer is null)
+                    continue;
+                var members = Assert.IsType<JsonObject>(offer);
+                Assert.Equal(["amount", "currency"], members.Select(m => m.Key));
+                Assert.True(members["amount"] is null || members["amount"]!.GetValueKind() == JsonValueKind.Number, answer);
+                Assert.True(members["currency"] is null || members["currency"]!.GetValueKind() == JsonValueKind.String, answer);
+            }
+
+            negotiation.Remove("standing");
+        }
+
+        return answer[..start] + body.ToJsonString();
+    }
+
+    /// <summary>The test of the exception above: a rating put into the offers' standing, or a standing anywhere else, is still found.</summary>
+    [Theory]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":{"amount":500,"currency":"USD"},"agreed":null}}""", true)]
+    [InlineData("""{"items":[{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":{"amount":null,"currency":null}}}],"nextCursor":null}""", true)]
+    [InlineData("""{"items":[],"nextCursor":null}""", true)]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":null,"level":"low"}}""", false)]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":{"amount":500,"currency":"USD","score":13},"agreed":null}}""", false)]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":{"amount":500,"currency":["Late."]},"agreed":null}}""", false)]
+    [InlineData("""{"standing":{"level":"low","reasons":["Late."]}}""", false)]
+    [InlineData("""{"standing":"low"}""", false)]
+    [InlineData("""{"items":[{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":null,"reasons":[]}}],"nextCursor":null}""", false)]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":null},"listing":{"standing":"low"}}""", false)]
+    [InlineData("""{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":null},"counterpartyLevel":"low"}""", false)]
+    [InlineData("""{"items":[{"standing":{"myOpenOffer":null,"theirOpenOffer":null,"agreed":null}}],"standing":"low"}""", false)]
+    public void T49_15_TheOffersStanding_IsAllowedAsItIs_AndARatingBesideOrInItIsNot(string body, bool allowed)
+    {
+        var refused = Record.Exception(() => Assert.DoesNotMatch(RatingMember, WithoutTheOffersStanding("200  " + body)));
+
+        if (allowed)
+            Assert.Null(refused);
+        else
+            Assert.IsAssignableFrom<Xunit.Sdk.XunitException>(refused);
+    }
+
     /// <summary>The time a connector answers it was called at, which changes with every call.</summary>
     private static readonly Regex CallTime = new("\"(\\w+At)\":\"[^\"]*\"", RegexOptions.Compiled);
 
@@ -269,7 +327,7 @@ public class StandingTests
             foreach (var (row, text) in reads)
             {
                 Assert.True(before[caller][row] == text, $"{caller} {row} changed with the ratings:\n{before[caller][row]}\n{text}");
-                AssertHoldsNoRating($"{caller} {row}", text);
+                AssertHoldsNoRating($"{caller} {row}", text, SaysWhereItsOffersStand(row));
             }
         }
 
@@ -293,7 +351,7 @@ public class StandingTests
         foreach (var (caller, reads) in await AllAsync())
         {
             foreach (var (row, text) in reads)
-                AssertHoldsNoRating($"{caller} {row} after the accept", text);
+                AssertHoldsNoRating($"{caller} {row} after the accept", text, SaysWhereItsOffersStand(row));
         }
 
         var events = await EventTestSupport.EventsOfListingAsync(host, listing);
@@ -307,12 +365,15 @@ public class StandingTests
         Assert.Equal($$"""{"level":"low","reasons":["{{buyersReason}}"]}""", await TextAsync(buyer.Client));
         Assert.Equal(Unrated, await TextAsync(stranger.Client));
 
-        void AssertHoldsNoRating(string what, string text)
+        // T28: GET /negotiations and GET /negotiations/{id}, and no other answer.
+        bool SaysWhereItsOffersStand(string row) => row == "/negotiations" || row == $"/negotiations/{negotiation}";
+
+        void AssertHoldsNoRating(string what, string text, bool offersStanding = false)
         {
             foreach (var mark in marks)
                 Assert.False(text.Contains(mark, StringComparison.OrdinalIgnoreCase), $"{what} holds {mark}: {text}");
             Assert.False(text.Contains("\"trusted\"", StringComparison.OrdinalIgnoreCase), $"{what} holds a level: {text}");
-            var member = RatingMember.Match(text);
+            var member = RatingMember.Match(offersStanding ? WithoutTheOffersStanding(text) : text);
             Assert.False(member.Success, $"{what} holds the member {member.Value} {text}");
         }
     }

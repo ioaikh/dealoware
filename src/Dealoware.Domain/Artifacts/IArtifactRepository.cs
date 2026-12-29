@@ -1,3 +1,5 @@
+using Dealoware.Domain.Negotiations;
+
 namespace Dealoware.Domain.Artifacts;
 
 /// <summary>
@@ -229,6 +231,71 @@ public interface IArtifactRepository
         Guid id,
         string callerParticipantId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E2.1, E3.10): what the caller may see of each of these listings, by ID: the one rule of
+    /// who may read a listing, for the read of one listing and for the <c>listing</c> of a
+    /// negotiation. A listing with no row is left out.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, ListingSight>> GetSightsAsync(
+        IReadOnlyCollection<Guid> ids,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E2.1): one listing of somebody else with its content, when the caller may read it
+    /// (<see cref="ListingSight.MayRead"/>), and whether a search would show it to them; null for
+    /// every other ID, the caller's own listing among them.
+    /// </summary>
+    Task<ListingOfAnother?> GetForReaderAsync(
+        Guid id,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E2.1): the owner's listings as short rows, newest first by creation time and then ID, at
+    /// most <paramref name="take"/> after the place given; without the removed ones.
+    /// </summary>
+    Task<IReadOnlyList<ListingSummary>> PageSummariesOfOwnerAsync(
+        string ownerParticipantId,
+        int take,
+        PartyListPlace? after,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// T28 (E2.1, E3.10): what one caller may see of one listing. A person may read a listing of somebody
+/// else while a search would show it to them, or while they have a negotiation on it, in any state,
+/// and it is neither removed nor on hold; their own until it is removed.
+/// </summary>
+/// <param name="Mine">The caller owns it, also once it is removed.</param>
+/// <param name="MayRead">The caller may read it now.</param>
+/// <param name="InSearch">A search would show it to the caller: only then may anyone but its owner see its photos.</param>
+/// <param name="Name">Its name (<see cref="ListingName.Of"/>); null when the caller may not read it.</param>
+public sealed record ListingSight(bool Mine, bool MayRead, bool InSearch, string? Name)
+{
+    /// <summary>Whether the caller may see its photos: T23's rule.</summary>
+    public bool MayReadPhotos => InSearch || (Mine && MayRead);
+}
+
+/// <summary>T28 (E2.1): a listing of somebody else that the caller may read, and whether a search would show it.</summary>
+public sealed record ListingOfAnother(Artifact Listing, bool InSearch);
+
+/// <summary>T28 (E2.1): one of the owner's listings, in short.</summary>
+public sealed record ListingSummary(
+    Guid Id, string Name, ListingStatus Status, string Intent, IReadOnlyList<ListingPrice> Prices, DateTimeOffset CreatedAt);
+
+/// <summary>T28: one price of a listing.</summary>
+public sealed record ListingPrice(decimal Amount, string Currency);
+
+/// <summary>
+/// T28 (E2.1): a listing has no name of its own; it goes by the name of its part, and of several the
+/// first in the alphabet, whatever their case. The engine keeps no order of the parts.
+/// </summary>
+public static class ListingName
+{
+    public static string Of(IEnumerable<string> partNames)
+        => partNames.Order(StringComparer.OrdinalIgnoreCase).ThenBy(n => n, StringComparer.Ordinal).FirstOrDefault() ?? string.Empty;
 }
 
 /// <summary>T63d (task document 2.11): a listing's intent, as stored, and nothing else of it.</summary>

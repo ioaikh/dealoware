@@ -1,0 +1,18 @@
+{
+  "description": "T28: the owner's edit of a listing with a pass. ifMatch is the version the person read, and version 2 signs it and the Content-Type exactly as sent; a call of version 1 with an If-Match is 401. 409 when the listing changed since.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "x4Qv-YITxOTJKcFz7aF5aYXjZBmDjXHt",
+  "method": "PUT",
+  "target": "/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282",
+  "body": "{\"entities\":[{\"name\":\"Cafe racer\",\"description\":\"A 1972 frame, rebuilt in 2025 in café style, new chain\",\"properties\":[{\"name\":\"colour\",\"type\":\"text\",\"value\":\"British racing green\"}],\"facts\":[\"Serviced in May\",\"New tyres\"]}],\"intent\":\"sell\",\"kind\":\"single\",\"category\":\"vehicles\",\"location\":{\"state\":\"TX\",\"city\":\"Austin\",\"zip\":\"78701\"},\"values\":[{\"amount\":4350,\"currency\":\"USD\"}],\"locations\":[\"Austin, Texas\"]}",
+  "authorization": "Bearer example-seller-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "signatureVersion": 2,
+  "contentType": "application/json",
+  "ifMatch": "\"3\"",
+  "bodySha256": "N-aywiEhVdKMpM-kOkqozYu8BLMqOG40BpuyU_mIeG8",
+  "signedText": "v2\n1798038000\nx4Qv-YITxOTJKcFz7aF5aYXjZBmDjXHt\nPUT\n/artifacts/c59c4d81-32ac-4553-b0c0-85db0c6c6282\nN-aywiEhVdKMpM-kOkqozYu8BLMqOG40BpuyU_mIeG8\nBearer example-seller-pass-not-a-real-token\n\napplication/json\n\"3\"",
+  "header": "v=2,kid=contract-test,t=1798038000,n=x4Qv-YITxOTJKcFz7aF5aYXjZBmDjXHt,sig=AaWSxUBD3yDjddRlRtuF4BVFg-7tOPcJrEo8Fl_KTbg",
+  "expectedStatus": 200
+}

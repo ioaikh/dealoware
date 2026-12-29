@@ -143,4 +143,10 @@ public interface IOfferRepository
     /// Saves all changes to the database.
     /// </summary>
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// T28 (E3.10): the open and the accepted offers of these negotiations, by negotiation, by one
+    /// read; no offer the operator removed.
+    /// </summary>
+    Task<ILookup<Guid, Offer>> GetStandingAsync(IReadOnlyCollection<Guid> negotiationIds, CancellationToken cancellationToken = default);
 }

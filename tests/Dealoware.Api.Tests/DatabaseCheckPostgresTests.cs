@@ -185,6 +185,42 @@ public class DatabaseCheckPostgresTests
         Assert.All(pa.Known, k => Assert.Contains(k, pb.Known));
     }
 
+    /// <summary>
+    /// T28: the delivery task goes on while a restore test compares the two: a destination tried
+    /// after the cutoff is left out of the live side's known records, and the lease's row, which
+    /// every pass writes, has the same hash on both sides, but for the time deliveries began.
+    /// </summary>
+    [PostgresOnlyFact]
+    public async Task T28_19_DbCheck_ADeliveryAfterTheCutoff_LeavesNoDifference()
+    {
+        await NewDatabasesAsync();
+        foreach (var database in new[] { DatabaseA, DatabaseB })
+        {
+            await ExecAsync(database,
+                "INSERT INTO \"DeliveryDestinations\" (\"Destination\", \"Failures\", \"LastTriedAt\", \"FastInARow\") VALUES " +
+                "('quiet', 0, '2026-12-01T09:00:00Z', 0), ('busy', 0, '2026-12-01T09:59:00Z', 0)");
+            await ExecAsync(database, "UPDATE \"EventDeliveryLease\" SET \"Holder\" = 'copy-1', \"LapsesAt\" = '2026-12-01T10:00:20Z', \"PlatformDeliveriesFrom\" = '2026-11-30T00:00:00Z'");
+        }
+
+        await ExecAsync(DatabaseA, "UPDATE \"DeliveryDestinations\" SET \"Failures\" = 1, \"NextTryAt\" = '2026-12-01T10:08:00Z', \"LastTriedAt\" = '2026-12-01T10:07:00Z' WHERE \"Destination\" = 'busy'");
+        await ExecAsync(DatabaseA, "UPDATE \"EventDeliveryLease\" SET \"Holder\" = 'copy-2', \"LapsesAt\" = '2026-12-01T10:07:20Z', \"PlatformSeenAt\" = '2026-12-01T10:07:00Z'");
+
+        var (a, b) = (await CheckAsync(DatabaseA), await CheckAsync(DatabaseB));
+
+        var (da, db) = (a.Tables.Single(t => t.Table == "DeliveryDestinations"), b.Tables.Single(t => t.Table == "DeliveryDestinations"));
+        Assert.Equal((2, 2), (da.Rows ?? da.UncutRows, db.Rows ?? db.UncutRows));
+        Assert.Contains(Assert.Single(da.Known), db.Known);
+        Assert.Equal(2, db.Known.Count);
+        var (la, lb) = (a.Tables.Single(t => t.Table == "EventDeliveryLease"), b.Tables.Single(t => t.Table == "EventDeliveryLease"));
+        Assert.Equal(Assert.Single(lb.Known), Assert.Single(la.Known));
+
+        // The time deliveries to the Platform began is still compared.
+        await ExecAsync(DatabaseA, "UPDATE \"EventDeliveryLease\" SET \"PlatformDeliveriesFrom\" = '2026-12-01T00:00:00Z'");
+        Assert.NotEqual(
+            Assert.Single(lb.Known).RowSha256,
+            Assert.Single((await CheckAsync(DatabaseA)).Tables.Single(t => t.Table == "EventDeliveryLease").Known).RowSha256);
+    }
+
     [PostgresOnlyFact]
     public async Task DbCheck_TheArtifactsChildren_AreCutThroughTheirArtifact()
     {

@@ -239,10 +239,16 @@ A Platform identity with open sign-up `on` (set or missing) stops the engine at 
 #### The signature
 
 ```text
-Dealoware-Platform: kid=<key ID>,t=<unix seconds>,n=<nonce, 22 to 64 base64url characters>,sig=<base64url HMAC-SHA256>
+Dealoware-Platform: v=2,kid=<key ID>,t=<unix seconds>,n=<nonce, 22 to 64 base64url characters>,sig=<base64url HMAC-SHA256>
 ```
 
-The signed text is these lines joined by `\n`: `v1`, `t`, `n`, the method, the target as sent (path and query), the base64url SHA-256 of the body, the `Authorization` value (empty if none) and the `Idempotency-Key` value (empty if none). A call is refused with 401 (`WWW-Authenticate: Dealoware-Platform`) when the time is more than 60 seconds off, the key ID is unknown, the signature is wrong, the header is malformed or given twice, or the nonce was already used by a Platform route. With no Platform identity, the header is ignored on every route.
+**Version 2 (T28)** says `v=2`. Its signed text is these ten values joined by `\n`: `v2`, `t`, `n`, the method, the target as sent (path and query), the base64url SHA-256 of the body, and the values of `Authorization`, `Idempotency-Key`, `Content-Type` and `If-Match` exactly as sent, each empty if there is none.
+
+**Version 1** has no `v` part. Its signed text starts with `v1` and ends after the `Idempotency-Key` value. It is still taken, but it does not protect `Content-Type`, and a version 1 call with an `If-Match` is refused.
+
+A call is refused with 401 (`WWW-Authenticate: Dealoware-Platform`) when the time is more than 60 seconds off, the key ID is unknown, the signature is wrong, the header is malformed or given twice, the request has more than one `Authorization`, `Idempotency-Key`, `Content-Type` or `If-Match`, or the nonce was already used. With no Platform identity, the header is ignored on every route.
+
+**One signature is one call (T28).** Each copy of the engine keeps the nonce of every call it accepted, of both versions, for as long as the call's time would still be accepted, and refuses a second one. So sign every retry again, with a new nonce, also after a 5xx or no answer. An HTTP client can resend a `GET` by itself, below the code that signs: .NET's does when a reused connection drops. The same nonce then comes twice and the caller gets 401: it asks once more, with a new signature. A Platform route's nonce is also stored, so no copy takes it twice. A copy holds at most 60,000 nonces and drops none early: while it is full, a version 2 call is 503 (`Retry-After: 5`, `{"error":"Try again shortly."}`) with nothing done, and version 1 goes on. That is room for the default limit of 30,000 Platform calls a minute; with `speed-platform-per-minute` set far above it, version 2 can be answered 503 below the limit.
 
 #### Routes
 
@@ -510,6 +516,20 @@ When the operator removed the listing with a reason, from a report (T24) or from
 
 A result of the search (`GET /search/artifacts`) has nine fields: `id`, `entities`, `intent`, `values`, `locations`, `timePeriods`, `createdAt`, and since T23 `cover`, the address of the first photo's small picture or `null`, and `photoCount`. It never names the owner.
 
+#### Read Somebody Else's Listing (T28)
+
+```bash
+curl http://localhost:5287/search/artifacts/{artifact-id} \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with the search result's nine fields, and photos, canNegotiate and negotiationId
+# 404 with no body for everything the caller may not see; 401 without a sign-in; 403 for an assistant key
+```
+
+- **Who may read it:** whoever a search would show it to, and a party of a negotiation on it, in any state of that negotiation, while the listing is neither removed nor on hold. Every other ID is the same 404, the caller's own listing too: its owner reads `GET /artifacts/{id}`.
+- `photos`: the shown photos in order, as [`GET /artifacts/{id}/photos`](#photos-of-a-listing-t23) gives them. A party gets photos and a cover only while a search would show the listing: otherwise `photos` is `[]`, `cover` is `null` and `photoCount` is 0. `photos` is `null` when no address can be signed now.
+- `canNegotiate`: whether a search would show the listing to the caller now. `negotiationId`: the caller's own open or paused negotiation on it, or `null`.
+- It is not counted as a search. No answer names the owner, or says why a listing is not on offer.
+
 The search, its count and its pages leave out the listings of a suspended or removed owner (T24), and so do the doorway's `get_listing` and `list_artifacts` for anyone but the owner. The listings keep their status and are found again as soon as the suspension is lifted.
 
 #### List Own Artifacts
@@ -519,6 +539,19 @@ curl http://localhost:5287/artifacts \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
 # Returns 200 with array of artifacts owned by authenticated principal (empty if none)
 ```
+
+The same in short, in pages (T28):
+
+```bash
+curl "http://localhost:5287/artifacts/summaries?limit=20" \
+  -H "Authorization: ApiKey dlw_AbCdEfGh_..."
+# Returns 200 with one page, newest first: { "items": [...], "nextCursor": "..." }
+# Each item: id, name, status, onHold, intent, values, cover, photoCount, createdAt
+# limit: 1 to 100, default 25. nextCursor as in the list of negotiations. Removed listings are left out
+# 400 { "error": "..." } for a bad limit or a cursor that is not valid
+```
+
+`name` is the name of the listing's part; of several, the first in the alphabet (upper and lower case alike). `onHold` is also `true` for a `Paused` listing that waits for the operator.
 
 #### Health Check (No Auth Required)
 
@@ -623,6 +656,16 @@ curl "http://localhost:5287/offers?cursor={nextCursor}" \
 # 400 { "error": "..." } for a bad limit, an unknown status or a cursor that is not valid
 ```
 
+Each negotiation in the list, and in the read below, also has these two members (T28), always both; no other answer of a negotiation has them:
+
+```json
+"listing": { "name": "Blue kayak", "cover": null, "mine": false },
+"standing": { "myOpenOffer": { "amount": 1100.00, "currency": "USD" }, "theirOpenOffer": null, "agreed": null }
+```
+
+- `listing`: its name and the address of its cover, each `null` when it may not be shown to the caller by the rule of [Read Somebody Else's Listing](#read-somebody-elses-listing-t28), and whether the listing is the caller's own (`mine`).
+- `standing`: where the offers stand, not [a person's standing](#a-persons-own-standing): the caller's open offer, the other side's, and the accepted one, `null` where there is none. An offer of terms only has `amount` and `currency` `null`.
+
 Both lists were a bare JSON array before T15. A list only reads: it never expires a negotiation. A background task ends Open and Paused negotiations past their `endsAt` about once a minute (see [Negotiation Expiration](#negotiation-expiration-d10)).
 
 #### Get Negotiation
@@ -630,7 +673,7 @@ Both lists were a bare JSON array before T15. A list only reads: it never expire
 ```bash
 curl http://localhost:5287/negotiations/{negotiation-id} \
   -H "Authorization: ApiKey dlw_AbCdEfGh_..."
-# Returns 200 with negotiation + embedded offers (if party)
+# Returns 200 with negotiation + embedded offers (if party), its listing and its standing (T28)
 # Returns 404 if not found or not a party (no leak)
 ```
 

@@ -5,6 +5,7 @@ using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Artifacts.Validation;
 using Dealoware.Application.FieldChecks;
+using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Prohibited;
 using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Events;
@@ -26,6 +27,7 @@ namespace Dealoware.Api.Endpoints;
 /// - POST /artifacts - Create artifact (requires valid credential)
 /// - GET /artifacts/{id} - Get artifact (requires valid credential + owner-scope)
 /// - GET /artifacts - List own artifacts (requires valid credential)
+/// - GET /artifacts/summaries - List own artifacts in short, in pages (requires valid credential; T28)
 /// - PUT /artifacts/{id} - The owner's edit (requires valid credential + owner-scope; T10 spec §5)
 /// - POST /artifacts/{id}/pause, POST /artifacts/{id}/resume - The owner's pause and resume (owner-scope; T10 spec §6.1, §6.2)
 /// - POST /artifacts/{id}/complete, POST /artifacts/{id}/reopen - The owner's complete and reopen of a Reserved listing (owner-scope; T13 spec §7)
@@ -60,6 +62,9 @@ public static class ArtifactEndpoints
 
     /// <summary>T10 (spec §9.4): an edit whose <c>If-Match</c> is not one version, 400.</summary>
     public const string IfMatchMalformed = "If-Match must be one version, as the ETag gave it.";
+
+    /// <summary>T28 (E2.1): a page of the short list when the call names no limit.</summary>
+    public const int SummariesDefaultLimit = 25;
 
     /// <summary>T24 (ADM-2, task document 3.8): the owner's 404 of a listing the operator removed, beside the reason.</summary>
     public const string RemovedByOperator = "This listing was removed by the operator.";
@@ -152,6 +157,12 @@ public static class ArtifactEndpoints
         group.MapGet("/", ListOwnArtifacts)
             .WithName("ListOwnArtifacts")
             .Produces<List<ArtifactResponse>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized);
+
+        group.MapGet("/summaries", ListOwnSummaries)
+            .WithName("ListOwnArtifactSummaries")
+            .Produces<PartyListResponse<ListingSummaryResponse>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized);
     }
 
@@ -837,5 +848,52 @@ public static class ArtifactEndpoints
 
         var artifacts = await artifactRepository.GetByOwnerAsync(sub, cancellationToken);
         return Results.Ok(await OwnerAnswersAsync(artifacts, sub, holds, fieldPolicy, photos, cancellationToken));
+    }
+
+    /// <summary>
+    /// T28 (E2.1): the caller's own listings in short, in pages, newest first, without the removed
+    /// ones, as <see cref="ListOwnArtifacts"/> leaves them out. Whether one is on hold and its photos
+    /// are asked of the field policy, as there.
+    /// </summary>
+    private static async Task<IResult> ListOwnSummaries(
+        HttpContext context,
+        IArtifactRepository artifactRepository,
+        IListingHoldRepository holds,
+        IFieldPolicy fieldPolicy,
+        ListingPhotoAnswers photos,
+        CancellationToken cancellationToken)
+    {
+        if ((await AuthHelper.GetCallerAsync(context, cancellationToken))?.Sub is not { Length: > 0 } sub)
+            return Results.Unauthorized();
+        if (!PartyList.TryRead(context.Request, out var limit, out _, out var after, out var error, SummariesDefaultLimit))
+            return Results.BadRequest(new { error });
+
+        var rows = await artifactRepository.PageSummariesOfOwnerAsync(sub, limit + 1, after, cancellationToken);
+        var page = PartyList.Page(rows, limit, l => new PartyListPlace(l.CreatedAt, l.Id), l => l);
+        var ids = page.Items.ConvertAll(l => l.Id);
+        var openHolds = await holds.GetOpenOfAsync(
+            fieldPolicy.Evaluate(FieldPrincipal.User(sub), FieldClass.ListingHold, FieldAction.Read, FieldResourceContext.ForSelfProfile(sub)) ? ids : [],
+            cancellationToken);
+        var covers = await photos.CoversAsync(photos.OwnerMayRead(sub) ? ids : [], cancellationToken);
+        return Results.Ok(new PartyListResponse<ListingSummaryResponse>
+        {
+            Items = page.Items.ConvertAll(l =>
+            {
+                var (cover, photoCount) = covers.GetValueOrDefault(l.Id);
+                return new ListingSummaryResponse
+                {
+                    Id = l.Id,
+                    Name = l.Name,
+                    Status = l.Status.ToString(),
+                    OnHold = l.Status == ListingStatus.Held || openHolds.ContainsKey(l.Id),
+                    Intent = l.Intent,
+                    Values = [.. l.Prices.Select(p => new DiscoverableValueDto { Amount = p.Amount, Currency = p.Currency })],
+                    Cover = cover,
+                    PhotoCount = photoCount,
+                    CreatedAt = l.CreatedAt
+                };
+            }),
+            NextCursor = page.NextCursor
+        });
     }
 }

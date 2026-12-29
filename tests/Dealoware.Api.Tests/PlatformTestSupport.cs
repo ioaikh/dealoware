@@ -64,9 +64,19 @@ public class PlatformTestHost : SpeedWebApplicationFactory
     }
 }
 
-/// <summary>One signed call, kept whole so the same header can be sent again (a replay).</summary>
+/// <summary>
+/// One signed call, kept whole so the same header can be sent again (a replay). T28: a call of
+/// version 2 sends its <see cref="ContentType"/> exactly as given, or none; one of version 1 with a
+/// body sends <c>application/json</c>.
+/// </summary>
 public sealed record SignedCall(HttpMethod Method, string Target, byte[] Body, string Header, string? Authorization, string? IdempotencyKey)
 {
+    public int Version { get; init; } = 1;
+
+    public string? ContentType { get; init; }
+
+    public string? IfMatch { get; init; }
+
     public HttpRequestMessage ToRequest(string? peer = null)
     {
         var request = new HttpRequestMessage(Method, Target);
@@ -77,10 +87,15 @@ public sealed record SignedCall(HttpMethod Method, string Target, byte[] Body, s
             request.Headers.TryAddWithoutValidation(PlatformSignature.IdempotencyKeyHeader, IdempotencyKey);
         if (peer is not null)
             request.Headers.TryAddWithoutValidation(SpeedWebApplicationFactory.PeerHeader, peer);
+        if (IfMatch is not null)
+            request.Headers.TryAddWithoutValidation("If-Match", IfMatch);
         if (Body.Length > 0 || Method != HttpMethod.Get)
         {
             request.Content = new ByteArrayContent(Body);
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            if (Version == 1)
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            else if (ContentType is not null)
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", ContentType);
         }
 
         return request;
@@ -159,6 +174,26 @@ internal static class PlatformTestSupport
             kid, key, at ?? host.Clock.GetUtcNow(), nonce ?? PlatformSignature.NewNonce(),
             method.Method, target, bytes, authorization, idempotencyKey);
         return new SignedCall(method, target, bytes, header, authorization, idempotencyKey);
+    }
+
+    /// <summary>T28: a call signed with version 2, by the host's first key at the host's clock (or the time given).</summary>
+    public static SignedCall SignV2(
+        PlatformTestHost host,
+        HttpMethod method,
+        string target,
+        object? body = null,
+        string? authorization = null,
+        string? idempotencyKey = null,
+        string? contentType = null,
+        string? ifMatch = null,
+        DateTimeOffset? at = null,
+        string? nonce = null)
+    {
+        var bytes = body as byte[] ?? Json(body);
+        var header = PlatformSignature.HeaderV2(
+            host.Keys[0].KeyId, host.Secret, at ?? host.Clock.GetUtcNow(), nonce ?? PlatformSignature.NewNonce(),
+            method.Method, target, bytes, authorization, idempotencyKey, contentType, ifMatch);
+        return new SignedCall(method, target, bytes, header, authorization, idempotencyKey) { Version = 2, ContentType = contentType, IfMatch = ifMatch };
     }
 
     public static async Task<HttpResponseMessage> SendAsync(PlatformTestHost host, SignedCall call, string? peer = null)

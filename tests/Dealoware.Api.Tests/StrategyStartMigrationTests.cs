@@ -116,7 +116,8 @@ public class StrategyStartMigrationTests
         // T63f (T63 task document 2.8, 2.13): not a copy's NotSet, since the migrate step's full
         // pass sets the copy's UpdatedAt when it clears a bit (the owner's answer of 25 December
         // 2026, 17:48 ET).
-        Assert.Equal(["Artifacts", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.ToArray());
+        // T28: the lease of the copy that sends events is written again every few seconds.
+        Assert.Equal(["Artifacts", "EventDeliveryLease", "Negotiations", "Strategies"], DatabaseCheck.UnhashedColumns.Keys.Order(StringComparer.Ordinal).ToArray());
 
         Assert.Contains((ParticipantStrategyDefaults.TableName, "CreatedAt"), SqliteDateTimeOffsetRewrite.Columns);
         Assert.Contains((ParticipantStrategyDefaults.TableName, "UpdatedAt"), SqliteDateTimeOffsetRewrite.Columns);

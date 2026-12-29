@@ -481,7 +481,7 @@ public class PlatformSignatureTests
     }
 
     [Fact]
-    public async Task T20_02a_APowerCallWhoseTransactionFailed_CanBeSentAgainWithItsNonce()
+    public async Task T20_02a_APowerCallWhoseTransactionFailed_CanBeSentAgain_SignedAgain()
     {
         await using var host = new PlatformTestHost();
         var (sub, _) = await CreateParticipantAsync(host);
@@ -499,8 +499,15 @@ public class PlatformSignatureTests
 
         Assert.NotEqual("after@example.com", await host.ReadAsync(db => db.Participants.Where(p => p.Sub == sub).Select(p => p.ContactEmail).SingleAsync()));
 
-        using var again = await SendAsync(host, call);
-        Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        // T28: this copy of the engine accepted the call once, so the same header is refused here now;
+        // nothing was written for it, so another copy still takes it, and a new signature works anywhere.
+        using (var copied = await SendAsync(host, call))
+            Assert.Equal(HttpStatusCode.Unauthorized, copied.StatusCode);
+        await using (var copy = new PlatformTestHost(host))
+        using (var again = await SendAsync(copy, call))
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+        using (var signedAgain = await SignedAsync(host, HttpMethod.Put, $"/platform/participants/{sub}/contact", new { contactEmail = "after@example.com" }))
+            Assert.Equal(HttpStatusCode.OK, signedAgain.StatusCode);
         Assert.Equal("after@example.com", await host.ReadAsync(db => db.Participants.Where(p => p.Sub == sub).Select(p => p.ContactEmail).SingleAsync()));
     }
 

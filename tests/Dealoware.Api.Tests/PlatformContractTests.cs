@@ -70,6 +70,10 @@ public class PlatformContractTests
         {
             foreach (var change in new[] { "method", "target", "body", "authorization", "idempotency-key", "time", "nonce", "signature", "key-id" })
                 data.Add(name, change);
+
+            // T28: version 2 signs two more headers; version 1 may not have the If-Match it does not sign.
+            foreach (var change in RequestExample.Read(name).SignatureVersion == 2 ? new[] { "content-type", "if-match", "version" } : ["if-match"])
+                data.Add(name, change);
         }
 
         return data;
@@ -96,6 +100,12 @@ public class PlatformContractTests
         Assert.Contains(requests, r => r.BodyBytes.Length != r.Body.Length);
         Assert.Equal(Requests.Select(r => r.ExpectedStatus), requests.Select(r => r.ExpectedStatus));
         Assert.All(requests, r => Assert.InRange(r.ExpectedStatus, 200, 299));
+        // T28: both versions of the signature, and in version 2 a call with its two headers and one with neither.
+        Assert.Equal(Requests.Select(r => r.SignatureVersion), requests.Select(r => r.SignatureVersion));
+        Assert.Contains(requests, r => r.SignatureVersion == 1);
+        Assert.Contains(requests, r => r is { SignatureVersion: 2, ContentType: not null, IfMatch: not null });
+        Assert.Contains(requests, r => r is { SignatureVersion: 2, ContentType: null, IfMatch: null });
+        Assert.All(requests.Where(r => r.SignatureVersion == 1), r => Assert.Equal((null, null), (r.ContentType, r.IfMatch)));
     }
 
     [Fact]
@@ -117,13 +127,20 @@ public class PlatformContractTests
 
         Assert.Equal(keys.PlatformKeyId, example.KeyId);
         Assert.Equal(PlatformSignature.BodyHash(example.BodyBytes), example.BodySha256);
-        var signedText = PlatformSignature.SignedText(
-            example.Time.ToString(System.Globalization.CultureInfo.InvariantCulture), example.Nonce, example.Method, example.Target,
-            example.BodySha256, example.Authorization, example.IdempotencyKey);
+        var seconds = example.Time.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var (signedText, header) = example.SignatureVersion == 1
+            ? (PlatformSignature.SignedText(
+                    seconds, example.Nonce, example.Method, example.Target, example.BodySha256, example.Authorization, example.IdempotencyKey),
+                PlatformSignature.Header(
+                    example.KeyId, keys.PlatformSecret, example.At, example.Nonce, example.Method, example.Target,
+                    example.BodyBytes, example.Authorization, example.IdempotencyKey))
+            : (PlatformSignature.SignedTextV2(
+                    seconds, example.Nonce, example.Method, example.Target, example.BodySha256, example.Authorization, example.IdempotencyKey,
+                    example.ContentType, example.IfMatch),
+                PlatformSignature.HeaderV2(
+                    example.KeyId, keys.PlatformSecret, example.At, example.Nonce, example.Method, example.Target,
+                    example.BodyBytes, example.Authorization, example.IdempotencyKey, example.ContentType, example.IfMatch));
         Assert.Equal(example.SignedText, signedText);
-        var header = PlatformSignature.Header(
-            example.KeyId, keys.PlatformSecret, example.At, example.Nonce, example.Method, example.Target,
-            example.BodyBytes, example.Authorization, example.IdempotencyKey);
         Assert.Equal(Encoding.UTF8.GetBytes(example.Header), Encoding.UTF8.GetBytes(header));
 
         var (call, refusal) = await VerifyAsync(example);
@@ -131,6 +148,7 @@ public class PlatformContractTests
         Assert.Null(refusal);
         Assert.Equal(example.KeyId, call!.KeyId);
         Assert.Equal(example.Nonce, call.Nonce);
+        Assert.Equal((example.Time, example.SignatureVersion), (call.Seconds, call.Version));
     }
 
     [Theory]
@@ -152,13 +170,24 @@ public class PlatformContractTests
             "nonce" => example with { Header = WithPart("n", Nonce("another")) },
             "signature" => example with { Header = WithPart("sig", FlipFirst(example.Header.Split("sig=")[1])) },
             "key-id" => example with { Header = WithPart("kid", "contract-other") },
+            "content-type" => example with { ContentType = example.ContentType is null ? "application/json" : example.ContentType + "; charset=utf-8" },
+            "if-match" => example with { IfMatch = example.IfMatch is null ? "\"1\"" : "\"4\"" },
+            // The same header as a call of version 1, which has no v part.
+            "version" => example with { Header = string.Join(',', parts.Where(p => !p.StartsWith("v=", StringComparison.Ordinal))), IfMatch = null },
             _ => throw new ArgumentOutOfRangeException(nameof(change))
         };
 
         var (call, refusal) = await VerifyAsync(changed);
 
         Assert.Null(call);
-        Assert.Equal(change == "key-id" ? PlatformSignature.UnknownKey : PlatformSignature.Signature, refusal);
+        Assert.Equal(
+            change switch
+            {
+                "key-id" => PlatformSignature.UnknownKey,
+                "if-match" when example.SignatureVersion == 1 => PlatformSignature.Form,
+                _ => PlatformSignature.Signature
+            },
+            refusal);
     }
 
     /// <summary>
@@ -187,11 +216,13 @@ public class PlatformContractTests
         if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
             await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
 
-        var call = world.Call(host, example);
+        var listing = await ListingTestHarness.ListingAsync(host, world.Listing);
+        var call = world.Call(host, example, listing.Version);
         var sent = $"{call.Target}\n{Utf8(call.Body)}\n{call.Authorization}";
         Assert.All(world.Values, v => Assert.DoesNotContain(v.Example, sent, StringComparison.Ordinal));
         Assert.Equal(example.Method, call.Method.Method);
         Assert.Equal(example.IdempotencyKey, call.IdempotencyKey);
+        Assert.Equal((example.SignatureVersion, example.ContentType, example.IfMatch is null), (call.Version, call.ContentType, call.IfMatch is null));
 
         using var response = await SendAsync(host, call);
         var text = await response.Content.ReadAsStringAsync();
@@ -778,11 +809,27 @@ public class PlatformContractTests
                 json.WriteString("body", spec.Body);
                 WriteStringOrNull(json, "authorization", spec.Authorization);
                 WriteStringOrNull(json, "idempotencyKey", spec.IdempotencyKey);
-                json.WriteString("bodySha256", bodyHash);
-                json.WriteString("signedText", PlatformSignature.SignedText(
-                    seconds.ToString(System.Globalization.CultureInfo.InvariantCulture), nonce, spec.Method, spec.Target, bodyHash, spec.Authorization, spec.IdempotencyKey));
-                json.WriteString("header", PlatformSignature.Header(
-                    keys.PlatformKeyId, keys.PlatformSecret, At, nonce, spec.Method, spec.Target, body, spec.Authorization, spec.IdempotencyKey));
+                var secondsText = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (spec.SignatureVersion == 1)
+                {
+                    json.WriteString("bodySha256", bodyHash);
+                    json.WriteString("signedText", PlatformSignature.SignedText(
+                        secondsText, nonce, spec.Method, spec.Target, bodyHash, spec.Authorization, spec.IdempotencyKey));
+                    json.WriteString("header", PlatformSignature.Header(
+                        keys.PlatformKeyId, keys.PlatformSecret, At, nonce, spec.Method, spec.Target, body, spec.Authorization, spec.IdempotencyKey));
+                }
+                else
+                {
+                    json.WriteNumber("signatureVersion", spec.SignatureVersion);
+                    WriteStringOrNull(json, "contentType", spec.ContentType);
+                    WriteStringOrNull(json, "ifMatch", spec.IfMatch);
+                    json.WriteString("bodySha256", bodyHash);
+                    json.WriteString("signedText", PlatformSignature.SignedTextV2(
+                        secondsText, nonce, spec.Method, spec.Target, bodyHash, spec.Authorization, spec.IdempotencyKey, spec.ContentType, spec.IfMatch));
+                    json.WriteString("header", PlatformSignature.HeaderV2(
+                        keys.PlatformKeyId, keys.PlatformSecret, At, nonce, spec.Method, spec.Target, body, spec.Authorization, spec.IdempotencyKey, spec.ContentType, spec.IfMatch));
+                }
+
                 json.WriteNumber("expectedStatus", spec.ExpectedStatus);
                 json.WriteEndObject();
             });
@@ -843,6 +890,10 @@ public class PlatformContractTests
             context.Request.Headers.Authorization = example.Authorization;
         if (example.IdempotencyKey is not null)
             context.Request.Headers[PlatformSignature.IdempotencyKeyHeader] = example.IdempotencyKey;
+        if (example.ContentType is not null)
+            context.Request.Headers.ContentType = example.ContentType;
+        if (example.IfMatch is not null)
+            context.Request.Headers.IfMatch = example.IfMatch;
         context.Request.Body = new MemoryStream(example.BodyBytes);
         return await PlatformSignature.VerifyAsync(context, settings, example.At, CancellationToken.None);
     }
@@ -903,6 +954,22 @@ public class PlatformContractTests
             Assert.Empty(await KnowledgeTestSupport.StoredFilesAsync(host, await KnowledgeTestSupport.ParticipantIdAsync(host, world.Seller.Sub)));
             Assert.Equal((owner, "participant", owner, "public"), (file.ParticipantId, file.SubjectKind, file.SubjectId, file.Audience));
             Assert.Equal((sent.GetProperty("body").GetString(), 1u), (file.Body, file.Version));
+            return;
+        }
+
+        // T28: the edit: the listing one version on, with every member as sent, in its owner's answer.
+        if (example.Method == "PUT" && path == $"/artifacts/{world.Listing}")
+        {
+            var sent = JsonDocument.Parse(body).RootElement;
+            Assert.Equal(world.Listing, answer.GetProperty("id").GetGuid());
+            foreach (var name in new[] { "intent", "kind", "category" })
+                Assert.Equal(sent.GetProperty(name).GetString(), answer.GetProperty(name).GetString());
+            Assert.Equal(sent.GetProperty("location").GetProperty("zip").GetString(), answer.GetProperty("location").GetProperty("zip").GetString());
+            Assert.Equal(sent.GetProperty("locations")[0].GetString(), answer.GetProperty("locations")[0].GetString());
+            var (part, given) = (sent.GetProperty("entities")[0], Assert.Single(answer.GetProperty("entities").EnumerateArray()));
+            Assert.Equal(part.GetProperty("name").GetString(), given.GetProperty("name").GetString());
+            Assert.Equal(part.GetProperty("description").GetString(), given.GetProperty("description").GetString());
+            Assert.Equal(sent.GetProperty("values")[0].GetProperty("amount").GetDecimal(), answer.GetProperty("values")[0].GetProperty("amount").GetDecimal());
             return;
         }
 
@@ -1033,6 +1100,23 @@ public class PlatformContractTests
                 answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
                 $"{example.Name}: the search does not find the listing: {answerText}");
         }
+        else if (path == $"/search/artifacts/{world.Listing}")
+        {
+            // T28: the buyer reads the seller's listing, on which it has an open negotiation.
+            Assert.Equal(
+                ["id", "entities", "intent", "values", "locations", "timePeriods", "createdAt", "cover", "photoCount", "photos", "canNegotiate", "negotiationId"],
+                answer.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal((world.Listing, true, world.Negotiation),
+                (answer.GetProperty("id").GetGuid(), answer.GetProperty("canNegotiate").GetBoolean(), answer.GetProperty("negotiationId").GetGuid()));
+        }
+        else if (path == "/artifacts/summaries")
+        {
+            var item = Assert.Single(answer.GetProperty("items").EnumerateArray());
+            Assert.Equal(
+                ["id", "name", "status", "onHold", "intent", "values", "cover", "photoCount", "createdAt"],
+                item.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal((world.Listing, "Cafe racer", "Active"), (item.GetProperty("id").GetGuid(), item.GetProperty("name").GetString(), item.GetProperty("status").GetString()));
+        }
         else if (path.StartsWith($"/artifacts/{world.Listing}/photos", StringComparison.Ordinal))
         {
             // T23: shown by "uploaded" and in the list; the delete answers nothing.
@@ -1122,6 +1206,7 @@ public class PlatformContractTests
         return path switch
         {
             "/negotiations" => answer.GetProperty("items").EnumerateArray().Any(n => n.GetProperty("id").GetGuid() == world.Negotiation),
+            "/artifacts/summaries" => answer.GetProperty("items").EnumerateArray().Any(l => l.GetProperty("id").GetGuid() == world.Listing),
             "/search/artifacts" => answer.GetProperty("results").EnumerateArray().Any(r => r.GetProperty("id").GetGuid() == world.Listing),
             _ => throw new ArgumentOutOfRangeException(nameof(path), path, "No query check for this path.")
         };

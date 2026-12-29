@@ -145,7 +145,10 @@ internal sealed record ContractKeys(
     }
 }
 
-/// <summary>One signed call of <c>requests/</c>, as the file holds it.</summary>
+/// <summary>
+/// One signed call of <c>requests/</c>, as the file holds it. T28: a file of version 2 says so with
+/// <c>signatureVersion</c> and has <c>contentType</c> and <c>ifMatch</c>; one without is of version 1.
+/// </summary>
 internal sealed record RequestExample(
     string Name,
     string KeyId,
@@ -159,7 +162,10 @@ internal sealed record RequestExample(
     string BodySha256,
     string SignedText,
     string Header,
-    int ExpectedStatus)
+    int ExpectedStatus,
+    int SignatureVersion,
+    string? ContentType,
+    string? IfMatch)
 {
     public byte[] BodyBytes => Encoding.UTF8.GetBytes(Body);
 
@@ -184,7 +190,10 @@ internal sealed record RequestExample(
             e.GetProperty("bodySha256").GetString()!,
             e.GetProperty("signedText").GetString()!,
             e.GetProperty("header").GetString()!,
-            e.GetProperty("expectedStatus").GetInt32());
+            e.GetProperty("expectedStatus").GetInt32(),
+            e.TryGetProperty("signatureVersion", out var version) ? version.GetInt32() : 1,
+            e.TryGetProperty("contentType", out var contentType) ? contentType.GetString() : null,
+            e.TryGetProperty("ifMatch", out var ifMatch) ? ifMatch.GetString() : null);
     }
 }
 
@@ -326,9 +335,17 @@ internal static class PlatformContractExamples
     public static string Nonce(string name)
         => EventSigner.Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes("dealoware-contract-v1:nonce:" + name)))[..32];
 
-    /// <summary>A signed call to write as an example, and the engine's answer to it.</summary>
+    /// <summary>A signed call to write as an example, and the engine's answer to it; T28: with the version it is signed with.</summary>
     public sealed record RequestSpec(
-        string Name, string Description, string Method, string Target, string Body, string? Authorization, string? IdempotencyKey, int ExpectedStatus);
+        string Name, string Description, string Method, string Target, string Body, string? Authorization, string? IdempotencyKey, int ExpectedStatus,
+        int SignatureVersion = 1, string? ContentType = null, string? IfMatch = null);
+
+    /// <summary>T28: the version of the listing the edit example read; a test's own takes its place.</summary>
+    public const string ListingETag = "\"3\"";
+
+    /// <summary>T28: the example listing as its owner sends it changed: another description and another price.</summary>
+    public const string ListingEditJson =
+        """{"entities":[{"name":"Cafe racer","description":"A 1972 frame, rebuilt in 2025 in café style, new chain","properties":[{"name":"colour","type":"text","value":"British racing green"}],"facts":["Serviced in May","New tyres"]}],"intent":"sell","kind":"single","category":"vehicles","location":{"state":"TX","city":"Austin","zip":"78701"},"values":[{"amount":4350,"currency":"USD"}],"locations":["Austin, Texas"]}""";
 
     public static IReadOnlyList<RequestSpec> Requests { get; } =
     [
@@ -440,6 +457,16 @@ internal static class PlatformContractExamples
         new("30-pass-photo-delete",
             "T23: the listing's owner deletes a photo with a pass; again is 204 too.",
             "DELETE", $"/artifacts/{Listing}/photos/{Photo}", "", SellerPass, null, 204),
+        new("31-pass-listing",
+            "T28: one listing of somebody else with a pass, while a search would show it or the pass's person has a negotiation on it and it is neither removed nor on hold; anything else is 404, their own listing too. "
+            + "The answer is a search result's, with the photos in order, canNegotiate (whether a search would show it) and negotiationId (the person's own open or paused negotiation on it, or null). Signed with version 2: no Content-Type and no If-Match are empty values.",
+            "GET", $"/search/artifacts/{Listing}", "", Pass, null, 200, SignatureVersion: 2),
+        new("32-pass-listing-summaries",
+            "T28: the person's own listings in short with a pass, newest first, in pages: the first part's name, the status, whether it is on hold, the price, the cover's small picture and how many photos. Removed listings are left out. Signed with version 2.",
+            "GET", "/artifacts/summaries?limit=20", "", SellerPass, null, 200, SignatureVersion: 2),
+        new("33-pass-listing-edit",
+            "T28: the owner's edit of a listing with a pass. ifMatch is the version the person read, and version 2 signs it and the Content-Type exactly as sent; a call of version 1 with an If-Match is 401. 409 when the listing changed since.",
+            "PUT", $"/artifacts/{Listing}", ListingEditJson, SellerPass, null, 200, SignatureVersion: 2, ContentType: "application/json", IfMatch: ListingETag),
     ];
 
     /// <summary>
@@ -718,16 +745,27 @@ internal sealed record ContractWorld(
     /// <summary>
     /// The example as this world's call: its method, its target, body, <c>Authorization</c> and
     /// <c>Idempotency-Key</c> with the fixed values mapped and nothing else changed, signed with
-    /// the host's key at the host's time.
+    /// the host's key at the host's time. T28: with the example's version of the signature, and in
+    /// version 2 its <c>Content-Type</c> and <c>If-Match</c>, whose version is <paramref name="listingVersion"/>.
     /// </summary>
-    public SignedCall Call(PlatformTestHost host, RequestExample example)
-        => Sign(
-            host,
-            new HttpMethod(example.Method),
-            Map(example.Target),
-            Encoding.UTF8.GetBytes(Map(example.Body)),
-            example.Authorization is null ? null : Map(example.Authorization),
-            example.IdempotencyKey);
+    public SignedCall Call(PlatformTestHost host, RequestExample example, uint? listingVersion = null)
+    {
+        var method = new HttpMethod(example.Method);
+        var target = Map(example.Target);
+        var body = Encoding.UTF8.GetBytes(Map(example.Body));
+        var authorization = example.Authorization is null ? null : Map(example.Authorization);
+        if (example.SignatureVersion == 1)
+            return Sign(host, method, target, body, authorization, example.IdempotencyKey);
+
+        var ifMatch = example.IfMatch;
+        if (ifMatch is not null)
+        {
+            Assert.Equal(PlatformContractExamples.ListingETag, ifMatch);
+            ifMatch = $"\"{listingVersion ?? throw new ArgumentNullException(nameof(listingVersion))}\"";
+        }
+
+        return SignV2(host, method, target, body, authorization, example.IdempotencyKey, example.ContentType, ifMatch);
+    }
 }
 
 /// <summary>

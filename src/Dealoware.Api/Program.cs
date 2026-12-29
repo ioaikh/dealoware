@@ -248,6 +248,8 @@ catch (InvalidOperationException ex)
 
 builder.Services.AddSingleton(platformSettings);
 builder.Services.AddSingleton<Dealoware.Api.Platform.PlatformSignatureWarnings>();
+// T28 (P1.2): the nonces of the Platform's accepted calls, this copy's own.
+builder.Services.AddSingleton<Dealoware.Api.Platform.PlatformNonces>();
 builder.Services.AddPlatformEndpoints();
 builder.Services.AddEventServices(builder.Configuration);
 
@@ -300,6 +302,8 @@ builder.Services.AddPhotos(photoOptions, typeof(Program).Assembly.Location);
 // T23 (E1.5, task document 3.4, 3.5): the photos in the answers, "uploaded" with its one turn for each
 // copy and its times (tests replace them), and the clean-up of the files, where there is a store.
 builder.Services.AddScoped<Dealoware.Api.Photos.ListingPhotoAnswers>();
+// T28 (E3.10): a party's negotiations, each with its listing and where its offers stand.
+builder.Services.AddScoped<Dealoware.Api.Negotiations.PartyNegotiationAnswers>();
 builder.Services.AddSingleton<Dealoware.Api.Photos.PhotoTurns>();
 builder.Services.AddSingleton(Dealoware.Api.Photos.PhotoUploadTimes.Default);
 builder.Services.AddSingleton<Dealoware.Api.Photos.PhotoUploads>();

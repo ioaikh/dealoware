@@ -4,6 +4,8 @@ using Dealoware.Api.Auth;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Search;
+using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Negotiations;
 using Dealoware.Domain.Participants;
 using Dealoware.Infrastructure.Auth;
 using Microsoft.Extensions.Primitives;
@@ -45,6 +47,45 @@ public static class SearchEndpoints
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status422UnprocessableEntity);
+
+        // T28 (E2.1): not counted as a search: it reads one row by its ID.
+        group.MapGet("/artifacts/{id:guid}", ReadArtifact)
+            .WithName("ReadArtifactOfAnother")
+            .Produces<ListingOfAnotherResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>
+    /// T28 (E2.1): one listing of somebody else. The caller may read one that a search would show
+    /// them, and one they have a negotiation on, in any state of it, while the listing is neither
+    /// removed nor on hold. Every other ID, the caller's own listing among them (its owner's read is
+    /// <c>GET /artifacts/{id}</c>), gets the same 404 with no body. Its photos are given only while a
+    /// search would show it (T23's rule). No answer says why a listing is not on offer.
+    /// </summary>
+    private static async Task<IResult> ReadArtifact(
+        HttpContext context,
+        Guid id,
+        IArtifactRepository artifacts,
+        INegotiationRepository negotiations,
+        Photos.ListingPhotoAnswers photos,
+        CancellationToken cancellationToken)
+    {
+        if ((await AuthHelper.GetCallerAsync(context, cancellationToken))?.Sub is not { Length: > 0 } sub)
+            return Results.Unauthorized();
+
+        if (await artifacts.GetForReaderAsync(id, sub, cancellationToken) is not { } read)
+            return Results.NotFound();
+
+        var (shown, count) = read.InSearch ? await photos.OfListingOrNullAsync(id, cancellationToken) : ([], 0);
+        return Results.Ok(new ListingOfAnotherResponse(ArtifactMapper.ToDiscoverableResponse(read.Listing))
+        {
+            Cover = shown?.FirstOrDefault()?.Small.Url,
+            PhotoCount = count,
+            Photos = shown,
+            CanNegotiate = read.InSearch,
+            NegotiationId = await negotiations.FindLiveNegotiationAsync(id, sub, DateTimeOffset.UtcNow, cancellationToken)
+        });
     }
 
     /// <summary>
