@@ -35,6 +35,13 @@ namespace Dealoware.Api.Speed;
 /// Dealoware-Platform</c>; no credential is read for it. A pass on a call that is not signed is
 /// 401 once counted. With no Platform identity the header is ignored everywhere.
 /// </para>
+/// <para>
+/// T28 (P1.2): a signed call whose nonce an accepted call used already
+/// (<see cref="Platform.PlatformNonces"/>) is refused as a header that is not valid is, against its
+/// address and not the Platform's count. The nonce is taken last, once the call is through every
+/// limit, so the copy holds no more of them than the Platform's limit lets in. A copy that can hold
+/// no more answers a version 2 call 503; version 1 goes on as before.
+/// </para>
 /// </summary>
 public sealed class SpeedLimitMiddleware
 {
@@ -69,7 +76,8 @@ public sealed class SpeedLimitMiddleware
         IIpHasher ipHasher,
         TimeProvider clock,
         Platform.PlatformSettings platform,
-        Platform.PlatformSignatureWarnings platformWarnings)
+        Platform.PlatformSignatureWarnings platformWarnings,
+        Platform.PlatformNonces platformNonces)
     {
         var endpoint = context.GetEndpoint();
         if (endpoint?.Metadata.GetMetadata<SpeedExemptMetadata>() is not null)
@@ -91,6 +99,8 @@ public sealed class SpeedLimitMiddleware
         if (!adminPath && platform.IdentitySet && context.Request.Headers.ContainsKey(Platform.PlatformSignature.HeaderName))
         {
             (platformCall, platformRefusal) = await Platform.PlatformSignature.VerifyAsync(context, platform, clock.GetUtcNow(), cancellationToken);
+            if (platformCall is not null && platformNonces.IsUsed(platformCall))
+                (platformCall, platformRefusal) = (null, Platform.PlatformSignature.Replay);
             if (platformCall is not null)
                 context.Items[Platform.PlatformSignature.ItemKey] = platformCall;
             else
@@ -205,13 +215,38 @@ public sealed class SpeedLimitMiddleware
         // counted: 401, no body.
         if (platformRefusal is not null || context.Items.ContainsKey(CallerCheck.PassUnsignedItemKey))
         {
-            if (platformRefusal is not null)
-                context.Response.Headers.WWWAuthenticate = Platform.PlatformSignature.Challenge;
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            Unauthorized(context, challenge: platformRefusal is not null);
             return;
         }
 
+        // T28: the call is through; its nonce is spent on this copy before anything is done for it.
+        if (platformCall is not null)
+        {
+            switch (platformNonces.Use(platformCall))
+            {
+                case Platform.PlatformNonceUse.Used:
+                    platformWarnings.Report(_logger, clock, MaskedAddress(addressText), Platform.PlatformSignature.Replay);
+                    Unauthorized(context, challenge: true);
+                    return;
+                case Platform.PlatformNonceUse.TooLate:
+                    platformWarnings.Report(_logger, clock, MaskedAddress(addressText), Platform.PlatformSignature.Time);
+                    Unauthorized(context, challenge: true);
+                    return;
+                case Platform.PlatformNonceUse.Full when platformCall.Version == 2:
+                    platformNonces.WarnFull(_logger);
+                    await SpeedLimited.WriteUnavailableAsync(context);
+                    return;
+            }
+        }
+
         await _next(context);
+    }
+
+    private static void Unauthorized(HttpContext context, bool challenge)
+    {
+        if (challenge)
+            context.Response.Headers.WWWAuthenticate = Platform.PlatformSignature.Challenge;
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
     }
 
     /// <summary>The address as the logs show it: masked, never whole.</summary>

@@ -55,19 +55,30 @@ public sealed class ListingPhotoAnswers(
     /// </summary>
     public async Task<List<DiscoverableArtifactResponse>> WithCoversAsync(List<DiscoverableArtifactResponse> results, CancellationToken cancellationToken)
     {
-        if (!options.On || results.Count == 0)
-            return results;
-        var shown = (await photos.GetShownAsync(results.Select(r => r.Id).ToList(), cancellationToken)).ToLookup(p => p.ArtifactId);
-        var answers = new List<DiscoverableArtifactResponse>(results.Count);
+        var covers = await CoversAsync(results.Select(r => r.Id).ToList(), cancellationToken);
+        return results.ConvertAll(r => covers.TryGetValue(r.Id, out var c) ? r with { Cover = c.Cover, PhotoCount = c.PhotoCount } : r);
+    }
+
+    /// <summary>
+    /// T28 (E2.1, E3.10): the cover and the number of photos of each listing that shows any, by one
+    /// query; the caller has decided whose photos may be seen. Covers are null when no address can be
+    /// signed now.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, (string? Cover, int PhotoCount)>> CoversAsync(
+        IReadOnlyCollection<Guid> listings, CancellationToken cancellationToken)
+    {
+        var covers = new Dictionary<Guid, (string? Cover, int PhotoCount)>();
+        if (!options.On || listings.Count == 0)
+            return covers;
         var sign = true;
-        foreach (var result in results)
+        foreach (var shown in (await photos.GetShownAsync(listings, cancellationToken)).GroupBy(p => p.ArtifactId))
         {
             string? cover = null;
-            if (sign && shown[result.Id].FirstOrDefault() is { } first)
+            if (sign)
             {
                 try
                 {
-                    cover = (await store.MakeReadAddressAsync(PhotoFiles.Small(first.Id), cancellationToken)).Url;
+                    cover = (await store.MakeReadAddressAsync(PhotoFiles.Small(shown.First().Id), cancellationToken)).Url;
                 }
                 catch (PhotoStoreException ex)
                 {
@@ -76,10 +87,30 @@ public sealed class ListingPhotoAnswers(
                 }
             }
 
-            answers.Add(result with { Cover = cover, PhotoCount = shown[result.Id].Count() });
+            covers[shown.Key] = (cover, shown.Count());
         }
 
-        return answers;
+        return covers;
+    }
+
+    /// <summary>
+    /// T28 (E2.1): one listing's shown photos and how many there are, where the rest of the answer
+    /// must not depend on the photo store: the photos are null when no address can be signed now.
+    /// </summary>
+    public async Task<(IReadOnlyList<ListingPhotoDto>? Photos, int Count)> OfListingOrNullAsync(Guid artifactId, CancellationToken cancellationToken)
+    {
+        if (!options.On)
+            return ([], 0);
+        var shown = await photos.GetShownAsync([artifactId], cancellationToken);
+        try
+        {
+            return (await AnswersAsync(shown, cancellationToken), shown.Count);
+        }
+        catch (PhotoStoreException ex)
+        {
+            Warn(ex);
+            return (null, shown.Count);
+        }
     }
 
     private async Task<IReadOnlyList<ListingPhotoDto>> AnswersAsync(IReadOnlyList<ListingPhoto> shown, CancellationToken cancellationToken)

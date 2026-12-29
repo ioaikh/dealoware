@@ -8,7 +8,8 @@ namespace Dealoware.Api.Endpoints;
 /// T15 (E3.10): the shared query of a party's paged list, <c>GET /negotiations</c> and
 /// <c>GET /offers</c> (<c>limit</c>, <c>status</c>, <c>cursor</c>), and the page answered.
 /// The cursor is T11's <see cref="PageCursor"/> with one order, newest first: the creation
-/// time, in 100-nanosecond steps since year 1, then the ID.
+/// time, in 100-nanosecond steps since year 1, then the ID. T28: also the query and the page of the
+/// owner's short list, <c>GET /artifacts/summaries</c>.
 /// </summary>
 internal static class PartyList
 {
@@ -31,9 +32,10 @@ internal static class PartyList
         out int limit,
         out string? status,
         out PartyListPlace? after,
-        out string? error)
+        out string? error,
+        int defaultLimit = DefaultLimit)
     {
-        limit = DefaultLimit;
+        limit = defaultLimit;
         status = null;
         after = null;
         error = null;

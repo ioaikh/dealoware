@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dealoware.Api.Auth;
 using Dealoware.Api.Moves;
+using Dealoware.Api.Negotiations;
 using Dealoware.Application.FieldChecks;
 using Dealoware.Application.Negotiations.Dtos;
 using Dealoware.Application.Negotiations.Mapping;
@@ -58,6 +59,8 @@ namespace Dealoware.Api.Endpoints;
 /// and each side its goal row (the buyer's from the optional <c>goal</c>, else its profile goal);
 /// the negotiation holds the new marker. None of it changes the start's answer or its refusals;
 /// <c>goal</c>'s fault is one of the body's.
+/// T28 (E3.10): the list and the read of one negotiation also name its listing and where its offers
+/// stand (<see cref="PartyNegotiationAnswers"/>).
 /// </summary>
 public static class NegotiationEndpoints
 {
@@ -119,7 +122,7 @@ public static class NegotiationEndpoints
 
         group.MapGet("/", ListNegotiations)
             .WithName("ListNegotiations")
-            .Produces<PartyListResponse<NegotiationResponse>>(StatusCodes.Status200OK)
+            .Produces<PartyListResponse<PartyNegotiationResponse>>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized);
 
@@ -134,7 +137,7 @@ public static class NegotiationEndpoints
 
         group.MapGet("/{id:guid}", GetNegotiation)
             .WithName("GetNegotiation")
-            .Produces<NegotiationResponse>(StatusCodes.Status200OK)
+            .Produces<PartyNegotiationResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status404NotFound);
 
@@ -163,6 +166,7 @@ public static class NegotiationEndpoints
     private static async Task<IResult> ListNegotiations(
         HttpContext context,
         INegotiationRepository negotiationRepository,
+        PartyNegotiationAnswers answers,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
@@ -190,11 +194,13 @@ public static class NegotiationEndpoints
         }
 
         var rows = await negotiationRepository.PageForPartyAsync(sub, status, limit + 1, after, cancellationToken);
-        return Results.Ok(PartyList.Page(
-            rows,
-            limit,
-            n => new PartyListPlace(n.CreatedAt, n.Id),
-            n => NegotiationMapper.ToResponse(n, includeOffers: false)));
+        // T28 (E3.10): each with its listing and where its offers stand.
+        var page = PartyList.Page(rows, limit, n => new PartyListPlace(n.CreatedAt, n.Id), n => n);
+        return Results.Ok(new PartyListResponse<PartyNegotiationResponse>
+        {
+            Items = [.. await answers.OfPageAsync(page.Items, sub, cancellationToken)],
+            NextCursor = page.NextCursor
+        });
     }
 
     private static async Task<IResult> CreateNegotiation(
@@ -698,6 +704,7 @@ public static class NegotiationEndpoints
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
         IFieldPolicy fieldPolicy,
+        PartyNegotiationAnswers answers,
         JwtService jwtService,
         DealowareDbContext db,
         Dealoware.Api.Platform.PlatformSettings platform,
@@ -719,7 +726,7 @@ public static class NegotiationEndpoints
         if (negotiation is null)
             return Results.NotFound();
 
-        var response = NegotiationMapper.ToResponse(negotiation, includeOffers: true);
+        var response = await answers.OfOneAsync(negotiation, sub, cancellationToken);
         var released = await ContactRelease.ForNegotiationAsync(
             acceptGrantRepository, participantRepository, fieldPolicy, negotiation.Id, sub, platform.VerifiedEmailRuleApplies, cancellationToken);
         if (released.Allowed)

@@ -28,9 +28,10 @@ namespace Dealoware.Application.Artifacts.Dtos;
 /// filtering, as intended; they are not in this type. Kind is neither shown nor filtered.
 /// This type's nine fields are what a search shows, and the filters of T11 spec §7.2
 /// are what it is found by: adding a shown field or a filter is a change to the
-/// specification, not to this type alone.
+/// specification, not to this type alone. T28: the read of one listing
+/// (<see cref="ListingOfAnotherResponse"/>) gives the same nine and three members of its own.
 /// </summary>
-public sealed record DiscoverableArtifactResponse
+public record DiscoverableArtifactResponse
 {
     /// <summary>
     /// Artifact identifier for reference in discovery results.

@@ -1,0 +1,18 @@
+{
+  "description": "T28: the person's own listings in short with a pass, newest first, in pages: the first part's name, the status, whether it is on hold, the price, the cover's small picture and how many photos. Removed listings are left out. Signed with version 2.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "TLUQY9CwTrV9VTC7BHqo6_ZS2DDCmsu_",
+  "method": "GET",
+  "target": "/artifacts/summaries?limit=20",
+  "body": "",
+  "authorization": "Bearer example-seller-pass-not-a-real-token",
+  "idempotencyKey": null,
+  "signatureVersion": 2,
+  "contentType": null,
+  "ifMatch": null,
+  "bodySha256": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "signedText": "v2\n1798038000\nTLUQY9CwTrV9VTC7BHqo6_ZS2DDCmsu_\nGET\n/artifacts/summaries?limit=20\n47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\nBearer example-seller-pass-not-a-real-token\n\n\n",
+  "header": "v=2,kid=contract-test,t=1798038000,n=TLUQY9CwTrV9VTC7BHqo6_ZS2DDCmsu_,sig=cwQQK2T0xABQgRSEHYb6Yhl9d0xKBPEycCDV_mbHLpE",
+  "expectedStatus": 200
+}

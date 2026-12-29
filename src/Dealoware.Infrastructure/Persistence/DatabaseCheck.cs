@@ -149,6 +149,10 @@ public static class DatabaseCheck
         {
             // T18 (task document §2.13): and the three stored-size columns, written by the same pass.
             [ListingSearchRules.Table] = ListingSearchRules.RefilledColumns,
+            // T28: the delivery task writes its one row in every pass, and no column of it holds the
+            // time of the last write on every engine (PlatformSeenAt only where the Platform's
+            // address is set). PlatformDeliveriesFrom, set once, stays in the hash.
+            ["EventDeliveryLease"] = ["Holder", "LapsesAt", "PlatformSeenAt"],
             // T62 (task document 2.9, 3.7): the strategy fill sets the marker without moving
             // UpdatedAt, so a negotiation filled after the cutoff would otherwise differ from a
             // copy restored to it.
@@ -184,6 +188,8 @@ public static class DatabaseCheck
             ["Bots"] = ["UpdatedAt"],
             ["CallbackAddresses"] = ["ProvedAt", "RemovedAt", "ChallengeWindowStart"],
             ["CallbackChallengeWindows"] = ["WindowStart", "AddWindowStart"],
+            // T28: every try, a failed one too, sets LastTriedAt, whatever else it moves.
+            ["DeliveryDestinations"] = ["LastTriedAt"],
             ["EngineEvents"] = ["ExpandedAt"],
             ["EngineSettings"] = ["UpdatedAt"],
             ["EventDeliveries"] = ["LastTriedAt", "DeliveredAt", "GaveUpAt", "DroppedAt"],

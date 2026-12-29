@@ -1,5 +1,6 @@
 using System.Data;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Negotiations;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dealoware.Infrastructure.Persistence;
@@ -350,4 +351,115 @@ public class ArtifactRepository : IArtifactRepository
                 : new ListingPageBudget.Size(r.Id, null, null))
             .ToList();
     }
+
+    /// <remarks>
+    /// Which of them a search shows is read first, then the rows, then the names of those the caller
+    /// may read. The callers of a list take them as three separate reads: a listing that moves
+    /// between two of them is answered as before or as after its move.
+    /// </remarks>
+    public async Task<IReadOnlyDictionary<Guid, ListingSight>> GetSightsAsync(
+        IReadOnlyCollection<Guid> ids,
+        string callerParticipantId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var wanted = ids.Distinct().ToList();
+        if (wanted.Count == 0)
+            return new Dictionary<Guid, ListingSight>();
+
+        var inSearch = (await _context.Artifacts
+            .AsNoTracking()
+            .Where(a => wanted.Contains(a.Id))
+            .Where(ListingSearchStore.WhoIsShown(_context, callerParticipantId))
+            .Select(a => a.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        var rows = await _context.Artifacts
+            .AsNoTracking()
+            .Where(a => wanted.Contains(a.Id))
+            .Select(a => new
+            {
+                a.Id,
+                Mine = a.OwnerParticipantId == callerParticipantId,
+                Removed = a.DeletedAt != null,
+                OnHold = a.StoredStatus == ListingStatus.Held
+                         || _context.ListingHolds.Any(h => h.ArtifactId == a.Id && h.EndedAt == null),
+                IsParty = _context.Negotiations.Any(n =>
+                    n.ArtifactId == a.Id && n.DeletedAt == null
+                    && (n.PartyAParticipantId == callerParticipantId || n.PartyBParticipantId == callerParticipantId))
+            })
+            .ToListAsync(cancellationToken);
+
+        bool MayRead(Guid id, bool mine, bool removed, bool onHold, bool isParty)
+            => !removed && (mine || inSearch.Contains(id) || (isParty && !onHold));
+
+        var names = await PartNamesAsync(
+            rows.Where(r => MayRead(r.Id, r.Mine, r.Removed, r.OnHold, r.IsParty)).Select(r => r.Id).ToList(), cancellationToken);
+        return rows.ToDictionary(
+            r => r.Id,
+            r => MayRead(r.Id, r.Mine, r.Removed, r.OnHold, r.IsParty)
+                ? new ListingSight(r.Mine, true, inSearch.Contains(r.Id), ListingName.Of(names[r.Id]))
+                : new ListingSight(r.Mine, false, false, null));
+    }
+
+    /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByIdForOwnerAsync"/>: the content is that of the listing the caller may read.</remarks>
+    public Task<ListingOfAnother?> GetForReaderAsync(Guid id, string callerParticipantId, CancellationToken cancellationToken = default)
+        => InOneSnapshotOnPostgresAsync(
+            async ct =>
+            {
+                var sights = await GetSightsAsync([id], callerParticipantId, ct);
+                if (!sights.TryGetValue(id, out var sight) || sight.Mine || !sight.MayRead)
+                    return null;
+                var listing = await WithContent().AsNoTracking().FirstOrDefaultAsync(a => a.Id == id && a.DeletedAt == null, ct);
+                return listing is null ? null : new ListingOfAnother(listing, sight.InSearch);
+            },
+            cancellationToken);
+
+    /// <remarks>One snapshot on PostgreSQL, as <see cref="GetByOwnerAsync"/>.</remarks>
+    public Task<IReadOnlyList<ListingSummary>> PageSummariesOfOwnerAsync(
+        string ownerParticipantId,
+        int take,
+        PartyListPlace? after,
+        CancellationToken cancellationToken = default)
+        => InOneSnapshotOnPostgresAsync<IReadOnlyList<ListingSummary>>(
+            async ct =>
+            {
+                var query = _context.Artifacts.AsNoTracking()
+                    .Where(a => a.OwnerParticipantId == ownerParticipantId && a.DeletedAt == null);
+                if (after is { } place)
+                {
+                    query = query.Where(a => a.CreatedAt < place.CreatedAt
+                                             || (a.CreatedAt == place.CreatedAt && a.Id.CompareTo(place.Id) < 0));
+                }
+
+                var rows = await query
+                    .OrderByDescending(a => a.CreatedAt)
+                    .ThenByDescending(a => a.Id)
+                    .Take(take)
+                    .Select(a => new { a.Id, a.StoredStatus, a.Intent, a.CreatedAt })
+                    .ToListAsync(ct);
+                var ids = rows.Select(r => r.Id).ToList();
+                var names = await PartNamesAsync(ids, ct);
+                var prices = (await _context.ArtifactValues
+                    .AsNoTracking()
+                    .Where(v => ids.Contains(EF.Property<Guid?>(v, ListingKey)!.Value))
+                    .OrderBy(v => v.Id)
+                    .Select(v => new { Listing = EF.Property<Guid?>(v, ListingKey)!.Value, v.Amount, v.Currency })
+                    .ToListAsync(ct)).ToLookup(v => v.Listing, v => new ListingPrice(v.Amount, v.Currency));
+                return rows
+                    .Select(r => new ListingSummary(r.Id, ListingName.Of(names[r.Id]), r.StoredStatus, r.Intent, [.. prices[r.Id]], r.CreatedAt))
+                    .ToList();
+            },
+            cancellationToken);
+
+    /// <summary>The names of the parts of these listings, and nothing else of them.</summary>
+    private async Task<ILookup<Guid, string>> PartNamesAsync(List<Guid> ids, CancellationToken cancellationToken)
+        => (ids.Count == 0
+                ? []
+                : await _context.SubjectEntities
+                    .AsNoTracking()
+                    .Where(e => ids.Contains(EF.Property<Guid?>(e, ListingKey)!.Value))
+                    .Select(e => new { Listing = EF.Property<Guid?>(e, ListingKey)!.Value, e.Name })
+                    .ToListAsync(cancellationToken))
+            .ToLookup(e => e.Listing, e => e.Name);
 }
