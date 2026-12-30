@@ -49,7 +49,7 @@ Events written past the log (the console's, the expiry's, the pause limit's, an 
 | T30-29 | The migration, T28's rows and the previous release's insert, down and up | `FullBotMarkMigrationTests` |
 | T30-29 | Examples `19` and `20` of `contracts/platform/v1/messages/`, byte for byte and as really sent | `PlatformContractTests` |
 
-CI runs the first two on SQLite and on PostgreSQL. T64-01, T64-03 and T64-04 (`DoorwayMoveMarkTests`), T22-37 (`DoorwayEndToEndTests`) and `EventPrivacyTests` said that `approval-needed` has no mark; they now expect its assistant.
+CI runs the first two on SQLite and on PostgreSQL. T64-01, T64-03 and T64-04 (`DoorwayMoveMarkTests`), T22-37 (`DoorwayEndToEndTests`) and `EventPrivacyTests` said that `approval-needed` has no mark; they now expect its assistant. T20-21 (`VerifiedEmailRuleTests`) said that no stored event holds a bot's ID before an accept; it now allows the owner's own full bot, once, in the row of what that bot did and in the owner's own copy of its message, and reads both sides' messages for anything more.
 
 ## 7. Release and rollback
 
