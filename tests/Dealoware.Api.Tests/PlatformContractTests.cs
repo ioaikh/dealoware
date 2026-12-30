@@ -364,7 +364,8 @@ public class PlatformContractTests
         await ListingTestHarness.OkAsync(owner.PostAsync($"/offers/{termsOnly}/withdraw", null));
         await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 439.99m));
         var version = (await ListingTestHarness.ListingAsync(host, listing)).Version;
-        await ListingTestHarness.EditOkAsync(owner, listing, ListingJson.Replace("Cafe racer", "Cafe racer, repainted", StringComparison.Ordinal), version);
+        // An edit names the version it read, which the pass client's version 1 signature cannot cover; no edit's event names a bot.
+        await ListingTestHarness.EditOkAsync(seller.Client, listing, ListingJson.Replace("Cafe racer", "Cafe racer, repainted", StringComparison.Ordinal), version);
         var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
         var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
         await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
@@ -409,7 +410,7 @@ public class PlatformContractTests
 
         // T61: a listing whose edit a check is not sure about is held, then released by the operator.
         var held = await ListingTestHarness.CreateIdAsync(owner);
-        await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
+        await FieldCheckTestSupport.HoldByEditAsync(host, seller.Client, held);
         await FieldCheckTestSupport.ReleaseOkAsync(host, held);
 
         // T47: what the buyer's assistant learned waits for the buyer.

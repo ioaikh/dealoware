@@ -323,7 +323,8 @@ public class SuspensionMigrationTests
             Assert.Equal((false, null, null), (rows[deactivated].IsActive, rows[deactivated].SuspensionReason, rows[deactivated].SuspendedAt));
             Assert.All(rows.Values, p => Assert.Null(p.SuspensionReason));
             Assert.Null((await db.Artifacts.IgnoreQueryFilters().AsNoTracking().SingleAsync(a => a.Id == listing)).RemovalReason);
-            Assert.Null((await db.EngineEvents.AsNoTracking().SingleAsync(e => e.Id == engineEvent)).ParticipantSub);
+            // One column: the model has T30's too, which this schema does not have yet.
+            Assert.Null(await db.EngineEvents.AsNoTracking().Where(e => e.Id == engineEvent).Select(e => e.ParticipantSub).SingleAsync());
         }
 
         // The previous release beside the new one, or after a rollback: its inserts and its
