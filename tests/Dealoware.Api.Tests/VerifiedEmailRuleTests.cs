@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Dealoware.Api.Endpoints;
+using Dealoware.Api.Events;
 using Dealoware.Domain.Artifacts;
+using Dealoware.Domain.Events;
 using Dealoware.Domain.Negotiations;
 using Microsoft.EntityFrameworkCore;
 using static Dealoware.Api.Tests.ListingTestHarness;
@@ -253,7 +255,18 @@ public class VerifiedEmailRuleTests
             texts.Add(await list.Content.ReadAsStringAsync());
 
         var events = await host.ReadAsync(db => db.EngineEvents.AsNoTracking().Where(e => e.NegotiationId == negotiation).ToListAsync());
-        texts.Add(JsonSerializer.Serialize(events));
+        // T30: the offer was the owner's, through its full bot: its row names that bot, once, and so
+        // does the owner's own copy of its message. The buyer's copies, and the rest of both, are read whole.
+        var placed = Assert.Single(events, e => e.FullBotId is not null);
+        Assert.Equal((EngineEvent.OfferPlaced, ownerSub, (Guid?)ownerBot.BotId), (placed.Type, placed.ActorSub, placed.FullBotId));
+        texts.Add(WithoutOnce(JsonSerializer.Serialize(events), $"\"FullBotId\":\"{ownerBot.BotId:D}\""));
+        foreach (var engineEvent in events)
+        {
+            texts.Add(EventMessages.Build(Guid.NewGuid(), engineEvent, buyerSub, ownerSub, null));
+            var owners = EventMessages.Build(Guid.NewGuid(), engineEvent, ownerSub, buyerSub, null);
+            texts.Add(engineEvent == placed ? WithoutOnce(owners, $"\"fullBotId\":\"{ownerBot.BotId:D}\"") : owners);
+        }
+
         // EF Core's own lines carry its SQL text (column names such as ContactEmailVerifiedAt),
         // never a value: sensitive data logging is off. Every other line is read whole.
         texts.Add(string.Join('\n', host.LogCollector.Lines.Where(l => !l.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal))));
@@ -270,6 +283,13 @@ public class VerifiedEmailRuleTests
     }
 
     // ---- helpers ----
+
+    /// <summary>The text without the one place where the part may stand; it must be there.</summary>
+    private static string WithoutOnce(string text, string part)
+    {
+        Assert.Contains(part, text, StringComparison.Ordinal);
+        return text.Remove(text.IndexOf(part, StringComparison.Ordinal), part.Length);
+    }
 
     private static async Task SetContactAsync(HttpClient client, string email)
     {

@@ -251,6 +251,9 @@ internal static class PlatformContractExamples
     /// there, which is the other party's.
     /// </summary>
     public static readonly Guid BuyerAssistant = Id("bot:buyer-assistant");
+
+    /// <summary>T30: the buyer's full bot, which the buyer's own copy of what it did names as <c>fullBotId</c>.</summary>
+    public static readonly Guid BuyerFullBot = Id("bot:buyer-full");
     public static readonly Guid FirstOffer = Id("offer:first");
     public static readonly Guid Counter = Id("offer:counter");
     public static readonly Guid WithdrawnOffer = Id("offer:withdrawn");
@@ -475,8 +478,8 @@ internal static class PlatformContractExamples
 
     /// <summary>
     /// An event message to write as an example: its event, recipient and other party; T64: and, for
-    /// a move made at the assistant doorway, the mover's assistant bot; T49: and, for feedback, the
-    /// giver's own answers.
+    /// a move made at the assistant doorway, the mover's assistant bot; T30: and, for what a person
+    /// did through a full bot, that bot; T49: and, for feedback, the giver's own answers.
     /// </summary>
     public sealed record MessageSpec(
         string Name,
@@ -496,7 +499,8 @@ internal static class PlatformContractExamples
         DateTimeOffset? EndsAt = null,
         Guid? ParticipantId = null,
         Guid? DoorwayBot = null,
-        EventMessages.FeedbackAnswers? Feedback = null)
+        EventMessages.FeedbackAnswers? Feedback = null,
+        Guid? FullBot = null)
     {
         public Guid MessageId => Id("message:" + Name);
 
@@ -510,6 +514,8 @@ internal static class PlatformContractExamples
                 replacesOfferId: Replaces, amount: Amount, currency: Currency, endsAt: EndsAt,
                 participantId: ParticipantId, participantSub: Type == EngineEvent.ParticipantSuspended ? Recipient : null, doorwayBotId: DoorwayBot);
             typeof(EngineEvent).GetProperty(nameof(EngineEvent.Id))!.SetValue(engineEvent, EventId);
+            if (FullBot is { } fullBot)
+                engineEvent.NoteFullBot(new AskingFullBot(Actor, fullBot));
             return engineEvent;
         }
 
@@ -560,11 +566,13 @@ internal static class PlatformContractExamples
             + "A stop by the platform's limit on a side's assistant rounds has reason round-limit, and is that side's move (by you or other-party).",
             EngineEvent.DoorwayStopped, At.AddMinutes(5).AddSeconds(30), SellerSub, BuyerSub, EngineEvent.ActorEngine, Negotiation: Negotiation, Reason: EngineEvent.ReasonRepeat),
         new("19-approval-needed",
-            "The buyer's assistant asked to accept the seller's offer, and the accept waits for the buyer's approval; to the buyer only, never to the other party.",
-            EngineEvent.ApprovalNeeded, At.AddMinutes(5).AddSeconds(40), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: WaitingOffer, Amount: 85m, Currency: "USD"),
+            "The buyer's assistant asked to accept the seller's offer, and the accept waits for the buyer's approval; to the buyer only, never to the other party. "
+            + "T30: botId is the buyer's own assistant bot that asked.",
+            EngineEvent.ApprovalNeeded, At.AddMinutes(5).AddSeconds(40), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: WaitingOffer, Amount: 85m, Currency: "USD", DoorwayBot: BuyerAssistant),
         new("20-approval-answered",
-            "The buyer rejected the waiting accept; to the buyer only. An approval has reason approved, and its accept also sends offer-accepted and the rest to both parties, as any accept.",
-            EngineEvent.ApprovalAnswered, At.AddMinutes(5).AddSeconds(50), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: WaitingOffer, Reason: EngineEvent.ReasonRejected),
+            "The buyer's full bot rejected the waiting accept; to the buyer only. An approval has reason approved, and its accept also sends offer-accepted and the rest to both parties, as any accept. "
+            + "T30: fullBotId is the buyer's own full bot that did it, on the buyer's copy alone; without it the buyer did it by hand, or it is not known.",
+            EngineEvent.ApprovalAnswered, At.AddMinutes(5).AddSeconds(50), BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, Offer: WaitingOffer, Reason: EngineEvent.ReasonRejected, FullBot: BuyerFullBot),
         new("21-parameters-needed",
             "The start gave the buyer's side the platform's default strategy, whose prices are never set for the person, so the buyer is asked for them; to the buyer only, never to the other party. "
             + "A copy of the side's own default with a parameter not set has reason own-default. The message names no value and no parameter: what is missing is read from GET /negotiations/{id}/strategy (guardrails.notSet).",

@@ -16,6 +16,8 @@ namespace Dealoware.Api.Events;
 /// T64 (E7.1): the mover's own copy of a move made at the assistant doorway also names, as
 /// <c>botId</c>, the mover's assistant bot that made it. A bot's ID is the same in every
 /// negotiation, so no copy to the other party holds it, nor any sign of an assistant (E7.3).
+/// T30: the same holds for <c>fullBotId</c>, the recipient's own full bot through which they did
+/// what the message tells; and <c>approval-needed</c> names, as <c>botId</c>, the assistant that asked.
 /// </para>
 /// <para>
 /// The one exception is the deal message. It carries the signed deal as its exact text, with
@@ -89,6 +91,9 @@ public static class EventMessages
             // T64 (2.3): the mark, on the mover's own copy alone; every other copy is as before.
             if (by == ByYou && engineEvent.DoorwayBotId is { } bot)
                 json.WriteString("botId", bot);
+            // T30 (E7.1): the recipient's full bot, on the same terms.
+            if (by == ByYou && engineEvent.FullBotId is { } fullBot)
+                json.WriteString("fullBotId", fullBot);
             if (engineEvent.NegotiationId is { } negotiation)
                 json.WriteString("negotiationId", negotiation);
             if (engineEvent.OfferId is { } offer)

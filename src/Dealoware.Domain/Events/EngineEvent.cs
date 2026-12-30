@@ -17,6 +17,8 @@ namespace Dealoware.Domain.Events;
 /// <para>
 /// T64 (E7.1): the event of a move made at the assistant doorway also keeps the assistant bot
 /// that made it (<see cref="DoorwayBotId"/>, the mark). A message shows it to the mover alone.
+/// T30: so does <c>approval-needed</c>, with the assistant that asked to accept; and what a
+/// participant did through a full bot keeps that bot (<see cref="FullBotId"/>), shown the same way.
 /// </para>
 /// </summary>
 public sealed class EngineEvent
@@ -75,7 +77,7 @@ public sealed class EngineEvent
     /// <summary>
     /// T22f (E5.5, E7.1, T22 task document 2.6, 2.10): an assistant's doorway accept waits for its
     /// owner. Its actor the owner, to the owner only; it names the negotiation, the offer and the
-    /// offer's amount and currency.
+    /// offer's amount and currency, and, from T30, the assistant that asked (<see cref="DoorwayBotId"/>).
     /// </summary>
     public const string ApprovalNeeded = "approval-needed";
 
@@ -200,7 +202,7 @@ public sealed class EngineEvent
     public const string NamesNoTargetText = "An event names its negotiation or its listing.";
 
     /// <summary>T64: the start of the text <see cref="Record"/> refuses a mark with, on an event that cannot carry one.</summary>
-    public const string TakesNoMarkText = "Only a participant's own move at the assistant doorway names its assistant bot.";
+    public const string TakesNoMarkText = "Only a participant's own move at the assistant doorway, or an accept that waits there, names its assistant bot.";
 
     /// <summary>T22e2 (2.10): the start of a participant's order group, <c>p:{participantId:D}</c>.</summary>
     public const string ParticipantGroupPrefix = "p:";
@@ -272,17 +274,26 @@ public sealed class EngineEvent
     /// doorway. Null for a move by hand (a <c>full</c> bot's, a pass's and an approved waiting
     /// accept included), for every event that is not a participant's own move, and for one recorded
     /// before T64. No foreign key: a cancelled bot's past moves keep its ID. The mover's own copy of
-    /// the message shows it (<c>botId</c>); the other party's never does.
+    /// the message shows it (<c>botId</c>); the other party's never does. T30: on
+    /// <see cref="ApprovalNeeded"/>, the assistant bot that asked to accept.
     /// </summary>
     public Guid? DoorwayBotId { get; private set; }
+
+    /// <summary>
+    /// T30 (E7.1): the full bot through which the participant did this, with its key or a token made
+    /// from one. Null when no full bot asked, on every event <see cref="TakesFullBot"/> does not name,
+    /// and on one recorded before T30. No foreign key, as <see cref="DoorwayBotId"/>, and never beside
+    /// it. The participant's own copy of the message shows it (<c>fullBotId</c>); no other does.
+    /// </summary>
+    public Guid? FullBotId { get; private set; }
 
     private EngineEvent() { }
 
     /// <summary>
     /// A new event. <paramref name="actor"/> follows the offer history's convention: a
     /// participant's sub, <c>engine</c> or <c>operator</c>. T64: <paramref name="doorwayBotId"/> is
-    /// the assistant bot of a move made at the doorway, taken only for the six moves
-    /// (<see cref="IsMove"/>) of a participant; anything else with one is a fault in the code.
+    /// the assistant bot of a move made at the doorway, taken only for a participant's event that
+    /// <see cref="TakesDoorwayBot"/> names; anything else with one is a fault in the code.
     /// </summary>
     public static EngineEvent Record(
         string type,
@@ -332,8 +343,9 @@ public sealed class EngineEvent
             throw new ArgumentException(NamesNoTargetText, nameof(negotiationId));
         }
 
-        // T64 (2.2): the mark is a participant's own move's, so it cannot reach another event by mistake.
-        if (doorwayBotId is { } bot && (bot == Guid.Empty || kind != ActorParticipant || !IsMove(type, reason)))
+        // T64 (2.2): the mark is a participant's own move's, so it cannot reach another event by
+        // mistake; T30: and that of an accept that waits.
+        if (doorwayBotId is { } bot && (bot == Guid.Empty || kind != ActorParticipant || !TakesDoorwayBot(type, reason)))
         {
             throw new ArgumentException(TakesNoMarkText, nameof(doorwayBotId));
         }
@@ -372,6 +384,36 @@ public sealed class EngineEvent
     public static bool IsMove(string type, string? reason)
         => type is OfferPlaced or OfferCountered or OfferAccepted or OfferDeclined or OfferWithdrawn
            || (type == NegotiationClosed && reason == ReasonParty);
+
+    /// <summary>
+    /// T64, T30: whether an event of this type and reason may name the assistant bot that made it
+    /// (<see cref="DoorwayBotId"/>): the six moves, and <c>approval-needed</c>.
+    /// </summary>
+    public static bool TakesDoorwayBot(string type, string? reason) => IsMove(type, reason) || type == ApprovalNeeded;
+
+    /// <summary>
+    /// T30 (E7.1): whether an event of this type and reason may name the full bot through which it
+    /// was made (<see cref="FullBotId"/>): the start of a negotiation, the six moves, a listing
+    /// completed, reopened or removed, the answer to a waiting accept, and the feedback on a deal.
+    /// The events that follow from one of these do not repeat it.
+    /// </summary>
+    public static bool TakesFullBot(string type, string? reason)
+        => IsMove(type, reason)
+           || type is NegotiationStarted or ListingCompleted or ListingReopened or ListingRemoved or ApprovalAnswered or DealFeedback;
+
+    /// <summary>
+    /// T30 (E7.1): keeps the full bot that is asking, when this event is what that bot's participant
+    /// did and its type takes one; changes nothing otherwise. Called where a request's events are
+    /// staged, for every one of them.
+    /// </summary>
+    public void NoteFullBot(AskingFullBot? asking)
+    {
+        if (asking is null || asking.BotId == Guid.Empty || DoorwayBotId is not null
+            || ActorKind != ActorParticipant || !string.Equals(ActorSub, asking.ParticipantSub, StringComparison.Ordinal)
+            || !TakesFullBot(Type, Reason))
+            return;
+        FullBotId = asking.BotId;
+    }
 
     /// <summary>The dedupe key of the 24-hour warning: one per negotiation and end time.</summary>
     public static string ExpiringKey(Guid negotiationId, DateTimeOffset endsAt)

@@ -12,7 +12,8 @@ namespace Dealoware.Api.Tests;
 /// no message before the deal holds another party's sub, display name, email or callback
 /// address, nor any text a user wrote; no message holds an email but the deal's; each type holds
 /// only its fields; <c>by</c> is right per recipient, <c>engine</c> for a sub that is not a party.
-/// T64-05 (S7; T64 task document 2.3, 2.5): <c>botId</c> is on the six moves alone, right after a
+/// T64-05 (S7; T64 task document 2.3, 2.5): <c>botId</c> is on the six moves and, since T30, on
+/// <c>approval-needed</c> alone, right after a
 /// <c>by</c> of <c>you</c>, the recipient's own assistant bot; no message holds another
 /// participant's bot. T47-20: <c>knowledge-waiting</c> says nothing beyond every message's own members.
 /// </summary>
@@ -44,7 +45,7 @@ public class EventPrivacyTests
         // T22e1 (task document 2.10): the stop of a side's assistant, by the round limit or the repeat.
         [EngineEvent.DoorwayStopped] = ["negotiationId", "reason"],
         // T22f (task document 2.10): a waiting accept, and the owner's answer to it.
-        [EngineEvent.ApprovalNeeded] = ["negotiationId", "offerId", "amount", "currency"],
+        [EngineEvent.ApprovalNeeded] = ["botId", "negotiationId", "offerId", "amount", "currency"],
         [EngineEvent.ApprovalAnswered] = ["negotiationId", "offerId", "reason"],
         // T63f (T63 2.10): a default copy made with a parameter not set: its reason, no value.
         [EngineEvent.ParametersNeeded] = ["negotiationId", "reason"],
@@ -158,9 +159,11 @@ public class EventPrivacyTests
         Assert.Equal(s.OwnersAssistant, bots.Single(b => b.Sub == s.Owner.Sub).Id);
         var assistant = bots.Single(b => b.Sub == s.Buyers[2].Sub);
 
-        // The scenario's assistant made two counters; its third was refused, and its accept waited.
+        // The scenario's assistant made two counters; its third was refused, and its accept waited
+        // (T30: marked too). No one of the scenario has a full bot, so no event names one.
         var made = events.Where(e => e.DoorwayBotId is not null).ToList();
-        Assert.Equal([EngineEvent.OfferCountered, EngineEvent.OfferCountered], made.Select(e => e.Type).ToArray());
+        Assert.Equal([EngineEvent.OfferCountered, EngineEvent.OfferCountered, EngineEvent.ApprovalNeeded], made.OrderBy(e => e.Sequence).Select(e => e.Type).ToArray());
+        Assert.All(events, e => Assert.Null(e.FullBotId));
         Assert.All(made, e => Assert.Equal((assistant.Id, assistant.Sub), (e.DoorwayBotId!.Value, e.ActorSub)));
 
         var marked = messages.Where(m => m.Body.TryGetProperty("botId", out _)).ToList();
@@ -176,10 +179,17 @@ public class EventPrivacyTests
         // The owner's own is in no message at all, the owner's included.
         Assert.All(messages, m => Assert.DoesNotContain(s.OwnersAssistant.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase));
 
-        // The other side was told of the same two counters, with no sign of an assistant.
+        // The other side was told of the same two counters, with no sign of an assistant, and
+        // nothing of the accept that waits.
         foreach (var e in made)
         {
             var told = messages.Where(m => m.EventId == e.Id && m.Recipient == s.Owner.Sub).ToList();
+            if (e.Type == EngineEvent.ApprovalNeeded)
+            {
+                Assert.Empty(told);
+                continue;
+            }
+
             Assert.NotEmpty(told);
             Assert.All(told, m => Assert.Equal(EventMessages.ByOtherParty, m.By));
         }

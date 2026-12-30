@@ -341,7 +341,9 @@ public class PlatformContractTests
     /// strategy and has no own default, so it records <c>parameters-needed</c> for each side. T49:
     /// the buyer gives its feedback after the first deal, and the seller the opposite one. T61:
     /// on a third listing an edit a check is not sure about, and the operator's release. T24:
-    /// last, the operator's suspension of the other buyer.
+    /// last, the operator's suspension of the other buyer. T30: the seller acts with the Platform's
+    /// pass, as a person on the website does, and so does the buyer when it gives its feedback; the
+    /// buyer's other steps are its full bot's, the reject of the waiting accept among them.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -351,7 +353,7 @@ public class PlatformContractTests
         var buyer = await PlatformPartyAsync(host);
         var other = await PlatformPartyAsync(host);
         var third = await PlatformPartyAsync(host);
-        var owner = seller.Client;
+        var owner = await ByPassAsync(host, seller.Sub);
 
         var listing = await ListingTestHarness.CreateIdAsync(owner, ListingJson);
         var first = await ListingTestHarness.StartIdAsync(buyer.Client, listing);
@@ -362,11 +364,12 @@ public class PlatformContractTests
         await ListingTestHarness.OkAsync(owner.PostAsync($"/offers/{termsOnly}/withdraw", null));
         await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 439.99m));
         var version = (await ListingTestHarness.ListingAsync(host, listing)).Version;
-        await ListingTestHarness.EditOkAsync(owner, listing, ListingJson.Replace("Cafe racer", "Cafe racer, repainted", StringComparison.Ordinal), version);
+        // An edit names the version it read, which the pass client's version 1 signature cannot cover; no edit's event names a bot.
+        await ListingTestHarness.EditOkAsync(seller.Client, listing, ListingJson.Replace("Cafe racer", "Cafe racer, repainted", StringComparison.Ordinal), version);
         var paused = await ListingTestHarness.StartIdAsync(other.Client, listing);
         var accepted = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, first, 434.99m));
         await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, accepted));
-        await DealFeedbackSupport.GivenAsync(buyer.Client, first, wentThrough: true, "up");
+        await DealFeedbackSupport.GivenAsync(await ByPassAsync(host, buyer.Sub), first, wentThrough: true, "up");
         await DealFeedbackSupport.GivenAsync(owner, first, wentThrough: false, "down");
         await ListingTestHarness.OkAsync(NegotiationDealHelper.ReopenAsync(owner, listing));
         var last = await ListingTestHarness.StartIdAsync(third.Client, listing);
@@ -407,7 +410,7 @@ public class PlatformContractTests
 
         // T61: a listing whose edit a check is not sure about is held, then released by the operator.
         var held = await ListingTestHarness.CreateIdAsync(owner);
-        await FieldCheckTestSupport.HoldByEditAsync(host, owner, held);
+        await FieldCheckTestSupport.HoldByEditAsync(host, seller.Client, held);
         await FieldCheckTestSupport.ReleaseOkAsync(host, held);
 
         // T47: what the buyer's assistant learned waits for the buyer.
@@ -459,11 +462,16 @@ public class PlatformContractTests
         }
     }
 
+    /// <summary>T30: a client that acts as the person, with a pass of the Platform's, and through no bot.</summary>
+    private static async Task<HttpClient> ByPassAsync(PlatformTestHost host, string sub)
+        => host.CreateDefaultClient(new PassSigner(host, await PlatformTestSupport.IssuePassAsync(host, sub, PlatformTestSupport.NewSession())));
+
     /// <summary>
     /// T64-08 (E7.1, E7.3; T64 task document 2.6): the counter's example is the mover's own copy of
     /// a move its assistant made at the doorway, and its <c>botId</c> is that assistant: the
-    /// buyer's, never the seller's bot of requests 03 to 05. No other example has the member, and
-    /// none, the deal's included, holds the ID of a bot that is not its recipient's.
+    /// buyer's, never the seller's bot of requests 03 to 05. T30: only the accept that waits
+    /// (19) has the member too, and only the answer to it (20) has <c>fullBotId</c>, the buyer's full
+    /// bot. No example, the deal's included, holds the ID of a bot that is not its recipient's.
     /// </summary>
     [Fact]
     public void T64_08_TheAssistantsCounter_NamesItsRecipientsOwnBot_AndNoExampleNamesAnothers()
@@ -480,10 +488,23 @@ public class PlatformContractTests
         // Whose bots they are: the seller's by the call that makes it, the buyer's by its key's calls.
         Assert.Equal($"/platform/participants/{SellerSub}/bots", RequestExample.Read("03-create-bot").Target);
         Assert.Contains(Bot.ToString("D"), RequestExample.Read("04-replace-bot-key").Target, StringComparison.Ordinal);
-        var ownerOf = new Dictionary<Guid, string> { [Bot] = SellerSub, [BuyerAssistant] = BuyerSub };
+        var waits = MessageExample.Read("19-approval-needed");
+        Assert.Equal(
+            ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "botId", "negotiationId", "offerId", "amount", "currency"],
+            waits.Json.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal((EventMessages.ByYou, BuyerAssistant), (waits.Json.GetProperty("by").GetString(), waits.Json.GetProperty("botId").GetGuid()));
+        var answered = MessageExample.Read("20-approval-answered");
+        Assert.Equal(
+            ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "fullBotId", "negotiationId", "offerId", "reason"],
+            answered.Json.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal((EventMessages.ByYou, BuyerFullBot), (answered.Json.GetProperty("by").GetString(), answered.Json.GetProperty("fullBotId").GetGuid()));
+
+        var ownerOf = new Dictionary<Guid, string> { [Bot] = SellerSub, [BuyerAssistant] = BuyerSub, [BuyerFullBot] = BuyerSub };
+        Assert.Equal(3, ownerOf.Count);
         foreach (var example in PlatformContract.Names("messages").Select(MessageExample.Read))
         {
-            Assert.Equal(example.Name == counter.Name, example.Json.TryGetProperty("botId", out _));
+            Assert.Equal(example.Name == counter.Name || example.Name == waits.Name, example.Json.TryGetProperty("botId", out _));
+            Assert.Equal(example.Name == answered.Name, example.Json.TryGetProperty("fullBotId", out _));
             var recipient = example.Json.GetProperty("recipient").GetString();
             foreach (var (bot, owner) in ownerOf)
             {

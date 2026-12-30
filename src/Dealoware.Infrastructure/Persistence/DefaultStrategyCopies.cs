@@ -47,7 +47,8 @@ public sealed class DefaultStrategyCopies
         _choices = new DefaultChoicesRepository(db);
         _platform = new PlatformDefaultStrategyRepository(db);
         _profiles = new StrategyDefaultsRepository(db);
-        _events = new EngineEventLog(db);
+        // T30: parameters-needed, the one event staged here, never names a full bot.
+        _events = new EngineEventLog(db, asking: null);
     }
 
     /// <summary>

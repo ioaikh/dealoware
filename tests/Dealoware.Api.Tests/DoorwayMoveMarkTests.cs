@@ -21,7 +21,7 @@ public sealed class DoorwayMoveMarkHost : DoorwayHost
 /// <summary>
 /// T64-01 to T64-04 (E7.1, E7.2, E7.3, S6; T64 task document 2.2, 2.3, 2.5): the mark on a move
 /// made at the assistant doorway. <see cref="EngineEvent.Record"/> takes it for a participant's
-/// six moves and refuses it for everything else; each of the six moves, by an assistant key and
+/// six moves and, since T30, for the accept that waits, and refuses it for everything else; each of the six moves, by an assistant key and
 /// by a token made from it, stores the bot that made it, and the events that follow from a move
 /// store none; every move by hand stores none (a participant key, a <c>full</c> bot's key, a
 /// pass, the accept an approval makes); the mover's own copy of the message, to the Platform and
@@ -97,10 +97,11 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
     [Fact]
     public void T64_01_Record_RefusesTheMark_OnEveryOtherType_AndOnACloseThatIsNotAPartys()
     {
+        // T30: approval-needed takes it too (FullBotMarkTests), so it is not among the others.
         // T24's participant-suspended and T47's knowledge-waiting name no negotiation, so each is
         // recorded in its own form below.
-        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended, EngineEvent.KnowledgeWaiting]).ToList();
-        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 2, others.Count);
+        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended, EngineEvent.KnowledgeWaiting, EngineEvent.ApprovalNeeded]).ToList();
+        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 3, others.Count);
         foreach (var type in others)
         {
             foreach (var reason in new[] { null, EngineEvent.ReasonParty })
@@ -286,11 +287,12 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
         Assert.Contains(byPass, e => e.Type == EngineEvent.OfferAccepted && e.ActorSub == passed.Buyer.Sub);
         Assert.All(byPass, e => Assert.Null(e.DoorwayBotId));
 
-        // Of the third negotiation, only the assistant's own offer is marked: not the wait it
-        // asked for, nor the answer, nor the accept its owner's approval made.
+        // Of the third negotiation, only the assistant's own offer and, since T30, the wait it
+        // asked for are marked: not the answer, nor the accept its owner's approval made.
         var byApproval = await EventTestSupport.EventsOfNegotiationAsync(_host, approved.Negotiation);
-        var marked = Assert.Single(byApproval, e => e.DoorwayBotId is not null);
-        Assert.Equal((EngineEvent.OfferPlaced, (Guid?)assistants, (Guid?)approved.Buyer.BotId), (marked.Type, marked.OfferId, marked.DoorwayBotId));
+        Assert.Equal(
+            [(EngineEvent.OfferPlaced, (Guid?)assistants, (Guid?)approved.Buyer.BotId), (EngineEvent.ApprovalNeeded, waitingOffer, approved.Buyer.BotId)],
+            byApproval.Where(e => e.DoorwayBotId is not null).Select(e => (e.Type, e.OfferId, e.DoorwayBotId)).ToArray());
         Assert.Single(byApproval, e => e.Type == EngineEvent.ApprovalNeeded);
         Assert.Single(byApproval, e => e.Type == EngineEvent.ApprovalAnswered);
         Assert.Equal(approved.Buyer.Sub, Assert.Single(byApproval, e => e.Type == EngineEvent.OfferAccepted).ActorSub);
@@ -405,7 +407,9 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
             {
                 Assert.DoesNotContain(mover.BotId.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain(other.BotId.ToString("D"), m.Request.Body, StringComparison.OrdinalIgnoreCase);
-                Assert.DoesNotContain("botId", m.Request.Body, StringComparison.OrdinalIgnoreCase);
+                // The other side moves with its full bot's key, so its own copies may name that bot (T30).
+                Assert.DoesNotContain("\"botId\"", m.Request.Body, StringComparison.OrdinalIgnoreCase);
+                Assert.True(m.By == EventMessages.ByYou || !m.Request.Body.Contains("botId", StringComparison.OrdinalIgnoreCase), m.Request.Body);
             });
             await ListingTestHarness.ReadAsync(_host, FreeLeaseAsync);
         }

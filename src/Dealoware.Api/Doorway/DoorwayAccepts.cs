@@ -272,7 +272,7 @@ public sealed class DoorwayAccepts
 
                     _eventLog.Stage(EngineEvent.Record(
                         EngineEvent.ApprovalNeeded, now, caller.Sub, negotiationId: negotiationId, offerId: offerId,
-                        amount: offer.Amount, currency: offer.Currency));
+                        amount: offer.Amount, currency: offer.Currency, doorwayBotId: caller.BotId));
                 }
 
                 var receipt = WaitsReceipt(waitingId, offerId);
