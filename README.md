@@ -1590,8 +1590,8 @@ Three event types (see [Events and Callback Addresses](#events-and-callback-addr
 
 | Type | Reason | When | To |
 |------|--------|------|----|
-| `approval-needed` | none | A waiting accept is recorded | Its owner only (`by` `you`), with `negotiationId`, `offerId`, `amount`, `currency` |
-| `approval-answered` | `approved` or `rejected` | The owner decides | Its owner only, with `negotiationId`, `offerId`; an approval's accept also sends `offer-accepted`, `deal` and the rest to both, as any accept |
+| `approval-needed` | none | A waiting accept is recorded | Its owner only (`by` `you`), with `botId` (the assistant that asked), `negotiationId`, `offerId`, `amount`, `currency` |
+| `approval-answered` | `approved` or `rejected` | The owner decides | Its owner only, with `negotiationId`, `offerId`, and `fullBotId` when a `full` bot decided; an approval's accept also sends `offer-accepted`, `deal` and the rest to both, as any accept |
 | `doorway-stopped` | `round-limit` | The platform's round limit first stops a side | Both parties (`by` `you` for the stopped side's owner, `other-party` for the other) |
 | `doorway-stopped` | `repeat` | The repeat stop acts | Both parties (`by` `engine`) |
 | `doorway-stopped` | `daily-limit` | A side's daily call limit first refuses it that day | That side's owner only |
@@ -1610,7 +1610,7 @@ What a bot did is marked for its own side only: on the copy to the person whose 
 
 A message has at most one of the two. An accept that a `full` bot approves is marked twice: `approval-answered` and the `offer-accepted` it makes.
 
-Beside `by` `you` on these types, neither member means by hand (a participant key, its token or a pass), or not known: recorded before the member's step, or recorded or sent by a release without it. The events that follow from an act (`offer-cancelled`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `deal`, and a `negotiation-closed` that a removed or completed listing makes) never have either, whoever acted; nor has anything the engine or the operator did.
+Beside `by` `you` on these types, neither member means by hand (a participant key, its token or a pass), or not known: recorded before the member's step, or recorded or sent by a release without it. On `approval-needed` it is always the second, because only an assistant asks. The events that follow from an act (`offer-cancelled`, `negotiation-paused`, `negotiation-resumed`, `listing-reserved`, `deal`, and a `negotiation-closed` that a removed or completed listing makes) never have either, whoever acted; nor has anything the engine or the operator did.
 
 #### Not covered here
 
