@@ -116,6 +116,7 @@ public static class DependencyInjection
         services.AddSingleton<Speed.AssistantSettings>();
         services.AddScoped<INegotiationRepository, NegotiationRepository>();
         services.AddScoped<IOfferRepository, OfferRepository>();
+        services.TryAddScoped<Dealoware.Domain.Events.IAskingFullBot, NoAskingFullBot>();
         services.AddScoped<Dealoware.Domain.Events.IEngineEventLog, EngineEventLog>();
         services.AddScoped<IAcceptGrantRepository, AcceptGrantRepository>();
         services.AddScoped<IListingReservationRepository, ListingReservationRepository>();

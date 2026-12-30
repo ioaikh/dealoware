@@ -4,7 +4,7 @@
   "headers": {
     "Dealoware-Message-Id": "8c004251-3e4a-435d-ac7a-36fd469a04e1",
     "Dealoware-Key-Id": "contract-test-events",
-    "Dealoware-Signature": "j_2WFOpTQnyqGT0OeRzprtsslMIlDULdjnXdTYvsSrUrzsirzamghif3LfqmMRpwSlfJ67U8FqLYA29F_MLYEw"
+    "Dealoware-Signature": "iCoutdLD86MsGtOOsLGf0nLHHa3B0lSvIi-VSvEvV7huQfXLo_CWe7kuc7abMbzB_mLKILlmdmDVWnLKfjfQNQ"
   },
   "body": "{\"kind\":\"dealoware.event\",\"id\":\"8c004251-3e4a-435d-ac7a-36fd469a04e1\",\"eventId\":\"166e1166-2838-40f4-be56-40faff2a87df\",\"type\":\"knowledge-waiting\",\"formatVersion\":1,\"time\":\"2026-12-23T15:03:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\"}"
 }

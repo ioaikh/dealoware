@@ -37,6 +37,9 @@ public class EngineEventEntityConfiguration : IEntityTypeConfiguration<EngineEve
         // T64: the assistant bot of a doorway move; no foreign key and no index, as the history's.
         builder.Property(e => e.DoorwayBotId);
 
+        // T30: the full bot through which a participant did it, on the same terms.
+        builder.Property(e => e.FullBotId);
+
         builder.Property(e => e.OrderGroup).IsRequired().HasMaxLength(EventDelivery.MaxOrderGroupLength);
         builder.Ignore(e => e.IsListingEvent);
         builder.Ignore(e => e.NamesOnlyItsParticipant);

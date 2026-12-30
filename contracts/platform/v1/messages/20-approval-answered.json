@@ -1,10 +1,10 @@
 {
-  "description": "The buyer rejected the waiting accept; to the buyer only. An approval has reason approved, and its accept also sends offer-accepted and the rest to both parties, as any accept.",
+  "description": "The buyer's full bot rejected the waiting accept; to the buyer only. An approval has reason approved, and its accept also sends offer-accepted and the rest to both parties, as any accept. T30: fullBotId is the buyer's own full bot that did it, on the buyer's copy alone; without it the buyer did it by hand, or it is not known.",
   "type": "approval-answered",
   "headers": {
     "Dealoware-Message-Id": "db79ec2f-1124-4416-a1b9-832686330924",
     "Dealoware-Key-Id": "contract-test-events",
-    "Dealoware-Signature": "DvPC3jxKLTPUk-Y6rI8wnThBeUIbzWeBr7WqcWFbN2V_IyPND9fpD97zhlZfkbHiRRGQrxdFfuvsHpMtHfILDQ"
+    "Dealoware-Signature": "ahvM8rl4oo5tfE-wQa4dZeWyEBXVPX9MnsczrkxrR31D6RiN7NMQNrrfo6GLf4m9zqw4HCKZfIF0wJXT_bsOAA"
   },
-  "body": "{\"kind\":\"dealoware.event\",\"id\":\"db79ec2f-1124-4416-a1b9-832686330924\",\"eventId\":\"222806b4-11a7-4332-baa8-63ec33a95165\",\"type\":\"approval-answered\",\"formatVersion\":1,\"time\":\"2026-12-23T15:05:50.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"offerId\":\"0986acea-7eda-4eed-b629-ebde31f41d9a\",\"reason\":\"rejected\"}"
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"db79ec2f-1124-4416-a1b9-832686330924\",\"eventId\":\"222806b4-11a7-4332-baa8-63ec33a95165\",\"type\":\"approval-answered\",\"formatVersion\":1,\"time\":\"2026-12-23T15:05:50.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\",\"fullBotId\":\"40ef001c-22dd-4f3d-aa1f-3a3b556618e8\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\",\"offerId\":\"0986acea-7eda-4eed-b629-ebde31f41d9a\",\"reason\":\"rejected\"}"
 }

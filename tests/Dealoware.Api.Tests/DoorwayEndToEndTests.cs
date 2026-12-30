@@ -206,16 +206,20 @@ public class DoorwayEndToEndTests : IClassFixture<DoorwayEndToEndHost>
                     Assert.False(delivery.Body.Contains(value, StringComparison.OrdinalIgnoreCase), $"{told.Type}: {delivery.Body}");
 
                 // T64-06: a move an assistant made names it to its own side alone; the place is
-                // the buyer's assistant's and the counter the seller's; nothing else is marked,
-                // the accept made on the owner's approval included.
+                // the buyer's assistant's and the counter the seller's; T30: and so does the
+                // accept that waits, the buyer's assistant's; nothing else is marked, the accept
+                // made on the owner's approval included.
                 Guid? expected = (told.Type, delivery.RecipientSub) switch
                 {
                     (EngineEvent.OfferPlaced, var sub) when sub == buyer.Sub => buyer.BotId,
                     (EngineEvent.OfferCountered, var sub) when sub == seller.Sub => seller.BotId,
+                    (EngineEvent.ApprovalNeeded, var sub) when sub == buyer.Sub => buyer.BotId,
                     _ => null
                 };
                 var named = JsonDocument.Parse(delivery.Body).RootElement.TryGetProperty("botId", out var botId) ? botId.GetGuid() : (Guid?)null;
                 Assert.True(expected == named, $"{told.Type}: {delivery.Body}");
+                // T30: the owners act through the Platform's pass, so no full bot is named.
+                Assert.DoesNotContain("fullBotId", delivery.Body, StringComparison.Ordinal);
             }
         }
 

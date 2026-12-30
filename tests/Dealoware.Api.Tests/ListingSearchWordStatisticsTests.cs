@@ -31,28 +31,29 @@ public class ListingSearchWordStatisticsTests
 
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, T17's, T18's, T20's, T21's, T62's, T22's, T63's, T64's first, T49's, T24's, T61's, T64's drop, T47's, T23's and T28's last.
-        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^3]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^4]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^5]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^6]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^7]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^8]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^9]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^10]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^11]);
-        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^12]);
-        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^13]);
-        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^14]);
-        Assert.Equal(T17Events.MigrationId, ordered[^15]);
-        Assert.Equal(T16OfferHistory.MigrationId, ordered[^16]);
-        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^17]);
-        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^18]);
-        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^19]);
-        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^20]);
-        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^21]);
+        // T12's migration comes after it (T12 spec §10.3), T13's after that (T13 spec §15), T15's, T16's, T17's, T18's, T20's, T21's, T62's, T22's, T63's, T64's first, T49's, T24's, T61's, T64's drop, T47's, T23's, T28's and T30's last.
+        Assert.Equal(T30FullBotMark.MigrationId, ordered[^1]);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^2]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^3]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^4]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^5]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^6]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^7]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^8]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^9]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^10]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^11]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^12]);
+        Assert.Equal(T21StrategyGuardrails.MigrationId, ordered[^13]);
+        Assert.Equal(T20PlatformCaller.MigrationId, ordered[^14]);
+        Assert.Equal(T18SpeedLimits.MigrationId, ordered[^15]);
+        Assert.Equal(T17Events.MigrationId, ordered[^16]);
+        Assert.Equal(T16OfferHistory.MigrationId, ordered[^17]);
+        Assert.Equal(T15OfferOpenSlots.MigrationId, ordered[^18]);
+        Assert.Equal(NegotiationDealAndReservations.MigrationId, ordered[^19]);
+        Assert.Equal(NegotiationOwnerIntentLength.MigrationId, ordered[^20]);
+        Assert.Equal(ListingSearchWordStatistics.MigrationId, ordered[^21]);
+        Assert.Equal(ListingSearchWordList.MigrationId, ordered[^22]);
 
         var id = ListingSearchWordStatistics.MigrationId;
         var migration = ReleaseMigrationRules.Read(id, string.Empty, migrations[id]);

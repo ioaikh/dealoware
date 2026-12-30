@@ -1977,6 +1977,9 @@ namespace Dealoware.Infrastructure.Persistence.Migrations
                     b.Property<int>("FormatVersion")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("FullBotId")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("TEXT");
 

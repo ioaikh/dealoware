@@ -15,7 +15,7 @@ namespace Dealoware.Api.Tests;
 
 /// <summary>
 /// T63-25 (task document 2.18, 3.6, 3.7): migration 27, <c>T63DefaultStrategies</c>, is the 27th,
-/// followed only by T64's first (migration 28), T49's (29), T24's (30), T61's (31), T64's drop (32), T47's (33), T23's (34) and T28's (35), and sorts after T22's; it only adds, with no raw SQL and no data, the three tables
+/// followed only by T64's first (migration 28), T49's (29), T24's (30), T61's (31), T64's drop (32), T47's (33), T23's (34), T28's (35) and T30's (36), and sorts after T22's; it only adds, with no raw SQL and no data, the three tables
 /// <c>PlatformDefaultStrategies</c>, <c>ParticipantDefaultChoices</c> and
 /// <c>NegotiationSideGoals</c> with their keys, indexes and checks, the three columns of
 /// <c>AttachedStrategies</c> and the new marker of <c>Negotiations</c> with its filtered index, and
@@ -53,23 +53,24 @@ public class DefaultStrategyMigrationTests
     ];
 
     [Fact]
-    public void T63_25_TheMigration_Is27th_FollowedOnlyByT64sT49sT24sT61sT47sT23sAndT28s_SortsAfterT22s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
+    public void T63_25_TheMigration_Is27th_FollowedOnlyByT64sT49sT24sT61sT47sT23sT28sAndT30s_SortsAfterT22s_OnlyAdds_WithNoRawSqlAndNoData_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        // T64's first migration (28), T49's (29), T24's (30), T61's (31), T64's drop (32), T47's (33), T23's (34) and T28's (35) come after it.
-        Assert.Equal(35, ordered.Count);
-        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^3]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^4]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^5]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^6]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^7]);
-        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^8]);
-        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^9]);
-        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^10]);
-        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^11]);
+        // T64's first migration (28), T49's (29), T24's (30), T61's (31), T64's drop (32), T47's (33), T23's (34), T28's (35) and T30's (36) come after it.
+        Assert.Equal(36, ordered.Count);
+        Assert.Equal(T30FullBotMark.MigrationId, ordered[^1]);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^2]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^3]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^4]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^5]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^6]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^7]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^8]);
+        Assert.Equal(T64DoorwayMoveMark.MigrationId, ordered[^9]);
+        Assert.Equal(T63DefaultStrategies.MigrationId, ordered[^10]);
+        Assert.Equal(T22AssistantDoorway.MigrationId, ordered[^11]);
+        Assert.Equal(T62StrategyCopyAtStart.MigrationId, ordered[^12]);
         Assert.EndsWith("_T63DefaultStrategies", T63DefaultStrategies.MigrationId, StringComparison.Ordinal);
         // Its ID was made when it was written, so it sorts after T22's.
         Assert.True(string.CompareOrdinal(T63DefaultStrategies.MigrationId, T22AssistantDoorway.MigrationId) > 0);

@@ -13,8 +13,8 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// CE-01 (E4.1, E4.3, E6.1): migration 35, <c>T28NegotiationContactEmail</c>, is the newest and only
-/// adds: four columns of <c>Negotiations</c> and one of <c>PlatformUses</c>, all nullable, with no
+/// CE-01 (E4.1, E4.3, E6.1): migration 35, <c>T28NegotiationContactEmail</c>, is followed only by T30's
+/// (migration 36) and only adds: four columns of <c>Negotiations</c> and one of <c>PlatformUses</c>, all nullable, with no
 /// default, index or constraint, as the model has them; it passes the release check. On both
 /// databases: what the previous release stored keeps its values with the new columns empty, its
 /// inserts still work after the migration, and down and up again. SQLite always; the PostgreSQL case
@@ -32,20 +32,21 @@ public class NegotiationContactEmailMigrationTests
     ];
 
     [Fact]
-    public void CE_01_TheMigration_IsThe35thAndNewest_OnlyAddsFiveEmptyColumns_AndPassesTheReleaseCheck()
+    public void CE_01_TheMigration_IsThe35th_FollowedOnlyByT30s_OnlyAddsFiveEmptyColumns_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(35, ordered.Count);
-        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
+        Assert.Equal(36, ordered.Count);
+        Assert.Equal(T30FullBotMark.MigrationId, ordered[^1]);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^2]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^3]);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
         var source = root is null
             ? string.Empty
             : File.ReadAllText(Path.Combine(root, ReleaseMigrationRules.MigrationsFolder, T28NegotiationContactEmail.MigrationId + ".cs"));
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
-            ordered.SkipLast(1).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+            ordered.SkipLast(2).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         var migration = ReleaseMigrationRules.Read(T28NegotiationContactEmail.MigrationId, source, migrations[T28NegotiationContactEmail.MigrationId]);
         Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
 

@@ -123,6 +123,8 @@ builder.Services.AddHostedService<Dealoware.Api.Speed.SpeedCleanupService>();
 
 // T18 (E6.6, task document §2.8): the copy's one store of checked credentials.
 builder.Services.AddSingleton(provider => new Dealoware.Api.Auth.CallerCheck(provider.GetRequiredService<TimeProvider>()));
+// T30 (E7.1): the event log asks which full bot is asking; the checked caller answers.
+builder.Services.AddScoped<Dealoware.Domain.Events.IAskingFullBot, Dealoware.Api.Auth.AskingFullBotOfRequest>();
 
 // T11 (spec §3.1, §10.2): the one search function, with its time limit (tests replace it).
 builder.Services.AddSingleton(Dealoware.Application.Search.ListingSearchTimeLimit.Default);

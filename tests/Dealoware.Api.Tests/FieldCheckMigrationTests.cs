@@ -12,7 +12,7 @@ using Npgsql;
 namespace Dealoware.Api.Tests;
 
 /// <summary>
-/// T61-24 (task document 3.1): migration 31, <c>T61FieldChecks</c>, is followed only by the counter's drop (migration 32), T47's (migration 33), T23's (migration 34) and T28's (migration 35). It makes the four
+/// T61-24 (task document 3.1): migration 31, <c>T61FieldChecks</c>, is followed only by the counter's drop (migration 32), T47's (migration 33), T23's (migration 34), T28's (migration 35) and T30's (migration 36). It makes the four
 /// tables <c>FieldCheckChains</c>, <c>FieldCheckTerms</c>, <c>FieldTermProposals</c> and
 /// <c>ListingHolds</c> with their keys and indexes and does nothing else: no change to an existing
 /// table, no raw SQL, no data; it passes the release check. The grants, the database check's lists and
@@ -31,18 +31,19 @@ public class FieldCheckMigrationTests
     private static readonly string[] NewTables = [FieldCheckChain.TableName, FieldCheckTerm.TableName, FieldTermProposal.TableName, ListingHold.TableName];
 
     [Fact]
-    public void T61_24_TheMigration_IsFollowedOnlyByTheCountersDropT47sT23sAndT28s_OnlyMakesTheFourTables_AndPassesTheReleaseCheck()
+    public void T61_24_TheMigration_IsFollowedOnlyByTheCountersDropT47sT23sT28sAndT30s_OnlyMakesTheFourTables_AndPassesTheReleaseCheck()
     {
         var migrations = ReleaseMigrationRules.MigrationsOfTheApp();
         var ordered = migrations.Keys.Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(35, ordered.Count);
-        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^1]);
-        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^2]);
-        Assert.Equal(T47Knowledge.MigrationId, ordered[^3]);
-        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^4]);
-        Assert.Equal(T61FieldChecks.MigrationId, ordered[^5]);
-        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^6]);
-        Assert.Equal(T49Ratings.MigrationId, ordered[^7]);
+        Assert.Equal(36, ordered.Count);
+        Assert.Equal(T30FullBotMark.MigrationId, ordered[^1]);
+        Assert.Equal(T28NegotiationContactEmail.MigrationId, ordered[^2]);
+        Assert.Equal(T23PhotosAndProhibitedList.MigrationId, ordered[^3]);
+        Assert.Equal(T47Knowledge.MigrationId, ordered[^4]);
+        Assert.Equal(T64DropParticipantBudgets_Contract.MigrationId, ordered[^5]);
+        Assert.Equal(T61FieldChecks.MigrationId, ordered[^6]);
+        Assert.Equal(T24ReportsSuspensionBlocking.MigrationId, ordered[^7]);
+        Assert.Equal(T49Ratings.MigrationId, ordered[^8]);
         Assert.EndsWith("_T61FieldChecks", T61FieldChecks.MigrationId, StringComparison.Ordinal);
 
         var root = ReleaseMigrationRules.FindRepoRoot();
@@ -50,7 +51,7 @@ public class FieldCheckMigrationTests
             ? string.Empty
             : File.ReadAllText(Path.Combine(root, ReleaseMigrationRules.MigrationsFolder, T61FieldChecks.MigrationId + ".cs"));
         var releasedTables = ReleaseMigrationRules.TablesCreatedBy(
-            ordered.SkipLast(5).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
+            ordered.SkipLast(6).Select(id => ReleaseMigrationRules.Read(id, string.Empty, migrations[id])));
         var migration = ReleaseMigrationRules.Read(T61FieldChecks.MigrationId, source, migrations[T61FieldChecks.MigrationId]);
 
         Assert.Empty(ReleaseMigrationRules.Check([migration], new HashSet<string>(), releasedTables));
