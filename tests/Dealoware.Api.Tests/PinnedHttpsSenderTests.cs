@@ -413,25 +413,93 @@ public class PinnedHttpsSenderTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => counting);
     }
 
+    /// <summary>
+    /// A receiver sends its full chain: with its intermediate certificate it is called, and without it, it is
+    /// not. The root is trusted in both.
+    /// </summary>
+    [IntermediateTheory]
+    [InlineData(true, OutboundOutcome.Delivered)]
+    [InlineData(false, OutboundOutcome.Failed)]
+    public async Task T17_23_AReceiver_SendsItsIntermediateCertificate(bool sends, OutboundOutcome outcome)
+    {
+        using var root = Issuer("Dealoware test root");
+        using var intermediate = Issuer("Dealoware test intermediate", root);
+        await using var receiver = TestReceiver.StartWith(PublicPart(root), ForTheReceiver(intermediate), sends ? [intermediate] : []);
+        var sender = new PinnedHttpsSender(TestHostResolver.ForReceiver(), NoExtra, receiver.Hooks);
+
+        var result = await sender.PostAsync(Call("https://receiver.test/hook"), CancellationToken.None);
+
+        Assert.Equal(outcome, result.Outcome);
+        Assert.Equal(1, receiver.Connections);
+        Assert.Equal(sends ? 1 : 0, receiver.Requests.Count);
+    }
+
+    /// <summary>A trusted certificate that names where its revocation can be looked up: the call goes out, and nobody is asked.</summary>
+    [Fact]
+    public async Task T17_22_TheSender_AsksNoRevocationAddress_ThatACertificateNames()
+    {
+        using var named = new TcpListener(IPAddress.Loopback, 0);
+        named.Start();
+        var address = $"http://127.0.0.1:{((IPEndPoint)named.LocalEndpoint).Port}/";
+        using var root = Issuer("Dealoware test root");
+        await using var receiver = TestReceiver.StartWith(PublicPart(root), ForTheReceiver(root,
+            CertificateRevocationListBuilder.BuildCrlDistributionPointExtension([address + "revoked.crl"]),
+            new X509AuthorityInformationAccessExtension([address + "status"], null)));
+        var sender = new PinnedHttpsSender(TestHostResolver.ForReceiver(), NoExtra, receiver.Hooks);
+
+        var result = await sender.PostAsync(Call("https://receiver.test/hook"), CancellationToken.None);
+
+        Assert.Equal(OutboundOutcome.Delivered, result.Outcome);
+        Assert.False(named.Pending(), "An address that the certificate names was called.");
+    }
+
     /// <summary>A certificate for the receiver's name whose issuer is not sent with it; it names where the issuer is.</summary>
     private static X509Certificate2 CertificateThatNames(string issuerAddress)
     {
-        var now = DateTimeOffset.UtcNow;
-        using var issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var issuerRequest = new CertificateRequest("CN=Dealoware test issuer", issuerKey, HashAlgorithmName.SHA256);
-        issuerRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        using var issuer = issuerRequest.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(1));
+        using var issuer = Issuer("Dealoware test issuer");
+        return ForTheReceiver(issuer, new X509AuthorityInformationAccessExtension(null, [issuerAddress]));
+    }
 
+    /// <summary>A certificate that signs others, with its key: signed by <paramref name="by"/>, or by itself.</summary>
+    private static X509Certificate2 Issuer(string name, X509Certificate2? by = null)
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        if (by is null)
+            return request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(1));
+        using var issued = request.Create(by, by.NotBefore, by.NotAfter, RandomNumberGenerator.GetBytes(8));
+        return issued.CopyWithPrivateKey(key);
+    }
+
+    /// <summary>A certificate for the receiver's name, with its key, signed by <paramref name="issuer"/>.</summary>
+    private static X509Certificate2 ForTheReceiver(X509Certificate2 issuer, params X509Extension[] more)
+    {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=" + TestReceiver.Name, key, HashAlgorithmName.SHA256);
         var names = new SubjectAlternativeNameBuilder();
         names.AddDnsName(TestReceiver.Name);
         request.CertificateExtensions.Add(names.Build());
-        request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, [issuerAddress]));
-        using var issued = request.Create(issuer, now.AddMinutes(-5), now.AddDays(1), RandomNumberGenerator.GetBytes(8));
+        foreach (var extension in more)
+            request.CertificateExtensions.Add(extension);
+        using var issued = request.Create(issuer, issuer.NotBefore, issuer.NotAfter, RandomNumberGenerator.GetBytes(8));
         using var withKey = issued.CopyWithPrivateKey(key);
         // Through PKCS#12, so the Windows TLS stack can use the private key.
         return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
+    }
+
+    private static X509Certificate2 PublicPart(X509Certificate2 certificate)
+        => X509CertificateLoader.LoadCertificate(certificate.Export(X509ContentType.Cert));
+
+    /// <summary>Not on Windows, where a test server's intermediate certificate is put into the user's own certificate store to be sent.</summary>
+    private sealed class IntermediateTheoryAttribute : TheoryAttribute
+    {
+        public IntermediateTheoryAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+                Skip = "On Windows a server sends its intermediate certificate from the certificate store; a test does not write there.";
+        }
     }
 
     private sealed class SilentResolver : IHostResolver

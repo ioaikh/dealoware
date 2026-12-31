@@ -181,14 +181,7 @@ public sealed class PinnedHttpsSender : IOutboundSender
             {
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 ApplicationProtocols = [SslApplicationProtocol.Http11],
-                // The certificate is checked with what came with it and what the machine has. Both
-                // lines are needed: neither is the default of a policy.
-                CertificateChainPolicy = new X509ChainPolicy
-                {
-                    DisableCertificateDownloads = true,
-                    RevocationMode = X509RevocationMode.NoCheck
-                },
-                RemoteCertificateValidationCallback = _hooks.TrustedRoot is null ? null : ValidateWithTestRoot
+                CertificateChainPolicy = NewCertificatePolicy()
             },
             ConnectCallback = (context, ct) => ConnectAsync(host, ownHost, context.DnsEndPoint.Port, ct)
         };
@@ -327,20 +320,25 @@ public sealed class PinnedHttpsSender : IOutboundSender
     private static IPAddress Plain(IPAddress address)
         => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
-    private bool ValidateWithTestRoot(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    /// <summary>
+    /// The certificate is checked with what came with it and what the machine has. Both settings are
+    /// needed: neither is the default of a policy. A test's own root is trusted in place of the machine's,
+    /// under the same policy.
+    /// </summary>
+    private X509ChainPolicy NewCertificatePolicy()
     {
-        if (certificate is null || errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch)
-                                || errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable))
+        var policy = new X509ChainPolicy
         {
-            return false;
+            DisableCertificateDownloads = true,
+            RevocationMode = X509RevocationMode.NoCheck
+        };
+        if (_hooks.TrustedRoot is { } root)
+        {
+            policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            policy.CustomTrustStore.Add(root);
         }
 
-        using var own = new X509Chain();
-        own.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        own.ChainPolicy.CustomTrustStore.Add(_hooks.TrustedRoot!);
-        own.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        own.ChainPolicy.DisableCertificateDownloads = true;
-        return own.Build(new X509Certificate2(certificate));
+        return policy;
     }
 
     private static bool IsRefusal(Exception ex)
