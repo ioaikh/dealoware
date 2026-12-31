@@ -242,6 +242,9 @@ internal static class PlatformContractExamples
     public static readonly Guid Listing = Id("listing");
     public static readonly Guid Negotiation = Id("negotiation");
     public static readonly Guid OtherNegotiation = Id("negotiation:other");
+
+    /// <summary>T67: a second listing of the seller's, on which the buyer has no negotiation: the one its assistant starts on.</summary>
+    public static readonly Guid SecondListing = Id("listing:second");
     /// <summary>The seller's assistant bot, which requests 03 to 05 make, re-key and cancel.</summary>
     public static readonly Guid Bot = Id("bot");
 
@@ -474,6 +477,30 @@ internal static class PlatformContractExamples
             "T28, power 1: set the contact email a participant gives after a deal in one of its negotiations, while that is open or paused. It is also the address its next negotiations start with. The same address again is a repeat, in any status; signed with version 1, as every power's example.",
             "PUT", $"/platform/participants/{SellerSub}/negotiations/{Negotiation}/contact",
             """{"contactEmail":"bikes@example.com"}""", null, null, 200),
+        new("35-assistant-start",
+            "T67: the buyer's assistant starts a negotiation at the doorway, with T16's request key: the listing and the buyer's own intent, and nothing else. The answer is what get_negotiation answers, and guardrails.notSet.N, the limits the buyer must give. "
+            + "The same key again answers the same, and starts nothing.",
+            "POST", "/assistant/invoke",
+            $$$"""{"toolName":"start_negotiation","toolParameters":{"artifactId":"{{{SecondListing}}}","callerIntent":"buy"}}""", AssistantKey, "assistant-start-7c2e-0005", 200),
+        new("36-assistant-start-existing",
+            "T67: the same on a listing where the buyer has an open or paused negotiation already: 409, errorCode MOVE_REFUSED, with that negotiation's negotiationId beside the text.",
+            "POST", "/assistant/invoke",
+            $$$"""{"toolName":"start_negotiation","toolParameters":{"artifactId":"{{{Listing}}}","callerIntent":"buy"}}""", AssistantKey, "assistant-start-7c2e-0006", 409),
+        new("37-assistant-list",
+            "T67: the buyer's negotiations through the doorway, the newest start first, in pages: status, limit (1 to 50, 50 when left out) and cursor, each optional.",
+            "POST", "/assistant/invoke",
+            """{"toolName":"list_negotiations","toolParameters":{"status":"Open","limit":20}}""", AssistantKey, null, 200),
+        new("38-assistant-read-contact",
+            "T67: a read that also asks for the contact email of the deal. The answer has dealContactEmail only after a deal in which this assistant made a move or asked to accept, and only on a call the Platform signed; otherwise the answer is that of 13.",
+            "POST", "/assistant/invoke",
+            $$$"""{"toolName":"get_negotiation","toolParameters":{"negotiationId":"{{{Negotiation}}}","includeContact":true}}""", AssistantKey, null, 200),
+        new("39-pass-strategy",
+            "T67: the strategy of the user's own side in a negotiation, with a pass: the copy (attached), what is not set on it (guardrails.notSet) and its version. Never the other side's.",
+            "GET", $"/negotiations/{Negotiation}/strategy", "", Pass, null, 200),
+        new("40-pass-strategy-edit",
+            "T67: the user sets the limits of that copy, with a pass: guardrails is the whole set (a member left out takes its default), sent back as read with the prices added and without notSet; version is the version read. 409 with version when the copy changed since.",
+            "PATCH", $"/negotiations/{Negotiation}/strategy",
+            """{"guardrails":{"lowestValue":300,"highestValue":440,"currency":"USD","maxRounds":8,"latestEndAt":"2036-12-31T00:00:00Z","acceptNeedsOwner":true,"acceptedTerms":[],"stricterAfterDeal":false},"version":0}""", Pass, null, 200),
     ];
 
     /// <summary>
@@ -525,8 +552,10 @@ internal static class PlatformContractExamples
 
     public static IReadOnlyList<MessageSpec> Messages { get; } =
     [
-        new("01-negotiation-started", "The buyer started a negotiation on the seller's listing; to the seller.",
-            EngineEvent.NegotiationStarted, At, SellerSub, BuyerSub, BuyerSub, Negotiation: Negotiation),
+        new("01-negotiation-started",
+            "The buyer's assistant started a negotiation on the seller's listing at the doorway; to the buyer. "
+            + "T67: botId is the buyer's own assistant bot that started it, on the buyer's copy alone; the seller's copy has by other-party and no botId, as of any start.",
+            EngineEvent.NegotiationStarted, At, BuyerSub, SellerSub, BuyerSub, Negotiation: Negotiation, DoorwayBot: BuyerAssistant),
         new("02-offer-placed", "The seller placed an offer; to the buyer.",
             EngineEvent.OfferPlaced, At.AddMinutes(1), BuyerSub, SellerSub, SellerSub, Negotiation: Negotiation, Offer: FirstOffer, Amount: 449.99m, Currency: "USD"),
         new("03-offer-countered",
@@ -676,7 +705,7 @@ internal static class PlatformContractExamples
 /// negotiation on it), an assistant bot of the seller's, the seller's open offer in that
 /// negotiation, a pass of the buyer's for a session, and (T22h) an assistant bot of the buyer's
 /// whose accept of that offer waits for the buyer, with fresh references for the
-/// Platform's creates; T23: a pass of the seller's, and the photo the photo examples name, made for them
+/// Platform's creates; T67: a second listing of the seller's, with no negotiation; T23: a pass of the seller's, and the photo the photo examples name, made for them
 /// alone (<see cref="WithPhotoAsync"/>). <see cref="Map"/> puts these in place of the example's fixed values: the
 /// reverse of <see cref="PlatformContractExamples.RealDeal.AsExample"/>.
 /// </summary>
@@ -694,7 +723,8 @@ internal sealed record ContractWorld(
     string BuyerAssistantKey,
     Guid WaitingAccept,
     string SellerPass,
-    Guid Photo)
+    Guid Photo,
+    Guid SecondListing)
 {
     public static async Task<ContractWorld> MakeAsync(PlatformTestHost host)
     {
@@ -714,7 +744,8 @@ internal sealed record ContractWorld(
         using var assistantClient = KeyClient(host, assistant.ApiKey);
         var waiting = await DoorwayMoveSupport.WaitsOkAsync(assistantClient, offer);
         return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"), assistant.ApiKey, waiting,
-            await IssuePassAsync(host, seller.Sub, NewSession()), Guid.NewGuid());
+            await IssuePassAsync(host, seller.Sub, NewSession()), Guid.NewGuid(),
+            await ListingTestHarness.CreateIdAsync(seller.Client, PlatformContractExamples.ListingJson));
     }
 
     /// <summary>T23: this world with a photo of the listing whose file is in the store, and shown when asked.</summary>
@@ -745,6 +776,7 @@ internal sealed record ContractWorld(
         (PlatformContractExamples.WaitingAccept.ToString("D"), WaitingAccept.ToString("D")),
         (PlatformContractExamples.SellerPass, $"Bearer {SellerPass}"),
         (PlatformContractExamples.Photo.ToString("D"), Photo.ToString("D")),
+        (PlatformContractExamples.SecondListing.ToString("D"), SecondListing.ToString("D")),
     ];
 
     public string Map(string text)

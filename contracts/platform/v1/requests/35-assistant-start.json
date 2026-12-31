@@ -1,0 +1,15 @@
+{
+  "description": "T67: the buyer's assistant starts a negotiation at the doorway, with T16's request key: the listing and the buyer's own intent, and nothing else. The answer is what get_negotiation answers, and guardrails.notSet.N, the limits the buyer must give. The same key again answers the same, and starts nothing.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "kus5xnc_7ujtrCLn1DlZ7xrf1yuyMwHj",
+  "method": "POST",
+  "target": "/assistant/invoke",
+  "body": "{\"toolName\":\"start_negotiation\",\"toolParameters\":{\"artifactId\":\"4b779b1f-8314-4001-9587-9b2dc2700300\",\"callerIntent\":\"buy\"}}",
+  "authorization": "ApiKey example-assistant-key-not-a-real-key",
+  "idempotencyKey": "assistant-start-7c2e-0005",
+  "bodySha256": "1KyxaXJKuvS3_b6iaZDMXvBrjCsDSWgcDEo5gN7WgZQ",
+  "signedText": "v1\n1798038000\nkus5xnc_7ujtrCLn1DlZ7xrf1yuyMwHj\nPOST\n/assistant/invoke\n1KyxaXJKuvS3_b6iaZDMXvBrjCsDSWgcDEo5gN7WgZQ\nApiKey example-assistant-key-not-a-real-key\nassistant-start-7c2e-0005",
+  "header": "kid=contract-test,t=1798038000,n=kus5xnc_7ujtrCLn1DlZ7xrf1yuyMwHj,sig=ZrZprh3-ojwMj7_bgpLm57Ch3DegopFLqULjtC9znao",
+  "expectedStatus": 200
+}

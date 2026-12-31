@@ -1,0 +1,15 @@
+{
+  "description": "T67: the buyer's negotiations through the doorway, the newest start first, in pages: status, limit (1 to 50, 50 when left out) and cursor, each optional.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "oFDX9mDHCRfuVkA1gKZ73DJw-4BT40Qg",
+  "method": "POST",
+  "target": "/assistant/invoke",
+  "body": "{\"toolName\":\"list_negotiations\",\"toolParameters\":{\"status\":\"Open\",\"limit\":20}}",
+  "authorization": "ApiKey example-assistant-key-not-a-real-key",
+  "idempotencyKey": null,
+  "bodySha256": "x-ubrsKDNxNy6TGsetJ6qTwO8MS0RMLRAuo0E_Q9pQA",
+  "signedText": "v1\n1798038000\noFDX9mDHCRfuVkA1gKZ73DJw-4BT40Qg\nPOST\n/assistant/invoke\nx-ubrsKDNxNy6TGsetJ6qTwO8MS0RMLRAuo0E_Q9pQA\nApiKey example-assistant-key-not-a-real-key\n",
+  "header": "kid=contract-test,t=1798038000,n=oFDX9mDHCRfuVkA1gKZ73DJw-4BT40Qg,sig=SWPKW7YnlMybN4GpfXdXFk70ChJ3D3kcsYrkAEZIxjY",
+  "expectedStatus": 200
+}
