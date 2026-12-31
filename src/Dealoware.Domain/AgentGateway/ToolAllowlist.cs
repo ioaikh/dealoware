@@ -28,6 +28,9 @@ using Dealoware.Domain.FieldAcl;
 /// T47 (its task document 2.5): the two knowledge tools, thirteen in all: <c>read_knowledge</c>
 /// answers the files the caller may read, each text of its audience's class;
 /// <c>suggest_knowledge</c> answers what became of the suggestion, never its text.
+/// T67 (E5.11, E5.6): <c>list_negotiations</c> and <c>start_negotiation</c>, fifteen in all, neither
+/// with a party's name or address; and <c>get_negotiation</c> may hold the contact email of a deal,
+/// a class of its own (<c>DealContactEmail</c>), never <c>ContactEmail</c>.
 /// </summary>
 public sealed class ToolAllowlist : IToolAllowlist
 {
@@ -52,16 +55,21 @@ public sealed class ToolAllowlist : IToolAllowlist
         Register(AgentTool.Create(
             "get_negotiation",
             "Get a negotiation the caller is a party to: its status, times, listing and offers. No party is named.",
+            [.. NegotiationAnswer(), FieldClassDeclaration.ForRead(FieldClass.DealContactEmail)]));
+
+        Register(AgentTool.Create(
+            "list_negotiations",
+            "List the caller's negotiations, as GET /negotiations: each with its listing and its open offers. No party is named.",
             FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
             FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
             FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus),
             FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt),
             FieldClassDeclaration.ForRead(FieldClass.NegotiationEndsAt),
             FieldClassDeclaration.ForRead(FieldClass.NegotiationArtifactId),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactName),
+            FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
             FieldClassDeclaration.ForRead(FieldClass.OfferAmount),
-            FieldClassDeclaration.ForRead(FieldClass.OfferCurrency),
-            FieldClassDeclaration.ForRead(FieldClass.OfferTerms),
-            FieldClassDeclaration.ForRead(FieldClass.OfferStatus)
+            FieldClassDeclaration.ForRead(FieldClass.OfferCurrency)
         ));
 
         Register(AgentTool.Create(
@@ -92,6 +100,22 @@ public sealed class ToolAllowlist : IToolAllowlist
         ));
     }
 
+    /// <summary>The classes of a negotiation as its read answers it; T67: the caller's own intent is text a user wrote.</summary>
+    private static FieldClassDeclaration[] NegotiationAnswer() =>
+    [
+        FieldClassDeclaration.ForRead(FieldClass.DoorwayFacts),
+        FieldClassDeclaration.ForRead(FieldClass.OfferNegotiationId),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationStatus),
+        FieldClassDeclaration.ForRead(FieldClass.EntityCreatedAt),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationEndsAt),
+        FieldClassDeclaration.ForRead(FieldClass.NegotiationArtifactId),
+        FieldClassDeclaration.ForRead(FieldClass.ArtifactDescription),
+        FieldClassDeclaration.ForRead(FieldClass.OfferAmount),
+        FieldClassDeclaration.ForRead(FieldClass.OfferCurrency),
+        FieldClassDeclaration.ForRead(FieldClass.OfferTerms),
+        FieldClassDeclaration.ForRead(FieldClass.OfferStatus)
+    ];
+
     /// <summary>T22e1 (task document 2.2, 3.2): the classes of a move's answer of an offer.</summary>
     private static FieldClassDeclaration[] OfferAnswer() =>
     [
@@ -105,6 +129,12 @@ public sealed class ToolAllowlist : IToolAllowlist
 
     private void RegisterMoves()
     {
+        // T67 (E5.11): no move of a negotiation, but it changes something too.
+        Register(AgentTool.Create(
+            "start_negotiation",
+            "Start a negotiation on a listing with the caller's own intent; the owner's default strategy is copied.",
+            [.. NegotiationAnswer(), FieldClassDeclaration.ForRead(FieldClass.StrategyGuardrails)]));
+
         Register(AgentTool.Create(
             "create_offer",
             "Place an offer in a negotiation the caller is a party to, inside the copy that applies to its side.",

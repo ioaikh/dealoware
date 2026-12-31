@@ -54,17 +54,26 @@ internal static class PartyList
 
         if (request.Query.TryGetValue("cursor", out var cursor) && !string.IsNullOrWhiteSpace(cursor))
         {
-            // The format checks the order letter and the time's bound; a cursor of another
-            // format, the search's best-match order among them, is refused here.
-            if (!Cursor.TryDecode(cursor.ToString(), out var place) || place is null)
+            if (!TryPlace(cursor.ToString(), out after))
             {
                 error = BadCursor;
                 return false;
             }
-
-            after = new PartyListPlace(new DateTimeOffset((long)place.Numbers[0], TimeSpan.Zero), place.Id);
         }
 
+        return true;
+    }
+
+    /// <summary>
+    /// The place a cursor names. The format checks the order letter and the time's bound; a cursor of
+    /// another format, the search's best-match order among them, is refused.
+    /// </summary>
+    public static bool TryPlace(string cursor, out PartyListPlace? after)
+    {
+        after = null;
+        if (!Cursor.TryDecode(cursor, out var place) || place is null)
+            return false;
+        after = new PartyListPlace(new DateTimeOffset((long)place.Numbers[0], TimeSpan.Zero), place.Id);
         return true;
     }
 

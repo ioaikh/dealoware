@@ -58,6 +58,13 @@ public sealed class AssistantInvokeResponse
     /// Strategy context if strategy was used. T22 (point C): always null.
     /// </summary>
     public AssistantStrategyInfo? StrategyUsed { get; set; }
+
+    /// <summary>
+    /// T67: on a refusal, the negotiation it is about when the call did not name it: the one the
+    /// caller already has on the listing, or that of the offer the call named; left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NegotiationId { get; set; }
 }
 
 /// <summary>

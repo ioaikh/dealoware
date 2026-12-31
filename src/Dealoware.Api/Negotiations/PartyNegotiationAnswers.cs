@@ -25,6 +25,22 @@ public sealed class PartyNegotiationAnswers(IArtifactRepository listings, IOffer
             await offers.GetStandingAsync(negotiations.Select(n => n.Id).ToList(), cancellationToken),
             includeOffers: false, sub, cancellationToken);
 
+    /// <summary>
+    /// T67 (E5.11): a page as the doorway's list needs it: the listing's name, by the same rule of who
+    /// may read it, and the standing offers themselves. No photo address is asked for.
+    /// </summary>
+    public async Task<IReadOnlyList<ShortNegotiation>> ShortOfPageAsync(
+        IReadOnlyList<Negotiation> negotiations, string sub, CancellationToken cancellationToken)
+    {
+        var standing = await offers.GetStandingAsync(negotiations.Select(n => n.Id).ToList(), cancellationToken);
+        var sights = await listings.GetSightsAsync(negotiations.Select(n => n.ArtifactId).ToList(), sub, cancellationToken);
+        return negotiations.Select(n =>
+        {
+            var (mine, theirs, agreed) = NegotiationMapper.StandingOffers(standing[n.Id], sub);
+            return new ShortNegotiation(n, sights.GetValueOrDefault(n.ArtifactId)?.Name, mine, theirs, agreed);
+        }).ToList();
+    }
+
     private async Task<IReadOnlyList<PartyNegotiationResponse>> AnswersAsync(
         IReadOnlyList<Negotiation> negotiations, ILookup<Guid, Offer> standing, bool includeOffers, string sub, CancellationToken cancellationToken)
     {
@@ -45,3 +61,6 @@ public sealed class PartyNegotiationAnswers(IArtifactRepository listings, IOffer
         }).ToList();
     }
 }
+
+/// <summary>T67: a negotiation with its listing's name (null when the caller may not read it) and its standing offers.</summary>
+public sealed record ShortNegotiation(Negotiation Negotiation, string? ListingName, Offer? MyOpenOffer, Offer? TheirOpenOffer, Offer? Agreed);

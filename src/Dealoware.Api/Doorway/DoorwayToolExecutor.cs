@@ -1,6 +1,8 @@
 using System.Globalization;
 using Dealoware.Api.Endpoints;
 using Dealoware.Api.Knowledge;
+using Dealoware.Api.Negotiations;
+using Dealoware.Api.Platform;
 using Dealoware.Application.Artifacts.Dtos;
 using Dealoware.Application.Artifacts.Mapping;
 using Dealoware.Application.Search;
@@ -10,6 +12,7 @@ using Dealoware.Domain.Artifacts;
 using Dealoware.Domain.Doorway;
 using Dealoware.Domain.FieldAcl;
 using Dealoware.Domain.Negotiations;
+using Dealoware.Domain.Participants;
 using Dealoware.Domain.Strategies;
 using Dealoware.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +26,8 @@ namespace Dealoware.Api.Doorway;
 /// <list type="bullet">
 /// <item><c>get_negotiation</c>: the party read of <c>GET /negotiations/{id}</c>, with
 /// <see cref="ExpiryOnRead"/>;</item>
+/// <item><c>list_negotiations</c> (T67, E5.11): the list of <c>GET /negotiations</c>
+/// (<see cref="PartyNegotiationPages"/>), in pages;</item>
 /// <item><c>get_strategy</c>: the copy that applies to the caller's side
 /// (<see cref="IStrategyResolver.ForSideAsync"/>), never an original and never the other side's;</item>
 /// <item><c>get_listing</c>: the caller's own listing as <c>GET /artifacts/{id}</c> shows it to its
@@ -34,18 +39,21 @@ namespace Dealoware.Api.Doorway;
 /// <see cref="KnowledgeAccess"/> lets the caller read, each text judged by the scrubber as its real
 /// reader.</item>
 /// </list>
-/// <c>suggest_knowledge</c> is <see cref="DoorwayKnowledgeSuggestions"/>'.
+/// <c>suggest_knowledge</c> is <see cref="DoorwayKnowledgeSuggestions"/>', and
+/// <c>start_negotiation</c> <see cref="DoorwayStarts"/>'.
 /// T22e2 (2.7): a read that names a negotiation (<c>get_negotiation</c>, <c>get_strategy</c>,
 /// <c>read_knowledge</c> with one) takes the caller's side's daily counter once the negotiation is found as the caller may see it, so a
 /// call on a negotiation the caller cannot see is 404 and not counted there.
 /// No field holds a name, an email, a bot's name or any participant's sub, the caller's own
 /// included: a participant is <c>you</c> or <c>other-party</c>, and a listing's owner is left out
-/// (2.3, wall 1). Text a user wrote is answered as written (point M).
+/// (2.3, wall 1). T67 (E5.6): one field alone may hold an email, <c>dealContactEmail</c> of a
+/// <c>get_negotiation</c> that asks for it (<see cref="DealContactAsync"/>). Text a user wrote is
+/// answered as written (point M).
 /// </summary>
 public sealed class DoorwayToolExecutor : IToolExecutor
 {
     /// <summary>At most this many offers in a <c>get_negotiation</c> answer, newest first (3.2).</summary>
-    public const int OffersShown = 50;
+    public const int OffersShown = DoorwayNegotiationFields.OffersShown;
 
     private readonly INegotiationRepository _negotiations;
     private readonly IArtifactRepository _artifacts;
@@ -56,6 +64,14 @@ public sealed class DoorwayToolExecutor : IToolExecutor
     private readonly DoorwayLimits _limits;
     private readonly KnowledgeAccess _knowledge;
     private readonly DoorwayKnowledgeSuggestions _suggestions;
+    private readonly DoorwayStarts _starts;
+    private readonly PartyNegotiationPages _pages;
+    private readonly PartyNegotiationAnswers _answers;
+    private readonly IAcceptGrantRepository _acceptGrants;
+    private readonly IParticipantRepository _participants;
+    private readonly IFieldPolicy _fieldPolicy;
+    private readonly PlatformSettings _platform;
+    private readonly ILogger _logger;
 
     public DoorwayToolExecutor(
         INegotiationRepository negotiations,
@@ -66,7 +82,15 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         DoorwayMoveRunner moves,
         DoorwayLimits limits,
         KnowledgeAccess knowledge,
-        DoorwayKnowledgeSuggestions suggestions)
+        DoorwayKnowledgeSuggestions suggestions,
+        DoorwayStarts starts,
+        PartyNegotiationPages pages,
+        PartyNegotiationAnswers answers,
+        IAcceptGrantRepository acceptGrants,
+        IParticipantRepository participants,
+        IFieldPolicy fieldPolicy,
+        PlatformSettings platform,
+        ILoggerFactory loggerFactory)
     {
         _negotiations = negotiations;
         _artifacts = artifacts;
@@ -77,6 +101,14 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         _limits = limits;
         _knowledge = knowledge;
         _suggestions = suggestions;
+        _starts = starts;
+        _pages = pages;
+        _answers = answers;
+        _acceptGrants = acceptGrants;
+        _participants = participants;
+        _fieldPolicy = fieldPolicy;
+        _platform = platform;
+        _logger = loggerFactory.CreateLogger(AssistantEndpoints.DoorwayLogCategory);
     }
 
     public async Task<ToolResponse> ExecuteAsync(AgentTool tool, ToolInvocationRequest request)
@@ -89,7 +121,9 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         return tool.Name switch
         {
             DoorwayTools.GetProfile => await GetProfileAsync(tool.Name, caller, cancellationToken),
-            DoorwayTools.GetNegotiation => await GetNegotiationAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
+            DoorwayTools.GetNegotiation => await GetNegotiationAsync(tool.Name, caller, Parameters<NegotiationReadParameters>(request), cancellationToken),
+            DoorwayTools.ListNegotiations => await ListNegotiationsAsync(tool.Name, caller, Parameters<NegotiationListParameters>(request), cancellationToken),
+            DoorwayTools.StartNegotiation => await _starts.StartAsync(tool, caller, Parameters<StartParameters>(request), request.RequestKey, cancellationToken),
             DoorwayTools.GetStrategy => await GetStrategyAsync(tool.Name, caller, Parameters<NegotiationTarget>(request).NegotiationId, cancellationToken),
             DoorwayTools.GetListing => await GetListingAsync(tool.Name, caller, Parameters<ListingTarget>(request).ArtifactId, cancellationToken),
             DoorwayTools.ListArtifacts => await ListArtifactsAsync(tool.Name, caller, Parameters<SearchParameters>(request), cancellationToken),
@@ -139,8 +173,10 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         return refused.Refusal;
     }
 
-    private async Task<ToolResponse> GetNegotiationAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
+    private async Task<ToolResponse> GetNegotiationAsync(
+        string toolName, DoorwayCaller caller, NegotiationReadParameters sent, CancellationToken cancellationToken)
     {
+        var id = sent.NegotiationId;
         var negotiation = await _negotiations.GetByIdForPartyAsync(id, caller.Sub, cancellationToken);
         if (negotiation is null)
             return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
@@ -154,47 +190,12 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         if (negotiation is null)
             return ToolResponse.Refused(toolName, ToolRefusal.NotFound);
 
-        var fields = new List<AgentContextField>
-        {
-            Field("negotiationId", FieldClass.OfferNegotiationId, negotiation.Id),
-            Field("status", FieldClass.NegotiationStatus, negotiation.Status.ToString()),
-            Field("startsAt", FieldClass.EntityCreatedAt, negotiation.StartsAt),
-            Field("endsAt", FieldClass.NegotiationEndsAt, negotiation.EndsAt),
-            Field("listingId", FieldClass.NegotiationArtifactId, negotiation.ArtifactId),
-            // T62's words: the listing's owner (party B) sells, the party who started buys.
-            Field("yourSide", FieldClass.DoorwayFacts, negotiation.PartyBParticipantId == caller.Sub ? "seller" : "buyer")
-        };
-
-        var offers = negotiation.Offers
-            .OrderByDescending(o => o.CreatedAt)
-            .ThenByDescending(o => o.Id)
-            .ToList();
-        for (var i = 0; i < Math.Min(offers.Count, OffersShown); i++)
-        {
-            var offer = offers[i];
-            var at = $"offers.{i}.";
-            fields.Add(Field(at + "offerId", FieldClass.DoorwayFacts, offer.Id));
-            fields.Add(Field(at + "from", FieldClass.DoorwayFacts, offer.FromParticipantId == caller.Sub ? "you" : "other-party"));
-            fields.Add(Field(at + "amount", FieldClass.OfferAmount, offer.Amount));
-            fields.Add(Field(at + "currency", FieldClass.OfferCurrency, offer.Currency));
-            fields.Add(Field(at + "terms", FieldClass.OfferTerms, offer.Terms));
-            fields.Add(Field(at + "status", FieldClass.OfferStatus, offer.Status.ToString()));
-            fields.Add(Field(at + "createdAt", FieldClass.EntityCreatedAt, offer.CreatedAt));
-        }
-
-        fields.Add(Field("offersMore", FieldClass.DoorwayFacts, offers.Count > OffersShown));
-
         // T22f (2.6, 3.2): the caller's own waiting accept there, only while it waits.
         var waiting = await WaitingAcceptEndpoints.StillWaiting(_db)
             .Where(w => w.NegotiationId == negotiation.Id && w.ParticipantId == caller.ParticipantId)
             .OrderByDescending(w => w.CreatedAt)
             .Select(w => new { w.Id, w.OfferId })
             .FirstOrDefaultAsync(cancellationToken);
-        if (waiting is not null)
-        {
-            fields.Add(Field("waitingAccept.id", FieldClass.DoorwayFacts, waiting.Id));
-            fields.Add(Field("waitingAccept.offerId", FieldClass.DoorwayFacts, waiting.OfferId));
-        }
 
         // T22e1 (2.5, 2.8, 3.2): whether a stop applies to the caller's side, and whether its one
         // final move (an accept, a decline or a close) is still left.
@@ -203,9 +204,126 @@ public sealed class DoorwayToolExecutor : IToolExecutor
             .AnyAsync(s => s.NegotiationId == negotiation.Id && (s.Side == side || s.Side == DoorwaySide.Both), cancellationToken);
         var finalMoveUsed = stopped && await _db.DoorwayFinalMoves.AsNoTracking()
             .AnyAsync(m => m.NegotiationId == negotiation.Id && m.Side == side, cancellationToken);
-        fields.Add(Field("assistantStopped", FieldClass.DoorwayFacts, stopped));
-        fields.Add(Field("finalMoveLeft", FieldClass.DoorwayFacts, stopped && !finalMoveUsed));
+
+        var fields = DoorwayNegotiationFields.Of(negotiation, caller.Sub, new DoorwayNegotiationFields.OwnState(
+            waiting is null ? null : (waiting.Id, waiting.OfferId),
+            await OwnerRejectedAsync(caller, [negotiation.Id], cancellationToken),
+            stopped,
+            stopped && !finalMoveUsed));
+        if (sent.IncludeContact && await DealContactAsync(negotiation, caller, cancellationToken) is { } contact)
+            fields.Add(contact);
         return ToolResponse.Ok(toolName, fields);
+    }
+
+    /// <summary>T67: the offers in these negotiations whose accept the caller's owner refused; only that owner's own answers.</summary>
+    private async Task<IReadOnlySet<Guid>> OwnerRejectedAsync(DoorwayCaller caller, IReadOnlyCollection<Guid> negotiationIds, CancellationToken cancellationToken)
+        => (await _db.WaitingAccepts.AsNoTracking()
+            .Where(w => negotiationIds.Contains(w.NegotiationId) && w.ParticipantId == caller.ParticipantId && w.Status == WaitingAccept.Rejected)
+            .Select(w => w.OfferId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+    /// <summary>
+    /// T67 (E5.6): the contact email the other party gave in this negotiation, exactly when the
+    /// caller's person would be given it (<see cref="ContactRelease"/>), and then only on a call the
+    /// Platform signed, and to an assistant bot that made a move there or asked to accept there; null
+    /// otherwise, with no word why. The log says that it was given, never the address.
+    /// </summary>
+    private async Task<AgentContextField?> DealContactAsync(Negotiation negotiation, DoorwayCaller caller, CancellationToken cancellationToken)
+    {
+        if (!caller.SignedByPlatform)
+            return null;
+
+        var tookPart = await _db.OfferHistory.AsNoTracking()
+                           .AnyAsync(h => h.NegotiationId == negotiation.Id && h.DoorwayBotId == caller.BotId, cancellationToken)
+                       || await _db.WaitingAccepts.AsNoTracking()
+                           .AnyAsync(w => w.NegotiationId == negotiation.Id && w.BotId == caller.BotId, cancellationToken);
+        if (!tookPart)
+            return null;
+
+        var released = await ContactRelease.ForNegotiationAsync(
+            _acceptGrants, _negotiations, _participants, _fieldPolicy, negotiation.Id, caller.Sub, _platform.VerifiedEmailRuleApplies, cancellationToken);
+        if (!released.Allowed || !released.Verified || string.IsNullOrEmpty(released.ContactEmail))
+            return null;
+
+        _logger.LogInformation("Doorway: the contact of a deal given to assistant bot {BotId}, negotiation {NegotiationId}", caller.BotId, negotiation.Id);
+        return AgentContextField.Create(
+            "dealContactEmail",
+            FieldClass.DealContactEmail,
+            released.ContactEmail,
+            FieldResourceContext.ForAcceptedNegotiation(caller.Sub, negotiation.GetOtherParty(caller.Sub)!));
+    }
+
+    /// <summary>
+    /// T67 (E5.11): the caller's negotiations, both sides', as <c>GET /negotiations</c> pages them.
+    /// It names no negotiation, so no daily counter is taken; the safety limit counts it as every call.
+    /// </summary>
+    private async Task<ToolResponse> ListNegotiationsAsync(
+        string toolName, DoorwayCaller caller, NegotiationListParameters sent, CancellationToken cancellationToken)
+    {
+        ToolResponse Refused(string text) => ToolResponse.Refused(toolName, ToolRefusal.WithText(StatusCodes.Status400BadRequest, text));
+
+        if (!PartyNegotiationPages.TryStatus(string.IsNullOrWhiteSpace(sent.Status) ? null : sent.Status, out var status))
+            return Refused(PartyNegotiationPages.BadStatus);
+        var limit = sent.Limit ?? NegotiationsShown;
+        if (limit is < 1 or > NegotiationsShown)
+            return Refused(BadListLimit);
+        PartyListPlace? after = null;
+        if (!string.IsNullOrWhiteSpace(sent.Cursor) && !PartyList.TryPlace(sent.Cursor, out after))
+            return Refused(PartyList.BadCursor);
+
+        var page = await _pages.PageAsync(caller.Sub, status, limit, after, cancellationToken);
+        var ids = page.Items.Select(n => n.Id).ToList();
+        var waiting = (await WaitingAcceptEndpoints.StillWaiting(_db)
+            .Where(w => ids.Contains(w.NegotiationId) && w.ParticipantId == caller.ParticipantId)
+            .Select(w => w.NegotiationId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+        var ownerRejected = await OwnerRejectedAsync(caller, ids, cancellationToken);
+
+        var fields = new List<AgentContextField>();
+        var items = await _answers.ShortOfPageAsync(page.Items, caller.Sub, cancellationToken);
+        for (var i = 0; i < items.Count; i++)
+            fields.AddRange(ListedFields($"items.{i}.", items[i], caller.Sub, ownerRejected, waiting.Contains(items[i].Negotiation.Id)));
+        fields.Add(Field("nextCursor", FieldClass.DoorwayFacts, page.NextCursor));
+        return ToolResponse.Ok(toolName, fields);
+    }
+
+    /// <summary>T67: the most negotiations of one <c>list_negotiations</c> page, and how many when the call does not say.</summary>
+    public const int NegotiationsShown = 50;
+
+    public const string BadListLimit = "limit must be from 1 to 50.";
+
+    private static IEnumerable<AgentContextField> ListedFields(
+        string at, ShortNegotiation listed, string callerSub, IReadOnlySet<Guid> ownerRejected, bool acceptWaits)
+    {
+        var negotiation = listed.Negotiation;
+        yield return Field(at + "negotiationId", FieldClass.OfferNegotiationId, negotiation.Id);
+        yield return Field(at + "status", FieldClass.NegotiationStatus, negotiation.Status.ToString());
+        yield return Field(at + "listingId", FieldClass.NegotiationArtifactId, negotiation.ArtifactId);
+        yield return Field(at + "listingName", FieldClass.ArtifactName, listed.ListingName);
+        yield return Field(at + "yourSide", FieldClass.DoorwayFacts, DoorwayNegotiationFields.SideOf(negotiation, callerSub));
+        yield return Field(at + "yourIntent", FieldClass.ArtifactDescription, DoorwayNegotiationFields.IntentOf(negotiation, callerSub));
+        yield return Field(at + "createdAt", FieldClass.EntityCreatedAt, negotiation.CreatedAt);
+        yield return Field(at + "startsAt", FieldClass.EntityCreatedAt, negotiation.StartsAt);
+        yield return Field(at + "endsAt", FieldClass.NegotiationEndsAt, negotiation.EndsAt);
+        foreach (var (name, offer) in new[] { ("yourOpenOffer.", listed.MyOpenOffer), ("theirOpenOffer.", listed.TheirOpenOffer) })
+        {
+            if (offer is null)
+                continue;
+            yield return Field(at + name + "offerId", FieldClass.DoorwayFacts, offer.Id);
+            yield return Field(at + name + "amount", FieldClass.OfferAmount, offer.Amount);
+            yield return Field(at + name + "currency", FieldClass.OfferCurrency, offer.Currency);
+            yield return Field(at + name + "createdAt", FieldClass.EntityCreatedAt, offer.CreatedAt);
+            if (DoorwayNegotiationFields.IsRejectedByOwner(offer, callerSub, ownerRejected))
+                yield return Field(at + name + "ownerRejected", FieldClass.DoorwayFacts, true);
+        }
+
+        if (listed.Agreed is { } agreed)
+        {
+            yield return Field(at + "agreed.amount", FieldClass.OfferAmount, agreed.Amount);
+            yield return Field(at + "agreed.currency", FieldClass.OfferCurrency, agreed.Currency);
+        }
+
+        yield return Field(at + "acceptWaits", FieldClass.DoorwayFacts, acceptWaits);
     }
 
     private async Task<ToolResponse> GetStrategyAsync(string toolName, DoorwayCaller caller, Guid id, CancellationToken cancellationToken)
@@ -257,11 +375,7 @@ public sealed class DoorwayToolExecutor : IToolExecutor
         for (var i = 0; i < terms.Count; i++)
             fields.Add(Field($"guardrails.acceptedTerms.{i}", FieldClass.StrategyGuardrails, terms[i]));
         fields.Add(Field("guardrails.stricterAfterDeal", FieldClass.StrategyGuardrails, guardrails.StricterAfterDeal));
-        // T63d (task document 2.8, 2.14): the parameters the side's owner has not set yet, by name,
-        // as the copy's answer names them; none on every other copy.
-        var notSet = StrategyParameters.NotSetNamesOf(copy.NotSetInForce);
-        for (var i = 0; i < notSet.Count; i++)
-            fields.Add(Field($"guardrails.notSet.{i}", FieldClass.StrategyGuardrails, notSet[i]));
+        fields.AddRange(DoorwayNegotiationFields.NotSet(copy));
         fields.Add(Field("version", FieldClass.StrategyAttachment, copy.Version));
         return ToolResponse.Ok(toolName, fields);
     }
@@ -443,8 +557,13 @@ public static class DoorwayTools
     public const string GetProfile = "get_profile";
     public const string GetNegotiation = "get_negotiation";
     public const string GetStrategy = "get_strategy";
+    /// <summary>T67 (E5.11).</summary>
+    public const string ListNegotiations = "list_negotiations";
     public const string GetListing = "get_listing";
     public const string ListArtifacts = "list_artifacts";
+
+    /// <summary>T67 (E5.11): the start, which changes something but is no move of a negotiation.</summary>
+    public const string StartNegotiation = "start_negotiation";
 
     // T22e1 (task document 2.2): the moves; T22f: the accept.
     public const string CreateOffer = "create_offer";
@@ -463,8 +582,9 @@ public static class DoorwayTools
         => toolName is CreateOffer or CounterOffer or AcceptOffer or DeclineOffer or WithdrawOffer or CloseNegotiation;
 
     /// <summary>
-    /// A tool that changes something, which takes T16's request key (3.3): the moves and, from T47,
-    /// <c>suggest_knowledge</c>, which is no move. A read ignores the key.
+    /// A tool that changes something, which takes T16's request key (3.3): the moves, from T47
+    /// <c>suggest_knowledge</c> and from T67 <c>start_negotiation</c>, which are no moves. A read
+    /// ignores the key.
     /// </summary>
-    public static bool TakesRequestKey(string toolName) => IsMove(toolName) || toolName == SuggestKnowledge;
+    public static bool TakesRequestKey(string toolName) => IsMove(toolName) || toolName is SuggestKnowledge or StartNegotiation;
 }

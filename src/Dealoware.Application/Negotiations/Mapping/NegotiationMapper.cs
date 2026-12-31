@@ -53,14 +53,20 @@ public static class NegotiationMapper
     /// </summary>
     public static NegotiationStandingResponse ToStanding(IEnumerable<Offer> offers, string sub)
     {
-        var newestFirst = offers.OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id).ToList();
-        StandingOfferResponse? First(Func<Offer, bool> which)
-            => newestFirst.FirstOrDefault(which) is { } offer ? new StandingOfferResponse(offer.Amount, offer.Currency) : null;
+        static StandingOfferResponse? Of(Offer? offer) => offer is null ? null : new StandingOfferResponse(offer.Amount, offer.Currency);
 
-        return new NegotiationStandingResponse(
-            First(o => o.Status == OfferStatus.Open && o.FromParticipantId == sub),
-            First(o => o.Status == OfferStatus.Open && o.FromParticipantId != sub),
-            First(o => o.Status == OfferStatus.Accepted));
+        var (mine, theirs, agreed) = StandingOffers(offers, sub);
+        return new NegotiationStandingResponse(Of(mine), Of(theirs), Of(agreed));
+    }
+
+    /// <summary>The caller's open offer, the other side's and the accepted one; null where there is none.</summary>
+    public static (Offer? Mine, Offer? Theirs, Offer? Agreed) StandingOffers(IEnumerable<Offer> offers, string sub)
+    {
+        var newestFirst = offers.OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id).ToList();
+        return (
+            newestFirst.FirstOrDefault(o => o.Status == OfferStatus.Open && o.FromParticipantId == sub),
+            newestFirst.FirstOrDefault(o => o.Status == OfferStatus.Open && o.FromParticipantId != sub),
+            newestFirst.FirstOrDefault(o => o.Status == OfferStatus.Accepted));
     }
 
     /// <summary>
