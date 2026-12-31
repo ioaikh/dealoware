@@ -11,7 +11,7 @@ For the operator of the engine. It covers the setting "Private additions wait", 
 | A person | Their own files, to read and rewrite, with the history; what their assistants suggested, to approve or reject |
 | Whoever a search shows a listing to | The listing's public file, beside the listing |
 | The other party of an open or paused negotiation | The person's public file, and that of an assistant of theirs that made a move there |
-| Assistants | Two tools more at the doorway, `read_knowledge` and `suggest_knowledge`: thirteen in all. Their calls count toward the safety limit and, when they name a negotiation, the daily limit, as every doorway call does |
+| Assistants | Two tools more at the doorway, `read_knowledge` and `suggest_knowledge`: thirteen in all (fifteen since T67). Their calls count toward the safety limit and, when they name a negotiation, the daily limit, as every doorway call does |
 | The Platform | One new event type, `knowledge-waiting`, to one person at a time and at most once a day each |
 | You | One switch on "Engine settings". No page shows a knowledge file |
 

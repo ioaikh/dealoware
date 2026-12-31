@@ -79,6 +79,9 @@ public class PlatformContractTests
         return data;
     }
 
+    /// <summary>T67: the example of a start on a listing where the caller has a live negotiation.</summary>
+    private const string StartExisting = "36-assistant-start-existing";
+
     // ---- The folder ----
 
     [Fact]
@@ -99,7 +102,8 @@ public class PlatformContractTests
         Assert.Contains(requests, r => r.Body.Length == 0);
         Assert.Contains(requests, r => r.BodyBytes.Length != r.Body.Length);
         Assert.Equal(Requests.Select(r => r.ExpectedStatus), requests.Select(r => r.ExpectedStatus));
-        Assert.All(requests, r => Assert.InRange(r.ExpectedStatus, 200, 299));
+        // T67: one example alone is of a refusal, a start where there is a live negotiation already.
+        Assert.All(requests, r => Assert.True(r.ExpectedStatus is >= 200 and <= 299 || (r.Name, r.ExpectedStatus) == (StartExisting, 409), r.Name));
         // T28: both versions of the signature, and in version 2 a call with its two headers and one with neither.
         Assert.Equal(Requests.Select(r => r.SignatureVersion), requests.Select(r => r.SignatureVersion));
         Assert.Contains(requests, r => r.SignatureVersion == 1);
@@ -212,6 +216,10 @@ public class PlatformContractTests
         if (example.Path.Contains("/photos", StringComparison.Ordinal) && example.Body.Length == 0)
             world = await world.WithPhotoAsync(host, shown: !example.Path.EndsWith("/uploaded", StringComparison.Ordinal));
 
+        // T67: the start's listing, on which the buyer has no negotiation.
+        if (example.Body.Contains(PlatformContractExamples.SecondListing.ToString("D"), StringComparison.Ordinal))
+            world = await world.WithSecondListingAsync();
+
         // T49: feedback is given after an accept, so the example's negotiation is agreed first.
         if (example.Path.EndsWith("/feedback", StringComparison.Ordinal))
             await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
@@ -266,6 +274,60 @@ public class PlatformContractTests
                 routes.Any(r => r.Methods.Contains(request.Method) && IsRoute(r.RoutePattern, request.Path)),
                 $"{request.Name}: {request.Method} {request.Path} is no route of the engine.");
         }
+    }
+
+    /// <summary>
+    /// T67: the answers the folder's README shows are the engine's: each JSON block marked there has
+    /// the members, the field names and classes, in order, and the kinds of values of an answer the
+    /// engine gives for the same thing.
+    /// </summary>
+    [Fact]
+    public async Task T67_TheAnswersInTheReadme_HaveTheShapeOfTheEnginesOwn()
+    {
+        await using var host = new PlatformTestHost();
+        var world = await (await ContractWorld.MakeAsync(host)).WithSecondListingAsync();
+        async Task<JsonElement> AnswerAsync(string name)
+        {
+            var example = RequestExample.Read(name);
+            using var response = await SendAsync(host, world.Call(host, example));
+            return await JsonOf(response, (HttpStatusCode)example.ExpectedStatus);
+        }
+
+        AssertSameShape("start", await AnswerAsync("35-assistant-start"));
+        AssertSameShape("start-existing", await AnswerAsync(StartExisting));
+
+        // The list as shown: one negotiation, an open offer of each side, the other's refused by the owner.
+        await ListingTestHarness.OkAsync(WaitingAcceptSupport.RejectAsync(world.Buyer.Client, world.WaitingAccept));
+        await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(world.Buyer.Client, world.Negotiation, 424.99m));
+        await host.ReadAsync(db => db.Negotiations.Where(n => n.PartyAParticipantId == world.Buyer.Sub && n.Id != world.Negotiation)
+            .ExecuteUpdateAsync(s => s.SetProperty(n => n.Status, Dealoware.Domain.Negotiations.NegotiationStatus.Closed)));
+        AssertSameShape("list", await AnswerAsync("37-assistant-list"));
+
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
+        var contact = (await AnswerAsync("38-assistant-read-contact")).GetProperty("toolResult").GetProperty("allowedFields").EnumerateArray().Last();
+        AssertSameShape("contact", contact);
+
+        static void AssertSameShape(string marker, JsonElement real)
+        {
+            var readme = File.ReadAllText(Path.Combine(PlatformContract.RepoRoot(), "contracts", "platform", "v1", "README.md")).ReplaceLineEndings("\n");
+            var from = $"<!-- T67: {marker} -->\n```json\n";
+            var start = readme.IndexOf(from, StringComparison.Ordinal);
+            Assert.True(start >= 0, $"The README has no block marked {marker}.");
+            start += from.Length;
+            var shown = JsonDocument.Parse(readme[start..readme.IndexOf("\n```", start, StringComparison.Ordinal)]).RootElement;
+            Assert.Equal(ShapeLines(shown), ShapeLines(real));
+        }
+
+        // Every member's path and kind; a field of an answer by its name and class. The fixed texts as they are.
+        static List<string> ShapeLines(JsonElement element, string path = "") => element.ValueKind switch
+        {
+            JsonValueKind.Object when element.TryGetProperty("fieldClass", out var fieldClass)
+                => [$"{path}{element.GetProperty("name").GetString()} {fieldClass.GetString()} {element.GetProperty("value").ValueKind}", .. element.EnumerateObject().Select(p => p.Name)],
+            JsonValueKind.Object => element.EnumerateObject().SelectMany(p => ShapeLines(p.Value, $"{path}.{p.Name}")).ToList(),
+            JsonValueKind.Array => element.EnumerateArray().SelectMany(i => ShapeLines(i, path + "[]")).ToList(),
+            JsonValueKind.String when !path.EndsWith(".negotiationId", StringComparison.Ordinal) => [$"{path} {element.GetString()}"],
+            _ => [$"{path} {element.ValueKind}"]
+        };
     }
 
     // ---- Event messages (T17's writer and signature) ----
@@ -343,7 +405,8 @@ public class PlatformContractTests
     /// on a third listing an edit a check is not sure about, and the operator's release. T24:
     /// last, the operator's suspension of the other buyer. T30: the seller acts with the Platform's
     /// pass, as a person on the website does, and so does the buyer when it gives its feedback; the
-    /// buyer's other steps are its full bot's, the reject of the waiting accept among them.
+    /// buyer's other steps are its full bot's, the reject of the waiting accept among them. T67: the
+    /// buyer's assistant starts the negotiation on the second listing at the doorway.
     /// </summary>
     [Fact]
     public async Task T25_22_EachMessageExample_IsAMessageTheEngineSends_ForAnEventItRecords()
@@ -382,10 +445,11 @@ public class PlatformContractTests
         // T22e1: the doorway's repeat stop. The seller's 85 by hand, the buyer's assistant's 90
         // (an assistant key the Platform made, with a copy for the buyer's side), in turn: the
         // third 90 is refused and the engine tells both parties.
-        var stopped = await ListingTestHarness.StartIdAsync(buyer.Client, removed);
+        // T67: the assistant starts that negotiation itself.
+        var assistant = PlatformTestSupport.KeyClient(host, (await PlatformTestSupport.CreateBotAsync(host, buyer.Sub, "assistant")).ApiKey);
+        var stopped = await DoorwayStartSupport.StartOkAsync(assistant, removed);
         var copy = await StrategyTestSupport.CreateIdAsync(buyer.Client, """{"name":"TEST neutral","strategyBody":"Talk it through."}""");
         await StrategyTestSupport.AttachOkAsync(buyer.Client, StrategyTestSupport.OnNegotiation(stopped), copy);
-        var assistant = PlatformTestSupport.KeyClient(host, (await PlatformTestSupport.CreateBotAsync(host, buyer.Sub, "assistant")).ApiKey);
         var theirs = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner, stopped, 85m));
         for (var i = 0; i < 2; i++)
         {
@@ -469,8 +533,8 @@ public class PlatformContractTests
     /// <summary>
     /// T64-08 (E7.1, E7.3; T64 task document 2.6): the counter's example is the mover's own copy of
     /// a move its assistant made at the doorway, and its <c>botId</c> is that assistant: the
-    /// buyer's, never the seller's bot of requests 03 to 05. T30: only the accept that waits
-    /// (19) has the member too, and only the answer to it (20) has <c>fullBotId</c>, the buyer's full
+    /// buyer's, never the seller's bot of requests 03 to 05. T30: the accept that waits
+    /// (19) has the member too, and T67: the start (01), and only the answer to it (20) has <c>fullBotId</c>, the buyer's full
     /// bot. No example, the deal's included, holds the ID of a bot that is not its recipient's.
     /// </summary>
     [Fact]
@@ -493,6 +557,11 @@ public class PlatformContractTests
             ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "botId", "negotiationId", "offerId", "amount", "currency"],
             waits.Json.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal((EventMessages.ByYou, BuyerAssistant), (waits.Json.GetProperty("by").GetString(), waits.Json.GetProperty("botId").GetGuid()));
+        var started = MessageExample.Read("01-negotiation-started");
+        Assert.Equal(
+            ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "botId", "negotiationId"],
+            started.Json.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal((EventMessages.ByYou, BuyerAssistant), (started.Json.GetProperty("by").GetString(), started.Json.GetProperty("botId").GetGuid()));
         var answered = MessageExample.Read("20-approval-answered");
         Assert.Equal(
             ["kind", "id", "eventId", "type", "formatVersion", "time", "recipient", "by", "fullBotId", "negotiationId", "offerId", "reason"],
@@ -503,7 +572,7 @@ public class PlatformContractTests
         Assert.Equal(3, ownerOf.Count);
         foreach (var example in PlatformContract.Names("messages").Select(MessageExample.Read))
         {
-            Assert.Equal(example.Name == counter.Name || example.Name == waits.Name, example.Json.TryGetProperty("botId", out _));
+            Assert.Equal(new[] { started.Name, counter.Name, waits.Name }.Contains(example.Name), example.Json.TryGetProperty("botId", out _));
             Assert.Equal(example.Name == answered.Name, example.Json.TryGetProperty("fullBotId", out _));
             var recipient = example.Json.GetProperty("recipient").GetString();
             foreach (var (bot, owner) in ownerOf)
@@ -933,12 +1002,12 @@ public class PlatformContractTests
         var path = world.Map(example.Path);
         var body = world.Map(example.Body);
 
-        // T22h: the doorway's calls. The tool list names the thirteen tools; a call's tool and its
-        // parameters are those the answer gives back.
+        // T22h: the doorway's calls. The tool list names the fifteen tools; a call's tool and its
+        // parameters are those the answer gives back, but for T67's three, each with its own check.
         if (path == "/assistant/capabilities")
         {
             Assert.Equal(
-                DoorwayTestSupport.Reads.Concat(DoorwayMoveSupport.Moves).Concat(DoorwayTestSupport.KnowledgeTools).Order(StringComparer.Ordinal),
+                DoorwayTestSupport.AllTools,
                 answer.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()!).Order(StringComparer.Ordinal));
             return;
         }
@@ -947,9 +1016,54 @@ public class PlatformContractTests
         {
             var sent = JsonDocument.Parse(body).RootElement;
             var tool = sent.GetProperty("toolName").GetString()!;
+            var parameters = sent.GetProperty("toolParameters");
+            if (example.Name == StartExisting)
+            {
+                Assert.Equal((false, "MOVE_REFUSED", world.Negotiation),
+                    (answer.GetProperty("success").GetBoolean(), answer.GetProperty("errorCode").GetString(), answer.GetProperty("negotiationId").GetGuid()));
+                return;
+            }
+
             Assert.True(answer.GetProperty("success").GetBoolean(), $"{example.Name}: {answerText}");
             Assert.Equal(tool, answer.GetProperty("toolResult").GetProperty("toolName").GetString());
             var fields = DoorwayTestSupport.ByName(answer);
+            if (tool == "start_negotiation")
+            {
+                Assert.Equal(parameters.GetProperty("artifactId").GetGuid(), fields["listingId"].Value.GetGuid());
+                Assert.Equal(parameters.GetProperty("callerIntent").GetString(), fields["yourIntent"].Value.GetString());
+                var made = fields["negotiationId"].Value.GetGuid();
+                Assert.Equal(world.Buyer.Sub, await host.ReadAsync(db => db.Negotiations.Where(n => n.Id == made).Select(n => n.PartyAParticipantId).SingleAsync()));
+                return;
+            }
+
+            if (tool == "list_negotiations")
+            {
+                Assert.Equal((world.Negotiation, parameters.GetProperty("status").GetString()),
+                    (fields["items.0.negotiationId"].Value.GetGuid(), fields["items.0.status"].Value.GetString()));
+                // Each member is taken: another status lists nothing, a limit out of range is refused.
+                using var assistant = PlatformTestSupport.KeyClient(host, world.BuyerAssistantKey);
+                Assert.Equal(["nextCursor"], DoorwayTestSupport.FieldsOf(await DoorwayTestSupport.ReadOkAsync(assistant, tool, new { status = "Closed" })).Select(f => f.Name));
+                using var outOfRange = await DoorwayTestSupport.InvokeAsync(assistant, tool, new { limit = 0 });
+                Assert.Equal(HttpStatusCode.BadRequest, outOfRange.StatusCode);
+                return;
+            }
+
+            if (parameters.TryGetProperty("includeContact", out var asked))
+            {
+                // No deal yet, so no contact; the same call after the deal has it, the seller's.
+                Assert.True(asked.GetBoolean());
+                Assert.Equal(parameters.GetProperty("negotiationId").GetGuid(), fields["negotiationId"].Value.GetGuid());
+                Assert.False(fields.ContainsKey("dealContactEmail"));
+                await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(world.Buyer.Client, world.Offer));
+                using var again = await SendAsync(host, world.Call(host, example));
+                var contact = DoorwayTestSupport.FieldsOf(await PlatformTestSupport.JsonOf(again, HttpStatusCode.OK))[^1];
+                Assert.Equal(("dealContactEmail", "DealContactEmail"), (contact.Name, contact.Class));
+                Assert.Equal(
+                    await host.ReadAsync(db => db.Participants.Where(p => p.Sub == world.Seller.Sub).Select(p => p.ContactEmail).SingleAsync()),
+                    contact.Value.GetString());
+                return;
+            }
+
             foreach (var parameter in sent.GetProperty("toolParameters").EnumerateObject())
                 Assert.Equal(parameter.Value.GetGuid(), fields[parameter.Name].Value.GetGuid());
             if (tool == "accept_offer")
@@ -957,6 +1071,35 @@ public class PlatformContractTests
                 Assert.Equal("waits", answer.GetProperty("outcome").GetString());
                 Assert.Equal(world.WaitingAccept, fields["waitingAcceptId"].Value.GetGuid());
                 Assert.Equal("waiting", fields["status"].Value.GetString());
+            }
+
+            return;
+        }
+
+        // T67: the strategy of the pass's own side, the platform's default as the start copied it; the
+        // edit is one version on, with every limit as sent, and leaves nothing unset.
+        if (path == $"/negotiations/{world.Negotiation}/strategy")
+        {
+            Assert.Equal(world.Negotiation, answer.GetProperty("negotiationId").GetGuid());
+            var attached = answer.GetProperty("attached");
+            var limits = attached.GetProperty("guardrails");
+            var notSet = limits.GetProperty("notSet").EnumerateArray().Select(n => n.GetString()).ToArray();
+            if (body.Length == 0)
+            {
+                Assert.Equal(0u, attached.GetProperty("version").GetUInt32());
+                Assert.Equal(["lowestValue", "highestValue"], notSet);
+                return;
+            }
+
+            var sent = JsonDocument.Parse(body).RootElement;
+            Assert.Equal(sent.GetProperty("version").GetUInt32() + 1, attached.GetProperty("version").GetUInt32());
+            Assert.Empty(notSet);
+            foreach (var limit in sent.GetProperty("guardrails").EnumerateObject())
+            {
+                if (limit.Name == "latestEndAt")
+                    Assert.Equal(limit.Value.GetDateTimeOffset(), limits.GetProperty(limit.Name).GetDateTimeOffset());
+                else
+                    Assert.True(SameValue(limit.Value, limits.GetProperty(limit.Name)), $"{example.Name}: {limit.Name} was {limit.Value.GetRawText()}, the answer has {limits.GetProperty(limit.Name).GetRawText()}.");
             }
 
             return;

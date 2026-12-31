@@ -147,7 +147,7 @@ public sealed partial class PlatformKnowledgeTests
                     Assert.Contains(", private.", body, StringComparison.Ordinal);
             }
 
-            if (Reads.Concat(KnowledgeTools).Contains(tool))
+            if (Reads.Concat(KnowledgeTools).Append("list_negotiations").Contains(tool))
             {
                 foreach (var assistant in new[] { AssistantKey, AssistantToken, TheirAssistantKey })
                     Assert.True(statuses[(tool, assistant)] == HttpStatusCode.OK, $"{tool} as {assistant}: {statuses[(tool, assistant)]}");
@@ -303,7 +303,10 @@ public sealed partial class PlatformKnowledgeTests
             ("get_profile", null),
             ("get_listing", new { artifactId = listing }),
             ("get_negotiation", Target(negotiation)),
+            ("get_negotiation", new { negotiationId = negotiation, includeContact = true }),
             ("get_strategy", Target(negotiation)),
+            ("list_negotiations", null),
+            ("start_negotiation", new { artifactId = listing, callerIntent = "buy" }),
             ("list_artifacts", new { q = ListingWord }),
             ("read_knowledge", null),
             ("read_knowledge", new { artifactId = listing }),

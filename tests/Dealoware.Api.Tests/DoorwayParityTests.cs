@@ -17,7 +17,8 @@ namespace Dealoware.Api.Tests;
 /// own refusals. Two negotiations made alike, one moved by hand and one by the assistants; their
 /// rows compared with each party named by its side and each offer by its order. T64-07: the one
 /// difference between the events is the mark, the mover's bot on each move at the doorway and
-/// null on every other event and by hand (<see cref="AssertTheMarksAsync"/>). Runs on SQLite.
+/// null on every other event and by hand (<see cref="AssertTheMarksAsync"/>). T67: the start's parity with its route is
+/// <see cref="DoorwayStartTests"/>', the list's <see cref="DoorwayListTests"/>'. Runs on SQLite.
 /// </summary>
 [Collection("WebAppTests")]
 public class DoorwayParityTests : IClassFixture<DoorwayParityHost>

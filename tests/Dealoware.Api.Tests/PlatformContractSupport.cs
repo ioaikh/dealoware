@@ -705,7 +705,8 @@ internal static class PlatformContractExamples
 /// negotiation on it), an assistant bot of the seller's, the seller's open offer in that
 /// negotiation, a pass of the buyer's for a session, and (T22h) an assistant bot of the buyer's
 /// whose accept of that offer waits for the buyer, with fresh references for the
-/// Platform's creates; T67: a second listing of the seller's, with no negotiation; T23: a pass of the seller's, and the photo the photo examples name, made for them
+/// Platform's creates; T67: a second listing of the seller's, with no negotiation, made for the start example
+/// alone (<see cref="WithSecondListingAsync"/>); T23: a pass of the seller's, and the photo the photo examples name, made for them
 /// alone (<see cref="WithPhotoAsync"/>). <see cref="Map"/> puts these in place of the example's fixed values: the
 /// reverse of <see cref="PlatformContractExamples.RealDeal.AsExample"/>.
 /// </summary>
@@ -744,9 +745,12 @@ internal sealed record ContractWorld(
         using var assistantClient = KeyClient(host, assistant.ApiKey);
         var waiting = await DoorwayMoveSupport.WaitsOkAsync(assistantClient, offer);
         return new ContractWorld(seller, buyer, bot.BotId, listing, negotiation, offer, session, pass, NewRef("acct"), NewRef("bot"), assistant.ApiKey, waiting,
-            await IssuePassAsync(host, seller.Sub, NewSession()), Guid.NewGuid(),
-            await ListingTestHarness.CreateIdAsync(seller.Client, PlatformContractExamples.ListingJson));
+            await IssuePassAsync(host, seller.Sub, NewSession()), Guid.NewGuid(), Guid.NewGuid());
     }
+
+    /// <summary>T67: this world with the seller's second listing, for the start example alone.</summary>
+    public async Task<ContractWorld> WithSecondListingAsync()
+        => this with { SecondListing = await ListingTestHarness.CreateIdAsync(Seller.Client, PlatformContractExamples.ListingJson) };
 
     /// <summary>T23: this world with a photo of the listing whose file is in the store, and shown when asked.</summary>
     public async Task<ContractWorld> WithPhotoAsync(PlatformTestHost host, bool shown)

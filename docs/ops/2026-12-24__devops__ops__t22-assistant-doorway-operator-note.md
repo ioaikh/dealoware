@@ -2,6 +2,15 @@
 
 For the operator of the engine. It covers the four settings of the assistant doorway, the one step done by hand at the public launch, and the log lines that show a stopped assistant. It follows the T22 task document, sections 2.5 to 2.10 and 4.5, and the General Plan's closing rule 6 (question 18 (a)). The README's section "The Assistant Doorway and Waiting Accepts (T22)" describes the doorway itself.
 
+## Two tools more since T67, and the contact of a deal
+
+The doorway has fifteen tools. T67 adds two to T47's thirteen:
+
+- `start_negotiation`: an assistant starts a negotiation on a listing for its owner, by the code and every check of `POST /negotiations` (which stays closed to an assistant key). It counts toward the safety limit and toward the owner's own daily starts (the speed setting, 100 in 24 hours by default), and is its side's first call of the day on the negotiation it makes. A refused start counts toward the safety limit only. No guard judges a start, and it is no round.
+- `list_negotiations`: the owner's negotiations, in pages. It counts toward the safety limit only.
+
+No setting is new and none changes. `get_negotiation` can also answer the contact email the other party gave for a deal, only to an assistant that took part there and only on a call the Platform signed. When it does, one line more is logged, never with the address (below).
+
 ## The one step by hand: "every accept waits" off at the public launch
 
 Until the public launch, every accept an assistant asks for waits for its owner, whatever the owner's strategy says. At the public launch (T46's row of the General Plan), the operator turns it off:
@@ -38,7 +47,7 @@ Category `Dealoware.Api.Assistant.Doorway`, one Information line per doorway cal
 Doorway call: tool <tool>, assistant bot <bot ID>, target <negotiation, offer or listing ID, or none>, outcome <outcome>, <ms> ms
 ```
 
-The outcome is `done` (a move took effect), `waits` (an accept waits for its owner), `refused <reason>` (a refusal by the doorway's rules or limits), or the status code (for example `400`, `404`, `429` for the search limit, `503`). A read has no outcome word of its own and logs its status, `200`. The line never holds a value of the body, an amount, terms, a guardrail, a strategy's text, a search's words, a participant's sub, a name, an email or a key: a bot's ID and a negotiation's ID name no person.
+The outcome is `done` (a move or a start took effect), `waits` (an accept waits for its owner), `refused <reason>` (a refusal by the doorway's rules or limits), or the status code (for example `400`, `404`, `429` for the search limit, `503`). A read has no outcome word of its own and logs its status, `200`. The line never holds a value of the body, an amount, terms, a guardrail, a strategy's text, a search's words, a participant's sub, a name, an email or a key: a bot's ID and a negotiation's ID name no person.
 
 **A stopped assistant** shows as these outcomes:
 
@@ -54,12 +63,14 @@ To follow one assistant, filter on its bot ID; to follow one negotiation, on the
 
 Other lines:
 
+- `Doorway: the contact of a deal given to assistant bot <bot ID>, negotiation <negotiation ID>` (Information, T67): a read answered the other party's contact email of a deal to that assistant.
 - `Doorway counter could not be reached (<fault type>); the call is answered 503.` (Warning): the counters' store did not answer, and the doorway failed closed. Many in a row mean the database is in trouble.
 - `Doorway fault: <exception type>` (Warning): a call failed with an unexpected exception and was answered 500, nothing committed. Only the type is logged.
 - A participant key, a `full` bot key or a pass refused at the doorway (403) writes no doorway line; the speed limits count it.
 
 ## What else records the assistant
 
+- A negotiation an assistant started has its bot's ID on the start's event (`EngineEvents.DoorwayBotId`, T67), shown to its owner only.
 - Each move an assistant made has its bot's ID in the offer history (`OfferHistory.DoorwayBotId`, not shown to participants).
 - Each waiting accept records its bot, its reasons, its status, and how it was decided (`pass`, `participant` or `full`).
 - The settings' changes are in the console's audit.
