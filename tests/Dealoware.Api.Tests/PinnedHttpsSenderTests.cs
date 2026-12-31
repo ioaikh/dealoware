@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Dealoware.Domain.Events;
 using Dealoware.Infrastructure.Events;
 
@@ -354,6 +358,80 @@ public class PinnedHttpsSenderTests
 
         using var unconnected = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         Assert.False(new PinnedHttpsSender(TestHostResolver.ForReceiver(), NoExtra, receiver.Hooks).RemoteIsAllowed(unconnected));
+    }
+
+    /// <summary>
+    /// The sender does not download anything a certificate names: its one connection is the call's own. A
+    /// receiver whose certificate cannot be checked with what the machine has is not called.
+    /// </summary>
+    [Fact]
+    public async Task T17_22_TheSender_DownloadsNothing_ThatACertificateNames()
+    {
+        using var stop = new CancellationTokenSource();
+        using var named = new TcpListener(IPAddress.Loopback, 0);
+        named.Start();
+        var downloads = 0;
+        var counting = Task.Run(async () =>
+        {
+            while (true)
+            {
+                using var client = await named.AcceptTcpClientAsync(stop.Token);
+                Interlocked.Increment(ref downloads);
+                await client.GetStream().WriteAsync("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), stop.Token);
+            }
+        });
+
+        using var certificate = CertificateThatNames($"http://127.0.0.1:{((IPEndPoint)named.LocalEndpoint).Port}/issuer.cer");
+        using var receiver = new TcpListener(IPAddress.Loopback, 0);
+        receiver.Start();
+        var handshake = Task.Run(async () =>
+        {
+            using var client = await receiver.AcceptTcpClientAsync(stop.Token);
+            await using var tls = new SslStream(client.GetStream());
+            await tls.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions { ServerCertificateContext = SslStreamCertificateContext.Create(certificate, null, offline: true) }, stop.Token);
+            // The sender hangs up without a byte of its call.
+            return await tls.ReadAsync(new byte[1], stop.Token);
+        });
+
+        // No root of the test's own: the certificate is checked as in production.
+        var hooks = new PinnedHttpsSenderTestHooks(ConnectPort: ((IPEndPoint)receiver.LocalEndpoint).Port, AllowedAddresses: [IPAddress.Loopback]);
+        var result = await new PinnedHttpsSender(TestHostResolver.ForReceiver(), NoExtra, hooks).PostAsync(Call("https://receiver.test/hook"), CancellationToken.None);
+
+        Assert.Equal(new OutboundResult(OutboundOutcome.Failed), result);
+        try
+        {
+            Assert.Equal(0, await handshake.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        catch (Exception ex) when (ex is IOException or AuthenticationException)
+        {
+            // Hung up before the handshake was done on this side: the call was not sent either.
+        }
+
+        Assert.Equal(0, Volatile.Read(ref downloads));
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => counting);
+    }
+
+    /// <summary>A certificate for the receiver's name whose issuer is not sent with it; it names where the issuer is.</summary>
+    private static X509Certificate2 CertificateThatNames(string issuerAddress)
+    {
+        var now = DateTimeOffset.UtcNow;
+        using var issuerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var issuerRequest = new CertificateRequest("CN=Dealoware test issuer", issuerKey, HashAlgorithmName.SHA256);
+        issuerRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var issuer = issuerRequest.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(1));
+
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=" + TestReceiver.Name, key, HashAlgorithmName.SHA256);
+        var names = new SubjectAlternativeNameBuilder();
+        names.AddDnsName(TestReceiver.Name);
+        request.CertificateExtensions.Add(names.Build());
+        request.CertificateExtensions.Add(new X509AuthorityInformationAccessExtension(null, [issuerAddress]));
+        using var issued = request.Create(issuer, now.AddMinutes(-5), now.AddDays(1), RandomNumberGenerator.GetBytes(8));
+        using var withKey = issued.CopyWithPrivateKey(key);
+        // Through PKCS#12, so the Windows TLS stack can use the private key.
+        return X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
     }
 
     private sealed class SilentResolver : IHostResolver

@@ -65,9 +65,9 @@ public sealed record PinnedHttpsSenderTestHooks(
 /// every address returned must pass the ranges and must not be one of Dealoware's own; the
 /// socket's remote address is checked again before the callback returns. HTTP/1.1 with the
 /// exact-version policy, no proxy, no cookies, no redirects, no reused connection; TLS 1.2 or
-/// later, checked against the name; 5 seconds to connect, 10 for the whole call; at most 16 KB
-/// of answer headers, and the body is never read, not even drained. It logs nothing: callers log
-/// the host only.
+/// later, checked against the name, and nothing a certificate names is downloaded; 5 seconds to
+/// connect, 10 for the whole call; at most 16 KB of answer headers, and the body is never read,
+/// not even drained. It logs nothing: callers log the host only.
 /// <para>
 /// Dealoware's own names are looked up in parallel and kept for <see cref="OwnNamesKeptFor"/>.
 /// One that does not exist has no address to refuse; one whose lookup fails (a time-out, a
@@ -181,6 +181,13 @@ public sealed class PinnedHttpsSender : IOutboundSender
             {
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 ApplicationProtocols = [SslApplicationProtocol.Http11],
+                // The certificate is checked with what came with it and what the machine has. Both
+                // lines are needed: neither is the default of a policy.
+                CertificateChainPolicy = new X509ChainPolicy
+                {
+                    DisableCertificateDownloads = true,
+                    RevocationMode = X509RevocationMode.NoCheck
+                },
                 RemoteCertificateValidationCallback = _hooks.TrustedRoot is null ? null : ValidateWithTestRoot
             },
             ConnectCallback = (context, ct) => ConnectAsync(host, ownHost, context.DnsEndPoint.Port, ct)
@@ -332,6 +339,7 @@ public sealed class PinnedHttpsSender : IOutboundSender
         own.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         own.ChainPolicy.CustomTrustStore.Add(_hooks.TrustedRoot!);
         own.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        own.ChainPolicy.DisableCertificateDownloads = true;
         return own.Build(new X509Certificate2(certificate));
     }
 
