@@ -28,7 +28,7 @@ It is no move: no guard judges it, it is no round, and it is counted once, after
 
 `dealContactEmail` has a class of its own, `DealContactEmail`, which only `get_negotiation` declares and which the field policy lets the owner's agent read with the accept's grant alone. `ContactEmail`, `LoginEmail` and `DisplayName` are refused to every assistant as before.
 
-It is given when `ContactRelease`, the rule of the person's own read, gives a verified address, and also: the assistant bot has a row in the negotiation's history or a waiting accept there, and the Platform signed the call. In every other case the answer is the one without the question. It is worked out in each read and stored nowhere: no receipt, event or log line holds it.
+It is given when `ContactRelease`, the rule of the person's own read, gives a verified address, and also: the assistant bot has a row in the negotiation's history or a waiting accept there, and the Platform signed the call. In every other case the answer is the one without the question. It is worked out in each read. No other doorway answer, receipt or log line holds it; the signed deal carries both addresses as before.
 
 ## 5. The small additions
 

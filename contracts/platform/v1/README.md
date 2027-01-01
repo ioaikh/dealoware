@@ -98,9 +98,11 @@ Refusals, each the doorway's refusal shape with `outcome` `refused`, `reason` nu
 | 409 | `This listing is not taking new negotiations.` | Paused, held, reserved or completed, or its owner takes none from this person: never said which |
 | 409 | `This Idempotency-Key was already used for another request. Send a new key for a new request.` | |
 | 409 | `This request is already in progress.` | The same key, at the same moment |
+| 409 | `The record was changed by another request. Read it again and retry.` | Another write came first. Nothing was stored; safe to repeat with the same key |
 | 429 | `You have reached the number of negotiations you may start in 24 hours. Retry after the number of seconds in the Retry-After header.` | With `Retry-After`. The only 429 whose `errorCode` is `MOVE_REFUSED`: a day's limit of the assistant has `REFUSED` and a `reason` |
+| 503 | (`{"error": "Try again shortly."}`, not the refusal shape) | The engine could not take the call just now. With `Retry-After`; safe to repeat with the same key |
 
-`negotiationId` is one more member at the end of the body, left out of every other answer:
+`negotiationId` is one more member at the end of the body, left out of the other refusals of a start:
 
 <!-- T67: start-existing -->
 ```json

@@ -64,7 +64,7 @@ To follow one assistant, filter on its bot ID; to follow one negotiation, on the
 Other lines:
 
 - `Doorway: the contact of a deal given to assistant bot <bot ID>, negotiation <negotiation ID>` (Information, T67): a read answered the other party's contact email of a deal to that assistant.
-- `Doorway counter could not be reached (<fault type>); the call is answered 503.` (Warning): the counters' store did not answer, and the doorway failed closed. Many in a row mean the database is in trouble.
+- `Doorway counter could not be reached (<fault type>).` (Warning): the counters' store did not answer, and the doorway failed closed: the call is answered 503. Only a start that is already stored is still answered 200 (T67). Many in a row mean the database is in trouble.
 - `Doorway fault: <exception type>` (Warning): a call failed with an unexpected exception and was answered 500, nothing committed. Only the type is logged.
 - A participant key, a `full` bot key or a pass refused at the doorway (403) writes no doorway line; the speed limits count it.
 

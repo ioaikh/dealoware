@@ -1515,7 +1515,7 @@ An owner's assistant acts in a negotiation through one door, the **doorway**: `P
 - This assistant bot made a move there at the doorway, or asked there to accept. A read, or the start alone, is no part.
 - The Platform signed the call (with the assistant's key as `Authorization`). A person's own bot that calls unsigned never gets it.
 
-No list, move, error or event holds it, and the log says only that it was given: `Doorway: the contact of a deal given to assistant bot <bot ID>, negotiation <negotiation ID>`.
+No other doorway answer, receipt or log line holds it; the signed deal carries both addresses as before. The log says only that it was given: `Doorway: the contact of a deal given to assistant bot <bot ID>, negotiation <negotiation ID>`.
 
 #### Answers
 
