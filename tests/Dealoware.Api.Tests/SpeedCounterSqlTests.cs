@@ -185,4 +185,32 @@ public sealed class SpeedCounterSqlTests
         Assert.True(timedOut.StatementSent);
         await transaction.RollbackAsync();
     }
+
+    [PostgresOnlyFact("Row locks are PostgreSQL's; DB_HOST is not set.")]
+    public async Task T18_10_OnPostgres_APlaceIsHeldUntilItsStatementEnds()
+    {
+        await using var host = new SpeedWebApplicationFactory();
+        SpeedTake[] take = [new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 86400)];
+        await host.Counter.TakeAsync(take, CancellationToken.None);
+        Assert.Equal(SpeedCounter.MaxConnections, host.Counter.Places.CurrentCount);
+
+        await using var connection = await host.Counter.PostgresDataSource!.OpenConnectionAsync();
+        Task<IReadOnlyList<SpeedCount>> waits;
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            await using var hold = new NpgsqlCommand("SELECT 1 FROM \"SpeedWindows\" WHERE \"Kind\" = @k AND \"Subject\" = @s FOR UPDATE", connection, transaction);
+            hold.Parameters.AddWithValue("k", take[0].Kind);
+            hold.Parameters.AddWithValue("s", take[0].Subject);
+            Assert.NotNull(await hold.ExecuteScalarAsync());
+
+            waits = host.Counter.TakeAsync(take, CancellationToken.None);
+            await Task.Delay(500);
+            Assert.False(waits.IsCompleted);
+            Assert.Equal(SpeedCounter.MaxConnections - 1, host.Counter.Places.CurrentCount);
+            await transaction.RollbackAsync();
+        }
+
+        Assert.Equal(2, Assert.Single(await waits).Count);
+        Assert.Equal(SpeedCounter.MaxConnections, host.Counter.Places.CurrentCount);
+    }
 }
