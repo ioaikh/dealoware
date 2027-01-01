@@ -16,7 +16,8 @@ namespace Dealoware.Api.Tests;
 /// T12 spec §3.5 ("What no refusal holds"), §9 and E3's finish line (T12-15 to T12-17): no
 /// answer of the start tells the caller anything of the owner; a start from a search result
 /// works with neither side knowing the other's ID first; and the start is the one door that
-/// makes a negotiation.
+/// makes a negotiation. From T67 the assistant doorway's <c>start_negotiation</c> is that same
+/// start, through the code of the route.
 /// </summary>
 [Collection("WebAppTests")]
 public class NegotiationStartPrivacyTests
@@ -135,18 +136,18 @@ public class NegotiationStartPrivacyTests
     // ---- T12-17: the one door ----
 
     [Fact]
-    public void T12_17_TheAssistantsAllowlist_IsExactlyTheDoorwaysTools_NoneOfWhichStartsANegotiation()
+    public void T12_17_TheAssistantsAllowlist_IsExactlyTheDoorwaysTools_OneOfWhichStartsANegotiation()
     {
         var allowlist = new ToolAllowlist();
 
         // T22d: the five reads; T22e1: the moves but the accept (T22f); share_contact_email is gone.
-        // T47: the two knowledge tools.
+        // T47: the two knowledge tools. T67: the list and the start, which runs the route's own code
+        // (DoorwayStartTests compares the two).
         Assert.Equal(
             ["accept_offer", "close_negotiation", "counter_offer", "create_offer", "decline_offer", "get_listing", "get_negotiation", "get_profile",
-             "get_strategy", "list_artifacts", "read_knowledge", "suggest_knowledge", "withdraw_offer"],
+             "get_strategy", "list_artifacts", "list_negotiations", "read_knowledge", "start_negotiation", "suggest_knowledge", "withdraw_offer"],
             allowlist.GetAllowedToolNames().Order(StringComparer.Ordinal));
         Assert.False(allowlist.IsAllowed("create_negotiation"));
-        Assert.False(allowlist.IsAllowed("start_negotiation"));
 
         // The host's allowlist is the same.
         using var scope = _factory.Services.CreateScope();

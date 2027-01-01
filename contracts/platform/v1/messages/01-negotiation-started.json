@@ -1,10 +1,10 @@
 {
-  "description": "The buyer started a negotiation on the seller's listing; to the seller.",
+  "description": "The buyer's assistant started a negotiation on the seller's listing at the doorway; to the buyer. T67: botId is the buyer's own assistant bot that started it, on the buyer's copy alone; the seller's copy has by other-party and no botId, as of any start.",
   "type": "negotiation-started",
   "headers": {
     "Dealoware-Message-Id": "10bc4bd2-4735-405c-85c1-446b2648d56e",
     "Dealoware-Key-Id": "contract-test-events",
-    "Dealoware-Signature": "OaufL6primt6rf8Zok0BMPVuaU1gkvAaRvYHJ0Q3n_AiDtKXO5uQYil_l-Fdw7BFRB2JFWfA8WB5npi95ijPWg"
+    "Dealoware-Signature": "CH-I1GNPi3ZV6pk6-vlmCC3rfRfAdSS8K6J3wjsrZV1sddQIMBjjBd_1KwyEbZlZLd2dmPOi8mL8OL_2IE5IJA"
   },
-  "body": "{\"kind\":\"dealoware.event\",\"id\":\"10bc4bd2-4735-405c-85c1-446b2648d56e\",\"eventId\":\"18ee2021-52e4-4a6c-9d5a-b9d371672bc4\",\"type\":\"negotiation-started\",\"formatVersion\":1,\"time\":\"2026-12-23T15:00:00.000Z\",\"recipient\":\"participant:4f80339b-9e17-4c4a-a431-ab23e9a625db\",\"by\":\"other-party\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\"}"
+  "body": "{\"kind\":\"dealoware.event\",\"id\":\"10bc4bd2-4735-405c-85c1-446b2648d56e\",\"eventId\":\"18ee2021-52e4-4a6c-9d5a-b9d371672bc4\",\"type\":\"negotiation-started\",\"formatVersion\":1,\"time\":\"2026-12-23T15:00:00.000Z\",\"recipient\":\"participant:18f89c9d-bc63-4f19-b735-49075345cf6d\",\"by\":\"you\",\"botId\":\"f907c087-647f-45a1-a7f0-8f2fb10fb122\",\"negotiationId\":\"941dda6d-a8ea-425c-b8af-f09fb941cf0a\"}"
 }

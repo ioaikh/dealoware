@@ -605,7 +605,7 @@ public class NegotiationContactEmailTests
                 others.Add(await response.Content.ReadAsStringAsync());
             }
 
-            foreach (var tool in DoorwayTestSupport.Reads.Append("read_knowledge"))
+            foreach (var tool in DoorwayTestSupport.Reads.Append("read_knowledge").Append("list_negotiations"))
             {
                 object? parameters = tool switch
                 {

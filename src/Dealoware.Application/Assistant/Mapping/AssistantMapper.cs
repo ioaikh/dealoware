@@ -68,7 +68,8 @@ public static class AssistantMapper
             // T22e1 (3.2, 3.4): REFUSED for the doorway's own rules and limits, MOVE_REFUSED for
             // a refusal of the move's own route (no reason).
             ErrorCode = refusal.ErrorCode ?? Domain.AgentGateway.ToolRefusal.RefusedCode,
-            ErrorMessage = refusal.Text
+            ErrorMessage = refusal.Text,
+            NegotiationId = refusal.NegotiationId
         };
     }
 

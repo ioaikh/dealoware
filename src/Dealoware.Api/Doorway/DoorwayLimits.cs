@@ -252,6 +252,6 @@ public sealed class DoorwayLimits
 
     private void LogUnavailable(SpeedCounterUnavailableException exception)
         => _logger.LogWarning(
-            "Doorway counter could not be reached ({FaultType}); the call is answered 503.",
+            "Doorway counter could not be reached ({FaultType}).",
             (exception.InnerException ?? exception).GetType().Name);
 }

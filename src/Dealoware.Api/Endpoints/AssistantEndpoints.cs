@@ -155,7 +155,7 @@ public static class AssistantEndpoints
             request,
             listedName ?? request.ToolName,
             parameters,
-            new DoorwayCaller(caller.Sub, caller.ParticipantId, botId),
+            new DoorwayCaller(caller.Sub, caller.ParticipantId, botId) { SignedByPlatform = Platform.PlatformSignature.IsSigned(context) },
             requestKey);
         var result = await assistantService.InvokeAsync(caller.Sub, domainRequest);
 
@@ -211,6 +211,10 @@ public static class AssistantEndpoints
     {
         if (refusal.Status == StatusCodes.Status404NotFound)
             return (Results.NotFound(), refusal.Status);
+
+        // T67: a start whose participant was switched off while it ran, as the public route answers it.
+        if (refusal.Status == StatusCodes.Status401Unauthorized)
+            return (Results.Unauthorized(), refusal.Status);
 
         if (refusal.Wait is { } wait)
             context.Response.Headers.RetryAfter = ((long)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);

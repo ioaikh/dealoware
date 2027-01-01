@@ -97,11 +97,12 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
     [Fact]
     public void T64_01_Record_RefusesTheMark_OnEveryOtherType_AndOnACloseThatIsNotAPartys()
     {
-        // T30: approval-needed takes it too (FullBotMarkTests), so it is not among the others.
+        // T30: approval-needed takes it too (FullBotMarkTests), and T67: negotiation-started, below,
+        // so they are not among the others.
         // T24's participant-suspended and T47's knowledge-waiting name no negotiation, so each is
         // recorded in its own form below.
-        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended, EngineEvent.KnowledgeWaiting, EngineEvent.ApprovalNeeded]).ToList();
-        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 3, others.Count);
+        var others = EngineEvent.Types.Except(Moves.Select(m => m.Type)).Except([EngineEvent.ParticipantSuspended, EngineEvent.KnowledgeWaiting, EngineEvent.ApprovalNeeded, EngineEvent.NegotiationStarted]).ToList();
+        Assert.Equal(EngineEvent.Types.Count - Moves.Length - 4, others.Count);
         foreach (var type in others)
         {
             foreach (var reason in new[] { null, EngineEvent.ReasonParty })
@@ -126,6 +127,72 @@ public class DoorwayMoveMarkTests : IClassFixture<DoorwayMoveMarkHost>
             Assert.StartsWith(EngineEvent.TakesNoMarkText, refused.Message, StringComparison.Ordinal);
             Assert.Null(record(null).DoorwayBotId);
         }
+    }
+
+    // ---- T67-22: a start's mark (the engine's half) --------------------------------------------
+
+    [Fact]
+    public void T67_22_Record_KeepsTheMarkOfAStart_OfAParticipantAlone_AndAStartIsNoMove()
+    {
+        var bot = Guid.NewGuid();
+        Assert.Equal(bot, RecordOf(EngineEvent.NegotiationStarted, null, "sub-a", bot).DoorwayBotId);
+        Assert.Null(RecordOf(EngineEvent.NegotiationStarted, null, "sub-a", null).DoorwayBotId);
+        Assert.False(EngineEvent.IsMove(EngineEvent.NegotiationStarted, null));
+        AssertTakesNoMark(EngineEvent.NegotiationStarted, null, EngineEvent.ActorEngine, bot);
+        AssertTakesNoMark(EngineEvent.NegotiationStarted, null, EngineEvent.ActorOperator, bot);
+        AssertTakesNoMark(EngineEvent.NegotiationStarted, null, "sub-a", Guid.Empty);
+    }
+
+    /// <summary>
+    /// The messages of a start by the buyer's assistant and of one by the buyer's own hand (a pass),
+    /// delivered to the Platform: the first is marked on the buyer's copy alone; the seller's two
+    /// copies are alike but for their IDs and times, and hold neither bot.
+    /// </summary>
+    [Fact]
+    public async Task T67_22_AnAssistantsStart_IsMarkedOnItsOwnersCopyAlone_AndAPersonsStartHasNone()
+    {
+        await using var env = CallbackEnvironment.Start(_host, PlatformUrl);
+        var seller = await PartyAsync(_host, "seller");
+        var buyer = await PartyAsync(_host, "buyer");
+        var pass = await PlatformTestSupport.IssuePassAsync(_host, buyer.Sub, PlatformTestSupport.NewSession());
+        var (byAssistantOn, byHandOn) = (await ListingTestHarness.CreateIdAsync(seller.Client), await ListingTestHarness.CreateIdAsync(seller.Client));
+        await QuietAsync(env.Host);
+
+        var byAssistant = await DoorwayStartSupport.StartOkAsync(buyer.Assistant, byAssistantOn);
+        Guid byHand;
+        using (var response = await PlatformTestSupport.WithPassAsync(_host, pass, HttpMethod.Post, "/negotiations", DoorwayStartSupport.Start(byHandOn)))
+            byHand = (await PlatformTestSupport.JsonOf(response, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await PassUntilQuietAsync(env);
+
+        var messages = MessagesOf(env.Receiver).Where(m => m.Type == EngineEvent.NegotiationStarted).ToList();
+        async Task<string> CopyToAsync(Guid negotiation, string recipient)
+        {
+            var started = Assert.Single(await EventsAsync(_host, negotiation, EngineEvent.NegotiationStarted));
+            var message = Assert.Single(messages, m => m.EventId == started.Id && m.Recipient == recipient);
+            Assert.True(message.ToPlatform);
+            AssertSigned(env.Host, message);
+            Assert.Equal(EventMessages.Build(message.Id, started, recipient, recipient == seller.Sub ? buyer.Sub : seller.Sub, null), message.Request.Body);
+            return message.Request.Body;
+        }
+
+        static string[] Members(string body) => JsonDocument.Parse(body).RootElement.EnumerateObject().Select(p => p.Name).ToArray();
+        var owners = await CopyToAsync(byAssistant, buyer.Sub);
+        Assert.Equal([.. Base, "botId", "negotiationId"], Members(owners));
+        Assert.Contains($"\"by\":\"you\",\"botId\":\"{buyer.BotId:D}\"", owners, StringComparison.Ordinal);
+
+        var own = await CopyToAsync(byHand, buyer.Sub);
+        Assert.Equal([.. Base, "negotiationId"], Members(own));
+        Assert.Contains("\"by\":\"you\"", own, StringComparison.Ordinal);
+
+        foreach (var negotiation in new[] { byAssistant, byHand })
+        {
+            var sellers = await CopyToAsync(negotiation, seller.Sub);
+            Assert.Equal([.. Base, "negotiationId"], Members(sellers));
+            Assert.Contains("\"by\":\"other-party\"", sellers, StringComparison.Ordinal);
+            Assert.DoesNotContain(buyer.BotId.ToString("D"), sellers, StringComparison.OrdinalIgnoreCase);
+        }
+
+        await ListingTestHarness.ReadAsync(_host, FreeLeaseAsync);
     }
 
     private static EngineEvent RecordOf(string type, string? reason, string actor, Guid? bot)

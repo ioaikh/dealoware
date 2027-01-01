@@ -204,7 +204,10 @@ public sealed class DoorwayMoveRunner
     {
         try
         {
-            return await RunMoveAsync(tool, caller, parameters, requestKey, cancellationToken);
+            var response = await RunMoveAsync(tool, caller, parameters, requestKey, cancellationToken);
+            return response.Refusal is { InRefusalShape: true } refusal && await NegotiationOfOfferAsync(caller, parameters, cancellationToken) is { } negotiationId
+                ? ToolResponse.Refused(tool.Name, refusal with { NegotiationId = negotiationId })
+                : response;
         }
         catch (Exception exception)
         {
@@ -213,6 +216,28 @@ public sealed class DoorwayMoveRunner
             _logger.LogWarning("Doorway fault: {ExceptionType}", exception.GetType().FullName);
             throw;
         }
+    }
+
+    /// <summary>
+    /// T67: the negotiation of the offer a refused move named, when the caller is a party to it, so
+    /// that an assistant refused can read it; null for a move that names its negotiation itself.
+    /// </summary>
+    private async Task<Guid?> NegotiationOfOfferAsync(DoorwayCaller caller, DoorwayParameters parameters, CancellationToken cancellationToken)
+    {
+        Guid? named = parameters switch
+        {
+            OfferTarget p => p.OfferId,
+            CounterParameters p => p.OfferId,
+            _ => null
+        };
+        return named is not { } offerId
+            ? null
+            : await _db.Offers.AsNoTracking()
+                .Where(o => o.Id == offerId
+                            && _db.Negotiations.Any(n => n.Id == o.NegotiationId && n.DeletedAt == null
+                                                         && (n.PartyAParticipantId == caller.Sub || n.PartyBParticipantId == caller.Sub)))
+                .Select(o => (Guid?)o.NegotiationId)
+                .FirstOrDefaultAsync(cancellationToken);
     }
 
     private async Task<ToolResponse> RunMoveAsync(
