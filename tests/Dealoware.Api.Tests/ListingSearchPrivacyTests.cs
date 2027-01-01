@@ -357,6 +357,8 @@ public class ListingSearchPrivacyTests : IClassFixture<ListingSearchSlowFactory>
                 "KnowledgePublic", "KnowledgePrivate",
                 // T23 (task document 4): a listing's photo as its owner has it, and a row of the prohibited list.
                 "ListingPhoto", "ProhibitedEntry",
+                // T67 (task document 3.14): a deal's contact email, as the assistant that took part gets it.
+                "DealContactEmail",
             },
             classes);
     }
