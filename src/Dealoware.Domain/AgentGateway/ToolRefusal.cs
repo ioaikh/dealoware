@@ -35,6 +35,12 @@ public sealed record ToolRefusal(string? Reason, int Status, string? Text, TimeS
     /// <summary>T22e1 (3.4): a refusal by the doorway's own rules, 403, with its reason and fixed text.</summary>
     public static ToolRefusal ByRule(string reason, string text) => new(reason, 403, text, null, RefusedCode);
 
+    /// <summary>
+    /// T67: the negotiation the refusal is about, which the call did not name: the live one of a
+    /// refused start, or that of the offer a refused move named. Answered in the refusal shape only.
+    /// </summary>
+    public Guid? NegotiationId { get; init; }
+
     /// <summary>True when the refusal is answered in the doorway's refusal shape (a reason, or a move's route).</summary>
     public bool InRefusalShape => Reason is not null || ErrorCode is not null;
 

@@ -17,11 +17,30 @@ public abstract record DoorwayParameters
 /// <summary>No member.</summary>
 public sealed record NoDoorwayParameters : DoorwayParameters;
 
-/// <summary><c>get_negotiation</c> and <c>get_strategy</c>: the negotiation named.</summary>
+/// <summary><c>get_strategy</c> and <c>close_negotiation</c>: the negotiation named.</summary>
 public sealed record NegotiationTarget(Guid NegotiationId) : DoorwayParameters
 {
     public override Guid? TargetId => NegotiationId;
 }
+
+/// <summary>
+/// <c>get_negotiation</c>: the negotiation named, and (T67) whether the answer is also to hold the
+/// contact email of its deal. A record of its own: <see cref="NegotiationTarget"/> is part of the
+/// hash of a close's request key, which must not change.
+/// </summary>
+public sealed record NegotiationReadParameters(Guid NegotiationId, bool IncludeContact = false) : DoorwayParameters
+{
+    public override Guid? TargetId => NegotiationId;
+}
+
+/// <summary>T67 (E5.11) <c>start_negotiation</c>: the listing, and the caller's own intent.</summary>
+public sealed record StartParameters(Guid ArtifactId, string CallerIntent) : DoorwayParameters
+{
+    public override Guid? TargetId => ArtifactId;
+}
+
+/// <summary>T67 <c>list_negotiations</c>: the members of <c>GET /negotiations</c>, each as text but the limit; the list checks them.</summary>
+public sealed record NegotiationListParameters(string? Status = null, int? Limit = null, string? Cursor = null) : DoorwayParameters;
 
 /// <summary><c>get_listing</c>: the listing named.</summary>
 public sealed record ListingTarget(Guid ArtifactId) : DoorwayParameters

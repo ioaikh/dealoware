@@ -1,0 +1,15 @@
+{
+  "description": "T67: the same on a listing where the buyer has an open or paused negotiation already: 409, errorCode MOVE_REFUSED, with that negotiation's negotiationId beside the text.",
+  "keyId": "contract-test",
+  "time": 1798038000,
+  "nonce": "7N-QEvGF8N2KLQ5sjP6dUigAxkojOGcX",
+  "method": "POST",
+  "target": "/assistant/invoke",
+  "body": "{\"toolName\":\"start_negotiation\",\"toolParameters\":{\"artifactId\":\"c59c4d81-32ac-4553-b0c0-85db0c6c6282\",\"callerIntent\":\"buy\"}}",
+  "authorization": "ApiKey example-assistant-key-not-a-real-key",
+  "idempotencyKey": "assistant-start-7c2e-0006",
+  "bodySha256": "y9rcmOOcmaFsvsGqnmMxyR2j6nW8jlZwseMS2SE0Mvc",
+  "signedText": "v1\n1798038000\n7N-QEvGF8N2KLQ5sjP6dUigAxkojOGcX\nPOST\n/assistant/invoke\ny9rcmOOcmaFsvsGqnmMxyR2j6nW8jlZwseMS2SE0Mvc\nApiKey example-assistant-key-not-a-real-key\nassistant-start-7c2e-0006",
+  "header": "kid=contract-test,t=1798038000,n=7N-QEvGF8N2KLQ5sjP6dUigAxkojOGcX,sig=5Gp2DuX7tPcH-epId26S-vdDrWkIHdOTqp4Bl6ilgt0",
+  "expectedStatus": 409
+}

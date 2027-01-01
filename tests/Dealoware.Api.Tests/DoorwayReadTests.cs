@@ -62,9 +62,9 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         {
             var body = await PlatformTestSupport.JsonOf(capabilities, HttpStatusCode.OK);
             // T22e1: the five moves but the accept join the reads; T22f: the accept, the eleventh;
-            // T47: the two knowledge tools, thirteen.
+            // T47: the two knowledge tools, thirteen; T67: the start and the list, fifteen.
             Assert.Equal(
-                Reads.Concat(DoorwayMoveSupport.Moves).Concat(KnowledgeTools).Order(StringComparer.Ordinal),
+                AllTools,
                 body.GetProperty("availableTools").EnumerateArray().Select(t => t.GetString()).Order(StringComparer.Ordinal));
         }
 
@@ -225,6 +225,7 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
             [
                 ("negotiationId", "OfferNegotiationId"), ("status", "NegotiationStatus"), ("startsAt", "EntityCreatedAt"),
                 ("endsAt", "NegotiationEndsAt"), ("listingId", "NegotiationArtifactId"), ("yourSide", "DoorwayFacts"),
+                ("yourIntent", "ArtifactDescription"),
                 ("offers.0.offerId", "DoorwayFacts"), ("offers.0.from", "DoorwayFacts"), ("offers.0.amount", "OfferAmount"),
                 ("offers.0.currency", "OfferCurrency"), ("offers.0.terms", "OfferTerms"), ("offers.0.status", "OfferStatus"),
                 ("offers.0.createdAt", "EntityCreatedAt"),
@@ -394,7 +395,7 @@ public class DoorwayReadTests : IClassFixture<DoorwayReadHost>, IDisposable
         using (var number = await InvokeAsync(buyer.Assistant, "get_negotiation", new { negotiationId = 7 }))
             await AssertFaultsAsync(number, (Id, MustBeId));
         using (var other = await InvokeAsync(buyer.Assistant, "get_negotiation", new { negotiationId = negotiation, amount = 90 }))
-            await AssertFaultsAsync(other, ("toolParameters.amount", "toolParameters may hold only negotiationId."));
+            await AssertFaultsAsync(other, ("toolParameters.amount", "toolParameters may hold only negotiationId, includeContact."));
         using (var twice = await RawAsync(buyer.Assistant,
                    $$$"""{"toolName":"get_negotiation","toolParameters":{"negotiationId":"{{{negotiation}}}","negotiationId":"{{{negotiation}}}"}}"""))
             await AssertFaultsAsync(twice, (Id, "toolParameters may hold each member once."));

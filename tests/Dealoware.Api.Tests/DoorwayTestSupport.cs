@@ -64,6 +64,13 @@ internal static class DoorwayTestSupport
     /// <summary>T47's two tools: a read and a write that is no move.</summary>
     public static readonly string[] KnowledgeTools = ["read_knowledge", "suggest_knowledge"];
 
+    /// <summary>T67's two tools: the list, a read, and the start, which is no move of a negotiation.</summary>
+    public static readonly string[] StartAndList = ["list_negotiations", "start_negotiation"];
+
+    /// <summary>The fifteen tools, in order of name.</summary>
+    public static IReadOnlyList<string> AllTools { get; } =
+        Reads.Concat(DoorwayMoveSupport.Moves).Concat(KnowledgeTools).Concat(StartAndList).Order(StringComparer.Ordinal).ToArray();
+
     /// <summary>
     /// A participant through <c>POST /platform/participants</c>, its full bot and its assistant bot
     /// through <c>POST /platform/participants/{sub}/bots</c>; names and email the test's own.

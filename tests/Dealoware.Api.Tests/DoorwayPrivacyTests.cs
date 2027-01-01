@@ -330,6 +330,49 @@ public class DoorwayPrivacyTests : IClassFixture<DoorwayPrivacyHost>
         Assert.Equal(owner.ContactEmail, negotiationRead.GetProperty("counterpartyContactEmail").GetString());
     }
 
+    /// <summary>
+    /// T67-04: the two tools of T67 beside the thirteen: no identifying value of either party, and no
+    /// member that could carry one, in the start's answer, its replay, its refusal and the list, before
+    /// and after an accept, for both sides.
+    /// </summary>
+    [Fact]
+    public async Task T67_04_NoIdentity_InTheStartsAnswer_ItsReplayAndItsRefusal_NorInTheList_BeforeAndAfterAnAccept_ForBothSides()
+    {
+        var owner = await PartyAsync(_host, "owner");
+        var buyer = await PartyAsync(_host, "buyer");
+        var values = await IdentityValuesAsync(owner, buyer);
+        var listing = await ListingTestHarness.CreateIdAsync(owner.Client);
+        async Task<(string Tool, string Text)> StartAsync(HttpStatusCode expected)
+        {
+            using var response = await DoorwayMoveSupport.KeyedAsync(buyer.Assistant, "s-1", "start_negotiation", DoorwayStartSupport.Start(listing));
+            Assert.Equal(expected, response.StatusCode);
+            return ("start_negotiation", await response.Content.ReadAsStringAsync());
+        }
+
+        async Task AssertListsAsync(string when)
+        {
+            foreach (var party in new[] { owner, buyer })
+                AssertNoIdentity([("list_negotiations", (await ReadOkAsync(party.Assistant, "list_negotiations")).GetRawText())], values, when);
+        }
+
+        var started = await StartAsync(HttpStatusCode.OK);
+        AssertNoIdentity([started], values, "before the accept");
+        var negotiation = ByName(JsonDocument.Parse(started.Text).RootElement)["negotiationId"].Value.GetGuid();
+        var offer = await ListingTestHarness.CreatedIdAsync(ListingTestHarness.PlaceAsync(owner.Client, negotiation, 500m));
+        await AssertListsAsync("before the accept");
+
+        using (var again = await DoorwayStartSupport.StartAtDoorwayAsync(buyer.Assistant, listing))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+            var refusal = await again.Content.ReadAsStringAsync();
+            Assert.All(values, v => Assert.DoesNotContain(v, refusal, StringComparison.OrdinalIgnoreCase));
+        }
+
+        await ListingTestHarness.OkAsync(ListingTestHarness.AcceptAsync(buyer.Client, offer));
+        await AssertListsAsync("after the accept");
+        Assert.Equal(started, await StartAsync(HttpStatusCode.OK));
+    }
+
     // ---- T22-35 -------------------------------------------------------------------------------
 
     private List<string> DoorwayLines() => _host.LogCollector.Lines.Where(l => l.StartsWith(LogCategory, StringComparison.Ordinal)).ToList();

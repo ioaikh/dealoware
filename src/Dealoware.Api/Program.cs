@@ -153,6 +153,9 @@ builder.Services.AddScoped<Dealoware.Domain.AgentGateway.IToolExecutor, Dealowar
 // T22b (task document 2.2): the six deal moves, which the public routes call and, from T22e1, the
 // assistant doorway too.
 builder.Services.AddScoped<Dealoware.Api.Moves.DealMoves>();
+// T67 (E5.11): the start of a negotiation, which the public route and the doorway call.
+builder.Services.AddScoped<Dealoware.Api.Moves.NegotiationStarts>();
+builder.Services.AddScoped<Dealoware.Api.Doorway.DoorwayStarts>();
 // T24 (A3, task document 3.8): a listing's removal, by its owner or by the operator's reports queue.
 builder.Services.AddScoped<Dealoware.Api.Moves.ListingRemoval>();
 builder.Services.AddScoped<AdminListingRemoval>();
@@ -306,6 +309,7 @@ builder.Services.AddPhotos(photoOptions, typeof(Program).Assembly.Location);
 builder.Services.AddScoped<Dealoware.Api.Photos.ListingPhotoAnswers>();
 // T28 (E3.10): a party's negotiations, each with its listing and where its offers stand.
 builder.Services.AddScoped<Dealoware.Api.Negotiations.PartyNegotiationAnswers>();
+builder.Services.AddScoped<Dealoware.Api.Negotiations.PartyNegotiationPages>();
 builder.Services.AddSingleton<Dealoware.Api.Photos.PhotoTurns>();
 builder.Services.AddSingleton(Dealoware.Api.Photos.PhotoUploadTimes.Default);
 builder.Services.AddSingleton<Dealoware.Api.Photos.PhotoUploads>();

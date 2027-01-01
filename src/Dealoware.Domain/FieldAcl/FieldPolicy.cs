@@ -30,6 +30,7 @@ namespace Dealoware.Domain.FieldAcl;
 /// | KnowledgePrivate (T47) | R/W | Read (owner) | Deny                  | Deny     | Deny                       |
 /// | ListingPhoto (T23) | Read | Deny             | Deny                  | Deny     | Deny                       |
 /// | ProhibitedEntry (T23) | Deny | Deny          | Deny                  | Deny     | Deny                       |
+/// | DealContactEmail (T67) | Deny | Read with HasAcceptGrant | Deny       | Deny     | Deny                       |
 /// | Unknown       | Deny | Deny          | Deny                  | Deny     | Deny                       |
 /// 
 /// Stage B (#42): ShareOutbound(ContactEmail) allowed only when:
@@ -88,7 +89,8 @@ public sealed class FieldPolicy : IFieldPolicy
         FieldClass.KnowledgePublic.Name,
         FieldClass.KnowledgePrivate.Name,
         FieldClass.ListingPhoto.Name,
-        FieldClass.ProhibitedEntry.Name
+        FieldClass.ProhibitedEntry.Name,
+        FieldClass.DealContactEmail.Name
     };
 
     /// <summary>
@@ -321,6 +323,10 @@ public sealed class FieldPolicy : IFieldPolicy
         // neither reads nor writes them.
         if (fieldClass == FieldClass.StrategyDefaults)
             return principalType == PrincipalType.User && action is FieldAction.Read or FieldAction.Write or FieldAction.List;
+
+        // T67 (E5.6): the contact email of a deal, for the assistant of the side it was given to.
+        if (fieldClass == FieldClass.DealContactEmail)
+            return principalType == PrincipalType.OwnAgent && action == FieldAction.Read && resourceContext.HasAcceptGrant;
 
         // T22 (task document 3.6, question 11 (a)): OwnAgent and User read DoorwayFacts; nothing
         // else of it is allowed to anyone.

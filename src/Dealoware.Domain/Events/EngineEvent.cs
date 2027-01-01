@@ -386,10 +386,12 @@ public sealed class EngineEvent
            || (type == NegotiationClosed && reason == ReasonParty);
 
     /// <summary>
-    /// T64, T30: whether an event of this type and reason may name the assistant bot that made it
-    /// (<see cref="DoorwayBotId"/>): the six moves, and <c>approval-needed</c>.
+    /// T64, T30, T67: whether an event of this type and reason may name the assistant bot that made it
+    /// (<see cref="DoorwayBotId"/>): the start of a negotiation, the six moves, and
+    /// <c>approval-needed</c>.
     /// </summary>
-    public static bool TakesDoorwayBot(string type, string? reason) => IsMove(type, reason) || type == ApprovalNeeded;
+    public static bool TakesDoorwayBot(string type, string? reason)
+        => IsMove(type, reason) || type is NegotiationStarted or ApprovalNeeded;
 
     /// <summary>
     /// T30 (E7.1): whether an event of this type and reason may name the full bot through which it

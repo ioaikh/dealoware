@@ -275,8 +275,8 @@ public sealed class DoorwayAccepts
                         amount: offer.Amount, currency: offer.Currency, doorwayBotId: caller.BotId));
                 }
 
-                var receipt = WaitsReceipt(waitingId, offerId);
-                if (!tool.DeclaresAccess(WaitsFieldClass, FieldAction.Read))
+                var receipt = WaitsReceipt(waitingId, offerId, negotiationId);
+                if (!tool.DeclaresAccess(WaitsFieldClass, FieldAction.Read) || !tool.DeclaresAccess(FieldClass.OfferNegotiationId, FieldAction.Read))
                     throw new InvalidOperationException("A doorway move's answer holds a class its tool does not declare.");
                 DealIdempotency.Fill(key, StatusCodes.Status200OK, receipt, null, negotiationId, offerId);
                 answer = MoveResult.Answered(StatusCodes.Status200OK, receipt);
@@ -291,18 +291,19 @@ public sealed class DoorwayAccepts
         return answer!;
     }
 
-    /// <summary>3.2: the one class of every field of an accept that waits.</summary>
+    /// <summary>3.2: the class of what an accept that waits answers, but the negotiation's ID.</summary>
     public static FieldClass WaitsFieldClass => FieldClass.DoorwayFacts;
 
-    /// <summary>3.2: an accept that waits answers the waiting accept's ID, the offer's ID and <c>waiting</c>.</summary>
-    public static DoorwayMoveReceipt WaitsReceipt(Guid waitingId, Guid offerId) => new()
+    /// <summary>3.2: an accept that waits answers the waiting accept's ID, the offer's ID and <c>waiting</c>; T67: and the negotiation's ID.</summary>
+    public static DoorwayMoveReceipt WaitsReceipt(Guid waitingId, Guid offerId, Guid negotiationId) => new()
     {
         Outcome = Waits,
         Fields =
         [
             new DoorwayStoredField { Name = "waitingAcceptId", FieldClass = WaitsFieldClass.Name, Value = waitingId },
             new DoorwayStoredField { Name = "offerId", FieldClass = WaitsFieldClass.Name, Value = offerId },
-            new DoorwayStoredField { Name = "status", FieldClass = WaitsFieldClass.Name, Value = WaitingAccept.Waiting }
+            new DoorwayStoredField { Name = "status", FieldClass = WaitsFieldClass.Name, Value = WaitingAccept.Waiting },
+            new DoorwayStoredField { Name = "negotiationId", FieldClass = FieldClass.OfferNegotiationId.Name, Value = negotiationId }
         ]
     };
 }

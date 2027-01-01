@@ -34,6 +34,14 @@ public static class DoorwayParameterReader
     private const string Target = "target";
     private const string Audience = "audience";
     private const string Text = "text";
+    private const string IncludeContact = "includeContact";
+    private const string CallerIntent = "callerIntent";
+    private const string Status = "status";
+    private const string Limit = "limit";
+    private const string Cursor = "cursor";
+
+    /// <summary>T67: <c>includeContact</c> of another JSON kind than true or false.</summary>
+    public const string IncludeContactMustBeFlag = "includeContact must be true or false.";
 
     /// <summary>T22e1 (3.3): an amount of another JSON kind than a number, or one no decimal holds.</summary>
     public const string AmountMustBeNumber = "amount must be a number.";
@@ -63,7 +71,11 @@ public static class DoorwayParameterReader
     /// <summary>Each tool's members.</summary>
     public static IReadOnlyList<string> MembersOf(string toolName) => toolName switch
     {
-        DoorwayTools.GetNegotiation or DoorwayTools.GetStrategy => [NegotiationId],
+        DoorwayTools.GetNegotiation => [NegotiationId, IncludeContact],
+        DoorwayTools.GetStrategy => [NegotiationId],
+        // T67 (E5.11): no strategy, goal, time or party: such a member is refused by its name.
+        DoorwayTools.ListNegotiations => [Status, Limit, Cursor],
+        DoorwayTools.StartNegotiation => [ArtifactId, CallerIntent],
         DoorwayTools.GetListing => [ArtifactId],
         DoorwayTools.ListArtifacts => SearchMembers,
         // T22e1 (2.2, the tool table): the moves but the accept.
@@ -147,6 +159,28 @@ public static class DoorwayParameterReader
         switch (toolName)
         {
             case DoorwayTools.GetNegotiation:
+            {
+                var read = Id(values, NegotiationId, "negotiation", faults);
+                var includeContact = Flag(values, IncludeContact, IncludeContactMustBeFlag, faults);
+                if (read is { } id)
+                    parameters = new NegotiationReadParameters(id, includeContact);
+                break;
+            }
+            case DoorwayTools.ListNegotiations:
+                parameters = new NegotiationListParameters(
+                    OptionalText(values, Status, faults), Whole(values, Limit, LimitMustBeWhole, faults), OptionalText(values, Cursor, faults));
+                break;
+            case DoorwayTools.StartNegotiation:
+            {
+                var listing = Id(values, ArtifactId, "listing", faults);
+                var intent = OptionalText(values, CallerIntent, faults);
+                // Left out: said here; what an intent may be is the start's own to check.
+                if (intent is null && !faults.ContainsKey("toolParameters." + CallerIntent))
+                    Add(faults, "toolParameters." + CallerIntent, MustBeText(CallerIntent));
+                if (listing is { } id && intent is not null)
+                    parameters = new StartParameters(id, intent);
+                break;
+            }
             case DoorwayTools.GetStrategy:
                 if (Id(values, NegotiationId, "negotiation", faults) is { } negotiationId)
                     parameters = new NegotiationTarget(negotiationId);
@@ -272,10 +306,10 @@ public static class DoorwayParameterReader
                 Add(faults, "toolParameters." + Amount, AmountMustBeNumber);
         }
 
-        return (amount, OfferText(values, Currency, faults), OfferText(values, Terms, faults));
+        return (amount, OptionalText(values, Currency, faults), OptionalText(values, Terms, faults));
     }
 
-    private static string? OfferText(Dictionary<string, JsonElement> values, string member, Dictionary<string, List<string>> faults)
+    private static string? OptionalText(Dictionary<string, JsonElement> values, string member, Dictionary<string, List<string>> faults)
     {
         if (!values.TryGetValue(member, out var value) || value.ValueKind == JsonValueKind.Null)
             return null;
@@ -283,6 +317,28 @@ public static class DoorwayParameterReader
             return text;
         if (!faults.ContainsKey("toolParameters." + member))
             Add(faults, "toolParameters." + member, MustBeText(member));
+        return null;
+    }
+
+    /// <summary>An optional true or false; false when left out.</summary>
+    private static bool Flag(Dictionary<string, JsonElement> values, string member, string fault, Dictionary<string, List<string>> faults)
+    {
+        if (!IsSent(values, member))
+            return false;
+        if (values[member].ValueKind is JsonValueKind.True or JsonValueKind.False)
+            return values[member].GetBoolean();
+        Add(faults, "toolParameters." + member, fault);
+        return false;
+    }
+
+    /// <summary>An optional whole number; null when left out.</summary>
+    private static int? Whole(Dictionary<string, JsonElement> values, string member, string fault, Dictionary<string, List<string>> faults)
+    {
+        if (!IsSent(values, member))
+            return null;
+        if (values[member].ValueKind == JsonValueKind.Number && values[member].TryGetInt32(out var whole))
+            return whole;
+        Add(faults, "toolParameters." + member, fault);
         return null;
     }
 
@@ -300,18 +356,9 @@ public static class DoorwayParameterReader
             return null;
         }
 
-        int? limit = null;
-        if (values.TryGetValue("limit", out var sentLimit) && sentLimit.ValueKind != JsonValueKind.Null)
-        {
-            if (sentLimit.ValueKind == JsonValueKind.Number && sentLimit.TryGetInt32(out var whole))
-                limit = whole;
-            else
-                Add(faults, "toolParameters.limit", LimitMustBeWhole);
-        }
-
         return new SearchParameters(
             Q: Text("q"),
-            Limit: limit,
+            Limit: Whole(values, Limit, LimitMustBeWhole, faults),
             Sort: Text("sort"),
             Cursor: Text("cursor"),
             Intent: Text("intent"),

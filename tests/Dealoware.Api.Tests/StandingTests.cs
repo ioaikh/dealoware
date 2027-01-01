@@ -236,7 +236,7 @@ public class StandingTests
         if (assistant is null)
             return reads;
 
-        foreach (var tool in DoorwayTestSupport.Reads)
+        foreach (var tool in DoorwayTestSupport.Reads.Append("list_negotiations"))
         {
             object? parameters = tool switch
             {

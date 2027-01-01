@@ -266,6 +266,14 @@ public sealed class FieldClass
     public static readonly FieldClass ProhibitedEntry = new("ProhibitedEntry");
 
     /// <summary>
+    /// T67 (E5.6): the contact email the other party gave in a negotiation, once there is a deal: that
+    /// one value, for the assistant of the side it was given to. OwnAgent Read, only with the accept
+    /// grant; every other caller type denied: a person and a <c>full</c> bot read it as
+    /// <see cref="ContactEmail"/>, which an assistant is still refused.
+    /// </summary>
+    public static readonly FieldClass DealContactEmail = new("DealContactEmail");
+
+    /// <summary>
     /// Creates a custom FieldClass for extension.
     /// Unknown/unregistered classes default to deny.
     /// </summary>

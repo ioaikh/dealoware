@@ -238,7 +238,7 @@ internal static class DoorwayMoveSupport
     /// <summary>
     /// T22f (3.2): the answer of an accept that waits, checked: 200, <c>outcome</c> <c>waits</c>,
     /// its fixed text, and exactly the waiting accept's ID, the offer's ID and <c>waiting</c>, each
-    /// <c>DoorwayFacts</c>. The waiting accept's ID.
+    /// <c>DoorwayFacts</c>, then (T67) the negotiation of the offer. The waiting accept's ID.
     /// </summary>
     public static async Task<Guid> WaitsAsync(HttpResponseMessage response, Guid offer)
     {
@@ -250,8 +250,9 @@ internal static class DoorwayMoveSupport
         Assert.Equal("The accept waits for your owner.", answer.GetProperty("responseText").GetString());
         Assert.Equal(JsonValueKind.Null, answer.GetProperty("strategyUsed").ValueKind);
         var fields = FieldsOf(answer);
-        Assert.Equal(["waitingAcceptId", "offerId", "status"], fields.Select(f => f.Name).ToArray());
-        Assert.All(fields, f => Assert.Equal("DoorwayFacts", f.Class));
+        Assert.Equal(["waitingAcceptId", "offerId", "status", "negotiationId"], fields.Select(f => f.Name).ToArray());
+        Assert.Equal(["DoorwayFacts", "DoorwayFacts", "DoorwayFacts", "OfferNegotiationId"], fields.Select(f => f.Class).ToArray());
+        Assert.NotEqual(Guid.Empty, fields[3].Value.GetGuid());
         Assert.Equal(offer, fields[1].Value.GetGuid());
         Assert.Equal("waiting", fields[2].Value.GetString());
         return fields[0].Value.GetGuid();

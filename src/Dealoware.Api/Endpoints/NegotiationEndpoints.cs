@@ -165,7 +165,7 @@ public static class NegotiationEndpoints
 
     private static async Task<IResult> ListNegotiations(
         HttpContext context,
-        INegotiationRepository negotiationRepository,
+        PartyNegotiationPages pages,
         PartyNegotiationAnswers answers,
         IParticipantRepository participantRepository,
         IApiKeyRepository apiKeyRepository,
@@ -178,24 +178,15 @@ public static class NegotiationEndpoints
         if (string.IsNullOrWhiteSpace(sub))
             return Results.Unauthorized();
 
-        // T15 (E3.10): one page, newest first. A read only: the end-time task expires
-        // negotiations past their end time (E3.9), not this list.
+        // T15 (E3.10): one page, newest first.
         if (!PartyList.TryRead(context.Request, out var limit, out var statusText, out var after, out var error))
             return Results.BadRequest(new { error });
 
-        NegotiationStatus? status = null;
-        if (statusText is not null)
-        {
-            // A comma list (or a repeated status=, which arrives joined by a comma) would parse
-            // as the bitwise OR of two values and name a third status: refused.
-            if (statusText.Contains(',') || !Enum.TryParse<NegotiationStatus>(statusText, ignoreCase: true, out var parsed) || !Enum.IsDefined(parsed))
-                return Results.BadRequest(new { error = "status is not a negotiation status." });
-            status = parsed;
-        }
+        if (!PartyNegotiationPages.TryStatus(statusText, out var status))
+            return Results.BadRequest(new { error = PartyNegotiationPages.BadStatus });
 
-        var rows = await negotiationRepository.PageForPartyAsync(sub, status, limit + 1, after, cancellationToken);
         // T28 (E3.10): each with its listing and where its offers stand.
-        var page = PartyList.Page(rows, limit, n => new PartyListPlace(n.CreatedAt, n.Id), n => n);
+        var page = await pages.PageAsync(sub, status, limit, after, cancellationToken);
         return Results.Ok(new PartyListResponse<PartyNegotiationResponse>
         {
             Items = [.. await answers.OfPageAsync(page.Items, sub, cancellationToken)],
@@ -206,23 +197,11 @@ public static class NegotiationEndpoints
     private static async Task<IResult> CreateNegotiation(
         HttpContext context,
         CreateNegotiationRequest request,
-        INegotiationRepository negotiationRepository,
-        IArtifactRepository artifactRepository,
+        NegotiationStarts starts,
         IParticipantRepository participantRepository,
-        IParticipantBlockRepository blocks,
         IApiKeyRepository apiKeyRepository,
         JwtService jwtService,
-        IEngineUnitOfWork unitOfWork,
         IRequestReceiptRepository receipts,
-        IEngineEventLog eventLog,
-        IStrategyCopyRepository strategyCopies,
-        IStrategyDefaultsRepository strategyDefaults,
-        DefaultStrategyCopies defaultCopies,
-        IFieldPolicy fieldPolicy,
-        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
-        Dealoware.Api.Platform.PlatformSettings platform,
-        FieldCheckRunner fieldCheck,
-        FieldTermIntake proposals,
         CancellationToken cancellationToken)
     {
         // Row 1: sign-in.
@@ -237,299 +216,11 @@ public static class NegotiationEndpoints
         if (DealIdempotency.Begin(context, sub, request, receipts, out var key) is { } badKey)
             return badKey;
 
-        return await DealIdempotency.RunAsync(key, () => StartAsync(
-            request, sub, key, negotiationRepository, artifactRepository, participantRepository, blocks, unitOfWork, eventLog, strategyCopies,
-            strategyDefaults, defaultCopies, fieldPolicy, speedSettings, platform.VerifiedEmailRuleApplies, fieldCheck, proposals,
-            cancellationToken), cancellationToken);
-    }
-
-    private static async Task<IResult> StartAsync(
-        CreateNegotiationRequest request,
-        string sub,
-        DealKey? key,
-        INegotiationRepository negotiationRepository,
-        IArtifactRepository artifactRepository,
-        IParticipantRepository participantRepository,
-        IParticipantBlockRepository blocks,
-        IEngineUnitOfWork unitOfWork,
-        IEngineEventLog eventLog,
-        IStrategyCopyRepository strategyCopies,
-        IStrategyDefaultsRepository strategyDefaults,
-        DefaultStrategyCopies defaultCopies,
-        IFieldPolicy fieldPolicy,
-        Dealoware.Infrastructure.Speed.SpeedSettings speedSettings,
-        bool verifiedEmailRule,
-        FieldCheckRunner fieldCheck,
-        FieldTermIntake proposals,
-        CancellationToken cancellationToken)
-    {
-        if (await DealIdempotency.ReplayAsync(key, cancellationToken) is { } replay)
-            return replay;
-
-        // Row 2: the retired fields, before anything else is read (decision 79).
-        var retired = RetiredFieldErrors(request);
-        if (retired.Count > 0)
-            return Results.ValidationProblem(retired);
-
-        // Rows 3 to 6: the body, every failing check in one answer. No database statement.
-        // T62 (task document 3.3): with them, strategyId's fault and the parameters' faults of form.
-        var requestedAt = StrategyRules.ToStoredInstant(DateTimeOffset.UtcNow);
-        var (bodyErrors, given) = BodyErrors(request, requestedAt);
-        if (bodyErrors.Count > 0)
-            return Results.ValidationProblem(bodyErrors);
-
-        // T62 (task document 2.4, 3.4): with strategyId, the policy's Write on StrategyAttachment
-        // for the caller's principal, after the body and before the listing check; with
-        // saveAsMyDefaults true, also Write and Read on StrategyDefaults, as an attach asks them
-        // (with Read denied the profile would be taken as empty). Denied: 404, nothing stored. On
-        // the API routes the caller is always User, so it is always allowed.
-        Guid? strategyId = request.StrategyId is null ? null : Guid.Parse(request.StrategyId);
-        var save = strategyId is not null && request.SaveAsMyDefaults == true;
-        var readsProfile = false;
-        if (strategyId is not null)
-        {
-            var principal = FieldPrincipal.User(sub);
-            var self = FieldResourceContext.ForSelfProfile(sub);
-            readsProfile = fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Read, self);
-            if (!fieldPolicy.Evaluate(principal, FieldClass.StrategyAttachment, FieldAction.Write, self)
-                || (save && (!fieldPolicy.Evaluate(principal, FieldClass.StrategyDefaults, FieldAction.Write, self) || !readsProfile)))
-                return Results.NotFound(new { error = StrategyCopyEndpoints.StrategyNotFound });
-        }
-
-        // Row 7: only whether the listing is there; its status is the claim's below.
-        if (!await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken))
-            return Results.NotFound(new { error = ArtifactNotFound });
-
-        var startsPerDay = (await speedSettings.CurrentAsync(cancellationToken)).StartsPerDay;
-
-        // T61 (E3.1, task document 2.5): the caller's intent passes the chain of intents, before the
-        // transaction. A refusal and a doubt are both 400, nothing
-        // stored: a negotiation is never held.
-        var check = await fieldCheck.CheckAsync(
-            new FieldCheckRequest([new CheckedText(FieldKinds.Intent, CallerIntentField, request.CallerIntent!)])
-            {
-                ParticipantId = sub,
-                RefusedAnyway = async ct =>
-                    !await artifactRepository.TakesStartOfAsync(request.ArtifactId, sub, ct)
-                    || await StartLimitWaitAsync(negotiationRepository, sub, startsPerDay, DateTimeOffset.UtcNow, ct) is not null
-            },
+        // T67 (E5.11): the start itself is NegotiationStarts', which the doorway calls too.
+        return await DealIdempotency.RunAsync(
+            key,
+            async () => (await starts.StartAsync(StartOrigin.ByHand(key), request, sub, cancellationToken)).ToHttpResult(),
             cancellationToken);
-        if (check.IsRefused || check.Doubt is not null)
-        {
-            await proposals.KeepAsync(check);
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                { CallerIntentField, check.IsRefused ? check.Messages : [FieldCheckCopy.NotAccepted(CallerIntentField)] }
-            });
-        }
-
-        // Rows 8 to 12 (spec §8.1): one transaction whose first statement claims the listing
-        // while it is Active and not removed. The claim holds the row to the commit, and every
-        // writer of the owner or the intent claims it first, so what is read after it cannot
-        // change before the commit. A refusal rolls back; nothing is stored.
-        Negotiation? negotiation = null;
-        StartNegotiationResponse? response = null;
-        IResult? refusal = null;
-        var stored = await unitOfWork.ExecuteAsync(
-            async ct =>
-            {
-                // T16 (E3.4): a key's claim comes first, so a twin of this request waits on it.
-                await DealIdempotency.ClaimAsync(key, ct);
-
-                // T18 (NEG-9, task document §2.5): the caller's participant row is held (the hold
-                // a new listing takes), then its starts of the last 24 hours are counted, so two
-                // starts by one caller count one after the other. Then the listing's claim: the
-                // order of a listing create (participant, then listing).
-                if (await participantRepository.ClaimForNewListingAsync(sub, ct) != 1)
-                {
-                    // Deactivated or removed since its credential was checked.
-                    refusal = Results.Unauthorized();
-                    return false;
-                }
-
-                // T20 (E3.1, task document 2.7): under the verified-email rule, right after the
-                // hold and before the daily start limit, a caller with no verified mark is refused.
-                // A mark is never removed, so what is read here holds to the commit.
-                if (verifiedEmailRule && !await participantRepository.HasVerifiedContactEmailAsync(sub, ct))
-                {
-                    refusal = Results.Json(new { error = VerifiedEmailNeededToStart }, statusCode: StatusCodes.Status403Forbidden);
-                    return false;
-                }
-
-                if (await StartLimitWaitAsync(negotiationRepository, sub, startsPerDay, DateTimeOffset.UtcNow, ct) is { } wait)
-                {
-                    refusal = Speed.SpeedLimited.StartLimited(wait);
-                    return false;
-                }
-
-                // T62 (task document 2.4, 2.8, 2.14): the named original's row held where it is the
-                // caller's and not deleted, and read after the hold, before the listing's claim
-                // (T21's lock order: participant, strategy, listing); the caller's profile defaults
-                // read with it (no lock); then each parameter found, before the listing's claim, so
-                // a parameter not found is 400 before the listing's own refusals. Each refusal rolls
-                // back: no negotiation, copy, event or receipt.
-                Strategy? original = null;
-                ResolvedParameters? parameters = null;
-                ParameterDefaults? profile = null;
-                var profileVersion = 0u;
-                if (strategyId is { } chosen)
-                {
-                    original = await strategyCopies.HoldOriginalAsync(chosen, sub, ct);
-                    if (original is null)
-                    {
-                        refusal = Results.NotFound(new { error = StrategyCopyEndpoints.StrategyNotFound });
-                        return false;
-                    }
-
-                    var profileRow = readsProfile ? await strategyDefaults.GetAsync(sub, ct) : null;
-                    profile = profileRow?.Defaults;
-                    profileVersion = profileRow?.Version ?? 0u;
-
-                    // Found as for a listing, so a duration stays a duration until the negotiation's
-                    // start time is known (task document 2.14, "The end time on the copy").
-                    var (found, missing) = StrategyParameters.Resolve(given!, original.Defaults, profile ?? ParameterDefaults.None, StrategyTargetKind.Listing, requestedAt);
-                    if (found is null)
-                    {
-                        refusal = Results.ValidationProblem(new Dictionary<string, string[]>
-                        {
-                            { StrategyParametersField, missing.ToArray() }
-                        });
-                        return false;
-                    }
-
-                    parameters = found;
-                }
-
-                if (await artifactRepository.ClaimForNewNegotiationAsync(request.ArtifactId, ct) != 1)
-                    return false;
-
-                var listing = await artifactRepository.GetOwnerAndIntentAsync(request.ArtifactId, ct);
-                if (listing is null)
-                {
-                    // Not reached: the claim matched a row that is not removed, and holds it.
-                    refusal = Results.Conflict(new { error = ListingNotTakingNegotiations });
-                    return false;
-                }
-
-                (negotiation, refusal) = await CheckStartAsync(
-                    request, sub, listing, participantRepository, blocks, negotiationRepository, verifiedEmailRule, ct);
-                if (refusal is not null)
-                    return false;
-
-                var startedAt = StrategyRules.ToStoredInstant(negotiation!.CreatedAt);
-
-                // T62 (task document 2.14, "Where the 400 falls"): a date given for the end time was
-                // checked against the time of the request, before the holds; the copy is attached at
-                // the negotiation's start time, known only now. A start that waited on a hold past
-                // that date is refused as the body's check refuses it, so no copy starts ended;
-                // the refusal rolls back, nothing stored.
-                if (given?.LatestEndAt is { } date && date <= startedAt)
-                {
-                    refusal = Results.ValidationProblem(new Dictionary<string, string[]>
-                    {
-                        { StrategyParametersField, [StrategyRules.LatestEndAtNotAfterNow] }
-                    });
-                    return false;
-                }
-
-                // T61 (task document 2.4): the intent was not checked in full, since the start would
-                // have been refused a moment ago; it would not be now, so the caller asks again.
-                if (check.NotAsked)
-                {
-                    refusal = Results.Conflict(new { error = EngineWriteConflictMiddleware.Message });
-                    return false;
-                }
-
-                // T28 (E4.1): under the verified-email rule each side starts with its participant's
-                // contact email, "the address used last", read as stored now: the caller's row is held,
-                // and the copy of it the sign-in loaded may be older. The answer and its receipt never
-                // hold either.
-                if (verifiedEmailRule)
-                {
-                    foreach (var party in new[] { sub, listing.OwnerParticipantId })
-                    {
-                        if (await participantRepository.GetVerifiedContactAsync(party, ct) is { } contact)
-                            negotiation!.SetContact(party, contact);
-                    }
-                }
-
-                await negotiationRepository.AddAsync(negotiation!, ct);
-
-                // T62 (task document 2.2, 2.8): the seller's live copy on the listing, if there is
-                // one, is copied onto the new negotiation for the seller's side, as stored, by the
-                // engine (the policy is not asked: the caller is the buyer). Read with no lock of its
-                // own: every writer of that copy takes the listing row first, which the claim above
-                // holds, so it is one committed state. Made after every check, so the start's
-                // answer and refusals never depend on it (4.3).
-                var listingCopy = await strategyCopies.GetLiveCopyAsync(listing.OwnerParticipantId, StrategyTargetKind.Listing, request.ArtifactId, ct);
-                if (listingCopy is not null)
-                    await strategyCopies.AddAsync(AttachedStrategy.CopyAtStart(listingCopy, negotiation.Id, 0u, startedAt, startedAt), ct);
-
-                // T62 (task document 2.4, 2.14): the caller's copy of the named original on the new
-                // negotiation, version 0, attached at the negotiation's start time, its end time as a
-                // duration being that time plus it; then the save to the profile asked for, last: the
-                // save flushes the rows tracked so far (the negotiation, the copies) before its own
-                // statement, so it is last on the wire too (task document 2.8).
-                string? defaultsNotSaved = null;
-                if (original is not null)
-                {
-                    var onNegotiation = parameters!.EndsAfterMinutes is { } minutes
-                        ? parameters with { LatestEndAt = StrategyRules.EndOf(startedAt, minutes), EndsAfterMinutes = null }
-                        : parameters;
-                    await strategyCopies.AddAsync(AttachedStrategy.CopyOf(original, StrategyTargetKind.Negotiation, negotiation.Id, 0u, startedAt, onNegotiation), ct);
-
-                    var (outcome, notSaved) = await StrategyCopyEndpoints.SaveToProfileAsync(
-                        strategyDefaults, sub, save, profile, profileVersion, parameters, startedAt, ct);
-                    if (outcome == StrategyCopyEndpoints.ProfileSave.ParticipantInactive)
-                    {
-                        // Not reached while the participant row is held above; as an attach does.
-                        refusal = Results.Unauthorized();
-                        return false;
-                    }
-
-                    defaultsNotSaved = notSaved;
-                }
-
-                // T63f (E5.8, task document 2.2, 2.3, 2.7, 2.15): each side the steps above left
-                // without a copy gets its default copy (the seller with no live listing copy; the
-                // buyer who named no strategy), version 0, made at the start's time; then each
-                // side's goal row. Plain inserts of what is read here with no lock, after every
-                // check, so the start's answer and refusals never depend on them (4.3); the seller's
-                // default is read after the listing's claim and never held (T21's lock order).
-                var withoutCopy = new List<string>(2);
-                if (original is null)
-                    withoutCopy.Add(sub);
-                if (listingCopy is null)
-                    withoutCopy.Add(listing.OwnerParticipantId);
-                var defaults = await defaultCopies.GiveAsync(negotiation.Id, NegotiationTypes.Of(negotiation), withoutCopy, startedAt, ct);
-                await defaultCopies.AddStartGoalsAsync(negotiation.Id, sub, request.Goal, listing.OwnerParticipantId, startedAt, ct);
-
-                eventLog.Stage(EngineEvent.Record(
-                    EngineEvent.NegotiationStarted, DateTimeOffset.UtcNow, sub, negotiationId: negotiation!.Id));
-                await defaultCopies.StageParametersNeededAsync(defaults, ct);
-                response = NegotiationMapper.ToResponse<StartNegotiationResponse>(negotiation!, includeOffers: false);
-                response.DefaultsNotSaved = defaultsNotSaved;
-                DealIdempotency.Fill(key, StatusCodes.Status201Created, response, $"/negotiations/{negotiation!.Id}", negotiation.Id, null);
-                return true;
-            },
-            cancellationToken);
-
-        // T61 (2.7): a word the AI model proposed waits for the operator, whatever became of the start.
-        await proposals.KeepAsync(check);
-
-        if (refusal is not null)
-            return refusal;
-
-        if (!stored)
-        {
-            // Row 8: the claim matched nothing. Rolled back, nothing stored. Read again: gone
-            // is row 7; still there is 409, with no word about its status.
-            return await artifactRepository.ExistsAsync(request.ArtifactId, cancellationToken)
-                ? Results.Conflict(new { error = ListingNotTakingNegotiations })
-                : Results.NotFound(new { error = ArtifactNotFound });
-        }
-
-        return Results.Created($"/negotiations/{negotiation!.Id}", response);
     }
 
     /// <summary>The window of the daily start limit (NEG-9): any 24 hours.</summary>
@@ -551,148 +242,6 @@ public static class NegotiationEndpoints
             return null;
         var decisive = await negotiations.StartTimeSinceAsync(sub, since, count - limit, cancellationToken) ?? now;
         return Math.Max(1, (int)Math.Ceiling((decisive + StartWindow - now).TotalSeconds));
-    }
-
-    /// <summary>
-    /// T12 (spec §3.3, rule 4): rows 9 to 12, in the transaction, after the claim and the read
-    /// of the listing's owner and intent. The owner is looked up first (row 10), then the
-    /// factory applies the own-listing rule (row 9) and the intent rule (row 11), and the live
-    /// check comes last (row 12). A caller who owns the listing is active, so row 10 never
-    /// hides row 9. T20's verified-email refusal and T24's suspension are in row 10's one
-    /// condition; T24's block is asked beside it. Returns the negotiation to store, or the refusal.
-    /// </summary>
-    private static async Task<(Negotiation? Negotiation, IResult? Refusal)> CheckStartAsync(
-        CreateNegotiationRequest request,
-        string callerSub,
-        ListingOwnerAndIntent listing,
-        IParticipantRepository participantRepository,
-        IParticipantBlockRepository blocks,
-        INegotiationRepository negotiationRepository,
-        bool verifiedEmailRule,
-        CancellationToken cancellationToken)
-    {
-        // Row 10: the owner not found, removed, or suspended (T24, E6.7). The same body as row 8,
-        // byte for byte: nothing tells the two apart. The listing is held by this start, and a
-        // suspension holds the owner's listings too (T24 task document 3.5), so this read is after a
-        // suspension that came first, and before one that comes later.
-        // T20 (E3.1, task document 2.7): under the verified-email rule, an owner with no verified
-        // mark too, in the same answer, so the caller learns nothing about the owner.
-        var owner = await participantRepository.GetBySubAsync(listing.OwnerParticipantId, cancellationToken);
-        if (owner is null || !owner.IsActive || (verifiedEmailRule && owner.ContactEmailVerifiedAt is null))
-            return (null, Results.Conflict(new { error = ListingNotTakingNegotiations }));
-
-        // T24 (E6.8, task document 3.9): beside row 10, the owner has blocked the caller: the same
-        // answer again, so no answer says that there is a block. Only in this direction.
-        if (await blocks.IsBlockedAsync(listing.OwnerParticipantId, callerSub, cancellationToken))
-            return (null, Results.Conflict(new { error = ListingNotTakingNegotiations }));
-
-        // Rows 9 and 11, and row 6 again (the factory never builds a bad negotiation).
-        var (negotiation, startRefusal) = Negotiation.StartFromListing(
-            request.ArtifactId,
-            callerSub,
-            request.CallerIntent!,
-            listing.OwnerParticipantId,
-            listing.Intent,
-            request.StartsAt,
-            request.EndsAt);
-
-        if (startRefusal is not null)
-        {
-            return (null, startRefusal.Kind switch
-            {
-                StartRefusalKind.OwnListing => Results.Conflict(new { error = OwnListing }),
-                StartRefusalKind.IntentsNotComplementary => Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        { CallerIntentField, new[] { IntentsNotComplementary(startRefusal.ListingIntent!, startRefusal.Partners) } }
-                    }),
-                _ => Results.ValidationProblem(
-                    new Dictionary<string, string[]>
-                    {
-                        { "errors", new[] { EndsNotAfterStarts } }
-                    })
-            });
-        }
-
-        // Row 12, last: a live negotiation of the caller on the listing, whichever side
-        // started it. "Now" is taken once, in UTC.
-        var live = await negotiationRepository.FindLiveNegotiationAsync(
-            request.ArtifactId, callerSub, DateTimeOffset.UtcNow, cancellationToken);
-        if (live is { } liveId)
-            return (null, Results.Conflict(new { error = LiveNegotiationExists, negotiationId = liveId }));
-
-        return (negotiation, null);
-    }
-
-    /// <summary>
-    /// Row 2 (spec §3.2, §3.5): one entry for each retired property present with a value other
-    /// than JSON <c>null</c>, under its own name. An empty string counts as present.
-    /// </summary>
-    private static Dictionary<string, string[]> RetiredFieldErrors(CreateNegotiationRequest request)
-    {
-        var errors = new Dictionary<string, string[]>();
-        if (IsPresent(request.CounterpartyParticipantId))
-            errors["counterpartyParticipantId"] = new[] { RetiredField };
-        if (IsPresent(request.CounterpartyIntent))
-            errors["counterpartyIntent"] = new[] { RetiredField };
-        return errors;
-
-        static bool IsPresent(JsonElement? value)
-            => value is { } element && element.ValueKind != JsonValueKind.Null;
-    }
-
-    /// <summary>
-    /// Rows 3 to 6 (spec §3.5, §4.1): the caller's own intent and the times. Every check that
-    /// fails is reported together. What the intent says is checked after these, by the field check
-    /// (T61, in <see cref="StartAsync"/>). T62 (task document 3.3): with them,
-    /// <c>strategyId</c> a string that is not a GUID, and <c>strategyParameters</c> or
-    /// <c>saveAsMyDefaults</c> sent without it (under <c>strategyId</c>); the parameters' faults
-    /// of form (under <c>strategyParameters</c>), a date checked against
-    /// <paramref name="requestedAt"/>. On success, the parameters given.
-    /// </summary>
-    private static (Dictionary<string, string[]> Errors, GivenParameters? Given) BodyErrors(CreateNegotiationRequest request, DateTimeOffset requestedAt)
-    {
-        var errors = new Dictionary<string, string[]>();
-
-        var intentErrors = new List<string>();
-        if (string.IsNullOrWhiteSpace(request.CallerIntent))
-        {
-            intentErrors.Add(CallerIntentRequired);
-        }
-        else
-        {
-            var trimmed = request.CallerIntent.Trim();
-            if (trimmed.Contains('\0'))
-                intentErrors.Add(CallerIntentNullCharacter);
-            if (trimmed.Length > CallerIntentMaxLength)
-                intentErrors.Add(CallerIntentTooLong);
-        }
-
-        if (intentErrors.Count > 0)
-            errors[CallerIntentField] = intentErrors.ToArray();
-
-        if (request.StartsAt.HasValue && request.EndsAt.HasValue && request.StartsAt.Value >= request.EndsAt.Value)
-            errors["errors"] = new[] { EndsNotAfterStarts };
-
-        if (request.StrategyId is { } strategyId)
-        {
-            if (!Guid.TryParse(strategyId, out _))
-                errors[StrategyIdField] = new[] { StrategyCopyEndpoints.StrategyIdFault };
-        }
-        else if (request.StrategyParameters is not null || request.SaveAsMyDefaults is not null)
-        {
-            errors[StrategyIdField] = new[] { StrategyMembersNeedId };
-        }
-
-        var (given, parameterErrors) = StrategyParameters.CheckForm(StrategyMapper.ToInput(request.StrategyParameters), requestedAt);
-        if (parameterErrors.Count > 0)
-            errors[StrategyParametersField] = parameterErrors.ToArray();
-
-        // T63f (task document 3.3): goal, when sent, one of the seven codes.
-        if (request.Goal is { } goal && !NegotiationGoals.All.Contains(goal, StringComparer.Ordinal))
-            errors[GoalField] = new[] { NegotiationGoalEndpoints.GoalNotInList };
-
-        return (errors, given);
     }
 
     /// <summary>
