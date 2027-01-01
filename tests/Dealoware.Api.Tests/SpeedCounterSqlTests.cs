@@ -11,8 +11,9 @@ namespace Dealoware.Api.Tests;
 /// T18-10 (task document §2.4, review item B1): the counting statement and its data source. On
 /// both databases the statement takes its rows in one order and returns each count; on PostgreSQL
 /// its data source has <c>synchronous_commit</c> off (read back on its own connection), at most 8
-/// connections (16 before the owner's decision of 22 December 2026, option (a)) and a 1-second
-/// wait, so a 9th statement at once waits and is refused after about a second. In CI's PostgreSQL list by name.
+/// connections (16 before the owner's decision of 22 December 2026, option (a)) and 3 seconds to
+/// open one (T67); a 9th statement at once waits for a place and is refused after about a second.
+/// In CI's PostgreSQL list by name.
 /// </summary>
 public sealed class SpeedCounterSqlTests
 {
@@ -109,7 +110,7 @@ public sealed class SpeedCounterSqlTests
     }
 
     [PostgresOnlyFact("The counter's data source is PostgreSQL's; DB_HOST is not set.")]
-    public async Task T18_10_OnPostgres_TheDataSource_HasSynchronousCommitOff_8Connections_AndAOneSecondWait()
+    public async Task T18_10_OnPostgres_TheDataSource_HasSynchronousCommitOff_8Connections_AndThreeSecondsToOpenOne()
     {
         await using var host = new SpeedWebApplicationFactory();
         await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
@@ -119,7 +120,8 @@ public sealed class SpeedCounterSqlTests
         var settings = new NpgsqlConnectionStringBuilder(source.ConnectionString);
         Assert.Equal(SpeedCounter.MaxConnections, settings.MaxPoolSize);
         Assert.Equal(8, settings.MaxPoolSize);
-        Assert.Equal(1, settings.Timeout);
+        Assert.Equal(3, settings.Timeout);
+        Assert.Equal(1, SpeedCounter.ConnectionWaitSeconds);
         Assert.Equal(2, settings.CommandTimeout);
 
         await using var connection = await source.OpenConnectionAsync();
@@ -137,51 +139,23 @@ public sealed class SpeedCounterSqlTests
     {
         await using var host = new SpeedWebApplicationFactory();
         await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
-        var source = host.Counter.PostgresDataSource!;
 
-        // Eight statements at once (the whole pool), each held open in a transaction on the same row, as a
-        // flood's statements queue on one address's row.
-        var subject = "sql-" + TestIds.Letters(12);
-        var held = new List<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)>();
-        try
+        // Eight statements at once (every place), each waiting on the same locked row, as a flood's
+        // statements queue on one address's row.
+        await using (var held = await CounterHold.AllAsync(host))
         {
-            for (var i = 0; i < SpeedCounter.MaxConnections; i++)
-            {
-                var connection = await source.OpenConnectionAsync();
-                var transaction = await connection.BeginTransactionAsync();
-                held.Add((connection, transaction));
-            }
-
-            await using (var take = new NpgsqlCommand(SpeedCounter.PostgresTakeSql, held[0].Connection, held[0].Transaction))
-            {
-                take.Parameters.Add(new NpgsqlParameter<string[]>("kinds", [SpeedWindow.AddressKind]));
-                take.Parameters.Add(new NpgsqlParameter<string[]>("subjects", [subject]));
-                take.Parameters.Add(new NpgsqlParameter<int[]>("windows", [60]));
-                await using var reader = await take.ExecuteReaderAsync();
-                Assert.True(await reader.ReadAsync());
-                Assert.Equal(1, reader.GetInt32(2));
-            }
-
             var waited = Stopwatch.StartNew();
             var refused = await Assert.ThrowsAsync<SpeedCounterUnavailableException>(() =>
-                host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, subject, 60)], CancellationToken.None));
+                host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None));
             waited.Stop();
-            Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(5));
-            Assert.NotNull(refused.InnerException);
+            Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(1.9));
+            Assert.IsType<TimeoutException>(refused.InnerException);
             // No connection was obtained: the statement was never sent (re-check fix).
             Assert.False(refused.StatementSent);
         }
-        finally
-        {
-            foreach (var (connection, transaction) in held)
-            {
-                await transaction.DisposeAsync();
-                await connection.DisposeAsync();
-            }
-        }
 
-        // Free again: the next statement passes, and the held transaction's count was rolled back.
-        var after = await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, subject, 60)], CancellationToken.None);
+        // Free again: the next statement passes.
+        var after = await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
         Assert.Equal(1, Assert.Single(after).Count);
     }
 

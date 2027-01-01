@@ -72,11 +72,12 @@ public interface ISpeedCounter
 
 /// <summary>
 /// The counter on a data source of its own (task document §2.4): the engine's database, with
-/// <c>synchronous_commit</c> off, at most <see cref="MaxConnections"/> connections and
-/// <see cref="ConnectionWaitSeconds"/> second to get one, and each statement limited to
-/// <see cref="StatementSeconds"/> seconds. The pool is the bound and the wait in one: at most 8
-/// counting statements at once per copy, so the counter never takes a connection the endpoints
-/// need. Its statements run outside any transaction of the request, by ADO.NET, not EF Core, so
+/// <c>synchronous_commit</c> off, at most <see cref="MaxConnections"/> connections, and each
+/// statement limited to <see cref="StatementSeconds"/> seconds. At most 8 counting statements at
+/// once per copy, so the counter never takes a connection the endpoints need: a statement waits
+/// <see cref="ConnectionWaitSeconds"/> second for one of the 8 places, and then, when no open
+/// connection is idle, at most <see cref="ConnectionOpenSeconds"/> seconds for a new one to open.
+/// Its statements run outside any transaction of the request, by ADO.NET, not EF Core, so
 /// they are not the endpoints' statements. The database is the one the engine's
 /// <see cref="DealowareDbContext"/> is set up for (read once, on first use), so a test host that
 /// replaces the context's database counts in that database too. On SQLite (tests and local
@@ -91,7 +92,18 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
     /// </summary>
     public const int MaxConnections = 8;
 
+    /// <summary>The wait for one of the <see cref="MaxConnections"/> places, when all are taken (a flood).</summary>
     public const int ConnectionWaitSeconds = 1;
+
+    /// <summary>
+    /// T67: the limit on opening a new connection, apart from the wait for a place. The pool closes
+    /// its idle connections after a quiet time, so the calls after one, and more calls at once than
+    /// there are idle connections, open new ones; on a small copy that can take more than a second,
+    /// and one limit of a second for both answered such a call 503. Only a statement that already
+    /// has a place waits this long, so at most <see cref="MaxConnections"/> at once do when the
+    /// database does not answer.
+    /// </summary>
+    public const int ConnectionOpenSeconds = 3;
 
     public const int StatementSeconds = 2;
 
@@ -100,6 +112,12 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
 
     private readonly IServiceScopeFactory _scopes;
     private readonly SemaphoreSlim _setUp = new(1, 1);
+
+    /// <summary>
+    /// The places, as many as the pool's connections, so a statement that has one never waits in
+    /// the pool itself. Not disposed: a statement may still give its place back while the copy stops.
+    /// </summary>
+    private readonly SemaphoreSlim _places = new(MaxConnections, MaxConnections);
     private NpgsqlDataSource? _postgres;
     private string? _sqlite;
     private long _statements;
@@ -122,7 +140,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
             Pooling = true,
             MaxPoolSize = MaxConnections,
             MinPoolSize = 0,
-            Timeout = ConnectionWaitSeconds,
+            Timeout = ConnectionOpenSeconds,
             CommandTimeout = StatementSeconds,
             Options = SynchronousCommitOff,
         };
@@ -228,6 +246,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
 
     private async Task<IReadOnlyList<SpeedCount>> TakeOnPostgresAsync(IReadOnlyList<SpeedTake> ordered, CancellationToken cancellationToken)
     {
+        using var place = await OpenOrNotSentAsync(() => PlaceAsync(cancellationToken), cancellationToken);
         await using var connection = await OpenOrNotSentAsync(() => _postgres!.OpenConnectionAsync(cancellationToken).AsTask(), cancellationToken);
         await using var command = new NpgsqlCommand(PostgresTakeSql, connection);
         command.Parameters.Add(new NpgsqlParameter<string[]>("kinds", ordered.Select(t => t.Kind).ToArray()));
@@ -268,10 +287,11 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// The statement's connection. When none is obtained (the pool's one-second wait ran out, or
-    /// the database cannot be reached), the statement was never sent, and the fault says so.
+    /// The statement's place or its connection. When either is not obtained (no place was free in a
+    /// second, the connection did not open in its time, or the database cannot be reached), the
+    /// statement was never sent, and the fault says so.
     /// </summary>
-    private static async Task<TConnection> OpenOrNotSentAsync<TConnection>(Func<Task<TConnection>> open, CancellationToken cancellationToken)
+    private static async Task<T> OpenOrNotSentAsync<T>(Func<Task<T>> open, CancellationToken cancellationToken)
     {
         try
         {
@@ -282,6 +302,22 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         {
             throw new SpeedCounterUnavailableException("No speed counter connection was free in time.", ex, statementSent: false);
         }
+    }
+
+    /// <summary>
+    /// One of the places, held until disposed: taken before the connection and given back after it.
+    /// Throws <see cref="TimeoutException"/> when none is free within <see cref="ConnectionWaitSeconds"/>.
+    /// </summary>
+    private async Task<IDisposable> PlaceAsync(CancellationToken cancellationToken)
+    {
+        if (!await _places.WaitAsync(TimeSpan.FromSeconds(ConnectionWaitSeconds), cancellationToken))
+            throw new TimeoutException("Every speed counter connection is in use.");
+        return new Place(_places);
+    }
+
+    private sealed class Place(SemaphoreSlim places) : IDisposable
+    {
+        public void Dispose() => places.Release();
     }
 
     private static SpeedCount Read(IReadOnlyList<SpeedTake> ordered, string kind, string subject, int count, DateTimeOffset started, DateTimeOffset now)
@@ -304,6 +340,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         await EnsureSetUpAsync(cancellationToken);
         try
         {
+            using var place = _postgres is not null ? await PlaceAsync(cancellationToken) : null;
             DbConnection connection = _postgres is not null
                 ? await _postgres.OpenConnectionAsync(cancellationToken)
                 : await OpenSqliteAsync(cancellationToken);
@@ -345,6 +382,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         await EnsureSetUpAsync(cancellationToken);
         try
         {
+            using var place = _postgres is not null ? await PlaceAsync(cancellationToken) : null;
             DbConnection connection = _postgres is not null
                 ? await _postgres.OpenConnectionAsync(cancellationToken)
                 : await OpenSqliteAsync(cancellationToken);

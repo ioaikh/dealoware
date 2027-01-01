@@ -179,6 +179,66 @@ internal sealed class SpeedPeerStartupFilter(SpeedWebApplicationFactory factory)
 /// <summary>A participant registered through the engine: its client (signed in with its key), its sub, ID and key.</summary>
 public sealed record SpeedParty(HttpClient Client, string Sub, Guid Id, string ApiKey);
 
+/// <summary>
+/// Every one of the counter's places taken on PostgreSQL, as in a flood: as many statements as it
+/// has places, each waiting on one row this holds locked, until they time out (2 seconds) or this
+/// is disposed.
+/// </summary>
+internal sealed class CounterHold : IAsyncDisposable
+{
+    private readonly Npgsql.NpgsqlConnection _connection;
+    private readonly Npgsql.NpgsqlTransaction _transaction;
+    private Task[] _statements = [];
+
+    private CounterHold(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction transaction)
+    {
+        _connection = connection;
+        _transaction = transaction;
+    }
+
+    public static async Task<CounterHold> AllAsync(SpeedWebApplicationFactory host)
+    {
+        var take = new SpeedTake(Dealoware.Domain.Speed.SpeedWindow.AddressKind, "held-" + TestIds.Letters(12), 60);
+        await host.Counter.TakeAsync([take], CancellationToken.None);
+
+        // The lock on a connection of its own: the counter's are all left to the statements.
+        Assert.True(IsolatedWebApplicationFactory.TryBuildTestPostgresConnectionString(out var database));
+        var connection = new Npgsql.NpgsqlConnection(database);
+        await connection.OpenAsync();
+        var hold = new CounterHold(connection, await connection.BeginTransactionAsync());
+        await using (var rowLock = new Npgsql.NpgsqlCommand(
+            "SELECT 1 FROM \"SpeedWindows\" WHERE \"Kind\" = @k AND \"Subject\" = @s FOR UPDATE", connection, hold._transaction))
+        {
+            rowLock.Parameters.AddWithValue("k", take.Kind);
+            rowLock.Parameters.AddWithValue("s", take.Subject);
+            Assert.NotNull(await rowLock.ExecuteScalarAsync());
+        }
+
+        // Each takes its place before its first wait, so every place is taken when this returns.
+        hold._statements = Enumerable.Range(0, SpeedCounter.MaxConnections)
+            .Select(_ => (Task)host.Counter.TakeAsync([take], CancellationToken.None))
+            .ToArray();
+        return hold;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _transaction.DisposeAsync();
+        await _connection.DisposeAsync();
+        foreach (var statement in _statements)
+        {
+            try
+            {
+                await statement;
+            }
+            catch (SpeedCounterUnavailableException)
+            {
+                // Its two seconds on the locked row ran out.
+            }
+        }
+    }
+}
+
 internal static class SpeedTestSupport
 {
     public static async Task<SpeedParty> RegisterAsync(SpeedWebApplicationFactory host, string? peer = null, string scheme = "ApiKey")

@@ -239,22 +239,12 @@ public sealed class SpeedLimitTests
     {
         await using var host = new SpeedWebApplicationFactory();
         var party = await RegisterAsync(host);
-        var source = host.Counter.PostgresDataSource!;
-        var held = new List<Npgsql.NpgsqlConnection>();
-        try
+        await using (var held = await CounterHold.AllAsync(host))
         {
-            for (var i = 0; i < Dealoware.Infrastructure.Speed.SpeedCounter.MaxConnections; i++)
-                held.Add(await source.OpenConnectionAsync());
-
             var started = System.Diagnostics.Stopwatch.StartNew();
             using var response = await party.Client.GetAsync("/negotiations");
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             Assert.InRange(started.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(10));
-        }
-        finally
-        {
-            foreach (var connection in held)
-                await connection.DisposeAsync();
         }
 
         using var after = await party.Client.GetAsync("/negotiations");
