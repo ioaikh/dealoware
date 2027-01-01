@@ -179,6 +179,22 @@ internal sealed class SpeedPeerStartupFilter(SpeedWebApplicationFactory factory)
 /// <summary>A participant registered through the engine: its client (signed in with its key), its sub, ID and key.</summary>
 public sealed record SpeedParty(HttpClient Client, string Sub, Guid Id, string ApiKey);
 
+/// <summary>
+/// Every one of the counter's places taken, as eight statements under way do in a flood, until
+/// this is disposed (so a slow machine cannot let one go too early).
+/// </summary>
+internal sealed class CounterHold(SpeedCounter counter) : IDisposable
+{
+    public static async Task<CounterHold> AllAsync(SpeedCounter counter)
+    {
+        for (var i = 0; i < SpeedCounter.MaxConnections; i++)
+            Assert.True(await counter.Places.WaitAsync(TimeSpan.FromSeconds(30)), "A place of the counter did not come free.");
+        return new CounterHold(counter);
+    }
+
+    public void Dispose() => counter.Places.Release(SpeedCounter.MaxConnections);
+}
+
 internal static class SpeedTestSupport
 {
     public static async Task<SpeedParty> RegisterAsync(SpeedWebApplicationFactory host, string? peer = null, string scheme = "ApiKey")

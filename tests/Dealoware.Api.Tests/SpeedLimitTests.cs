@@ -229,6 +229,11 @@ public sealed class SpeedLimitTests
                                                           && l.Contains("speed counter could not be written", StringComparison.Ordinal)).ToList();
         Assert.Single(warnings);
         Assert.DoesNotContain(party.ApiKey, warnings[0], StringComparison.Ordinal);
+        // T67: the statement reached the database, which has no such table (42P01; SQLite has no such codes).
+        Assert.Contains("statement sent: True", warnings[0], StringComparison.Ordinal);
+        Assert.Contains(
+            host.Counter.PostgresDataSource is null ? "(SqliteException, inner none, SqlState none," : "(PostgresException, inner none, SqlState 42P01,",
+            warnings[0], StringComparison.Ordinal);
 
         using var health = await host.ClientFrom().GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
@@ -239,22 +244,14 @@ public sealed class SpeedLimitTests
     {
         await using var host = new SpeedWebApplicationFactory();
         var party = await RegisterAsync(host);
-        var source = host.Counter.PostgresDataSource!;
-        var held = new List<Npgsql.NpgsqlConnection>();
-        try
+        using (await CounterHold.AllAsync(host.Counter))
         {
-            for (var i = 0; i < Dealoware.Infrastructure.Speed.SpeedCounter.MaxConnections; i++)
-                held.Add(await source.OpenConnectionAsync());
-
             var started = System.Diagnostics.Stopwatch.StartNew();
             using var response = await party.Client.GetAsync("/negotiations");
             Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
             Assert.InRange(started.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(10));
-        }
-        finally
-        {
-            foreach (var connection in held)
-                await connection.DisposeAsync();
+            Assert.Single(host.LogCollector.Lines, l => l.Contains(
+                "could not be written (TimeoutException, inner none, SqlState none, statement sent: False)", StringComparison.Ordinal));
         }
 
         using var after = await party.Client.GetAsync("/negotiations");
