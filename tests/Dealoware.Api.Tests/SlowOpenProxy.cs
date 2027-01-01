@@ -40,9 +40,6 @@ internal sealed class SlowOpenProxy : IAsyncDisposable
     /// <summary>The connections made so far.</summary>
     public int Accepted => Volatile.Read(ref _accepted);
 
-    /// <summary>Waits until every connection made so far is closed.</summary>
-    public Task AllClosedAsync() => Task.WhenAll(_connections).WaitAsync(TimeSpan.FromSeconds(60));
-
     private async Task AcceptAsync()
     {
         try

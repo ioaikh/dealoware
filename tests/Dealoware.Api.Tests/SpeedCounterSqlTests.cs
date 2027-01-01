@@ -120,6 +120,7 @@ public sealed class SpeedCounterSqlTests
         var settings = new NpgsqlConnectionStringBuilder(source.ConnectionString);
         Assert.Equal(SpeedCounter.MaxConnections, settings.MaxPoolSize);
         Assert.Equal(8, settings.MaxPoolSize);
+        Assert.Equal(1, settings.MinPoolSize);
         Assert.Equal(3, settings.Timeout);
         Assert.Equal(1, SpeedCounter.ConnectionWaitSeconds);
         Assert.Equal(2, settings.CommandTimeout);
@@ -140,15 +141,15 @@ public sealed class SpeedCounterSqlTests
         await using var host = new SpeedWebApplicationFactory();
         await host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None);
 
-        // Eight statements at once (every place), each waiting on the same locked row, as a flood's
-        // statements queue on one address's row.
-        await using (var held = await CounterHold.AllAsync(host))
+        // Every place taken, as by a flood's eight statements under way.
+        using (await CounterHold.AllAsync(host.Counter))
         {
             var waited = Stopwatch.StartNew();
             var refused = await Assert.ThrowsAsync<SpeedCounterUnavailableException>(() =>
                 host.Counter.TakeAsync([new SpeedTake(SpeedWindow.AddressKind, "sql-" + TestIds.Letters(12), 60)], CancellationToken.None));
             waited.Stop();
-            Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(1.9));
+            // The wait for a place, not the longer limit on opening a connection.
+            Assert.InRange(waited.Elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(2.8));
             Assert.IsType<TimeoutException>(refused.InnerException);
             // No connection was obtained: the statement was never sent (re-check fix).
             Assert.False(refused.StatementSent);

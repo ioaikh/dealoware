@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Globalization;
 using Dealoware.Api.Admin;
 using Dealoware.Api.Auth;
@@ -269,7 +270,13 @@ public sealed class SpeedLimitMiddleware
            ?? context.GetEndpoint()?.DisplayName
            ?? "(no route)";
 
-    private void WarnAtMostOnceAMinute(TimeProvider clock, Exception ex)
+    /// <summary>
+    /// One Warning line a minute. T67: whether the statement was sent, the types of the fault and of
+    /// the one inside it, and the database's error code, so the line tells a full counter, a
+    /// connection that did not open and a statement that failed apart. Never a message: one can name
+    /// the database's host or a value.
+    /// </summary>
+    private void WarnAtMostOnceAMinute(TimeProvider clock, SpeedCounterUnavailableException ex)
     {
         var now = clock.GetUtcNow().UtcTicks;
         var last = Interlocked.Read(ref _lastWarningTicks);
@@ -277,9 +284,13 @@ public sealed class SpeedLimitMiddleware
             return;
         if (Interlocked.CompareExchange(ref _lastWarningTicks, now, last) != last)
             return;
+        var fault = ex.InnerException ?? ex;
         _logger.LogWarning(
-            "[SpeedLimits] The speed counter could not be written ({FaultType}); requests are answered 503 until it can.",
-            (ex.InnerException ?? ex).GetType().Name);
+            "[SpeedLimits] The speed counter could not be written ({FaultType}, inner {InnerFaultType}, SqlState {SqlState}, statement sent: {StatementSent}); requests are answered 503 until it can.",
+            fault.GetType().Name,
+            fault.InnerException?.GetType().Name ?? "none",
+            (fault as DbException)?.SqlState ?? "none",
+            ex.StatementSent);
     }
 }
 

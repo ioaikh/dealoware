@@ -96,14 +96,25 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
     public const int ConnectionWaitSeconds = 1;
 
     /// <summary>
-    /// T67: the limit on opening a new connection, apart from the wait for a place. The pool closes
-    /// its idle connections after a quiet time, so the calls after one, and more calls at once than
-    /// there are idle connections, open new ones; on a small copy that can take more than a second,
-    /// and one limit of a second for both answered such a call 503. Only a statement that already
-    /// has a place waits this long, so at most <see cref="MaxConnections"/> at once do when the
-    /// database does not answer.
+    /// T67: the limit on opening a new connection, apart from the wait for a place. The counter
+    /// opens connections all day, not only after a quiet time: for its first call, for more calls
+    /// at once than there are idle connections, and because the pool closes idle ones over
+    /// <see cref="MinConnections"/>. One limit of a second covered the wait and the opening, so an
+    /// opening slower than that was a 503 with the database healthy (shown in tests). What made one
+    /// so slow on the live service is not proven; likely a short stall, such as a lost packet or a
+    /// small copy out of processor time. Only a statement that already has a place waits this long,
+    /// so at most <see cref="MaxConnections"/> at once do when the database does not answer.
     /// </summary>
     public const int ConnectionOpenSeconds = 3;
+
+    /// <summary>
+    /// T67: the connection the pool keeps open once it has opened one. With none kept, the pool
+    /// (which closes as many connections as it mostly saw idle in the last five minutes) replaced
+    /// even a connection in steady use every five minutes or so. Within
+    /// <see cref="MaxConnections"/>, so the connections in all stay as they were; one, because each
+    /// one kept is a connection the database server holds all day for every copy.
+    /// </summary>
+    public const int MinConnections = 1;
 
     public const int StatementSeconds = 2;
 
@@ -118,6 +129,10 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
     /// the pool itself. Not disposed: a statement may still give its place back while the copy stops.
     /// </summary>
     private readonly SemaphoreSlim _places = new(MaxConnections, MaxConnections);
+
+    /// <summary>The places themselves, for the tests that take every one of them.</summary>
+    internal SemaphoreSlim Places => _places;
+
     private NpgsqlDataSource? _postgres;
     private string? _sqlite;
     private long _statements;
@@ -139,7 +154,7 @@ public sealed class SpeedCounter : ISpeedCounter, IAsyncDisposable, IDisposable
         {
             Pooling = true,
             MaxPoolSize = MaxConnections,
-            MinPoolSize = 0,
+            MinPoolSize = MinConnections,
             Timeout = ConnectionOpenSeconds,
             CommandTimeout = StatementSeconds,
             Options = SynchronousCommitOff,
