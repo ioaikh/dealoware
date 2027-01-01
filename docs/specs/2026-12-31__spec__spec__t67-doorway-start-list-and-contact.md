@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Step | T67 of the General Plan (Stage 3), its engine part |
+| Step | T67 of the General Plan (Stage 2), its engine part |
 | Implements | High Level Specification: **E5.11** (an assistant starts a negotiation and lists its owner's), **E5.6** (what a doorway answer may hold), **E7.1** and **E7.3** (the mark on a start). Constraints it keeps: **E5.8** (a start copies the owner's default strategy), **E3.4** (a repeat is safe), **S7** (the other side learns nothing of how a person acts) |
 | Depends on | T12, T16, T22, T28, T62, T63, T64 |
 | Status | Built on 31 December 2026 on `claude/t67-doorway` |
