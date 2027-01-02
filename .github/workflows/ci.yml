@@ -185,6 +185,17 @@ jobs:
           GIT_SHA: ${{ github.sha }}
         run: docker build --build-arg "GIT_SHA=$GIT_SHA" --tag dealoware-engine:ci .
 
+      # The engine's user must read every file, the database's certificate among them, and change none.
+      - name: The image runs without root's rights and can read all its files
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint sh dealoware-engine:ci -euc '
+            test "$(id -u)" != 0
+            head -c 1 /app/certs/rds-global-bundle.pem /app/LICENSE /app/THIRD-PARTY-NOTICES.txt >/dev/null
+            closed="$(find /app \( -type d ! -executable \) -o ! -readable)"
+            open="$(find /app -type f -writable)"
+            test -z "$closed$open" || { echo "Cannot be read: $closed"; echo "Can be changed: $open"; exit 1; }'
+
       - name: The image answers the commit it was built from
         env:
           GIT_SHA: ${{ github.sha }}
