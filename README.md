@@ -944,6 +944,7 @@ Each change listed below (a party's, the operator's or the engine's, to a negoti
 
 ```bash
 # Add an address: https, port 443, a host name (never an IP address); at most 5
+#   Its certificate must be valid for that name and publicly trusted, and the server must send the full chain, intermediate certificates included (TLS 1.2 or later)
 curl -X POST http://localhost:5287/callbacks \
   -H "Authorization: ApiKey <apiKey>" -H "Content-Type: application/json" \
   -d '{"url": "https://receiver.example.com/dealoware"}'

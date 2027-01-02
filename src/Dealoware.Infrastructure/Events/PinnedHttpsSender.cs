@@ -65,9 +65,9 @@ public sealed record PinnedHttpsSenderTestHooks(
 /// every address returned must pass the ranges and must not be one of Dealoware's own; the
 /// socket's remote address is checked again before the callback returns. HTTP/1.1 with the
 /// exact-version policy, no proxy, no cookies, no redirects, no reused connection; TLS 1.2 or
-/// later, checked against the name; 5 seconds to connect, 10 for the whole call; at most 16 KB
-/// of answer headers, and the body is never read, not even drained. It logs nothing: callers log
-/// the host only.
+/// later, checked against the name, and nothing a certificate names is downloaded; 5 seconds to
+/// connect, 10 for the whole call; at most 16 KB of answer headers, and the body is never read,
+/// not even drained. It logs nothing: callers log the host only.
 /// <para>
 /// Dealoware's own names are looked up in parallel and kept for <see cref="OwnNamesKeptFor"/>.
 /// One that does not exist has no address to refuse; one whose lookup fails (a time-out, a
@@ -181,7 +181,7 @@ public sealed class PinnedHttpsSender : IOutboundSender
             {
                 EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                 ApplicationProtocols = [SslApplicationProtocol.Http11],
-                RemoteCertificateValidationCallback = _hooks.TrustedRoot is null ? null : ValidateWithTestRoot
+                CertificateChainPolicy = NewCertificatePolicy()
             },
             ConnectCallback = (context, ct) => ConnectAsync(host, ownHost, context.DnsEndPoint.Port, ct)
         };
@@ -320,19 +320,25 @@ public sealed class PinnedHttpsSender : IOutboundSender
     private static IPAddress Plain(IPAddress address)
         => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
 
-    private bool ValidateWithTestRoot(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors)
+    /// <summary>
+    /// The certificate is checked with what came with it and what the machine has. Both settings are
+    /// needed: neither is the default of a policy. A test's own root is trusted in place of the machine's,
+    /// under the same policy.
+    /// </summary>
+    private X509ChainPolicy NewCertificatePolicy()
     {
-        if (certificate is null || errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch)
-                                || errors.HasFlag(SslPolicyErrors.RemoteCertificateNotAvailable))
+        var policy = new X509ChainPolicy
         {
-            return false;
+            DisableCertificateDownloads = true,
+            RevocationMode = X509RevocationMode.NoCheck
+        };
+        if (_hooks.TrustedRoot is { } root)
+        {
+            policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+            policy.CustomTrustStore.Add(root);
         }
 
-        using var own = new X509Chain();
-        own.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        own.ChainPolicy.CustomTrustStore.Add(_hooks.TrustedRoot!);
-        own.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-        return own.Build(new X509Certificate2(certificate));
+        return policy;
     }
 
     private static bool IsRefusal(Exception ex)

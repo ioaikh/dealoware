@@ -59,13 +59,16 @@ public sealed class TestReceiver : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentQueue<ReceivedRequest> _requests = new();
     private readonly X509Certificate2 _serverCertificate;
+    private readonly SslStreamCertificateContext _shown;
     private readonly Task _accepting;
     private int _connections;
 
-    private TestReceiver(X509Certificate2 root, X509Certificate2 serverCertificate)
+    private TestReceiver(X509Certificate2 root, X509Certificate2 serverCertificate, X509Certificate2Collection? sentWithIt = null)
     {
         Root = root;
         _serverCertificate = serverCertificate;
+        // Offline: the receiver itself fetches nothing for its chain.
+        _shown = SslStreamCertificateContext.Create(serverCertificate, sentWithIt, offline: true);
         _listener.Start();
         _accepting = AcceptAsync();
     }
@@ -91,6 +94,10 @@ public sealed class TestReceiver : IAsyncDisposable
         var (root, server) = Certificates([Name, "*." + Name, .. extraNames]);
         return new TestReceiver(root, server);
     }
+
+    /// <summary>A receiver with certificates of the test's own, which it disposes; it sends <paramref name="sentWithIt"/> beside its own.</summary>
+    public static TestReceiver StartWith(X509Certificate2 root, X509Certificate2 server, params X509Certificate2[] sentWithIt)
+        => new(root, server, [.. sentWithIt]);
 
     /// <summary>
     /// A host of <paramref name="factory"/> (same database) whose outbound calls go through
@@ -156,7 +163,7 @@ public sealed class TestReceiver : IAsyncDisposable
             await ssl.AuthenticateAsServerAsync(
                 new SslServerAuthenticationOptions
                 {
-                    ServerCertificate = _serverCertificate,
+                    ServerCertificateContext = _shown,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                     ApplicationProtocols = [SslApplicationProtocol.Http2, SslApplicationProtocol.Http11],
                     ClientCertificateRequired = false
